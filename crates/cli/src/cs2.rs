@@ -1,22 +1,22 @@
-//! The CS2 console command that plays a demo from a given moment, watching
-//! through one player's eyes: `playdemo <file> start=<tick>` starts at a
-//! tick and `spec_lock_to_accountid` keeps the camera on one player.
+//! CS2 console commands that play a demo from a given moment and follow one
+//! player: `playdemo <file> start=<tick>` starts at a tick, and once the demo
+//! is playing `spec_player <name>` puts the camera on that player. (Sent in
+//! the same line as `playdemo`, it would run before the demo has loaded.)
 
 use std::path::Path;
 
-/// SteamID64 of account ID 0.
-const STEAMID64_BASE: u64 = 76_561_197_960_265_728;
 /// Start this long before the moment, so the player gets their bearings.
 pub const LEAD_IN_SECONDS: f32 = 2.0;
 
-/// The console command that plays `demo` from `tick`, following `steamid` if given.
-pub fn console_command(demo: &Path, tick: i32, steamid: Option<u64>) -> String {
-    let mut out = Vec::new();
-    if let Some(account) = steamid.and_then(|s| s.checked_sub(STEAMID64_BASE)) {
-        out.push(format!("spec_lock_to_accountid {account}"));
-    }
-    out.push(format!("playdemo {} start={}", quoted(&demo.to_string_lossy()), tick.max(0)));
-    out.join("; ")
+/// The console command that plays `demo` from `tick`.
+pub fn play_command(demo: &Path, tick: i32) -> String {
+    format!("playdemo {} start={}", quoted(&demo.to_string_lossy()), tick.max(0))
+}
+
+/// The console command that watches the player called `name` in a playing demo.
+pub fn follow_command(name: &str) -> String {
+    // The console has no way to escape a quote inside quotes.
+    format!("spec_player \"{}\"", name.replace('"', ""))
 }
 
 fn quoted(path: &str) -> String {
@@ -28,12 +28,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_command_locks_onto_the_player_then_plays_from_the_tick() {
+    fn commands_play_from_the_tick_and_follow_by_name() {
         let demo = Path::new("/home/me/demos/match.dem");
-        assert_eq!(
-            console_command(demo, 41_000, Some(76_561_197_960_265_728 + 1234)),
-            "spec_lock_to_accountid 1234; playdemo /home/me/demos/match.dem start=41000"
-        );
-        assert_eq!(console_command(Path::new("/my demos/a.dem"), -5, None), "playdemo \"/my demos/a.dem\" start=0");
+        assert_eq!(play_command(demo, 41_000), "playdemo /home/me/demos/match.dem start=41000");
+        assert_eq!(play_command(Path::new("/my demos/a.dem"), -5), "playdemo \"/my demos/a.dem\" start=0");
+        assert_eq!(follow_command("drunk555"), "spec_player \"drunk555\"");
+        assert_eq!(follow_command("Antonius \"Lobatus\""), "spec_player \"Antonius Lobatus\"");
     }
 }

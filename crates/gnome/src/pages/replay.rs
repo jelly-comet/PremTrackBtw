@@ -1,7 +1,7 @@
 //! A 2D replay of one round on the map's radar, opened from a review's
 //! "Rewatch in the demo" list: everyone's position and view, shots, grenades,
 //! smokes, fires, kills and the bomb, with play, pause and a timeline. It can
-//! also copy a console command that plays the same moment in CS2.
+//! also copy console commands that play the same moment in CS2.
 
 use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
@@ -47,7 +47,7 @@ pub fn open(app: &App, parent: &impl IsA<gtk::Widget>, moment: Moment) {
     let header = adw::HeaderBar::builder().title_widget(&title).build();
     let cs2 = gtk::Button::builder()
         .child(&adw::ButtonContent::builder().icon_name("edit-copy-symbolic").label("Copy for CS2").build())
-        .tooltip_text("Copy a console command that plays the demo in CS2 from where the replay is, through this player's eyes")
+        .tooltip_text("Copy console commands that play the demo in CS2 from where the replay is, through this player's eyes")
         .sensitive(false)
         .build();
     header.pack_end(&cs2);
@@ -72,11 +72,30 @@ pub fn open(app: &App, parent: &impl IsA<gtk::Widget>, moment: Moment) {
                 bin.set_child(Some(&viewer.widget(&moment.why)));
                 cs2.set_sensitive(true);
                 let v = viewer.clone();
-                let steamid = moment.steamid;
+                // First click: the demo from here. Second: follow the player, once it plays.
+                let follow = Cell::new(false);
                 cs2.connect_clicked(move |button| {
-                    let lead_in = f64::from(cs2_cli::cs2::LEAD_IN_SECONDS * v.replay.tickrate);
-                    let tick = (v.tick.get() - lead_in) as i32;
-                    copy_for_cs2(button, &title, &v.demo, tick, steamid);
+                    let name = v.focus.map(|i| v.replay.players[usize::from(i)].name.clone());
+                    let (command, note) = match (&name, follow.get()) {
+                        (Some(name), true) => (
+                            cs2_cli::cs2::follow_command(name),
+                            format!("Copied: paste it while the demo plays to watch {name}"),
+                        ),
+                        _ => {
+                            let lead_in = f64::from(cs2_cli::cs2::LEAD_IN_SECONDS * v.replay.tickrate);
+                            let tick = (v.tick.get() - lead_in) as i32;
+                            let note = match &name {
+                                Some(_) => "Copied: paste it into CS2's console (~), then copy the follow command",
+                                None => "Copied: paste it into CS2's console (~)",
+                            };
+                            (cs2_cli::cs2::play_command(&v.demo, tick), note.to_string())
+                        }
+                    };
+                    button.clipboard().set_text(&command);
+                    title.set_subtitle(&note);
+                    follow.set(name.is_some() && !follow.get());
+                    let label = if follow.get() { "Copy follow command" } else { "Copy for CS2" };
+                    button.set_child(Some(&adw::ButtonContent::builder().icon_name("edit-copy-symbolic").label(label).build()));
                 });
                 viewer.keys(&dialog);
             }
@@ -86,12 +105,6 @@ pub fn open(app: &App, parent: &impl IsA<gtk::Widget>, moment: Moment) {
             }
         }
     });
-}
-
-/// Put the console command for this moment on the clipboard.
-fn copy_for_cs2(button: &gtk::Button, title: &adw::WindowTitle, demo: &Path, tick: i32, steamid: u64) {
-    button.clipboard().set_text(&cs2_cli::cs2::console_command(demo, tick, Some(steamid)));
-    title.set_subtitle("Copied: paste it into CS2's console (~)");
 }
 
 /// "0:25" → 25 seconds.
