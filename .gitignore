@@ -1,0 +1,4 @@
+/target
+/demos
+*.dem
+*.dem.bz2

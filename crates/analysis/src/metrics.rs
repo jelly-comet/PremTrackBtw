@@ -1,0 +1,420 @@
+//! Per-player aim, movement, utility and death metrics computed on top of
+//! awpy's event rows and player snapshots.
+
+use std::collections::HashMap;
+
+use awpy::{Blind, Damage, Kill, PlayerState, Shot};
+use serde::{Deserialize, Serialize};
+
+use crate::engagements::Sighting;
+use crate::weapons::{self, Grenade, Kind};
+
+/// Shots further apart than this start a new burst; the first shot of a
+/// burst is the one a good player lands with crosshair placement alone.
+const BURST_GAP_SECONDS: f32 = 0.5;
+/// A damage event counts as the hit of the latest shot fired at most this
+/// long before it.
+const HIT_WINDOW_SECONDS: f32 = 0.1;
+/// Consecutive shots at most this far apart form one spray. Full-auto guns
+/// fire every 0.06–0.11 s, so wider gaps are taps or spam, not a spray.
+const SPRAY_GAP_SECONDS: f32 = 0.15;
+/// Bullets from this one on are judged as spray control (recoil has kicked in).
+const SPRAY_FROM_BULLET: u32 = 4;
+/// A shot this soon after an enemy comes into view counts as the reaction.
+const REACTION_WINDOW_SECONDS: f32 = 1.5;
+/// Damage this soon after an enemy comes into view counts for time to damage.
+const TTD_WINDOW_SECONDS: f32 = 3.0;
+/// Crosshair within this many degrees of the head counts as well placed.
+pub const GOOD_PLACEMENT_DEGREES: f32 = 5.0;
+/// Flashes blinding an enemy for less than this are near-useless.
+pub const USEFUL_BLIND_SECONDS: f32 = 1.1;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AimStats {
+    pub shots_fired: u32,
+    pub shots_hit: u32,
+    pub accuracy_pct: f32,
+    /// First shots of a burst (no earlier shot within half a second).
+    pub first_shots: u32,
+    pub first_shots_hit: u32,
+    pub first_shot_accuracy_pct: f32,
+    /// Bullet hits, counting each damage event (shotgun pellets count once per victim).
+    pub bullet_hits: u32,
+    pub head_hits: u32,
+    pub head_hit_pct: f32,
+    /// Average distance to the victim on gun kills, in game units (1 m ≈ 52 units).
+    pub avg_kill_distance: f32,
+    /// Bullets from the 4th on in a continuous spray with an automatic weapon.
+    pub spray_shots: u32,
+    pub spray_hits: u32,
+    pub spray_accuracy_pct: f32,
+    /// Sprays that reached the 4th bullet.
+    pub sprays: u32,
+    /// Kills per weapon, most-used first.
+    pub kills_by_weapon: Vec<(String, u32)>,
+}
+
+/// What happens when an enemy comes into view (see [`crate::engagements`]).
+/// Only covers enemies the game marked as spotted, which misses wallbangs
+/// and some very quick peeks.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EngagementStats {
+    /// Times an enemy came into view during a live round.
+    pub sightings: u32,
+    /// Median angle between crosshair and enemy head at that moment, in degrees.
+    pub crosshair_median_deg: f32,
+    /// Sightings with the crosshair within [`GOOD_PLACEMENT_DEGREES`] of the head.
+    pub crosshair_good: u32,
+    pub crosshair_good_pct: f32,
+    /// Median vertical offset in degrees: positive when the crosshair sits below head height.
+    pub crosshair_below_median_deg: f32,
+    /// Sightings followed by a shot within 1.5 s, and the median delay.
+    pub reactions: u32,
+    pub reaction_median_ms: f32,
+    /// Sightings followed by damage to that enemy within 3 s, and the median delay.
+    pub damaged: u32,
+    pub ttd_median_ms: f32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MovementStats {
+    /// Gun shots that had a player snapshot to judge.
+    pub shots_checked: u32,
+    /// Shots fired faster than 34% of the weapon's max speed (inaccurate).
+    pub moving_shots: u32,
+    pub moving_shot_pct: f32,
+    /// Same, for first shots of a burst only: the clearest counter-strafe signal.
+    pub first_shots_checked: u32,
+    pub moving_first_shots: u32,
+    pub moving_first_shot_pct: f32,
+    pub airborne_shots: u32,
+    pub airborne_shot_pct: f32,
+    pub crouched_shots: u32,
+    pub crouched_shot_pct: f32,
+    /// Average horizontal speed when firing, in units per second.
+    pub avg_speed_at_shot: f32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UtilityStats {
+    pub flashes_thrown: u32,
+    pub smokes_thrown: u32,
+    pub he_thrown: u32,
+    pub fire_thrown: u32,
+    pub decoys_thrown: u32,
+    pub grenades_per_round: f32,
+    pub enemies_flashed: u32,
+    /// Enemy blinds of at least [`USEFUL_BLIND_SECONDS`].
+    pub enemies_flashed_long: u32,
+    pub enemies_flashed_per_flash: f32,
+    pub enemy_blind_seconds: f32,
+    pub teammates_flashed: u32,
+    pub team_blind_seconds: f32,
+    pub self_flashes: u32,
+    pub flash_assists: u32,
+    pub he_damage: i32,
+    pub fire_damage: i32,
+    /// Value of grenades still held at death, summed over all deaths.
+    pub unused_utility_value: i32,
+    pub unused_utility_per_death: f32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeathStats {
+    pub deaths: u32,
+    pub traded: u32,
+    pub traded_pct: f32,
+    /// Deaths while blinded by a flash.
+    pub while_blind: u32,
+    /// Deaths while reloading.
+    pub while_reloading: u32,
+    pub headshot_deaths: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlayerMetrics {
+    pub aim: AimStats,
+    pub engagements: EngagementStats,
+    pub movement: MovementStats,
+    pub utility: UtilityStats,
+    pub deaths: DeathStats,
+}
+
+/// Everything the metrics read, borrowed from one parsed demo.
+pub struct Inputs<'a> {
+    pub tickrate: f32,
+    pub kills: &'a [Kill],
+    pub damages: &'a [Damage],
+    pub blinds: &'a [Blind],
+    pub shots: &'a [Shot],
+    pub sightings: &'a [Sighting],
+    /// Live part of every round: `(freeze end, round end)` ticks.
+    pub live_windows: &'a [(i32, i32)],
+    /// Player states keyed by `(tick, steamid)`.
+    pub snapshots: &'a HashMap<(i32, u64), PlayerState>,
+}
+
+/// The ticks whose player snapshots [`compute`] needs: every gun shot, and
+/// the tick before every death (the inventory is dropped on the death tick).
+pub fn snapshot_ticks(shots: &[Shot], kills: &[Kill]) -> std::collections::HashSet<i32> {
+    shots
+        .iter()
+        .filter(|s| weapons::kind(&s.weapon) == Kind::Gun)
+        .map(|s| s.tick)
+        .chain(kills.iter().map(|k| k.tick - 1))
+        .collect()
+}
+
+pub fn compute(inp: &Inputs, steamid: u64, rounds_played: i32) -> PlayerMetrics {
+    let mut m = PlayerMetrics::default();
+    aim_and_movement(inp, steamid, &mut m);
+    engagements(inp, steamid, &mut m.engagements);
+    utility(inp, steamid, rounds_played, &mut m.utility);
+    deaths(inp, steamid, &mut m.deaths, &mut m.utility);
+    m
+}
+
+fn pct(part: u32, total: u32) -> f32 {
+    if total == 0 { 0.0 } else { 100.0 * part as f32 / total as f32 }
+}
+
+fn ratio(part: f32, total: f32) -> f32 {
+    if total == 0.0 { 0.0 } else { part / total }
+}
+
+fn median(mut values: Vec<f32>) -> f32 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    values.sort_by(f32::total_cmp);
+    let mid = values.len() / 2;
+    if values.len() % 2 == 1 { values[mid] } else { (values[mid - 1] + values[mid]) / 2.0 }
+}
+
+fn engagements(inp: &Inputs, steamid: u64, e: &mut EngagementStats) {
+    let ms_per_tick = 1000.0 / inp.tickrate;
+    let reaction_window = (REACTION_WINDOW_SECONDS * inp.tickrate).round() as i32;
+    let ttd_window = (TTD_WINDOW_SECONDS * inp.tickrate).round() as i32;
+    let live = |tick: i32| inp.live_windows.iter().any(|&(a, b)| tick >= a && tick <= b);
+
+    let mut shot_ticks: Vec<i32> = inp
+        .shots
+        .iter()
+        .filter(|s| s.steamid == Some(steamid) && weapons::kind(&s.weapon) == Kind::Gun)
+        .map(|s| s.tick)
+        .collect();
+    shot_ticks.sort_unstable();
+    let mut damage_ticks: HashMap<u64, Vec<i32>> = HashMap::new();
+    for d in inp.damages.iter().filter(|d| {
+        d.attacker_steamid == Some(steamid) && weapons::kind(&d.weapon) == Kind::Gun
+    }) {
+        if let Some(victim) = d.victim_steamid {
+            damage_ticks.entry(victim).or_default().push(d.tick);
+        }
+    }
+    for ticks in damage_ticks.values_mut() {
+        ticks.sort_unstable();
+    }
+    // First tick in `ticks` at or after `from`, if within `window`.
+    let delay = |ticks: &[i32], from: i32, window: i32| {
+        let i = ticks.partition_point(|&t| t < from);
+        ticks.get(i).map(|&t| t - from).filter(|&d| d <= window)
+    };
+
+    let (mut angles, mut below, mut reactions, mut ttds) = (vec![], vec![], vec![], vec![]);
+    for s in inp.sightings.iter().filter(|s| s.observer == steamid && live(s.tick)) {
+        e.sightings += 1;
+        angles.push(s.angle);
+        below.push(s.pitch_below);
+        e.crosshair_good += u32::from(s.angle <= GOOD_PLACEMENT_DEGREES);
+        if let Some(d) = delay(&shot_ticks, s.tick, reaction_window) {
+            reactions.push(d as f32 * ms_per_tick);
+        }
+        if let Some(d) = damage_ticks.get(&s.target).and_then(|t| delay(t, s.tick, ttd_window)) {
+            ttds.push(d as f32 * ms_per_tick);
+        }
+    }
+    e.crosshair_good_pct = pct(e.crosshair_good, e.sightings);
+    e.crosshair_median_deg = median(angles);
+    e.crosshair_below_median_deg = median(below);
+    e.reactions = reactions.len() as u32;
+    e.reaction_median_ms = median(reactions);
+    e.damaged = ttds.len() as u32;
+    e.ttd_median_ms = median(ttds);
+}
+
+fn aim_and_movement(inp: &Inputs, steamid: u64, m: &mut PlayerMetrics) {
+    let burst_gap = (BURST_GAP_SECONDS * inp.tickrate).round() as i32;
+    let spray_gap = (SPRAY_GAP_SECONDS * inp.tickrate).round() as i32;
+    let hit_window = (HIT_WINDOW_SECONDS * inp.tickrate).round() as i32;
+
+    let mut shots: Vec<&Shot> = inp
+        .shots
+        .iter()
+        .filter(|s| s.steamid == Some(steamid) && weapons::kind(&s.weapon) == Kind::Gun)
+        .collect();
+    shots.sort_by_key(|s| s.tick);
+    let shot_ticks: Vec<i32> = shots.iter().map(|s| s.tick).collect();
+
+    // Mark each shot that a bullet damage event lands on.
+    let mut hit = vec![false; shots.len()];
+    let (aim, mv) = (&mut m.aim, &mut m.movement);
+    for d in inp.damages.iter().filter(|d| {
+        d.attacker_steamid == Some(steamid) && weapons::kind(&d.weapon) == Kind::Gun
+    }) {
+        aim.bullet_hits += 1;
+        if d.hitgroup_name == "head" {
+            aim.head_hits += 1;
+        }
+        let i = shot_ticks.partition_point(|&t| t <= d.tick);
+        if i > 0 && d.tick - shot_ticks[i - 1] <= hit_window {
+            hit[i - 1] = true;
+        }
+    }
+
+    let mut speed_sum = 0.0;
+    let mut spray_bullet = 0;
+    for (i, shot) in shots.iter().enumerate() {
+        let first = i == 0 || shot.tick - shots[i - 1].tick > burst_gap;
+        let continues_spray = i > 0
+            && shot.tick - shots[i - 1].tick <= spray_gap
+            && shot.weapon == shots[i - 1].weapon;
+        spray_bullet = if continues_spray { spray_bullet + 1 } else { 1 };
+        if weapons::is_automatic(&shot.weapon) && spray_bullet >= SPRAY_FROM_BULLET {
+            aim.spray_shots += 1;
+            aim.spray_hits += u32::from(hit[i]);
+            aim.sprays += u32::from(spray_bullet == SPRAY_FROM_BULLET);
+        }
+        aim.shots_fired += 1;
+        aim.shots_hit += u32::from(hit[i]);
+        if first {
+            aim.first_shots += 1;
+            aim.first_shots_hit += u32::from(hit[i]);
+        }
+
+        let Some(state) = inp.snapshots.get(&(shot.tick, steamid)) else {
+            continue;
+        };
+        let speed = state
+            .velocity_x
+            .zip(state.velocity_y)
+            .map_or(0.0, |(x, y)| x.hypot(y));
+        let moving = speed > weapons::accurate_speed(&shot.weapon);
+        mv.shots_checked += 1;
+        speed_sum += speed;
+        mv.moving_shots += u32::from(moving);
+        mv.airborne_shots += u32::from(state.is_jumping);
+        mv.crouched_shots += u32::from(state.is_crouched);
+        if first {
+            mv.first_shots_checked += 1;
+            mv.moving_first_shots += u32::from(moving);
+        }
+    }
+
+    aim.accuracy_pct = pct(aim.shots_hit, aim.shots_fired);
+    aim.first_shot_accuracy_pct = pct(aim.first_shots_hit, aim.first_shots);
+    aim.head_hit_pct = pct(aim.head_hits, aim.bullet_hits);
+    aim.spray_accuracy_pct = pct(aim.spray_hits, aim.spray_shots);
+    mv.moving_shot_pct = pct(mv.moving_shots, mv.shots_checked);
+    mv.moving_first_shot_pct = pct(mv.moving_first_shots, mv.first_shots_checked);
+    mv.airborne_shot_pct = pct(mv.airborne_shots, mv.shots_checked);
+    mv.crouched_shot_pct = pct(mv.crouched_shots, mv.shots_checked);
+    mv.avg_speed_at_shot = ratio(speed_sum, mv.shots_checked as f32);
+
+    let mut by_weapon: HashMap<String, u32> = HashMap::new();
+    let mut distance_sum = 0.0;
+    let mut distance_n = 0u32;
+    for k in inp.kills.iter().filter(|k| {
+        k.attacker_steamid == Some(steamid) && k.victim_steamid != Some(steamid)
+    }) {
+        *by_weapon.entry(weapons::short_name(&k.weapon).to_string()).or_default() += 1;
+        if weapons::kind(&k.weapon) != Kind::Gun {
+            continue;
+        }
+        if let (Some(ax), Some(ay), Some(az), Some(vx), Some(vy), Some(vz)) = (
+            k.attacker_x, k.attacker_y, k.attacker_z, k.victim_x, k.victim_y, k.victim_z,
+        ) {
+            distance_sum += ((ax - vx).powi(2) + (ay - vy).powi(2) + (az - vz).powi(2)).sqrt();
+            distance_n += 1;
+        }
+    }
+    aim.avg_kill_distance = ratio(distance_sum, distance_n as f32);
+    aim.kills_by_weapon = by_weapon.into_iter().collect();
+    aim.kills_by_weapon.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+}
+
+fn utility(inp: &Inputs, steamid: u64, rounds_played: i32, u: &mut UtilityStats) {
+    for s in inp.shots.iter().filter(|s| s.steamid == Some(steamid)) {
+        match weapons::kind(&s.weapon) {
+            Kind::Grenade(Grenade::Flash) => u.flashes_thrown += 1,
+            Kind::Grenade(Grenade::Smoke) => u.smokes_thrown += 1,
+            Kind::Grenade(Grenade::He) => u.he_thrown += 1,
+            Kind::Grenade(Grenade::Fire) => u.fire_thrown += 1,
+            Kind::Grenade(Grenade::Decoy) => u.decoys_thrown += 1,
+            _ => {}
+        }
+    }
+    let thrown = u.flashes_thrown + u.smokes_thrown + u.he_thrown + u.fire_thrown;
+    u.grenades_per_round = ratio(thrown as f32, rounds_played as f32);
+
+    for b in inp.blinds.iter().filter(|b| b.attacker_steamid == Some(steamid)) {
+        if b.victim_steamid == Some(steamid) {
+            u.self_flashes += 1;
+        } else if b.victim_side.is_some() && b.victim_side == b.attacker_side {
+            u.teammates_flashed += 1;
+            u.team_blind_seconds += b.duration;
+        } else {
+            u.enemies_flashed += 1;
+            u.enemy_blind_seconds += b.duration;
+            u.enemies_flashed_long += u32::from(b.duration >= USEFUL_BLIND_SECONDS);
+        }
+    }
+    u.enemies_flashed_per_flash = ratio(u.enemies_flashed as f32, u.flashes_thrown as f32);
+
+    for d in inp.damages.iter().filter(|d| {
+        d.attacker_steamid == Some(steamid)
+            && d.victim_side.is_some()
+            && d.victim_side != d.attacker_side
+    }) {
+        // Capped at the victim's remaining health, like ADR.
+        let dealt = d.dmg_health.min(d.health_pre);
+        match weapons::kind(&d.weapon) {
+            Kind::Grenade(Grenade::He) => u.he_damage += dealt,
+            Kind::Grenade(Grenade::Fire) => u.fire_damage += dealt,
+            _ => {}
+        }
+    }
+
+    u.flash_assists = inp
+        .kills
+        .iter()
+        .filter(|k| k.assister_steamid == Some(steamid) && k.assist_flash)
+        .count() as u32;
+}
+
+fn deaths(inp: &Inputs, steamid: u64, d: &mut DeathStats, u: &mut UtilityStats) {
+    for k in inp.kills.iter().filter(|k| k.victim_steamid == Some(steamid)) {
+        d.deaths += 1;
+        d.traded += u32::from(k.victim_traded);
+        d.headshot_deaths += u32::from(k.headshot);
+        let Some(state) = inp.snapshots.get(&(k.tick - 1, steamid)) else {
+            continue;
+        };
+        d.while_blind += u32::from(state.is_blinded);
+        d.while_reloading += u32::from(state.is_reloading == Some(true));
+        let side = state.side;
+        u.unused_utility_value += state.flashbangs * weapons::grenade_price(Grenade::Flash, side)
+            + state.smoke_grenades * weapons::grenade_price(Grenade::Smoke, side)
+            + state.he_grenades * weapons::grenade_price(Grenade::He, side)
+            + state.fire_grenades * weapons::grenade_price(Grenade::Fire, side)
+            + state.decoy_grenades * weapons::grenade_price(Grenade::Decoy, side);
+    }
+    d.traded_pct = pct(d.traded, d.deaths);
+    u.unused_utility_per_death = ratio(u.unused_utility_value as f32, d.deaths as f32);
+}

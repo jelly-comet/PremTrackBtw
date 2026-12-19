@@ -1,0 +1,425 @@
+//! When does each player first get line of sight to each enemy, and where is
+//! their crosshair at that moment?
+//!
+//! Line of sight is a ray cast against the map's collision mesh (from awpy's
+//! data releases), from one player's eyes to the other's head, or chest when
+//! the head is hidden. Rays through an active smoke are treated as blocked.
+//! An enemy counts as seen while they are in line of sight *and* on the
+//! observer's screen; a sighting starts when that begins after at least
+//! [`REENGAGE_SECONDS`] without it (so turning onto an enemy counts too).
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use awpy::geometry::VisibilityMesh;
+use awpy::{Entity, Parser, Smoke, cell_to_world};
+use serde::{Deserialize, Serialize};
+
+const PAWN: &str = "CCSPlayerPawn";
+const CONTROLLER: &str = "CCSPlayerController";
+const ORIGIN: &str = "CBodyComponent.m_skeletonInstance.m_vecOrigin";
+/// Eye height above the origin, standing and crouched.
+const EYE_STANDING: f32 = 64.0;
+const EYE_CROUCHED: f32 = 46.0;
+/// Chest height as a share of eye height.
+const CHEST_SHARE: f32 = 0.7;
+/// Sample every this many ticks (2 ticks ≈ 31 ms at 64 tick).
+pub const TICK_STEP: i32 = 2;
+/// An enemy out of sight for at least this long counts as a new sighting
+/// when seen again.
+pub const REENGAGE_SECONDS: f32 = 1.0;
+/// Half of CS2's default horizontal and vertical field of view at 16:9.
+const HALF_FOV_YAW: f32 = 53.0;
+const HALF_FOV_PITCH: f32 = 37.0;
+/// Smoke clouds as spheres: centre height above the grenade and radius.
+const SMOKE_CENTER_HEIGHT: f32 = 60.0;
+const SMOKE_RADIUS: f32 = 140.0;
+
+/// The moment an enemy appears on `observer`'s screen in line of sight, with
+/// the observer's crosshair error at that tick.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Sighting {
+    pub tick: i32,
+    pub observer: u64,
+    pub target: u64,
+    /// Angle between the observer's view and the target's head, in degrees.
+    pub angle: f32,
+    /// Vertical part of the error: positive when the crosshair is below the head.
+    pub pitch_below: f32,
+    /// Horizontal part of the error, in degrees (always positive).
+    pub yaw_off: f32,
+    pub distance: f32,
+}
+
+/// Compact per-tick state of one player, as needed for line of sight.
+#[derive(Debug, Clone, Copy)]
+pub struct Pawn {
+    pub steamid: u64,
+    pub team: i64,
+    pub alive: bool,
+    pub eye: [f32; 3],
+    pub chest: [f32; 3],
+    pub pitch: f32,
+    pub yaw: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct Frame {
+    pub tick: i32,
+    pub pawns: Vec<Pawn>,
+}
+
+pub fn load_mesh(maps_dir: &Path, map: &str) -> Result<Option<VisibilityMesh>> {
+    let path = maps_dir.join(format!("{map}.mesh"));
+    if !path.exists() {
+        return Ok(None);
+    }
+    VisibilityMesh::from_file(&path)
+        .map(Some)
+        .with_context(|| format!("loading map mesh {}", path.display()))
+}
+
+struct Keys {
+    controller: Option<u64>,
+    team: Option<u64>,
+    health: Option<u64>,
+    life_state: Option<u64>,
+    angles: Option<u64>,
+    ducked: Option<u64>,
+    cell: [Option<u64>; 3],
+    offset: [Option<u64>; 3],
+    steamid: Option<u64>,
+}
+
+impl Keys {
+    fn resolve(ctx: &awpy::Context) -> Self {
+        let pawn = |name: &str| ctx.serializers().get(PAWN).and_then(|s| s.resolve_field_key(name));
+        let ctrl = |name: &str| {
+            ctx.serializers().get(CONTROLLER).and_then(|s| s.resolve_field_key(name))
+        };
+        Self {
+            controller: pawn("m_hController"),
+            team: pawn("m_iTeamNum"),
+            health: pawn("m_iHealth"),
+            life_state: pawn("m_lifeState"),
+            angles: pawn("m_angEyeAngles"),
+            ducked: pawn("m_pMovementServices.m_bDucked"),
+            cell: ["m_cellX", "m_cellY", "m_cellZ"].map(|a| pawn(&format!("{ORIGIN}.{a}"))),
+            offset: ["m_vecX", "m_vecY", "m_vecZ"].map(|a| pawn(&format!("{ORIGIN}.{a}"))),
+            steamid: ctrl("m_steamID"),
+        }
+    }
+
+    fn position(&self, e: &Entity) -> Option<[f32; 3]> {
+        if !self.offset[0].is_some_and(|k| e.fields.contains_key(&k)) {
+            return None;
+        }
+        let axis = |i: usize| {
+            let cell = i32::try_from(e.get_i64(self.cell[i])).ok()?;
+            Some(cell_to_world(cell, e.get_f32(self.offset[i])))
+        };
+        Some([axis(0)?, axis(1)?, axis(2)?])
+    }
+}
+
+/// Player states every [`TICK_STEP`] ticks, in tick order.
+pub fn frames(parser: &Parser) -> Result<Vec<Frame>> {
+    let classes: HashSet<&str> = [PAWN, CONTROLLER].into();
+    let mut keys: Option<Keys> = None;
+    let mut out = Vec::new();
+    parser.run_to_end_filtered(&classes, |ctx| {
+        let tick = ctx.tick();
+        if tick % TICK_STEP != 0 {
+            return;
+        }
+        let k = keys.get_or_insert_with(|| Keys::resolve(ctx));
+        let mut pawns = Vec::with_capacity(10);
+        for (_, e) in ctx.entities().iter() {
+            if !e.active || e.class_name.as_ref() != PAWN {
+                continue;
+            }
+            let team = e.get_i64(k.team);
+            if team != 2 && team != 3 {
+                continue;
+            }
+            let Some(ctrl) = e.get_handle(k.controller).and_then(|h| ctx.entities().get_by_handle(h))
+            else {
+                continue;
+            };
+            let (Some(steamid), Some(pos)) = (ctrl.get_u64(k.steamid), k.position(e)) else {
+                continue;
+            };
+            let eye_height = if e.get_bool(k.ducked) { EYE_CROUCHED } else { EYE_STANDING };
+            let angles = e.get_qangle(k.angles);
+            pawns.push(Pawn {
+                steamid,
+                team,
+                alive: e.get_i64(k.life_state) == 0 && e.get_i64(k.health) > 0,
+                eye: [pos[0], pos[1], pos[2] + eye_height],
+                chest: [pos[0], pos[1], pos[2] + eye_height * CHEST_SHARE],
+                pitch: angles[0],
+                yaw: angles[1],
+            });
+        }
+        out.push(Frame { tick, pawns });
+    })?;
+    Ok(out)
+}
+
+/// Every [`Sighting`] during the live windows, in tick order.
+pub fn sightings(
+    frames: &[Frame],
+    mesh: &VisibilityMesh,
+    smokes: &[Smoke],
+    live_windows: &[(i32, i32)],
+    tickrate: f32,
+) -> Vec<Sighting> {
+    let live: Vec<&Frame> = frames
+        .iter()
+        .filter(|f| live_windows.iter().any(|&(a, b)| f.tick >= a && f.tick <= b))
+        .collect();
+
+    // Ray casting dominates the cost, so split frames across threads.
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let chunk = live.len().div_ceil(threads).max(1);
+    let visible: Vec<Vec<(usize, usize)>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = live
+            .chunks(chunk)
+            .map(|frames| {
+                scope.spawn(move || {
+                    frames.iter().map(|f| visible_pairs(f, mesh, smokes)).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles.into_iter().flat_map(|h| h.join().expect("ray thread panicked")).collect()
+    });
+
+    let reengage = (REENGAGE_SECONDS * tickrate).round() as i32;
+    let mut last_seen: HashMap<(u64, u64), i32> = HashMap::new();
+    let mut out = Vec::new();
+    for (frame, pairs) in live.iter().zip(visible) {
+        for (o, t) in pairs {
+            let (observer, target) = (&frame.pawns[o], &frame.pawns[t]);
+            // Only enemies on the observer's screen count as seen, so turning
+            // onto an enemy who was already in line of sight starts a sighting.
+            let s = sighting(frame.tick, observer, target);
+            if s.yaw_off > HALF_FOV_YAW || s.pitch_below.abs() > HALF_FOV_PITCH {
+                continue;
+            }
+            let previous = last_seen.insert((observer.steamid, target.steamid), frame.tick);
+            if previous.is_none_or(|p| frame.tick - p >= reengage) {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+/// `(observer, target)` index pairs of enemies with line of sight in a frame.
+fn visible_pairs(frame: &Frame, mesh: &VisibilityMesh, smokes: &[Smoke]) -> Vec<(usize, usize)> {
+    let active_smokes: Vec<[f32; 3]> = smokes
+        .iter()
+        .filter(|s| frame.tick >= s.start_tick && frame.tick <= s.end_tick)
+        .map(|s| [s.x, s.y, s.z + SMOKE_CENTER_HEIGHT])
+        .collect();
+    let clear = |a: [f32; 3], b: [f32; 3]| {
+        !active_smokes.iter().any(|&c| segment_hits_sphere(a, b, c, SMOKE_RADIUS))
+            && !mesh.is_occluded(a, b)
+    };
+
+    let p = &frame.pawns;
+    let mut out = Vec::new();
+    for i in 0..p.len() {
+        for j in (i + 1)..p.len() {
+            if !p[i].alive || !p[j].alive || p[i].team == p[j].team {
+                continue;
+            }
+            // Eye to eye covers head visibility both ways; chests catch
+            // players whose head is hidden behind cover.
+            if clear(p[i].eye, p[j].eye) {
+                out.extend([(i, j), (j, i)]);
+                continue;
+            }
+            if clear(p[i].eye, p[j].chest) {
+                out.push((i, j));
+            }
+            if clear(p[j].eye, p[i].chest) {
+                out.push((j, i));
+            }
+        }
+    }
+    out
+}
+
+/// Does the segment from `a` to `b` pass within `radius` of `center`?
+fn segment_hits_sphere(a: [f32; 3], b: [f32; 3], center: [f32; 3], radius: f32) -> bool {
+    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let ac = [center[0] - a[0], center[1] - a[1], center[2] - a[2]];
+    let len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    let t = if len2 > 0.0 {
+        ((ac[0] * ab[0] + ac[1] * ab[1] + ac[2] * ab[2]) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let closest = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
+    let d = [closest[0] - center[0], closest[1] - center[1], closest[2] - center[2]];
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= radius * radius
+}
+
+fn sighting(tick: i32, observer: &Pawn, target: &Pawn) -> Sighting {
+    let d = [
+        target.eye[0] - observer.eye[0],
+        target.eye[1] - observer.eye[1],
+        target.eye[2] - observer.eye[2],
+    ];
+    let horizontal = d[0].hypot(d[1]);
+    let distance = horizontal.hypot(d[2]);
+    // Source angles: pitch is positive looking down, yaw counter-clockwise from +x.
+    let target_pitch = -d[2].atan2(horizontal).to_degrees();
+    let target_yaw = d[1].atan2(d[0]).to_degrees();
+    Sighting {
+        tick,
+        observer: observer.steamid,
+        target: target.steamid,
+        angle: angle_between(observer.pitch, observer.yaw, target_pitch, target_yaw),
+        pitch_below: observer.pitch - target_pitch,
+        yaw_off: wrap_degrees(observer.yaw - target_yaw).abs(),
+        distance,
+    }
+}
+
+fn wrap_degrees(a: f32) -> f32 {
+    (a + 180.0).rem_euclid(360.0) - 180.0
+}
+
+fn forward(pitch: f32, yaw: f32) -> [f32; 3] {
+    let (p, y) = (pitch.to_radians(), yaw.to_radians());
+    [p.cos() * y.cos(), p.cos() * y.sin(), -p.sin()]
+}
+
+/// Angle in degrees between two view directions.
+fn angle_between(p1: f32, y1: f32, p2: f32, y2: f32) -> f32 {
+    let (a, b) = (forward(p1, y1), forward(p2, y2));
+    let dot = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).clamp(-1.0, 1.0);
+    dot.acos().to_degrees()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use awpy::geometry::Mesh;
+
+    fn pawn(steamid: u64, team: i64, pos: [f32; 3], pitch: f32, yaw: f32) -> Pawn {
+        Pawn { steamid, team, alive: true, eye: pos, chest: [pos[0], pos[1], pos[2] - 20.0], pitch, yaw }
+    }
+
+    /// A wall in the plane x = 0, spanning y ∈ [-100, 100], z ∈ [0, 100].
+    fn wall() -> VisibilityMesh {
+        VisibilityMesh::build(Mesh {
+            vertices: vec![[0.0, -100.0, 0.0], [0.0, 100.0, 0.0], [0.0, 100.0, 100.0], [0.0, -100.0, 100.0]],
+            triangles: vec![[0, 1, 2], [0, 2, 3]],
+        })
+    }
+
+    fn smoke(start: i32, end: i32, at: [f32; 3]) -> Smoke {
+        Smoke {
+            start_tick: start, end_tick: end, thrower_name: None, thrower_steamid: None,
+            thrower_side: None, entity_id: 0, entity_serial: 0, x: at[0], y: at[1], z: at[2],
+        }
+    }
+
+    #[test]
+    fn looking_straight_at_the_head_is_zero_error() {
+        let me = pawn(1, 2, [0.0, 0.0, 64.0], 0.0, 90.0);
+        let enemy = pawn(2, 3, [0.0, 500.0, 64.0], 0.0, 0.0);
+        let s = sighting(0, &me, &enemy);
+        assert!(s.angle < 0.01, "{}", s.angle);
+        assert!((s.distance - 500.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn aiming_low_is_positive_pitch_below() {
+        let me = pawn(1, 2, [0.0, 0.0, 64.0], 5.0, 0.0);
+        let enemy = pawn(2, 3, [1000.0, 0.0, 64.0], 0.0, 0.0);
+        let s = sighting(0, &me, &enemy);
+        assert!((s.pitch_below - 5.0).abs() < 0.01);
+        assert!((s.angle - 5.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn yaw_error_wraps_around() {
+        let me = pawn(1, 2, [0.0, 0.0, 0.0], 0.0, 179.0);
+        let target_yaw = -179.0f32.to_radians();
+        let enemy = pawn(2, 3, [1000.0 * target_yaw.cos(), 1000.0 * target_yaw.sin(), 0.0], 0.0, 0.0);
+        let s = sighting(0, &me, &enemy);
+        assert!((s.yaw_off - 2.0).abs() < 0.01, "{}", s.yaw_off);
+    }
+
+    #[test]
+    fn walls_smokes_and_teammates_block_sightings() {
+        let mesh = wall();
+        // Enemies on either side of the wall, then one walks out past its edge.
+        let a = pawn(1, 2, [-200.0, 0.0, 50.0], 0.0, 0.0);
+        let hidden = pawn(2, 3, [200.0, 0.0, 50.0], 0.0, 180.0);
+        let exposed = pawn(2, 3, [200.0, 300.0, 50.0], 0.0, 180.0);
+        let frames = vec![
+            Frame { tick: 0, pawns: vec![a, hidden] },
+            Frame { tick: 2, pawns: vec![a, exposed] },
+        ];
+        let s = sightings(&frames, &mesh, &[], &[(0, 100)], 64.0);
+        assert_eq!(s.len(), 2, "both see each other once the wall is passed: {s:?}");
+        assert!(s.iter().all(|s| s.tick == 2));
+
+        // Same, but a smoke sits between them when they would meet.
+        let smoke_between = smoke(0, 100, [0.0, 150.0, -10.0]);
+        let s = sightings(&frames, &mesh, &[smoke_between], &[(0, 100)], 64.0);
+        assert!(s.is_empty(), "smoke blocks: {s:?}");
+
+        // Teammates are never sightings.
+        let mate = pawn(3, 2, [200.0, 300.0, 50.0], 0.0, 180.0);
+        let frames = vec![Frame { tick: 2, pawns: vec![a, mate] }];
+        assert!(sightings(&frames, &mesh, &[], &[(0, 100)], 64.0).is_empty());
+    }
+
+    #[test]
+    fn enemies_behind_you_are_not_counted_and_reengage_waits() {
+        let mesh = wall();
+        let me = pawn(1, 2, [-200.0, 300.0, 50.0], 0.0, 180.0); // looking away (−x)
+        let enemy = pawn(2, 3, [200.0, 300.0, 50.0], 0.0, 0.0); // looking away too (+x)
+        let frames = vec![Frame { tick: 0, pawns: vec![me, enemy] }];
+        assert!(sightings(&frames, &mesh, &[], &[(0, 100)], 64.0).is_empty());
+
+        // Turning around onto that enemy starts a sighting, with the error at that moment.
+        let turned = pawn(1, 2, [-200.0, 300.0, 50.0], 0.0, 30.0);
+        let frames = vec![
+            Frame { tick: 0, pawns: vec![me, enemy] },
+            Frame { tick: 2, pawns: vec![turned, enemy] },
+        ];
+        let s = sightings(&frames, &mesh, &[], &[(0, 100)], 64.0);
+        assert_eq!(s.len(), 1);
+        assert!((s[0].angle - 30.0).abs() < 0.01);
+
+        // Seen at tick 0, lost, seen again 10 ticks later: one sighting only.
+        let facing = pawn(1, 2, [-200.0, 300.0, 50.0], 0.0, 0.0);
+        let enemy_hidden = pawn(2, 3, [200.0, -300.0, 50.0], 0.0, 0.0);
+        let frames = vec![
+            Frame { tick: 0, pawns: vec![facing, enemy] },
+            Frame { tick: 4, pawns: vec![facing, enemy_hidden] },
+            Frame { tick: 10, pawns: vec![facing, enemy] },
+        ];
+        let mine: Vec<_> = sightings(&frames, &mesh, &[], &[(0, 100)], 64.0)
+            .into_iter()
+            .filter(|s| s.observer == 1)
+            .collect();
+        assert_eq!(mine.len(), 1);
+    }
+
+    #[test]
+    fn segment_sphere_intersection() {
+        assert!(segment_hits_sphere([-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 5.0, 0.0], 6.0));
+        assert!(!segment_hits_sphere([-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 7.0, 0.0], 6.0));
+        // Sphere beyond the segment's end doesn't count.
+        assert!(!segment_hits_sphere([-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [20.0, 0.0, 0.0], 6.0));
+    }
+}

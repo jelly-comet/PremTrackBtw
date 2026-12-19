@@ -1,0 +1,20 @@
+[package]
+name = "cs2-cli"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "cs2a"
+path = "src/main.rs"
+
+[dependencies]
+cs2-analysis = { path = "../analysis" }
+anyhow.workspace = true
+clap = { workspace = true, features = ["env"] }
+serde_json.workspace = true
+dirs = "7.0.0"
+cs2-store = { version = "0.1.0", path = "../store" }
+ureq = { version = "3.6.0", features = ["json"] }
+zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
+serde = { workspace = true, features = ["derive"] }

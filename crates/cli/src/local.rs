@@ -1,0 +1,100 @@
+//! Things found on this machine: the Steam folder, CS2's replays folder and
+//! the logged-in Steam account.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+
+pub fn steam_dir() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    [".local/share/Steam", ".steam/steam"]
+        .iter()
+        .map(|d| home.join(d))
+        .find(|d| d.is_dir())
+}
+
+/// CS2's replays folder, where demos downloaded in-game land.
+pub fn replays_dir() -> Result<PathBuf> {
+    Ok(steam_dir()
+        .context("no Steam folder found; pass a demo path")?
+        .join("steamapps/common/Counter-Strike Global Offensive/game/csgo/replays"))
+}
+
+/// The newest `.dem` in CS2's replays folder.
+pub fn newest_local_demo() -> Result<PathBuf> {
+    let dir = replays_dir()?;
+    let newest = find_demos(std::slice::from_ref(&dir))?
+        .into_iter()
+        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+    match newest {
+        Some(p) => Ok(p),
+        None => bail!("no demos in {}; pass a demo path", dir.display()),
+    }
+}
+
+/// Every `.dem` file among `paths`, searching folders recursively, sorted.
+pub fn find_demos(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    fn walk(path: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+        if path.is_dir() {
+            for entry in std::fs::read_dir(path).with_context(|| format!("reading {}", path.display()))? {
+                walk(&entry?.path(), out)?;
+            }
+        } else if path.extension().is_some_and(|x| x == "dem") {
+            out.push(path.to_path_buf());
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    for p in paths {
+        if !p.exists() {
+            bail!("{} does not exist", p.display());
+        }
+        walk(p, &mut out)?;
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// Where the match database lives by default.
+pub fn default_db_path() -> Result<PathBuf> {
+    Ok(dirs::data_dir()
+        .context("no data folder found; pass --db")?
+        .join("cs2-demo/matches.db"))
+}
+
+/// The SteamID64 logged in on this machine, if exactly one account is
+/// remembered in `loginusers.vdf`.
+pub fn local_steamid() -> Option<String> {
+    let text = std::fs::read_to_string(steam_dir()?.join("config/loginusers.vdf")).ok()?;
+    steamids_in_vdf(&text).ok()
+}
+
+fn steamids_in_vdf(text: &str) -> Result<String, ()> {
+    let ids: Vec<&str> = text
+        .lines()
+        .map(|l| l.trim().trim_matches('"'))
+        .filter(|l| l.len() == 17 && l.starts_with("7656") && l.bytes().all(|b| b.is_ascii_digit()))
+        .collect();
+    match ids.as_slice() {
+        [one] => Ok(one.to_string()),
+        _ => Err(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_single_steamid_from_vdf() {
+        let vdf = "\"users\"\n{\n\t\"76561198000000001\"\n\t{\n\t\t\"AutoLogin\"\t\t\"1\"\n\t}\n}\n";
+        assert_eq!(steamids_in_vdf(vdf), Ok("76561198000000001".into()));
+    }
+
+    #[test]
+    fn ambiguous_vdf_gives_no_steamid() {
+        let vdf = "\"76561198000000001\"\n\"76561198000000002\"\n";
+        assert!(steamids_in_vdf(vdf).is_err());
+    }
+}

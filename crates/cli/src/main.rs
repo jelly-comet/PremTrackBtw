@@ -1,0 +1,244 @@
+mod history;
+mod local;
+mod maps;
+mod report;
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use cs2_analysis::{ANALYSIS_VERSION, MatchReport};
+use cs2_store::{Saved, Store};
+
+#[derive(Parser)]
+#[command(name = "cs2a", about = "CS2 demo analyzer", version)]
+struct Cli {
+    /// Match database. Defaults to ~/.local/share/cs2-demo/matches.db.
+    #[arg(long, global = true, env = "CS2A_DB")]
+    db: Option<PathBuf>,
+    /// Folder with map meshes. Defaults to ~/.local/share/cs2-demo/maps.
+    #[arg(long, global = true, env = "CS2A_MAPS")]
+    maps: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Analyze one demo, print the scoreboard and a detailed player report,
+    /// and save it to your match history.
+    Analyze {
+        /// Demo file. Defaults to the newest demo in your CS2 replays folder.
+        demo: Option<PathBuf>,
+        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        /// Print the full report as JSON instead.
+        #[arg(long)]
+        json: bool,
+        /// Don't save the match to your history.
+        #[arg(long)]
+        no_save: bool,
+    },
+    /// Analyze and save every demo in the given files or folders. Demos already
+    /// saved are skipped.
+    Import {
+        /// Demo files or folders. Defaults to your CS2 replays folder.
+        paths: Vec<PathBuf>,
+        /// Re-analyze demos that are already saved.
+        #[arg(long)]
+        force: bool,
+    },
+    /// List your saved matches, newest first.
+    History {
+        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        /// How many matches to show.
+        #[arg(short = 'n', long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Compare your recent matches with the ones before, metric by metric.
+    Trends {
+        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        /// Size of the comparison window, in matches.
+        #[arg(short, long, default_value_t = 10)]
+        last: usize,
+    },
+    /// Map collision meshes, needed for crosshair placement and time-to-damage.
+    Maps {
+        #[command(subcommand)]
+        action: MapsAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum MapsAction {
+    /// Download the latest meshes from awpy's data releases on GitHub (~50 MB).
+    Update {
+        /// Download even if the installed release is current.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Show which meshes are installed.
+    Status,
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let db_path = match cli.db {
+        Some(p) => p,
+        None => local::default_db_path()?,
+    };
+    let open_store = || Store::open(&db_path);
+    let maps_dir = match cli.maps {
+        Some(p) => p,
+        None => maps::default_dir()?,
+    };
+
+    match cli.command {
+        Command::Analyze { demo, player, json, no_save } => {
+            let demo = match demo {
+                Some(d) => d,
+                None => local::newest_local_demo()?,
+            };
+            let report = cs2_analysis::analyze(&demo, Some(&maps_dir))?;
+            if !report.line_of_sight {
+                eprintln!(
+                    "note: no map mesh for {}, so crosshair placement and time to damage are skipped; \
+                     run `cs2a maps update`",
+                    report.map
+                );
+            }
+            if !no_save {
+                let saved = save(&mut open_store()?, &demo, &report)?;
+                eprintln!("{} match history ({})", match saved {
+                    Saved::Inserted(_) => "Saved to",
+                    Saved::Replaced(_) => "Updated in",
+                }, db_path.display());
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+                return Ok(());
+            }
+            let player = player.or_else(local::local_steamid);
+            let focus = player.as_deref().and_then(|q| report.find_player(q));
+            if let (Some(q), None) = (&player, focus) {
+                eprintln!("note: no player matching {q:?} in this demo");
+            }
+            println!("{}\n", demo.display());
+            report::print_scoreboard(&report, focus.map(|p| p.steamid));
+            if let Some(p) = focus {
+                report::print_player(p, report.line_of_sight);
+            }
+        }
+        Command::Import { paths, force } => {
+            let paths = if paths.is_empty() { vec![local::replays_dir()?] } else { paths };
+            import(&mut open_store()?, &paths, &maps_dir, force)?;
+        }
+        Command::History { player, limit } => {
+            let store = open_store()?;
+            let steamid = resolve_player(&store, player)?;
+            let matches = store.player_matches(steamid, Some(limit))?;
+            let Some(latest) = matches.first() else {
+                bail!("no saved matches for {steamid}; run `cs2a import` first");
+            };
+            history::print_history(&latest.report.name, &matches);
+        }
+        Command::Trends { player, last } => {
+            if last == 0 {
+                bail!("--last must be at least 1");
+            }
+            let store = open_store()?;
+            let steamid = resolve_player(&store, player)?;
+            let matches = store.player_matches(steamid, None)?;
+            let Some(latest) = matches.first() else {
+                bail!("no saved matches for {steamid}; run `cs2a import` first");
+            };
+            history::print_trends(&latest.report.name, &matches, last);
+        }
+        Command::Maps { action: MapsAction::Update { force } } => maps::update(&maps_dir, force)?,
+        Command::Maps { action: MapsAction::Status } => {
+            let mut names: Vec<String> = std::fs::read_dir(&maps_dir)
+                .map(|d| {
+                    d.filter_map(|e| e.ok())
+                        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".mesh").map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            names.sort();
+            match maps::installed_release(&maps_dir) {
+                Some(release) => println!(
+                    "{} map meshes from awpy-data release {release} in {}:\n  {}",
+                    names.len(),
+                    maps_dir.display(),
+                    names.join(", ")
+                ),
+                None => println!("No map meshes installed. Run `cs2a maps update`."),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn save(store: &mut Store, demo: &Path, report: &MatchReport) -> Result<Saved> {
+    let hash = cs2_store::demo_hash(demo)?;
+    store.save(&hash, &demo.canonicalize()?, report)
+}
+
+fn import(store: &mut Store, paths: &[PathBuf], maps_dir: &Path, force: bool) -> Result<()> {
+    let demos = local::find_demos(paths)?;
+    let me = local::local_steamid().and_then(|id| id.parse::<u64>().ok());
+    let (mut added, mut skipped, mut failed) = (0, 0, 0);
+    println!("Found {} demos", demos.len());
+    for demo in &demos {
+        let name = demo.file_name().unwrap_or_default().to_string_lossy();
+        let hash = cs2_store::demo_hash(demo)?;
+        if !force && store.analysis_version(&hash)? == Some(ANALYSIS_VERSION) {
+            skipped += 1;
+            continue;
+        }
+        let report = match cs2_analysis::analyze(demo, Some(maps_dir)) {
+            Ok(r) => r,
+            Err(e) => {
+                failed += 1;
+                println!("  ✗ {name}: {e:#}");
+                continue;
+            }
+        };
+        store.save(&hash, &demo.canonicalize()?, &report)?;
+        added += 1;
+        let mine = me
+            .and_then(|id| report.players.iter().find(|p| p.steamid == id))
+            .map(|p| {
+                format!(
+                    "  {}-{}  {}-{}-{}  ADR {:.0}",
+                    p.rounds_won, p.rounds_lost, p.stats.kills, p.stats.deaths, p.stats.assists, p.stats.adr
+                )
+            })
+            .unwrap_or_default();
+        println!("  + {}  {:<12}{mine}", history::date(report.played_at), report.map);
+    }
+    println!(
+        "Imported {added}, skipped {skipped} already saved, {failed} failed · {} matches in history",
+        store.match_count()?
+    );
+    Ok(())
+}
+
+/// The SteamID64 to report on: `--player` as an ID or a name from saved
+/// matches, else the Steam account logged in on this machine.
+fn resolve_player(store: &Store, query: Option<String>) -> Result<u64> {
+    let Some(query) = query.or_else(local::local_steamid) else {
+        bail!("couldn't tell which Steam account is yours; pass --player <SteamID64 or name>");
+    };
+    if let Ok(id) = query.parse::<u64>() {
+        return Ok(id);
+    }
+    store
+        .find_player(&query)?
+        .map(|(id, _)| id)
+        .with_context(|| format!("no saved player matching {query:?}"))
+}

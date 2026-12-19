@@ -1,0 +1,12 @@
+[package]
+name = "cs2-analysis"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+awpy.workspace = true
+awpy-proto = "0.2"
+prost = "0.14"
+anyhow.workspace = true
+serde.workspace = true
