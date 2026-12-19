@@ -28,6 +28,7 @@ cs2a faceit matches <nickname>         # a FACEIT player's recent match rooms, t
 cs2a faceit import                     # import FACEIT demos from ~/Downloads with every player's level
 cs2a skills [--group lobbies|L10|2.5k] # percentile per skill and your focus areas
 cs2a compare --lobbies                 # vs the other players in your own matches
+cs2a model pull                        # one-time, for `cs2a review`: download the AI model (6.7 GB)
 cs2a review                            # an AI coach's review of your newest match (see "AI review")
 cs2a compare [--level 10]              # your recent matches vs FACEIT players by skill level
 cs2a compare --elo                     # vs level-10 Elo bands: 2.0k, 2.5k, 2.8k, 3.2k+
@@ -133,9 +134,19 @@ cargo install --path crates/cli --features vulkan   # any GPU, needs the Vulkan 
 cargo install --path crates/cli --features ai       # CPU only (slow)
 ```
 
-Then put a chat model in GGUF format in `~/.local/share/cs2-demo/models/`, or
-pass one with `--model` (or `CS2A_MODEL`). A 12B model at 4-bit needs about
-9 GB of video memory.
+Then download a model:
+
+```bash
+cs2a model pull                # Gemma 4 12B, 6.7 GB; needs about 10 GB of video memory
+cs2a model list                # known models and which are installed
+cs2a model remove gemma-12b
+```
+
+A download that breaks off continues where it stopped when you run it again,
+and the file is checked against its checksum before it is used. Models live in
+`~/.local/share/cs2-demo/models/`. `cs2a review` uses the best one installed;
+`--model` (or `CS2A_MODEL`) takes another name from the list, or the path of
+any chat model in GGUF format.
 
 The model never sees the demo. It gets the facts the analysis already worked
 out: the match's stats, every skill's value against your earlier matches

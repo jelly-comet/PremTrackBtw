@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use cs2_analysis::{ANALYSIS_VERSION, MatchReport};
 use cs2_store::{MatchMeta, Saved, Store};
-use cs2_cli::{compare, faceit, history, leetify, local, maps, report, review, skills};
+use cs2_cli::{compare, faceit, history, leetify, local, maps, models, report, review, skills};
 
 #[derive(Parser)]
 #[command(name = "cs2a", about = "CS2 demo analyzer", version)]
@@ -131,15 +131,21 @@ enum Command {
         /// Who to rank against: lobbies (players in your matches), L1…L10, or an Elo band.
         #[arg(short, long, default_value = "lobbies")]
         group: String,
-        /// Model file. Defaults to the .gguf in ~/.local/share/cs2-demo/models.
+        /// A model from `cs2a model list`, or a .gguf file. Defaults to the
+        /// best installed model.
         #[arg(short, long, env = "CS2A_MODEL")]
-        model: Option<PathBuf>,
+        model: Option<String>,
         /// Print the facts the model would be given, and stop.
         #[arg(long)]
         facts: bool,
         /// Print the review as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Models for `cs2a review`: download, list and remove them.
+    Model {
+        #[command(subcommand)]
+        action: ModelAction,
     },
     /// Leetify: attach their per-player stats to your saved matches.
     Leetify {
@@ -155,6 +161,24 @@ enum Command {
     Maps {
         #[command(subcommand)]
         action: MapsAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum ModelAction {
+    /// Show the known models and which are installed.
+    List,
+    /// Download a model (several GB). An interrupted download continues
+    /// where it stopped.
+    Pull {
+        /// Model name from `cs2a model list`.
+        #[arg(default_value = models::MODELS[0].name)]
+        name: String,
+    },
+    /// Delete a downloaded model.
+    Remove {
+        /// Model name from `cs2a model list`.
+        name: String,
     },
 }
 
@@ -362,6 +386,20 @@ fn main() -> Result<()> {
             }
             write_review(&f, model, json)?;
         }
+        Command::Model { action } => {
+            let dir = local::models_dir()?;
+            match action {
+                ModelAction::List => list_models(&dir),
+                ModelAction::Pull { name } => pull_model(&dir, models::find(&name)?)?,
+                ModelAction::Remove { name } => {
+                    let model = models::find(&name)?;
+                    match models::remove(&dir, model)? {
+                        0 => println!("{} isn't installed.", model.title),
+                        freed => println!("Removed {} ({:.1} GB freed).", model.title, freed as f64 / 1e9),
+                    }
+                }
+            }
+        }
         Command::Leetify { action: LeetifyAction::Sync { player, force } } => {
             let mut store = open_store()?;
             let steamid = resolve_player(&store, player)?;
@@ -398,7 +436,7 @@ fn main() -> Result<()> {
 }
 
 #[cfg(not(feature = "ai"))]
-fn write_review(_: &review::Facts, _: Option<PathBuf>, _: bool) -> Result<()> {
+fn write_review(_: &review::Facts, _: Option<String>, _: bool) -> Result<()> {
     bail!(
         "this cs2a was built without the AI coach; rebuild with `--features cuda` \
          (NVIDIA), `--features vulkan` (any GPU) or `--features ai` (CPU only). \
@@ -407,12 +445,13 @@ fn write_review(_: &review::Facts, _: Option<PathBuf>, _: bool) -> Result<()> {
 }
 
 #[cfg(feature = "ai")]
-fn write_review(facts: &review::Facts, model: Option<PathBuf>, json: bool) -> Result<()> {
+fn write_review(facts: &review::Facts, model: Option<String>, json: bool) -> Result<()> {
     use std::io::{IsTerminal, Write};
 
+    let dir = local::models_dir()?;
     let model = match model {
-        Some(m) => m,
-        None => default_model()?,
+        Some(m) => models::resolve(&dir, &m)?,
+        None => models::default_model(&dir)?,
     };
     let progress = std::io::stderr().is_terminal();
     let name = model.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -474,28 +513,61 @@ fn write_review(facts: &review::Facts, model: Option<PathBuf>, json: bool) -> Re
     Ok(())
 }
 
-/// The model in the models folder, when there is exactly one.
-#[cfg(feature = "ai")]
-fn default_model() -> Result<PathBuf> {
-    let dir = local::models_dir()?;
-    let mut found: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .map(|d| d.filter_map(|e| Some(e.ok()?.path())).collect())
-        .unwrap_or_default();
-    // An mmproj file is a model's vision part, not a model.
-    found.retain(|p| {
-        p.extension().is_some_and(|e| e == "gguf")
-            && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("mmproj"))
-    });
-    found.sort();
-    match found.as_slice() {
-        [one] => Ok(one.clone()),
-        [] => bail!("no model found: put a .gguf file in {} or pass --model", dir.display()),
-        many => bail!(
-            "{} models in {}; pick one with --model or CS2A_MODEL",
-            many.len(),
-            dir.display()
-        ),
+fn list_models(dir: &Path) {
+    let default = models::default_model(dir).ok();
+    println!("Models for `cs2a review`, in {}\n", dir.display());
+    for m in models::MODELS {
+        let state = match (m.installed(dir), default.as_deref() == Some(&m.path(dir))) {
+            (true, true) => "installed, default",
+            (true, false) => "installed",
+            (false, _) => "not installed",
+        };
+        println!("  {:<12} {:<30} {:>4.1} GB  {state}", m.name, m.title, m.size as f64 / 1e9);
+        println!("  {:<12} {}", "", m.note);
     }
+    for path in models::others(dir) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let is_default = if default.as_deref() == Some(&path) { ", default" } else { "" };
+        println!("  {name}  (your own file{is_default})");
+    }
+    if default.is_none() {
+        println!("\nNone installed yet. Run `cs2a model pull` to get {}.", models::MODELS[0].title);
+    }
+}
+
+fn pull_model(dir: &Path, model: &models::Model) -> Result<()> {
+    use std::io::{IsTerminal, Write};
+
+    if model.installed(dir) {
+        println!("{} is already installed.", model.title);
+        return Ok(());
+    }
+    println!("Downloading {} ({:.1} GB) into {}", model.title, model.size as f64 / 1e9, dir.display());
+    let show = std::io::stderr().is_terminal();
+    let mut last = std::time::Instant::now();
+    let path = models::pull(dir, model, |progress| {
+        // Redrawing for every megabyte would flicker.
+        if !show || last.elapsed().as_millis() < 200 {
+            return;
+        }
+        last = std::time::Instant::now();
+        let (what, done) = match progress {
+            models::Progress::Downloading(n) => ("Downloading", n),
+            models::Progress::Checking(n) => ("Checking", n),
+        };
+        eprint!(
+            "\r\x1b[K{what}… {:.1} of {:.1} GB ({:.0}%)",
+            done as f64 / 1e9,
+            model.size as f64 / 1e9,
+            100.0 * done as f64 / model.size as f64
+        );
+        let _ = std::io::stderr().flush();
+    });
+    if show {
+        eprint!("\r\x1b[K");
+    }
+    println!("Installed {}", path?.display());
+    Ok(())
 }
 
 fn save(store: &mut Store, demo: &Path, report: &MatchReport) -> Result<Saved> {

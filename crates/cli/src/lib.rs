@@ -6,6 +6,7 @@ pub mod history;
 pub mod leetify;
 pub mod local;
 pub mod maps;
+pub mod models;
 pub mod report;
 pub mod review;
 pub mod skills;
