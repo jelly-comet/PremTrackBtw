@@ -55,6 +55,20 @@ const MIGRATIONS: &[&str] = &[r#"
     ALTER TABLE player_matches ADD COLUMN faceit_elo INTEGER;
 "#, r#"
     ALTER TABLE matches ADD COLUMN leetify_id TEXT;
+"#, r#"
+    -- AI reviews, kept so a match is only reviewed once per model. Re-analyzing
+    -- a match deletes its row in `matches`, and its reviews with it.
+    CREATE TABLE reviews (
+        match_id   INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        steamid    INTEGER NOT NULL,
+        model      TEXT    NOT NULL,
+        compared   TEXT    NOT NULL,
+        version    TEXT    NOT NULL,
+        review     TEXT    NOT NULL,
+        facts      TEXT    NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (match_id, steamid, model, compared)
+    );
 "#];
 
 pub struct Store {
@@ -108,6 +122,29 @@ pub struct LevelSample {
     /// Player-matches at this level.
     pub players: i64,
     pub matches: i64,
+}
+
+/// Which AI review: of whom in which match, by which model.
+#[derive(Debug, Clone, Copy)]
+pub struct ReviewKey<'a> {
+    pub match_id: i64,
+    pub steamid: u64,
+    /// The model's file name.
+    pub model: &'a str,
+    /// What the match was compared with (group and number of earlier matches).
+    pub compared: &'a str,
+    /// Version of the prompt and facts. A review saved under another version
+    /// is out of date and isn't returned.
+    pub version: &'a str,
+}
+
+/// A saved AI review, as the JSON it was written in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedReview {
+    pub review: String,
+    /// The facts the model was given.
+    pub facts: String,
+    pub created_at: i64,
 }
 
 /// One stored match with every player's report.
@@ -468,6 +505,8 @@ impl Store {
     ) -> Result<usize> {
         let tx = self.conn.transaction()?;
         tx.execute("UPDATE matches SET leetify_id = ?1 WHERE id = ?2", params![leetify_id, match_id])?;
+        // New stats change what a review would say.
+        tx.execute("DELETE FROM reviews WHERE match_id = ?1", [match_id])?;
         let mut updated = 0;
         {
             let mut read = tx.prepare("SELECT steamid, report FROM player_matches WHERE match_id = ?1")?;
@@ -485,6 +524,30 @@ impl Store {
         }
         tx.commit()?;
         Ok(updated)
+    }
+
+    /// The saved review for `key`, unless it was written under another version.
+    pub fn review(&self, key: ReviewKey) -> Result<Option<SavedReview>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT review, facts, created_at FROM reviews
+                 WHERE match_id = ?1 AND steamid = ?2 AND model = ?3 AND compared = ?4 AND version = ?5",
+                params![key.match_id, key.steamid as i64, key.model, key.compared, key.version],
+                |r| Ok(SavedReview { review: r.get(0)?, facts: r.get(1)?, created_at: r.get(2)? }),
+            )
+            .optional()?)
+    }
+
+    /// Save a review, replacing an earlier one for the same match, player,
+    /// model and comparison.
+    pub fn save_review(&self, key: ReviewKey, review: &str, facts: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO reviews (match_id, steamid, model, compared, version, review, facts, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, unixepoch())",
+            params![key.match_id, key.steamid as i64, key.model, key.compared, key.version, review, facts],
+        )?;
+        Ok(())
     }
 
     /// Valve match IDs of stored matchmaking matches.
@@ -657,6 +720,38 @@ mod tests {
         let all = store.players("", 10)?;
         assert_eq!(all[0], KnownPlayer { steamid: 1, name: "alice2".into(), matches: 2 });
         assert_eq!(store.players("bo", 10)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn reviews_are_kept_per_model_and_version() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let Saved::Inserted(id) =
+            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]), &MatchMeta::default())?
+        else {
+            panic!("expected an insert")
+        };
+        let key = ReviewKey { match_id: id, steamid: 1, model: "big.gguf", compared: "lobbies/10", version: "1.1" };
+        assert_eq!(store.review(key)?, None);
+        store.save_review(key, "{\"v\":1}", "{}")?;
+        store.save_review(key, "{\"v\":2}", "{}")?;
+        assert_eq!(store.review(key)?.map(|r| r.review).as_deref(), Some("{\"v\":2}"), "a new one replaces the old");
+        assert_eq!(store.review(ReviewKey { model: "small.gguf", ..key })?, None);
+        assert_eq!(store.review(ReviewKey { compared: "L10/10", ..key })?, None);
+        assert_eq!(store.review(ReviewKey { version: "2.1", ..key })?, None, "written for an older prompt");
+
+        // New Leetify stats or a new analysis make the review out of date.
+        store.set_leetify(id, "leetify-1", &HashMap::new())?;
+        assert_eq!(store.review(key)?, None);
+        store.save_review(key, "{}", "{}")?;
+        let Saved::Replaced(new_id) =
+            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 4)]), &MatchMeta::default())?
+        else {
+            panic!("expected a replacement")
+        };
+        assert_eq!(store.review(ReviewKey { match_id: new_id, ..key })?, None);
+        let left: i64 = store.conn.query_row("SELECT count(*) FROM reviews", [], |r| r.get(0))?;
+        assert_eq!(left, 0);
         Ok(())
     }
 

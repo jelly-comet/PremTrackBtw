@@ -148,6 +148,11 @@ and the file is checked against its checksum before it is used. Models live in
 `--model` (or `CS2A_MODEL`) takes another name from the list, or the path of
 any chat model in GGUF format.
 
+A review is saved in the match database, so asking again shows it at once.
+`--fresh` writes a new one. Saved reviews are per model and comparison
+(`--group`, `--last`), and are dropped when the match is analyzed again or
+gets new Leetify stats.
+
 The model never sees the demo. It gets the facts the analysis already worked
 out: the match's stats, every skill's value against your earlier matches
 (`--last`) and its percentile in a group (`--group`, as in `cs2a skills`), and

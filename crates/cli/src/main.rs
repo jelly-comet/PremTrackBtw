@@ -135,6 +135,9 @@ enum Command {
         /// best installed model.
         #[arg(short, long, env = "CS2A_MODEL")]
         model: Option<String>,
+        /// Write a new review even if one is saved for this match and model.
+        #[arg(long)]
+        fresh: bool,
         /// Print the facts the model would be given, and stop.
         #[arg(long)]
         facts: bool,
@@ -375,7 +378,7 @@ fn main() -> Result<()> {
             let report = skills::report(&store, steamid, choice, last)?;
             history::print_skills(&report);
         }
-        Command::Review { nth, player, last, group, model, facts, json } => {
+        Command::Review { nth, player, last, group, model, fresh, facts, json } => {
             let store = open_store()?;
             let steamid = resolve_player(&store, player)?;
             let choice = skills::group_choice(&group, steamid)?;
@@ -384,7 +387,7 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&f.json)?);
                 return Ok(());
             }
-            write_review(&f, model, json)?;
+            write_review(&store, &f, model, fresh, json)?;
         }
         Command::Model { action } => {
             let dir = local::models_dir()?;
@@ -436,7 +439,7 @@ fn main() -> Result<()> {
 }
 
 #[cfg(not(feature = "ai"))]
-fn write_review(_: &review::Facts, _: Option<String>, _: bool) -> Result<()> {
+fn write_review(_: &Store, _: &review::Facts, _: Option<String>, _: bool, _: bool) -> Result<()> {
     bail!(
         "this cs2a was built without the AI coach; rebuild with `--features cuda` \
          (NVIDIA), `--features vulkan` (any GPU) or `--features ai` (CPU only). \
@@ -444,8 +447,10 @@ fn write_review(_: &review::Facts, _: Option<String>, _: bool) -> Result<()> {
     )
 }
 
+/// Print the review of a match: the saved one if there is one for this
+/// model, else a new one, which is then saved.
 #[cfg(feature = "ai")]
-fn write_review(facts: &review::Facts, model: Option<String>, json: bool) -> Result<()> {
+fn write_review(store: &Store, facts: &review::Facts, model: Option<String>, fresh: bool, json: bool) -> Result<()> {
     use std::io::{IsTerminal, Write};
 
     let dir = local::models_dir()?;
@@ -453,13 +458,33 @@ fn write_review(facts: &review::Facts, model: Option<String>, json: bool) -> Res
         Some(m) => models::resolve(&dir, &m)?,
         None => models::default_model(&dir)?,
     };
-    let progress = std::io::stderr().is_terminal();
     let name = model.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let version = format!("{}.{}", cs2_coach::PROMPT_VERSION, review::FACTS_VERSION);
+    let key = cs2_store::ReviewKey {
+        match_id: facts.played.match_id,
+        steamid: facts.played.report.steamid,
+        model: &name,
+        compared: &facts.compared,
+        version: &version,
+    };
+
+    if !fresh && let Some(saved) = store.review(key)? {
+        let review: cs2_coach::Review = serde_json::from_str(&saved.review).context("reading the saved review")?;
+        // Check against the facts it was written from: ranks shift as matches are added.
+        let written_from = serde_json::from_str(&saved.facts).context("reading the saved review's facts")?;
+        print_review(facts, &review, &written_from, json)?;
+        eprintln!("\nWritten {} by {name}; `--fresh` writes a new one", history::date(saved.created_at));
+        return Ok(());
+    }
+
+    let progress = std::io::stderr().is_terminal();
     if progress {
         eprint!("Loading {name}…");
     }
     let started = std::time::Instant::now();
-    let coach = cs2_coach::Coach::load(&model, cs2_coach::Options::default())?;
+    // A new seed each time, so `--fresh` gives a different review of the same facts.
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos());
+    let coach = cs2_coach::Coach::load(&model, cs2_coach::Options { seed, ..Default::default() })?;
     let loaded = started.elapsed();
     let mut pieces = 0;
     let review = coach.review(&facts.json, |_| {
@@ -472,11 +497,28 @@ fn write_review(facts: &review::Facts, model: Option<String>, json: bool) -> Res
     if progress {
         eprint!("\r\x1b[K");
     }
+    store.save_review(key, &serde_json::to_string(&review)?, &facts.json.to_string())?;
+    print_review(facts, &review, &facts.json, json)?;
+    eprintln!(
+        "\n{name} on {} · loaded in {:.1} s, written in {:.1} s",
+        if coach.gpu() { "GPU" } else { "CPU" },
+        loaded.as_secs_f32(),
+        (started.elapsed() - loaded).as_secs_f32()
+    );
+    Ok(())
+}
+
+#[cfg(feature = "ai")]
+fn print_review(
+    facts: &review::Facts,
+    review: &cs2_coach::Review,
+    written_from: &serde_json::Value,
+    json: bool,
+) -> Result<()> {
     if json {
-        println!("{}", serde_json::to_string_pretty(&review)?);
+        println!("{}", serde_json::to_string_pretty(review)?);
         return Ok(());
     }
-
     let p = &facts.played;
     println!(
         "{} · {} · {} · {}-{}\n",
@@ -499,17 +541,13 @@ fn write_review(facts: &review::Facts, model: Option<String>, json: bool) -> Res
             println!("  + {s}");
         }
     }
-    let invented = cs2_coach::unsupported_numbers(&review, &facts.json);
+    let invented = cs2_coach::unsupported_numbers(review, written_from);
     if !invented.is_empty() {
-        println!("\nnote: the model wrote numbers that aren't in the match facts, so check them: {}", invented.join(", "));
+        println!(
+            "\nnote: the model wrote numbers that aren't in the match facts, so check them: {}",
+            invented.join(", ")
+        );
     }
-    let total = started.elapsed();
-    eprintln!(
-        "\n{name} on {} · loaded in {:.1} s, written in {:.1} s",
-        if coach.gpu() { "GPU" } else { "CPU" },
-        loaded.as_secs_f32(),
-        (total - loaded).as_secs_f32()
-    );
     Ok(())
 }
 

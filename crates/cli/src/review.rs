@@ -20,8 +20,13 @@ const MIN_EVENTS: f64 = 5.0;
 /// A change smaller than this share of your average counts as "about the same".
 const SAME_WITHIN: f64 = 0.05;
 
+/// Bump when the facts change shape or meaning, so saved reviews are redone.
+pub const FACTS_VERSION: u32 = 1;
+
 pub struct Facts {
     pub player: String,
+    /// What the match was compared with: the group and the number of earlier matches.
+    pub compared: String,
     pub played: PlayerMatch,
     pub json: Value,
 }
@@ -79,7 +84,7 @@ pub fn facts(store: &Store, steamid: u64, nth: usize, group: &GroupChoice, last:
         "problems_found": notes(r, Verdict::Improve),
         "strengths_found": notes(r, Verdict::Strength),
     });
-    Ok(Facts { player: r.name.clone(), played: played.clone(), json })
+    Ok(Facts { player: r.name.clone(), compared: format!("{}/{last}", group.id), played: played.clone(), json })
 }
 
 fn skill(score: &Score, group: &str) -> Option<Value> {
