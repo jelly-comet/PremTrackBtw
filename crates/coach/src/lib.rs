@@ -9,4 +9,4 @@ mod engine;
 mod review;
 
 pub use engine::{Coach, Options};
-pub use review::{PROMPT_VERSION, Review, Focus, unsupported_numbers};
+pub use review::{Focus, PROMPT_VERSION, Review, prompt, schema, unsupported_numbers};

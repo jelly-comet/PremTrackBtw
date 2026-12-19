@@ -30,7 +30,8 @@ pub struct Focus {
     pub advice: String,
 }
 
-fn schema() -> Value {
+/// The JSON schema a review must follow.
+pub fn schema() -> Value {
     let text = |max: u32| json!({ "type": "string", "minLength": 10, "maxLength": max });
     json!({
         "type": "object",
@@ -79,12 +80,16 @@ positions, weapons or events that are not in the facts. A single match is a smal
 sample, so do not build a focus on a skill that only happened once or twice. Address \
 the player as \"you\". Plain English, no markdown.";
 
+/// The whole prompt for a review of `facts`.
+pub fn prompt(facts: &Value) -> Result<String> {
+    Ok(format!("{INSTRUCTIONS}\n\nFacts:\n{}", serde_json::to_string_pretty(facts)?))
+}
+
 impl Coach {
     /// Review a match from `facts` (as built by `cs2a review --facts`).
     /// `on_text` gets the raw JSON answer as it is written.
     pub fn review(&self, facts: &Value, on_text: impl FnMut(&str)) -> Result<Review> {
-        let prompt = format!("{INSTRUCTIONS}\n\nFacts:\n{}", serde_json::to_string_pretty(facts)?);
-        let answer = self.generate_json(&prompt, &schema(), on_text)?;
+        let answer = self.generate_json(&prompt(facts)?, &schema(), on_text)?;
         serde_json::from_str(&answer).context("the model's answer wasn't a valid review")
     }
 }
