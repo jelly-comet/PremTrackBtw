@@ -17,6 +17,16 @@ fn cs2_game_dir() -> Option<PathBuf> {
     Some(steam_dir()?.join("steamapps/common/Counter-Strike Global Offensive/game/csgo"))
 }
 
+/// Whether CS2 is running on this machine.
+pub fn cs2_running() -> bool {
+    let Ok(procs) = std::fs::read_dir("/proc") else { return false };
+    procs.filter_map(|p| p.ok()).any(|p| {
+        std::fs::read_link(p.path().join("exe")).is_ok_and(|exe| {
+            exe.file_name().is_some_and(|n| n == "cs2") && exe.to_string_lossy().contains("Counter-Strike")
+        })
+    })
+}
+
 /// CS2's replays folder, where demos downloaded in-game land.
 pub fn replays_dir() -> Result<PathBuf> {
     Ok(cs2_game_dir()

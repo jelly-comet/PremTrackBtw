@@ -276,6 +276,14 @@ you watch the same moment through your own eyes.
 Radar images come from awpy-data (`images.zip`, ~3 MB) and are downloaded the
 first time you open a replay, or with `cs2a maps update`.
 
+The **Sync** button in the header (Ctrl+S) does what `cs2a fetch` does from the
+app: it downloads your new matchmaking demos, analyzes them, then attaches any
+Leetify stats that are ready (it checks Leetify every time, since Leetify takes
+a while to process a match). It never asks for your Steam password: if the
+saved login has expired, run `cs2a fetch` in a terminal once. While CS2 is
+running it only checks Leetify, because fetching logs your account in and
+could drop you from a match.
+
 The player button at the top left (Ctrl+P) switches to anyone in your
 database; Ctrl+R reloads after a `cs2a fetch`. It reads `CS2A_DB` like the CLI
 and remembers its choices in `~/.config/cs2-demo/app.json`.

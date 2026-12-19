@@ -36,7 +36,35 @@ fn find<'a>(keys: &'a [MatchKey], m: &LeetifyMatch) -> Option<&'a MatchKey> {
         .min_by_key(|k| (k.played_at - m.finished_at).abs())
 }
 
-pub fn sync(store: &mut Store, leetify: &Leetify, steamid: u64, force: bool) -> Result<()> {
+/// What a [`sync`] did.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Synced {
+    /// Your matches Leetify lists.
+    pub listed: usize,
+    /// Stored matches given Leetify's stats now, and ones that had them already.
+    pub synced: usize,
+    pub already: usize,
+    /// Listed matches without a saved demo.
+    pub missing: usize,
+    /// Imported FACEIT matches given Leetify's stats now.
+    pub faceit: usize,
+}
+
+impl std::fmt::Display for Synced {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Leetify: {} of your matches listed · {} synced, {} already synced, {} without a saved demo",
+            self.listed, self.synced, self.already, self.missing
+        )?;
+        if self.faceit > 0 {
+            write!(f, "\nLeetify: {} imported FACEIT match(es) synced", self.faceit)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn sync(store: &mut Store, leetify: &Leetify, steamid: u64, force: bool) -> Result<Synced> {
     let matches = leetify.matches(steamid)?;
     let keys = store.match_keys()?;
     let (mut synced, mut already, mut missing) = (0, 0, 0);
@@ -65,11 +93,6 @@ pub fn sync(store: &mut Store, leetify: &Leetify, steamid: u64, force: bool) -> 
             eprintln!("  {synced} matches synced…");
         }
     }
-    println!(
-        "Leetify: {} of your matches listed · {synced} synced, {already} already synced, \
-         {missing} without a saved demo",
-        matches.len()
-    );
 
     // FACEIT demos imported for baselines: Leetify may have them too.
     let faceit: Vec<&MatchKey> = keys
@@ -90,10 +113,7 @@ pub fn sync(store: &mut Store, leetify: &Leetify, steamid: u64, force: bool) -> 
             Err(e) => return Err(e),
         }
     }
-    if enriched > 0 {
-        println!("Leetify: {enriched} imported FACEIT match(es) synced");
-    }
-    Ok(())
+    Ok(Synced { listed: matches.len(), synced, already, missing, faceit: enriched })
 }
 
 #[cfg(test)]
