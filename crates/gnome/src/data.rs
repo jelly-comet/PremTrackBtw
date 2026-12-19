@@ -1,9 +1,9 @@
 //! Everything the pages show, read from the match database on a worker
 //! thread. Nothing here touches GTK, so it can all be sent between threads.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use cs2_analysis::PlayerReport;
 use cs2_analysis::trends::{METRICS, Metric};
 use cs2_cli::compare::{self, Mode};
@@ -236,4 +236,31 @@ pub fn write_review(
     cs2_cli::review::write(&store, &facts, engine, |_| {
         progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     })
+}
+
+/// One round of a match's demo, ready to replay on the map's radar.
+pub struct ReplayData {
+    pub replay: cs2_analysis::replay::Replay,
+    pub radar: cs2_cli::maps::Radar,
+    pub demo: PathBuf,
+}
+
+/// Read round `round` of a stored match from its demo, downloading the radar
+/// images the first time.
+pub fn replay(db: &Path, match_id: i64, round: i32) -> Result<ReplayData> {
+    let demo = Store::open(db)?.demo_path(match_id)?.context("this match is no longer saved")?;
+    let demo = PathBuf::from(demo);
+    if !demo.exists() {
+        bail!("the demo file is gone: {}", demo.display());
+    }
+    let maps = cs2_cli::maps::default_dir()?;
+    let radars = std::thread::spawn({
+        let maps = maps.clone();
+        move || cs2_cli::maps::ensure_radars(&maps)
+    });
+    let replay = cs2_analysis::replay::load(&demo, round)?;
+    radars.join().map_err(|_| anyhow::anyhow!("downloading radar images crashed"))?.context("downloading radar images")?;
+    let radar = cs2_cli::maps::radar(&maps, &replay.map)
+        .with_context(|| format!("there is no radar image for {}", replay.map))?;
+    Ok(ReplayData { replay, radar, demo })
 }

@@ -11,7 +11,7 @@ analysis on top.
 ```bash
 cargo install --path crates/cli        # installs the `cs2a` command
 cargo install --path crates/gnome      # optional: the `cs2a-gnome` desktop app (needs GTK 4 and libadwaita)
-cs2a maps update                       # one-time: map meshes for line-of-sight metrics (~50 MB)
+cs2a maps update                       # one-time: map meshes for line-of-sight metrics, radars for replays (~50 MB)
 
 cs2a analyze                           # newest demo in your CS2 replays folder (saved to history)
 cs2a analyze path/to/match.dem         # a specific demo
@@ -263,6 +263,17 @@ a bottom tab bar in narrow windows. Its five tabs:
   group's average.
 - **Compare:** the same comparisons as `cs2a compare` (lobbies, levels, Elo
   bands, one player), with a dot per baseline on each row.
+
+On a match page, each round an AI review says to rewatch opens a **2D replay**
+of that round on the map's radar, starting at the review's time. It shows
+everyone's position, view and health, shots, grenades in flight, smokes, fires,
+kills and the bomb. Space plays and pauses, the arrow keys jump 5 seconds,
+scrolling zooms, dragging pans and a double-click shows the whole map. On Nuke,
+Train and Vertigo it shows the level you are on. **Copy for CS2** copies a
+console command (`spec_lock_to_accountid …; playdemo <demo> start=<tick>`):
+paste it into CS2's console to watch the same moment through your own eyes.
+Radar images come from awpy-data (`images.zip`, ~3 MB) and are downloaded the
+first time you open a replay, or with `cs2a maps update`.
 
 The player button at the top left (Ctrl+P) switches to anyone in your
 database; Ctrl+R reloads after a `cs2a fetch`. It reads `CS2A_DB` like the CLI
