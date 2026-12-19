@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use cs2_analysis::{ANALYSIS_VERSION, MatchReport};
+use cs2_analysis::ANALYSIS_VERSION;
 use cs2_store::{MatchMeta, Saved, Store};
-use cs2_cli::{compare, deaths, faceit, history, leetify, local, maps, models, report, review, skills};
+use cs2_cli::{compare, deaths, faceit, history, leetify, local, maps, models, report, review, skills, sync};
 
 #[derive(Parser)]
 #[command(name = "cs2a", about = "CS2 demo analyzer", version)]
@@ -281,7 +281,7 @@ fn main() -> Result<()> {
                 );
             }
             if !no_save {
-                let saved = save(&mut open_store()?, &demo, &report)?;
+                let saved = sync::save(&mut open_store()?, &demo, &report)?;
                 eprintln!("{} match history ({})", match saved {
                     Saved::Inserted(_) => "Saved to",
                     Saved::Replaced(_) => "Updated in",
@@ -358,9 +358,11 @@ fn main() -> Result<()> {
                 import(&mut store, &outcome.downloaded, &maps_dir, false)?;
                 // Best effort: Leetify may not have processed the newest matches yet.
                 if let (Ok(Some(client)), Some(id)) = (leetify::client(), me)
-                    && let Err(e) = leetify::sync(&mut store, &client, id, false)
                 {
-                    eprintln!("Leetify sync skipped: {e:#}");
+                    match leetify::sync(&mut store, &client, id, false) {
+                        Ok(synced) => println!("{synced}"),
+                        Err(e) => eprintln!("Leetify sync skipped: {e:#}"),
+                    }
                 }
             }
         }
@@ -432,7 +434,7 @@ fn main() -> Result<()> {
         Command::Leetify { action: LeetifyAction::Sync { player, force } } => {
             let mut store = open_store()?;
             let steamid = resolve_player(&store, player)?;
-            leetify::sync(&mut store, &leetify::require_client()?, steamid, force)?;
+            println!("{}", leetify::sync(&mut store, &leetify::require_client()?, steamid, force)?);
         }
         Command::Faceit { action: FaceitAction::Import { paths, force } } => {
             faceit::import(&mut open_store()?, &paths, &maps_dir, force)?;
@@ -609,11 +611,6 @@ fn pull_model(dir: &Path, model: &models::Model) -> Result<()> {
     }
     println!("Installed {}", path?.display());
     Ok(())
-}
-
-fn save(store: &mut Store, demo: &Path, report: &MatchReport) -> Result<Saved> {
-    let hash = cs2_store::demo_hash(demo)?;
-    store.save(&hash, &demo.canonicalize()?, report, &MatchMeta::default())
 }
 
 fn import(store: &mut Store, paths: &[PathBuf], maps_dir: &Path, force: bool) -> Result<()> {

@@ -13,10 +13,13 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use anyhow::{Result, anyhow};
+use cs2_cli::sync::{Step, Synced};
 use cs2_store::KnownPlayer;
 use gtk::{gio, glib};
 
@@ -50,6 +53,7 @@ fn main() -> glib::ExitCode {
         }
     });
     app.set_accels_for_action("win.reload", &["<Control>r", "F5"]);
+    app.set_accels_for_action("win.sync", &["<Control>s"]);
     app.set_accels_for_action("win.pick-player", &["<Control>p"]);
     app.set_accels_for_action("window.close", &["<Control>w"]);
     app.set_accels_for_action("app.quit", &["<Control>q"]);
@@ -75,6 +79,8 @@ pub struct App {
     toasts: adw::ToastOverlay,
     stack: adw::ViewStack,
     player_button: gtk::MenuButton,
+    sync_button: gtk::Button,
+    syncing: Cell<bool>,
     player_list: gtk::ListBox,
     pages: Vec<Page>,
     summary: RefCell<Option<(u64, Rc<Summary>)>>,
@@ -136,6 +142,7 @@ impl App {
         header.pack_start(&player_button);
 
         let menu = gio::Menu::new();
+        menu.append(Some("_Sync"), Some("win.sync"));
         menu.append(Some("_Reload"), Some("win.reload"));
         menu.append(Some("_About cs2a"), Some("win.about"));
         let menu_button = gtk::MenuButton::builder()
@@ -145,6 +152,12 @@ impl App {
             .tooltip_text("Main Menu")
             .build();
         header.pack_end(&menu_button);
+        let sync_button = gtk::Button::builder()
+            .icon_name(SYNC_ICON)
+            .action_name("win.sync")
+            .tooltip_text(SYNC_TOOLTIP)
+            .build();
+        header.pack_end(&sync_button);
 
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
@@ -183,6 +196,8 @@ impl App {
             summary: RefCell::new(None),
             players: RefCell::new(Rc::new(Vec::new())),
             leetify: RefCell::new(HashMap::new()),
+            sync_button,
+            syncing: Cell::new(false),
         });
 
         let tab = app.settings.borrow().tab.clone();
@@ -292,7 +307,15 @@ impl App {
                 }
             })
             .build();
-        self.window.add_action_entries([reload, pick, about, open_match]);
+        let weak = Rc::downgrade(self);
+        let sync = gio::ActionEntry::builder("sync")
+            .activate(move |_: &adw::ApplicationWindow, _, _| {
+                if let Some(app) = weak.upgrade() {
+                    app.sync();
+                }
+            })
+            .build();
+        self.window.add_action_entries([reload, pick, about, open_match, sync]);
     }
 
     pub fn player(&self) -> Option<u64> {
@@ -307,6 +330,68 @@ impl App {
         }
         self.nav.pop_to_tag("main");
         self.reload();
+    }
+
+    /// Download new matches from Steam and Leetify's stats, showing how far
+    /// it is on the Sync button, then reload if anything changed.
+    pub fn sync(self: &Rc<Self>) {
+        if self.syncing.replace(true) {
+            return;
+        }
+        let label = gtk::Label::new(Some(&sync_step(Step::Steam)));
+        let content = ui::hbox(6);
+        content.append(&adw::Spinner::new());
+        content.append(&label);
+        self.sync_button.set_child(Some(&content));
+        self.sync_button.set_tooltip_text(Some("Syncing…"));
+
+        // The worker reports its step; the button shows it.
+        let step = Arc::new(Mutex::new(Step::Steam));
+        let done = Arc::new(AtomicBool::new(false));
+        let (shown, finished) = (step.clone(), done.clone());
+        glib::timeout_add_local(Duration::from_millis(150), move || {
+            if finished.load(Ordering::Relaxed) {
+                return glib::ControlFlow::Break;
+            }
+            if let Ok(step) = shown.lock() {
+                label.set_label(&sync_step(*step));
+            }
+            glib::ControlFlow::Continue
+        });
+
+        let db = self.db.clone();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = background(move || {
+                let maps = match std::env::var_os("CS2A_MAPS") {
+                    Some(dir) => PathBuf::from(dir),
+                    None => cs2_cli::maps::default_dir()?,
+                };
+                cs2_cli::sync::run(&db, &maps, |s| {
+                    if let Ok(mut step) = step.lock() {
+                        *step = s;
+                    }
+                })
+            })
+            .await;
+            done.store(true, Ordering::Relaxed);
+            let Some(app) = weak.upgrade() else { return };
+            app.syncing.set(false);
+            app.sync_button.set_icon_name(SYNC_ICON);
+            app.sync_button.set_tooltip_text(Some(SYNC_TOOLTIP));
+            match result {
+                Ok(synced) => {
+                    let leetify_updated = matches!(&synced.leetify, Some(Ok(l)) if l.synced + l.faceit > 0);
+                    if synced.added > 0 || leetify_updated {
+                        app.reload();
+                    }
+                    for line in sync_report(&synced) {
+                        app.toast(&line);
+                    }
+                }
+                Err(e) => app.toast(&format!("Couldn't sync: {e:#}")),
+            }
+        });
     }
 
     /// Forget everything read from the database and render the visible tab again.
@@ -455,6 +540,45 @@ impl App {
 }
 
 /// Run `f` on a worker thread, so the window stays responsive.
+const SYNC_ICON: &str = "emblem-synchronizing-symbolic";
+const SYNC_TOOLTIP: &str = "Sync: new matches from Steam, stats from Leetify (Ctrl+S)";
+
+fn sync_step(step: Step) -> String {
+    match step {
+        Step::Steam => "Checking Steam…".into(),
+        Step::Analyzing { done, total } => format!("Analyzing {} of {total}…", done + 1),
+        Step::Leetify => "Checking Leetify…".into(),
+    }
+}
+
+/// What a sync did, a toast per line.
+fn sync_report(synced: &Synced) -> Vec<String> {
+    let mut lines = vec![match synced.added {
+        _ if synced.cs2_running => "Close CS2 to fetch new matches: fetching logs your account in and could drop you from a match".to_string(),
+        0 => "No new matches".to_string(),
+        1 => "1 new match".to_string(),
+        n => format!("{n} new matches"),
+    }];
+    match &synced.leetify {
+        Some(Ok(l)) if l.synced + l.faceit > 0 => {
+            lines[0].push_str(&format!(" · Leetify stats for {}", plural(l.synced + l.faceit, "match", "matches")));
+        }
+        Some(Ok(_)) | None => {}
+        Some(Err(e)) => lines.push(format!("Leetify: {e:#}")),
+    }
+    if !synced.failed.is_empty() {
+        lines.push(format!(
+            "{} couldn't be fetched or analyzed; run `cs2a fetch` for details",
+            plural(synced.failed.len(), "match", "matches")
+        ));
+    }
+    lines
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 pub async fn background<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     gio::spawn_blocking(f).await.map_err(|_| anyhow!("the database read crashed"))?
 }

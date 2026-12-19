@@ -14,3 +14,4 @@ pub mod models;
 pub mod report;
 pub mod review;
 pub mod skills;
+pub mod sync;
