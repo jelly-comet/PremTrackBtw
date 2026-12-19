@@ -196,7 +196,7 @@ fn print_maps(matches: &[PlayerMatch]) {
     println!();
 }
 
-fn area_name(area: Area) -> &'static str {
+pub(crate) fn area_name(area: Area) -> &'static str {
     match area {
         Area::Impact => "Impact",
         Area::Positioning => "Positioning",
@@ -206,7 +206,7 @@ fn area_name(area: Area) -> &'static str {
     }
 }
 
-fn fmt(metric: &Metric, v: f64) -> String {
+pub(crate) fn fmt(metric: &Metric, v: f64) -> String {
     match metric.unit {
         Unit::Percent => format!("{v:.1}%"),
         Unit::Money => format!("${v:.0}"),

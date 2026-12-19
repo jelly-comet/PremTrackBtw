@@ -28,6 +28,7 @@ cs2a faceit matches <nickname>         # a FACEIT player's recent match rooms, t
 cs2a faceit import                     # import FACEIT demos from ~/Downloads with every player's level
 cs2a skills [--group lobbies|L10|2.5k] # percentile per skill and your focus areas
 cs2a compare --lobbies                 # vs the other players in your own matches
+cs2a review                            # an AI coach's review of your newest match (see "AI review")
 cs2a compare [--level 10]              # your recent matches vs FACEIT players by skill level
 cs2a compare --elo                     # vs level-10 Elo bands: 2.0k, 2.5k, 2.8k, 3.2k+
 cs2a compare --vs donk                 # vs one player's stored matches
@@ -114,6 +115,34 @@ first-bullet accuracy, spray control, counter-strafing, opening duels, trading,
 flashbangs, utility). The three weakest are your **focus areas**, each with
 concrete practice advice; the strongest are listed as strengths. The desktop
 app has the same on its Skills tab and the focus areas on the Overview.
+
+## AI review
+
+`cs2a review` has a local model write a review of one match: a short summary,
+up to three things to work on (with the numbers behind them and one piece of
+advice each), and what went well. `cs2a review 3` reviews your third-newest
+match. Nothing leaves your machine; the model runs inside `cs2a` with
+[llama.cpp](https://github.com/ggml-org/llama.cpp).
+
+It is off by default because it compiles llama.cpp, which takes a few minutes.
+Install with a GPU backend:
+
+```bash
+cargo install --path crates/cli --features cuda     # NVIDIA, needs the CUDA toolkit
+cargo install --path crates/cli --features vulkan   # any GPU, needs the Vulkan SDK
+cargo install --path crates/cli --features ai       # CPU only (slow)
+```
+
+Then put a chat model in GGUF format in `~/.local/share/cs2-demo/models/`, or
+pass one with `--model` (or `CS2A_MODEL`). A 12B model at 4-bit needs about
+9 GB of video memory.
+
+The model never sees the demo. It gets the facts the analysis already worked
+out: the match's stats, every skill's value against your earlier matches
+(`--last`) and its percentile in a group (`--group`, as in `cs2a skills`), and
+the coaching notes. `cs2a review --facts` prints exactly that, and works
+without the AI build. The answer is forced into a fixed shape, and numbers it
+quotes that aren't in the facts are flagged below the review.
 
 ## Older matches
 

@@ -1,0 +1,117 @@
+//! The facts an AI review is written from: one match of yours, set against
+//! your earlier matches and a group of players.
+//!
+//! Everything the model may say has to be in here, already worked out. It is
+//! bad at arithmetic, so comparisons ("worse than your average") are spelled
+//! out rather than left for it to compute.
+
+use anyhow::{Context, Result, bail};
+use cs2_analysis::trends::Better;
+use cs2_analysis::{MatchResult, PlayerReport, Verdict};
+use cs2_store::{PlayerMatch, Store};
+use serde_json::{Value, json};
+
+use crate::history::{area_name, date, fmt};
+use crate::skills::{self, GroupChoice, Score};
+
+/// A skill resting on fewer events than this in one match (say, two opening
+/// duels) is left out: it is noise, and the model would read it as a weakness.
+const MIN_EVENTS: f64 = 5.0;
+/// A change smaller than this share of your average counts as "about the same".
+const SAME_WITHIN: f64 = 0.05;
+
+pub struct Facts {
+    pub player: String,
+    pub played: PlayerMatch,
+    pub json: Value,
+}
+
+/// Facts for your `nth` newest match (1 is the latest), compared with the
+/// `last` matches before it and ranked against `group`.
+pub fn facts(store: &Store, steamid: u64, nth: usize, group: &GroupChoice, last: usize) -> Result<Facts> {
+    let mine = store.player_matches(steamid, None)?;
+    if mine.is_empty() {
+        bail!("no saved matches for {steamid}; run `cs2a fetch` or `cs2a import` first");
+    }
+    let index = nth.checked_sub(1).context("matches are numbered from 1 (your newest)")?;
+    let played = mine.get(index).with_context(|| format!("you only have {} saved matches", mine.len()))?;
+    let earlier: Vec<&PlayerReport> = mine[index + 1..].iter().take(last).map(|m| &m.report).collect();
+    let others = store.group_reports(group.group, Some(steamid))?;
+    let scores = skills::scores(&[&played.report], &earlier, &others.reports);
+
+    let (r, s, m) = (&played.report, &played.report.stats, &played.report.metrics);
+    let util = &m.utility;
+    let json = json!({
+        "match": {
+            "map": played.map,
+            "date": date(played.played_at),
+            "result": match r.result {
+                MatchResult::Win => "win",
+                MatchResult::Loss => "loss",
+                MatchResult::Tie => "tie",
+            },
+            "score": format!("{}-{}", r.rounds_won, r.rounds_lost),
+            "rounds_played": s.rounds_played,
+            "kills": s.kills,
+            "deaths": s.deaths,
+            "assists": s.assists,
+            "opening_kills": s.opening_kills,
+            "opening_deaths": s.opening_deaths,
+            "multikill_rounds": s.multikill_2k + s.multikill_3k + s.multikill_4k + s.multikill_5k,
+            "clutches": format!("{} won of {} played", s.clutches_won, s.clutches_played),
+            "kills_by_weapon": m.aim.kills_by_weapon.iter().take(4)
+                .map(|(w, n)| format!("{w} {n}")).collect::<Vec<_>>(),
+            "deaths_traded_by_teammates": m.deaths.traded,
+            "deaths_while_flashed": m.deaths.while_blind,
+            "deaths_while_reloading": m.deaths.while_reloading,
+            "grenades_thrown": util.flashes_thrown + util.smokes_thrown + util.he_thrown + util.fire_thrown,
+            "enemies_flashed": util.enemies_flashed,
+            "teammates_flashed": util.teammates_flashed,
+        },
+        "compared_with": {
+            "your_average": format!("your {} matches before this one", earlier.len()),
+            "rank": format!("{} ({} matches)", group.label, others.matches),
+        },
+        "skills": scores.iter()
+            .filter(|s| s.metric.volume([&played.report]) >= MIN_EVENTS)
+            .filter_map(|s| skill(s, &group.label))
+            .collect::<Vec<_>>(),
+        "problems_found": notes(r, Verdict::Improve),
+        "strengths_found": notes(r, Verdict::Strength),
+    });
+    Ok(Facts { player: r.name.clone(), played: played.clone(), json })
+}
+
+fn skill(score: &Score, group: &str) -> Option<Value> {
+    let metric = score.metric;
+    let you = score.you?;
+    let mut out = json!({
+        "skill": metric.label,
+        "area": area_name(metric.area).to_lowercase(),
+        "this_match": fmt(metric, you),
+        "better_is": match metric.better {
+            Better::Higher => "higher",
+            Better::Lower => "lower",
+        },
+    });
+    if let Some(before) = score.previous {
+        out["your_average"] = fmt(metric, before).into();
+        out["vs_your_average"] = if (you - before).abs() <= SAME_WITHIN * before.abs() {
+            "about the same"
+        } else if metric.improved(before, you) {
+            "better"
+        } else {
+            "worse"
+        }
+        .into();
+    }
+    // In words: a bare "percentile: 98" gets quoted back as "98% of your shots".
+    if let Some(p) = score.percentile {
+        out["rank"] = format!("{}: better than {:.0}% of {group}", skills::verdict(p).to_lowercase(), p).into();
+    }
+    Some(out)
+}
+
+fn notes(report: &PlayerReport, verdict: Verdict) -> Vec<&str> {
+    report.insights.iter().filter(|i| i.verdict == verdict).map(|i| i.message.as_str()).collect()
+}

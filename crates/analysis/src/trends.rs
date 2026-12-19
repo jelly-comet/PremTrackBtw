@@ -42,6 +42,13 @@ impl Metric {
         (den > 0.0).then(|| scale * num / den)
     }
 
+    /// How much the metric rests on over a set of matches: the events it
+    /// divides by (shots, duels, deaths, rounds…). A ratio of two or three
+    /// events says little.
+    pub fn volume<'a>(&self, reports: impl IntoIterator<Item = &'a PlayerReport>) -> f64 {
+        reports.into_iter().map(|r| (self.den)(r)).sum()
+    }
+
     /// Whether going from `old` to `new` is an improvement.
     pub fn improved(&self, old: f64, new: f64) -> bool {
         match self.better {

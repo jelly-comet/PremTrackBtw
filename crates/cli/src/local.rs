@@ -98,6 +98,11 @@ pub fn default_db_path() -> Result<PathBuf> {
         .join("cs2-demo/matches.db"))
 }
 
+/// Where models for `cs2a review` live.
+pub fn models_dir() -> Result<PathBuf> {
+    Ok(dirs::data_dir().context("no data folder found; pass --model")?.join("cs2-demo/models"))
+}
+
 /// The SteamID64 logged in on this machine, if exactly one account is
 /// remembered in `loginusers.vdf`.
 pub fn local_steamid() -> Option<String> {

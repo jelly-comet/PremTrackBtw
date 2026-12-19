@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use cs2_analysis::{ANALYSIS_VERSION, MatchReport};
 use cs2_store::{MatchMeta, Saved, Store};
-use cs2_cli::{compare, faceit, history, leetify, local, maps, report, skills};
+use cs2_cli::{compare, faceit, history, leetify, local, maps, report, review, skills};
 
 #[derive(Parser)]
 #[command(name = "cs2a", about = "CS2 demo analyzer", version)]
@@ -115,6 +115,31 @@ enum Command {
         /// Who to rank against: lobbies (players in your matches), L1…L10, or an Elo band (2.0k, 2.5k, 2.8k, 3.2k+).
         #[arg(short, long, default_value = "lobbies")]
         group: String,
+    },
+    /// An AI coach's review of one match, written on this machine by a local
+    /// model (a .gguf file; needs a build with `--features cuda`, `vulkan` or `ai`).
+    Review {
+        /// Which match: 1 is your newest, in the order `cs2a history` lists them.
+        #[arg(default_value_t = 1)]
+        nth: usize,
+        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        /// How many earlier matches make up "your average".
+        #[arg(short, long, default_value_t = 10)]
+        last: usize,
+        /// Who to rank against: lobbies (players in your matches), L1…L10, or an Elo band.
+        #[arg(short, long, default_value = "lobbies")]
+        group: String,
+        /// Model file. Defaults to the .gguf in ~/.local/share/cs2-demo/models.
+        #[arg(short, long, env = "CS2A_MODEL")]
+        model: Option<PathBuf>,
+        /// Print the facts the model would be given, and stop.
+        #[arg(long)]
+        facts: bool,
+        /// Print the review as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Leetify: attach their per-player stats to your saved matches.
     Leetify {
@@ -326,6 +351,17 @@ fn main() -> Result<()> {
             let report = skills::report(&store, steamid, choice, last)?;
             history::print_skills(&report);
         }
+        Command::Review { nth, player, last, group, model, facts, json } => {
+            let store = open_store()?;
+            let steamid = resolve_player(&store, player)?;
+            let choice = skills::group_choice(&group, steamid)?;
+            let f = review::facts(&store, steamid, nth, &choice, last)?;
+            if facts {
+                println!("{}", serde_json::to_string_pretty(&f.json)?);
+                return Ok(());
+            }
+            write_review(&f, model, json)?;
+        }
         Command::Leetify { action: LeetifyAction::Sync { player, force } } => {
             let mut store = open_store()?;
             let steamid = resolve_player(&store, player)?;
@@ -359,6 +395,107 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(not(feature = "ai"))]
+fn write_review(_: &review::Facts, _: Option<PathBuf>, _: bool) -> Result<()> {
+    bail!(
+        "this cs2a was built without the AI coach; rebuild with `--features cuda` \
+         (NVIDIA), `--features vulkan` (any GPU) or `--features ai` (CPU only). \
+         `cs2a review --facts` works without it"
+    )
+}
+
+#[cfg(feature = "ai")]
+fn write_review(facts: &review::Facts, model: Option<PathBuf>, json: bool) -> Result<()> {
+    use std::io::{IsTerminal, Write};
+
+    let model = match model {
+        Some(m) => m,
+        None => default_model()?,
+    };
+    let progress = std::io::stderr().is_terminal();
+    let name = model.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if progress {
+        eprint!("Loading {name}…");
+    }
+    let started = std::time::Instant::now();
+    let coach = cs2_coach::Coach::load(&model, cs2_coach::Options::default())?;
+    let loaded = started.elapsed();
+    let mut pieces = 0;
+    let review = coach.review(&facts.json, |_| {
+        pieces += 1;
+        if progress {
+            eprint!("\r\x1b[KWriting the review… {pieces} tokens");
+            let _ = std::io::stderr().flush();
+        }
+    })?;
+    if progress {
+        eprint!("\r\x1b[K");
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&review)?);
+        return Ok(());
+    }
+
+    let p = &facts.played;
+    println!(
+        "{} · {} · {} · {}-{}\n",
+        facts.player,
+        history::date(p.played_at),
+        p.map,
+        p.report.rounds_won,
+        p.report.rounds_lost
+    );
+    println!("{}\n", review.summary);
+    println!("Work on");
+    for (i, f) in review.focus.iter().enumerate() {
+        println!("  {}. {} ({})", i + 1, f.title, f.area);
+        println!("     {}", f.evidence);
+        println!("     → {}", f.advice);
+    }
+    if !review.strengths.is_empty() {
+        println!("\nWent well");
+        for s in &review.strengths {
+            println!("  + {s}");
+        }
+    }
+    let invented = cs2_coach::unsupported_numbers(&review, &facts.json);
+    if !invented.is_empty() {
+        println!("\nnote: the model wrote numbers that aren't in the match facts, so check them: {}", invented.join(", "));
+    }
+    let total = started.elapsed();
+    eprintln!(
+        "\n{name} on {} · loaded in {:.1} s, written in {:.1} s",
+        if coach.gpu() { "GPU" } else { "CPU" },
+        loaded.as_secs_f32(),
+        (total - loaded).as_secs_f32()
+    );
+    Ok(())
+}
+
+/// The model in the models folder, when there is exactly one.
+#[cfg(feature = "ai")]
+fn default_model() -> Result<PathBuf> {
+    let dir = local::models_dir()?;
+    let mut found: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map(|d| d.filter_map(|e| Some(e.ok()?.path())).collect())
+        .unwrap_or_default();
+    // An mmproj file is a model's vision part, not a model.
+    found.retain(|p| {
+        p.extension().is_some_and(|e| e == "gguf")
+            && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("mmproj"))
+    });
+    found.sort();
+    match found.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => bail!("no model found: put a .gguf file in {} or pass --model", dir.display()),
+        many => bail!(
+            "{} models in {}; pick one with --model or CS2A_MODEL",
+            many.len(),
+            dir.display()
+        ),
+    }
 }
 
 fn save(store: &mut Store, demo: &Path, report: &MatchReport) -> Result<Saved> {
