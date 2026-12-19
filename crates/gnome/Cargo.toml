@@ -10,7 +10,7 @@ name = "cs2a-gnome"
 path = "src/main.rs"
 
 [features]
-# The "AI review" group on the match page: reviews written by a local model.
+# AI reviews on the match page from a local model instead of Claude.
 # Building it compiles llama.cpp, so it is off by default. Pick a GPU backend
 # with cuda or vulkan; plain `ai` runs the model on the CPU.
 ai = ["cs2-cli/ai"]

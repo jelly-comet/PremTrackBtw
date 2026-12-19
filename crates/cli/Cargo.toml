@@ -13,15 +13,15 @@ name = "cs2a"
 path = "src/main.rs"
 
 [features]
-# `cs2a review`: AI match reviews from a local model. Building it compiles
+# `cs2a review` with a local model instead of Claude. Building it compiles
 # llama.cpp, so it is off by default. Pick a GPU backend with cuda or vulkan;
 # plain `ai` runs the model on the CPU.
-ai = ["dep:cs2-coach"]
+ai = ["cs2-coach/local"]
 cuda = ["ai", "cs2-coach/cuda"]
 vulkan = ["ai", "cs2-coach/vulkan"]
 
 [dependencies]
-cs2-coach = { version = "0.1.0", path = "../coach", optional = true }
+cs2-coach = { version = "0.1.0", path = "../coach" }
 cs2-analysis = { path = "../analysis" }
 anyhow.workspace = true
 clap = { workspace = true, features = ["env"] }

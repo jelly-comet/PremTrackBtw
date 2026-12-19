@@ -1,0 +1,189 @@
+# Mirage, keyed by the map's own place names. Each place says what it is,
+# then (t, ct) how a player on that side should play it and the usual
+# mistake there. Angles describe being shot in `to` from `from`.
+# No numbers anywhere: a review must take every number from the match.
+
+summary = """
+Mirage has three ways in: A through Palace and Ramp, B through Apartments, \
+and a wide mid that leads to both sites through Connector and Catwalk. \
+Whoever controls mid can split the other team, so many rounds turn on the \
+early fights between Top of Mid, Window and Connector.\
+"""
+
+[places."Apartments"]
+what = "The building Ts go through from Back Alley to B; its exit onto the site is the main T way into B."
+t = "The exit onto B is pre-aimed from several spots on the site. Flash or smoke it before you swing out, and go with a teammate right behind you so the first contact can be traded."
+ct = "Pushing into Apartments wins early information but is a close fight you usually take alone. Go with a flash and fall back after one contact instead of staying."
+
+[places."Back Alley"]
+what = "The T-side alley outside Apartments, where Ts gather before going into B."
+t = "Ts wait here before a B hit, so CT grenades land here. Don't wait bunched up, and listen for CTs coming through Apartments."
+ct = "A CT here has pushed deep into the T side. Only go with a plan to get back out, and make sure your team knows."
+
+[places."Bombsite A"]
+what = "The A bombsite, open to Palace, Ramp, Stairs, Jungle and Connector, with many boxes and corners to hold from."
+t = "Once on the site, CTs can come back from Jungle, Stairs and CT spawn. Clear the near corners one at a time and stay close enough to the teammate beside you to be traded."
+ct = "Standing where Palace and Ramp both see you means fighting two entrances at once. Hold one entrance from cover, and after the first contact fall back toward Jungle or CT spawn to retake with your team instead of dying alone."
+
+[places."Bombsite B"]
+what = "The B bombsite. Ts come in from Apartments and from Catwalk; CTs rotate in through Shop."
+t = "CTs retake from Shop and Catwalk. After the plant, spread out on angles that cover those entrances from cover instead of standing on the bomb."
+ct = "B is often held by one or two players. Hold Apartments from an angle you can leave, and if Ts come in numbers, fall back toward Shop and wait for your team rather than taking a fight you can't win."
+
+[places."CTSpawn"]
+what = "The CT spawn next to A; CTs rotate from here to B through Shop."
+t = "Ts get here by pushing past A or lurking. It is open ground that CTs cross from both sites, so a lone T here is easy to catch."
+ct = "Rotating through CT spawn is safe early, but once Ts hold A it is in view of the site. Check A before you run across."
+
+[places."Catwalk"]
+what = "The raised walkway on the CT side of mid, also called short, leading from mid to B."
+t = "Catwalk is a second way onto B, but it is in view of Window and Underpass. Smoke Window first and move up together."
+ct = "Catwalk watches mid and short from one spot, but Top of Mid and Underpass can see you there. Fall back toward B or Ladder after you have shot."
+
+[places."Connector"]
+what = "The corridor between mid and A that comes out by Jungle and Stairs."
+t = "Coming out of Connector puts you behind CTs on A, but Jungle and Stairs watch its exit. Flash before you step out."
+ct = "Ts who win mid come through Connector, so it needs watching from Jungle or Stairs. Holding it from inside means a close fight with Ts coming from mid."
+
+[places."House"]
+what = "A building on the T side, on the way from T spawn toward Apartments and B."
+t = "It is normally safe. Dying here means a CT pushed far up through Apartments, so expect them on the way to B."
+ct = "Reaching House means you are deep in the T side. Get the information and get back before Ts catch you between them."
+
+[places."Jungle"]
+what = "The CT spot between A and Connector, next to Window."
+t = "Jungle sees the A site and Connector's exit. Ts taking A must check it: smoke or flash it before stepping in front of it."
+ct = "Jungle holds A and Connector together, but Ts from Palace and Connector can catch you from two sides. Move after you have been seen."
+
+[places."Ladder"]
+what = "The small room with a ladder between Underpass and Catwalk, on the way from mid to B."
+t = "Ladder room puts you next to Catwalk and B, but CTs on Catwalk can hear you climb."
+ct = "A close-range spot: Ts coming up from Underpass reach you before you see them. Hold it from an angle you can fall back from."
+
+[places."Middle"]
+what = "The open middle of the map, watched from Top of Mid, Window, Connector and Catwalk."
+t = "Middle is covered from Window, Connector and Catwalk. Crossing it without a smoke on Window is how Ts lose mid."
+ct = "Standing in the open in mid lets Ts at Top of Mid see you first. Hold mid from Window, Connector or Catwalk instead."
+
+[places."Palace Alley"]
+what = "The T-side way from T spawn into Palace."
+t = "Ts gather here before going into Palace, so CT grenades land here. Don't wait in a group."
+ct = "A CT here has pushed through Palace deep into the T side. It only pays off as a surprise your team knows about."
+
+[places."Palace Interior"]
+what = "Palace, the T-side building whose exit opens onto A from above."
+t = "Palace's exit is a single opening CTs on the site pre-aim. Swing out with a flash and while Ramp hits at the same time, so CTs can't watch both."
+ct = "Peeking into Palace alone gives Ts a close-range kill. Hold its exit from the site instead, and stop a rush with a molotov."
+
+[places."Scaffolding"]
+what = "The ledge at the end of Palace that looks down onto A."
+t = "On the ledge you are in view of most of the site at once. Use it as part of a hit, not alone."
+
+[places."Shop"]
+what = "The way behind B that CTs use to rotate between CT spawn and B."
+t = "After a B plant, CTs come back through Shop. Hold it from a covered angle, not from the open site."
+ct = "Retaking B through Shop alone means walking into Ts waiting for you. Wait for your teammates and go in together."
+
+[places."Side Alley"]
+what = "A T-side alley between T spawn and Top of Mid, on the way toward B."
+t = "This is T ground. Dying here usually means a CT pushed far forward through mid or Apartments."
+
+[places."Snipers Nest"]
+what = "The CT window overlooking mid, usually called Window."
+t = "Window watches Top of Mid and the crossings through mid. Smoke it before going into mid, and don't stand still in its view."
+ct = "Window is strong early, but Ts know you are there. After a shot, step away or change angle, because Ts at Top of Mid wait for you to show again."
+
+[places."Stairs"]
+what = "The stairs between Connector and the A site, next to Jungle."
+t = "Stairs is a usual CT spot and sees the site from Ramp to Palace. Clear or smoke it when you take A."
+ct = "Stairs sees most of A and lets you fall back into Connector. Once Ts fill the site, back off instead of trading shots with several of them."
+
+[places."TRamp"]
+what = "The ramp Ts walk up from the T side onto A."
+t = "Coming up Ramp shows you to the site's corners all at once. Hit together with Palace so CTs have to split their attention."
+ct = "Pushing down Ramp gives Ts a close-range kill. Hold the top of it from the site instead."
+
+[places."TSpawn"]
+what = "The T spawn."
+t = "Deaths here are usually long early shots from Window or mid. Don't walk into mid's line of fire straight out of spawn."
+ct = "Reaching T spawn as a CT is a very deep push that only works as a surprise."
+
+[places."Top of Mid"]
+what = "The T end of mid, facing Window, Connector and Catwalk."
+t = "From Top of Mid you are in view of Window, Connector and Catwalk. Peeking before Window is smoked is a fight against whoever holds it, often an AWP."
+ct = "Being at Top of Mid as a CT is an aggressive push into the T side. It surprises Ts once, not every round."
+
+[places."Truck"]
+what = "A corner at the back of B, across the site from where Apartments comes out."
+t = "A CT angle that Ts coming out of Apartments must clear."
+ct = "An angle on Apartments that Ts may not check at once. Once you have shot from it, they know where you are."
+
+[places."Underpass"]
+what = "The tunnel under mid, from mid to B, coming out below Catwalk near Apartments."
+t = "Underpass reaches B without crossing mid, but CTs on Catwalk and at B listen for it. Use it with a plan, not alone."
+ct = "Holding Underpass is a close fight in the dark. Play it with a teammate on Catwalk who can trade you."
+
+[[angles]]
+from = "Snipers Nest"
+to = "Top of Mid"
+note = "Shot from Window at Top of Mid: you showed yourself to the Window player while Window was not smoked."
+
+[[angles]]
+from = "Snipers Nest"
+to = "Middle"
+note = "Shot from Window while in mid: you crossed in Window's view without a smoke."
+
+[[angles]]
+from = "Top of Mid"
+to = "Snipers Nest"
+note = "Shot in Window from Top of Mid: Ts were waiting for you to show in Window again."
+
+[[angles]]
+from = "Top of Mid"
+to = "Catwalk"
+note = "Shot on Catwalk from Top of Mid: Catwalk is in Top of Mid's view, so move after each shot."
+
+[[angles]]
+from = "Palace Interior"
+to = "Bombsite A"
+note = "Shot on A from Palace: your spot on the site was in view of Palace's exit. Hold it from cover, or fall back when Palace pushes."
+
+[[angles]]
+from = "TRamp"
+to = "Bombsite A"
+note = "Shot on A from Ramp: a spot that sees Ramp is also seen from it. Hold it from cover or from further back."
+
+[[angles]]
+from = "Bombsite A"
+to = "Palace Interior"
+note = "Shot coming out of Palace by a CT on the site: the exit was pre-aimed. Flash it, or swing out while Ramp hits too."
+
+[[angles]]
+from = "Bombsite A"
+to = "TRamp"
+note = "Shot coming up Ramp by a CT on the site: clear the site's corners one at a time instead of showing yourself to all of them."
+
+[[angles]]
+from = "Stairs"
+to = "Bombsite A"
+note = "Shot on A from Stairs: Stairs is a usual CT spot that needs clearing or a smoke when you take the site."
+
+[[angles]]
+from = "Jungle"
+to = "Connector"
+note = "Shot in Connector from Jungle: Connector's exit is watched. Flash before you step out."
+
+[[angles]]
+from = "Bombsite B"
+to = "Apartments"
+note = "Shot in Apartments by a CT on B: the exit onto B is pre-aimed. Flash it and go out with a teammate right behind you."
+
+[[angles]]
+from = "Apartments"
+to = "Bombsite B"
+note = "Shot on B from Apartments: your spot was in view of Apartments' exit. Hold it from an angle you can leave."
+
+[[angles]]
+from = "Shop"
+to = "Bombsite B"
+note = "Shot on B from Shop: CTs came back through Shop. After a plant, watch Shop from cover."

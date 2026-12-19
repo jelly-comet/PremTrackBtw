@@ -3,17 +3,20 @@ name = "cs2-coach"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
-description = "AI match reviews from a local model (llama.cpp)"
+description = "AI match reviews: their shape and prompts, and a local model to write them (llama.cpp)"
 
 [features]
-# Pick one GPU backend at build time; without either the model runs on the CPU.
-cuda = ["llama-cpp-2/cuda"]
-vulkan = ["llama-cpp-2/vulkan"]
+# Running a model in-process compiles llama.cpp, so it is optional; without
+# it this crate is only the review's shape and prompts.
+local = ["dep:llama-cpp-2", "dep:minijinja", "dep:minijinja-contrib"]
+# Pick one GPU backend at build time; plain `local` runs the model on the CPU.
+cuda = ["local", "llama-cpp-2/cuda"]
+vulkan = ["local", "llama-cpp-2/vulkan"]
 
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-llama-cpp-2 = "0.1.161"
-minijinja = "3.1.0"
-minijinja-contrib = { version = "3.1.0", features = ["pycompat"] }
+llama-cpp-2 = { version = "0.1.161", optional = true }
+minijinja = { version = "3.1.0", optional = true }
+minijinja-contrib = { version = "3.1.0", features = ["pycompat"], optional = true }

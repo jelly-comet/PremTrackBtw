@@ -1,6 +1,6 @@
 //! The "AI review" group on the match page: a review of one player's match
-//! written by a local model (see `cs2a review`), shown if one is saved and
-//! written on request otherwise.
+//! written by Claude or a local model (see `cs2a review`), shown if one is
+//! saved and written on request otherwise.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use adw::prelude::*;
-use cs2_cli::review::Written;
+use cs2_cli::review::{Engine, Written, model_title};
 use gtk::glib;
 
 use crate::background;
@@ -66,22 +66,31 @@ fn load(t: Target) {
     glib::spawn_future_local(async move {
         match background(move || data::review_state(&db, match_id, steamid)).await {
             Ok(ReviewState::Saved(written)) => show(&t, &written),
-            Ok(ReviewState::Ready { model }) => {
+            Ok(ReviewState::Ready(engine)) => {
+                let subtitle = match engine {
+                    Engine::Claude(_) => {
+                        "Usually takes under a minute. Sends this match's stats to Anthropic through \
+                         your Claude account; other players' names are left out."
+                    }
+                    Engine::Local(_) => {
+                        "Takes about 10 seconds and uses the graphics card. Nothing leaves this computer."
+                    }
+                };
                 let row = adw::ActionRow::builder()
-                    .title(escape(&format!("Have {model} review this match")).as_str())
-                    .subtitle("Takes about 10 seconds and uses the graphics card. Nothing leaves this computer.")
+                    .title(escape(&format!("Have {} review this match", engine.title())).as_str())
+                    .subtitle(subtitle)
                     .build();
                 let button = gtk::Button::builder().label("Write review").valign(gtk::Align::Center).build();
                 button.add_css_class("suggested-action");
                 let target = t.clone();
-                button.connect_clicked(move |_| write(target.clone()));
+                button.connect_clicked(move |_| write(target.clone(), engine.clone()));
                 row.add_suffix(&button);
                 t.body.set_child(Some(&single(&row)));
             }
-            Ok(ReviewState::NoModel) => {
+            Ok(ReviewState::NoEngine(why)) => {
                 let row = adw::ActionRow::builder()
-                    .title("No model installed")
-                    .subtitle("Run “cs2a model pull” in a terminal to download one (6.7 GB), then reopen this match.")
+                    .title("Nothing to write a review with")
+                    .subtitle(escape(&why).as_str())
                     .build();
                 t.body.set_child(Some(&single(&row)));
             }
@@ -90,10 +99,16 @@ fn load(t: Target) {
     });
 }
 
-/// Have the model write a review, showing how far it is.
-fn write(t: Target) {
+/// Have the engine write a review, showing how far it is.
+fn write(t: Target, engine: Engine) {
     t.group.set_header_suffix(gtk::Widget::NONE);
-    let row = adw::ActionRow::builder().title("Loading the model…").build();
+    let row = match &engine {
+        Engine::Claude(_) => adw::ActionRow::builder()
+            .title(escape(&format!("{} is reviewing the match…", engine.title())).as_str())
+            .subtitle("This usually takes under a minute.")
+            .build(),
+        Engine::Local(_) => adw::ActionRow::builder().title("Loading the model…").build(),
+    };
     row.add_prefix(&adw::Spinner::new());
     t.body.set_child(Some(&single(&row)));
 
@@ -143,7 +158,12 @@ fn show(t: &Target, written: &Written) {
         let icon = gtk::Image::from_icon_name("dialog-warning-symbolic");
         icon.add_css_class("warning");
         row.add_prefix(&icon);
-        let area = ui::styled(&capitalize(&focus.area), &["caption", "dim-label"]);
+        let rounds = match focus.rounds.as_slice() {
+            [] => String::new(),
+            [one] => format!(" · round {one}"),
+            many => format!(" · rounds {}", many.iter().map(i32::to_string).collect::<Vec<_>>().join(", ")),
+        };
+        let area = ui::styled(&format!("{}{rounds}", capitalize(&focus.area)), &["caption", "dim-label"]);
         area.set_valign(gtk::Align::Start);
         area.set_margin_top(12);
         area.set_wrap(false);
@@ -159,7 +179,33 @@ fn show(t: &Target, written: &Written) {
     }
     content.append(&list);
 
-    let mut note = format!("Written by {} on {}.", data::model_title(&written.model), ui::date(written.created_at));
+    if !review.rewatch.is_empty() {
+        content.append(&ui::styled("Rewatch in the demo", &["heading"]));
+        let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+        list.add_css_class("boxed-list");
+        for r in &review.rewatch {
+            let row = adw::ActionRow::builder()
+                .title(escape(&format!("Round {} at {}", r.round, r.time)).as_str())
+                .subtitle(escape(&r.why).as_str())
+                .build();
+            row.add_prefix(&gtk::Image::from_icon_name("media-playback-start-symbolic"));
+            list.append(&row);
+        }
+        content.append(&list);
+    }
+    if !review.plan.is_empty() {
+        content.append(&ui::styled("Next match", &["heading"]));
+        let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+        list.add_css_class("boxed-list");
+        for (i, step) in review.plan.iter().enumerate() {
+            let row = adw::ActionRow::builder().title(escape(step).as_str()).build();
+            row.add_prefix(&ui::styled(&(i + 1).to_string(), &["heading", "numeric", "dim-label"]));
+            list.append(&row);
+        }
+        content.append(&list);
+    }
+
+    let mut note = format!("Written by {} on {}.", model_title(&written.model), ui::date(written.created_at));
     if !written.unsupported.is_empty() {
         note.push_str(&format!(
             " It mentions numbers that aren't in the match's stats, so check them: {}.",
@@ -178,7 +224,10 @@ fn show(t: &Target, written: &Written) {
         .build();
     again.add_css_class("flat");
     let target = t.clone();
-    again.connect_clicked(move |_| write(target.clone()));
+    again.connect_clicked(move |_| match Engine::resolve(None) {
+        Ok(engine) => write(target.clone(), engine),
+        Err(e) => failed(&target, &e),
+    });
     t.group.set_header_suffix(Some(&again));
 }
 

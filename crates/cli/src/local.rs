@@ -98,6 +98,12 @@ pub fn default_db_path() -> Result<PathBuf> {
         .join("cs2-demo/matches.db"))
 }
 
+/// Coaching knowledge (`.md` and `.txt` files) that Claude reads with every
+/// match it reviews.
+pub fn knowledge_dir() -> Result<PathBuf> {
+    Ok(dirs::data_dir().context("no data folder found")?.join("cs2-demo/knowledge"))
+}
+
 /// Where models for `cs2a review` live.
 pub fn models_dir() -> Result<PathBuf> {
     Ok(dirs::data_dir().context("no data folder found; pass --model")?.join("cs2-demo/models"))

@@ -16,11 +16,12 @@ This repo builds two programs: `cs2a` (the CLI, `crates/cli`) and `cs2a-gnome`
    - Both programs (the default, and what "update" or "reinstall" means):
      `.claude/skills/install/scripts/install.sh`
    - CLI only, e.g. on a machine without GTK: `… install.sh --cli`
-   - With the AI coach (`cs2a review`, and the app's "AI review" group): add
-     `--features cuda` on an NVIDIA GPU, `--features vulkan` on any other GPU,
-     or `--features ai` for CPU only. Check which the installed build has with
-     `cs2a review` (a build without it says so), and keep the same one when
-     updating: a plain install would silently drop the AI coach.
+   - AI reviews by Claude need no feature, only the `claude` command. For
+     reviews by a local model as well, add `--features cuda` on an NVIDIA GPU,
+     `--features vulkan` on any other GPU, or `--features ai` for CPU only.
+     Check whether the installed build has it with
+     `cs2a review --model gemma-12b` (a build without it says so), and keep
+     the same one when updating: a plain install would silently drop it.
    - Removal: `… install.sh --uninstall`. It keeps the match database and
      settings; say so, and delete those only if the user asks in so many words,
      since they hold every analyzed match.

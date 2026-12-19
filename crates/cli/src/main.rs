@@ -129,8 +129,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// An AI coach's review of one match, written on this machine by a local
-    /// model (a .gguf file; needs a build with `--features cuda`, `vulkan` or `ai`).
+    /// An AI coach's review of one match: by Claude (through the Claude Code
+    /// command and your account), or by a local model on this machine.
     Review {
         /// Which match: 1 is your newest, in the order `cs2a history` lists them.
         #[arg(default_value_t = 1)]
@@ -144,8 +144,9 @@ enum Command {
         /// Who to rank against: lobbies (players in your matches), L1…L10, or an Elo band.
         #[arg(short, long, default_value = "lobbies")]
         group: String,
-        /// A model from `cs2a model list`, or a .gguf file. Defaults to the
-        /// best installed model.
+        /// Who writes it: a Claude model (sonnet, opus), a local model from
+        /// `cs2a model list`, or a .gguf file. Defaults to Claude Sonnet if
+        /// Claude Code is installed, else the best local model.
         #[arg(short, long, env = "CS2A_MODEL")]
         model: Option<String>,
         /// Write a new review even if one is saved for this match and model.
@@ -405,12 +406,13 @@ fn main() -> Result<()> {
             let store = open_store()?;
             let steamid = resolve_player(&store, player)?;
             let choice = skills::group_choice(&group, steamid)?;
-            let f = review::facts(&store, steamid, review::Which::Nth(nth), &choice, last)?;
+            let engine = review::Engine::resolve(model.as_deref())?;
+            let f = review::facts(&store, steamid, review::Which::Nth(nth), &choice, last, engine.depth())?;
             if facts {
                 println!("{}", serde_json::to_string_pretty(&f.json)?);
                 return Ok(());
             }
-            write_review(&store, &f, model, fresh, json)?;
+            write_review(&store, &f, &engine, fresh, json)?;
         }
         Command::Model { action } => {
             let dir = local::models_dir()?;
@@ -461,39 +463,27 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(feature = "ai"))]
-fn write_review(_: &Store, _: &review::Facts, _: Option<String>, _: bool, _: bool) -> Result<()> {
-    bail!(
-        "this cs2a was built without the AI coach; rebuild with `--features cuda` \
-         (NVIDIA), `--features vulkan` (any GPU) or `--features ai` (CPU only). \
-         `cs2a review --facts` works without it"
-    )
-}
-
-/// Print the review of a match: the saved one if there is one for this
-/// model, else a new one, which is then saved.
-#[cfg(feature = "ai")]
-fn write_review(store: &Store, facts: &review::Facts, model: Option<String>, fresh: bool, json: bool) -> Result<()> {
+/// Print the review of a match: the saved one if this engine already wrote
+/// one, else a new one, which is then saved.
+fn write_review(store: &Store, facts: &review::Facts, engine: &review::Engine, fresh: bool, json: bool) -> Result<()> {
     use std::io::{IsTerminal, Write};
 
-    let dir = local::models_dir()?;
-    let model = match model {
-        Some(m) => models::resolve(&dir, &m)?,
-        None => models::default_model(&dir)?,
-    };
-    if !fresh && let Some(saved) = review::saved(store, facts, &model)? {
+    if !fresh && let Some(saved) = review::saved(store, facts, engine)? {
         print_review(facts, &saved, json)?;
-        eprintln!("\nWritten {} by {}; `--fresh` writes a new one", history::date(saved.created_at), saved.model);
+        eprintln!("\nWritten {} by {}; `--fresh` writes a new one", history::date(saved.created_at), engine.title());
         return Ok(());
     }
 
     let progress = std::io::stderr().is_terminal();
     if progress {
-        eprint!("Loading the model…");
+        match engine {
+            review::Engine::Claude(_) => eprint!("{} is reviewing the match; this usually takes under a minute…", engine.title()),
+            review::Engine::Local(_) => eprint!("Loading the model…"),
+        }
     }
     let started = std::time::Instant::now();
     let mut pieces = 0;
-    let written = review::write(store, facts, &model, |_| {
+    let written = review::write(store, facts, engine, |_| {
         pieces += 1;
         if progress {
             eprint!("\r\x1b[KWriting the review… {pieces} tokens");
@@ -505,11 +495,10 @@ fn write_review(store: &Store, facts: &review::Facts, model: Option<String>, fre
     }
     let written = written?;
     print_review(facts, &written, json)?;
-    eprintln!("\nWritten by {} in {:.1} s", written.model, started.elapsed().as_secs_f32());
+    eprintln!("\nWritten by {} in {:.0} s", engine.title(), started.elapsed().as_secs_f32());
     Ok(())
 }
 
-#[cfg(feature = "ai")]
 fn print_review(facts: &review::Facts, written: &review::Written, json: bool) -> Result<()> {
     let review = &written.review;
     if json {
@@ -528,7 +517,12 @@ fn print_review(facts: &review::Facts, written: &review::Written, json: bool) ->
     println!("{}\n", review.summary);
     println!("Work on");
     for (i, f) in review.focus.iter().enumerate() {
-        println!("  {}. {} ({})", i + 1, f.title, f.area);
+        let rounds = match f.rounds.as_slice() {
+            [] => String::new(),
+            [one] => format!(", round {one}"),
+            many => format!(", rounds {}", many.iter().map(i32::to_string).collect::<Vec<_>>().join(", ")),
+        };
+        println!("  {}. {} ({}{rounds})", i + 1, f.title, f.area);
         println!("     {}", f.evidence);
         println!("     → {}", f.advice);
     }
@@ -538,9 +532,21 @@ fn print_review(facts: &review::Facts, written: &review::Written, json: bool) ->
             println!("  + {s}");
         }
     }
+    if !review.rewatch.is_empty() {
+        println!("\nRewatch");
+        for r in &review.rewatch {
+            println!("  Round {} at {}: {}", r.round, r.time, r.why);
+        }
+    }
+    if !review.plan.is_empty() {
+        println!("\nNext match");
+        for (i, step) in review.plan.iter().enumerate() {
+            println!("  {}. {step}", i + 1);
+        }
+    }
     if !written.unsupported.is_empty() {
         println!(
-            "\nnote: the model wrote numbers that aren't in the match facts, so check them: {}",
+            "\nnote: the review has numbers that aren't in the match facts, so check them: {}",
             written.unsupported.join(", ")
         );
     }

@@ -177,7 +177,6 @@ fn content(m: StoredMatch, s: Option<Rc<Summary>>, db: &Path) -> gtk::Widget {
     ui::page(&root, 1200).upcast()
 }
 
-#[cfg_attr(not(feature = "ai"), allow(unused_variables))]
 fn player_panel(p: &StoredPlayer, s: Option<&Summary>, db: &Path, match_id: i64) -> gtk::Widget {
     let r = &p.report;
     let mine = s.filter(|s| s.steamid == r.steamid && s.matches.len() > 1);
@@ -196,7 +195,6 @@ fn player_panel(p: &StoredPlayer, s: Option<&Summary>, db: &Path, match_id: i64)
         head.append(&badge);
     }
     b.append(&head);
-    #[cfg(feature = "ai")]
     b.append(&super::ai_review::section(db.to_path_buf(), match_id, r.steamid));
     let g = ui::group("Insights", None);
     g.add(&ui::insights_list(&r.insights.iter().collect::<Vec<_>>(), "No insights."));

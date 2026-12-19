@@ -1,22 +1,36 @@
-//! The review itself: the prompt, the shape of the answer, and a check that
-//! the model only quoted numbers it was given.
+//! The review itself: its shape, the prompts that ask for it, and a check
+//! that the model only quoted numbers it was given.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::Coach;
+/// Bump when a prompt or the answer's shape changes, so cached reviews are redone.
+pub const PROMPT_VERSION: u32 = 2;
 
-/// Bump when the prompt or the answer's shape changes, so cached reviews are redone.
-pub const PROMPT_VERSION: u32 = 1;
+/// How much a review covers, which follows from the model writing it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Depth {
+    /// From the match's numbers alone: what a small local model can handle.
+    Brief,
+    /// Also from every round and death: patterns across the match, rounds
+    /// worth rewatching and a plan. Needs a strong model.
+    Full,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Review {
-    /// Two or three sentences on how the match went.
+    /// How the match went, in a few sentences.
     pub summary: String,
     /// What to work on, most important first.
     pub focus: Vec<Focus>,
     pub strengths: Vec<String>,
+    /// Rounds worth watching again in the demo ([`Depth::Full`] only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rewatch: Vec<Rewatch>,
+    /// Two or three things to do next match ([`Depth::Full`] only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,41 +40,100 @@ pub struct Focus {
     pub title: String,
     /// The facts behind it, with their numbers.
     pub evidence: String,
-    /// One concrete thing to practise or do differently.
+    /// What to practise or do differently.
     pub advice: String,
+    /// The rounds it showed in ([`Depth::Full`] only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rounds: Vec<i32>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Rewatch {
+    pub round: i32,
+    /// Time into the round, as `m:ss`.
+    pub time: String,
+    /// What to look for.
+    pub why: String,
+}
+
+const AREAS: [&str; 5] = ["aim", "movement", "utility", "positioning", "impact"];
 
 /// The JSON schema a review must follow.
-pub fn schema() -> Value {
-    let text = |max: u32| json!({ "type": "string", "minLength": 10, "maxLength": max });
-    json!({
-        "type": "object",
-        "properties": {
-            "summary": text(400),
-            "focus": {
-                "type": "array",
-                "minItems": 1,
-                "maxItems": 3,
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "area": { "enum": ["aim", "movement", "utility", "positioning", "impact"] },
-                        "title": { "type": "string", "minLength": 3, "maxLength": 60 },
-                        "evidence": text(500),
-                        "advice": text(300),
+///
+/// The brief one carries its length limits, because a grammar enforces it
+/// token by token. The full one leaves them to the instructions: hosted
+/// models accept only a plain subset of JSON schema.
+pub fn schema(depth: Depth) -> Value {
+    match depth {
+        Depth::Brief => {
+            let text = |max: u32| json!({ "type": "string", "minLength": 10, "maxLength": max });
+            json!({
+                "type": "object",
+                "properties": {
+                    "summary": text(400),
+                    "focus": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 3,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "area": { "enum": AREAS },
+                                "title": { "type": "string", "minLength": 3, "maxLength": 60 },
+                                "evidence": text(500),
+                                "advice": text(300),
+                            },
+                            "required": ["area", "title", "evidence", "advice"],
+                            "additionalProperties": false,
+                        },
                     },
-                    "required": ["area", "title", "evidence", "advice"],
-                    "additionalProperties": false,
+                    "strengths": { "type": "array", "minItems": 0, "maxItems": 2, "items": text(200) },
                 },
-            },
-            "strengths": { "type": "array", "minItems": 0, "maxItems": 2, "items": text(200) },
-        },
-        "required": ["summary", "focus", "strengths"],
-        "additionalProperties": false,
-    })
+                "required": ["summary", "focus", "strengths"],
+                "additionalProperties": false,
+            })
+        }
+        Depth::Full => {
+            let text = json!({ "type": "string" });
+            json!({
+                "type": "object",
+                "properties": {
+                    "summary": text,
+                    "focus": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "area": { "type": "string", "enum": AREAS },
+                                "title": text,
+                                "rounds": { "type": "array", "items": { "type": "integer" } },
+                                "evidence": text,
+                                "advice": text,
+                            },
+                            "required": ["area", "title", "rounds", "evidence", "advice"],
+                            "additionalProperties": false,
+                        },
+                    },
+                    "strengths": { "type": "array", "items": text },
+                    "rewatch": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": { "round": { "type": "integer" }, "time": text, "why": text },
+                            "required": ["round", "time", "why"],
+                            "additionalProperties": false,
+                        },
+                    },
+                    "plan": { "type": "array", "items": text },
+                },
+                "required": ["summary", "focus", "strengths", "rewatch", "plan"],
+                "additionalProperties": false,
+            })
+        }
+    }
 }
 
-const INSTRUCTIONS: &str = "\
+const BRIEF: &str = "\
 You are a Counter-Strike 2 coach reviewing one match for the player. Below are facts \
 computed from the match demo. Each skill has the player's value in this match, their \
 average over their earlier matches, and `rank`: the share of comparable players they \
@@ -80,16 +153,83 @@ positions, weapons or events that are not in the facts. A single match is a smal
 sample, so do not build a focus on a skill that only happened once or twice. Address \
 the player as \"you\". Plain English, no markdown.";
 
-/// The whole prompt for a review of `facts`.
-pub fn prompt(facts: &Value) -> Result<String> {
-    Ok(format!("{INSTRUCTIONS}\n\nFacts:\n{}", serde_json::to_string_pretty(facts)?))
+const FULL: &str = "\
+You are an experienced Counter-Strike 2 coach reviewing one match for a player who \
+wants to improve. You are given facts computed from the match demo, as JSON. You \
+cannot watch the demo: everything you say must follow from these facts.
+
+What the facts hold:
+- `match`: the result and the player's totals.
+- `skills`: for each skill, the player's value in this match, their average over their \
+earlier matches, whether that is better or worse, and `rank`: the share of comparable \
+players they beat in that skill (better than 5% is very weak, better than 95% is very \
+strong). A rank is not a value.
+- `problems_found` and `strengths_found`: notes from fixed rules. Treat them as hints; \
+where they disagree with a skill's rank, trust the rank.
+- `rounds`: every round the player played, with their side, the result, both teams' \
+equipment value (a low one is an eco or force buy), the player's kills and damage, and \
+whether they died.
+- `deaths`: every death of the player, with the round and time, where they stood, how \
+many were alive on each side just before (their team first, themselves included), \
+who killed them from where and how, and notes: whether a teammate traded the death \
+and after how long, how far the nearest teammate was, who had whom in view first, \
+the health they went into the fight with, whether they were flashed, reloading or \
+running, and the grenades they died holding. Other players are called Enemy 1, \
+Teammate 2 and so on.
+
+How to review:
+- Look for patterns across the deaths before looking at totals: the same place or the \
+same enemy several times, dying far from teammates and untraded, being seen first, \
+taking fights on low health, dying early in rounds or first on a side, dying with \
+grenades unused, dying while running or reloading, losing rounds with a player \
+advantage. A pattern needs at least two rounds; one death is an incident.
+- Tie the skills to the deaths where they explain each other (for example slow time to \
+damage and being seen first).
+- Weigh context: an untraded death in a 1v3 or after the round was decided costs \
+little; an opening death in a 5v5 on a full buy costs a lot.
+- Say what the player should do differently, concretely: where to stand or not stand, \
+when to use which grenade, when to wait for a teammate, what to drill and for how long. \
+No generic advice that would fit any match.
+
+Write the review as JSON:
+- summary: three to five sentences. How the match went, and the one thing that most \
+decided the player's result.
+- focus: two to four things to work on, most important first. `title` names the \
+pattern in a few words. `rounds` lists the rounds it showed in (empty if it comes \
+from the skills alone). `evidence` gives the facts behind it, with rounds, places and \
+numbers. `advice` is what to do about it, in two to four sentences.
+- strengths: one to three things that went well, each with the fact that shows it.
+- rewatch: up to four rounds worth watching again in the demo, each with the time into \
+the round (`m:ss`, a few seconds before the moment) and what to look for.
+- plan: two or three short instructions for the next match, the kind a player can \
+keep in their head.
+
+Rules: use only numbers, rounds, places and weapons that appear in the facts, copied \
+exactly; you may count deaths yourself. Never invent what you cannot know: what the \
+player was thinking, what was said, what teammates should have done. Address the \
+player as \"you\". Be direct and specific, not harsh. Plain English, no markdown.";
+
+/// What the model is told to do, before the facts.
+pub fn instructions(depth: Depth) -> &'static str {
+    match depth {
+        Depth::Brief => BRIEF,
+        Depth::Full => FULL,
+    }
 }
 
-impl Coach {
-    /// Review a match from `facts` (as built by `cs2a review --facts`).
-    /// `on_text` gets the raw JSON answer as it is written.
+/// Instructions and facts as one prompt, for models without a separate
+/// system prompt.
+pub fn prompt(facts: &Value, depth: Depth) -> Result<String> {
+    Ok(format!("{}\n\nFacts:\n{}", instructions(depth), serde_json::to_string_pretty(facts)?))
+}
+
+#[cfg(feature = "local")]
+impl crate::Coach {
+    /// A brief review of a match from `facts` (as built by `cs2a review
+    /// --facts`). `on_text` gets the raw JSON answer as it is written.
     pub fn review(&self, facts: &Value, on_text: impl FnMut(&str)) -> Result<Review> {
-        let answer = self.generate_json(&prompt(facts)?, &schema(), on_text)?;
+        use anyhow::Context;
+        let answer = self.generate_json(&prompt(facts, Depth::Brief)?, &schema(Depth::Brief), on_text)?;
         serde_json::from_str(&answer).context("the model's answer wasn't a valid review")
     }
 }
@@ -101,7 +241,9 @@ pub fn unsupported_numbers(review: &Review, facts: &Value) -> Vec<String> {
     let known: Vec<f64> = numbers(&facts.to_string()).into_iter().map(|(n, _)| n).collect();
     let mut out = Vec::new();
     let focus = review.focus.iter().flat_map(|f| [&f.title, &f.evidence, &f.advice]);
-    for text in [&review.summary].into_iter().chain(focus).chain(&review.strengths) {
+    let rewatch = review.rewatch.iter().map(|r| &r.why);
+    let texts = [&review.summary].into_iter().chain(focus).chain(&review.strengths).chain(rewatch).chain(&review.plan);
+    for text in texts {
         for (n, decimals) in numbers(text) {
             let slack = 0.5 * 10f64.powi(-(decimals as i32)) + 1e-9;
             let text = format!("{n:.*}", decimals);
@@ -151,13 +293,27 @@ mod tests {
                 title: String::new(),
                 evidence: evidence.into(),
                 advice: String::new(),
+                rounds: vec![],
             }],
             strengths: vec![],
+            rewatch: vec![],
+            plan: vec![],
         };
         assert!(unsupported_numbers(&review("31% accuracy, percentile 22"), &facts).is_empty());
         assert_eq!(unsupported_numbers(&review("45% accuracy over 9 rounds"), &facts), ["45", "9"]);
         let mut inverted = review("31% accuracy");
         inverted.strengths.push("69% of your shots missed".into());
         assert_eq!(unsupported_numbers(&inverted, &facts), ["69"]);
+    }
+
+    #[test]
+    fn brief_reviews_read_as_full_ones_and_stay_brief_when_saved() {
+        let brief = r#"{"summary":"s","focus":[{"area":"aim","title":"t","evidence":"e","advice":"a"}],"strengths":[]}"#;
+        let review: Review = serde_json::from_str(brief).expect("a brief review");
+        assert!(review.rewatch.is_empty() && review.plan.is_empty() && review.focus[0].rounds.is_empty());
+        assert_eq!(serde_json::to_string(&review).expect("json"), brief);
+        for depth in [Depth::Brief, Depth::Full] {
+            assert_eq!(schema(depth)["type"], "object");
+        }
     }
 }

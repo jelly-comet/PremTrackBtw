@@ -29,7 +29,6 @@ cs2a faceit import                     # import FACEIT demos from ~/Downloads wi
 cs2a skills [--group lobbies|L10|2.5k] # percentile per skill and your focus areas
 cs2a compare --lobbies                 # vs the other players in your own matches
 cs2a deaths                            # how you died in your newest match, death by death
-cs2a model pull                        # one-time, for `cs2a review`: download the AI model (6.7 GB)
 cs2a review                            # an AI coach's review of your newest match (see "AI review")
 cs2a compare [--level 10]              # your recent matches vs FACEIT players by skill level
 cs2a compare --elo                     # vs level-10 Elo bands: 2.0k, 2.5k, 2.8k, 3.2k+
@@ -144,52 +143,66 @@ their Leetify stats.
 
 ## AI review
 
-`cs2a review` has a local model write a review of one match: a short summary,
-up to three things to work on (with the numbers behind them and one piece of
-advice each), and what went well. `cs2a review 3` reviews your third-newest
-match. Nothing leaves your machine; the model runs inside `cs2a` with
-[llama.cpp](https://github.com/ggml-org/llama.cpp).
+`cs2a review` has an AI coach review one match (`cs2a review 3` for your
+third-newest). By default that is **Claude**, through the
+[Claude Code](https://claude.com/claude-code) command and the account it is
+signed in with (`claude auth login`), so reviews count against that account's
+usage. Claude gets the match's stats, every skill against your earlier matches
+(`--last`) and its rank in a group (`--group`, as in `cs2a skills`), every
+round, and every one of your deaths as `cs2a deaths` shows them. It writes:
 
-It is off by default because it compiles llama.cpp, which takes a few minutes.
-Install with a GPU backend:
+- a summary of how the match went;
+- two to four things to work on, each with the rounds it showed in, the facts
+  behind it and what to do about it;
+- what went well;
+- rounds worth rewatching in the demo, with the time and what to look for;
+- a short plan for the next match.
+
+```bash
+cs2a review                    # Claude Sonnet
+cs2a review --model opus       # a stronger, slower model
+cs2a review --fresh            # write a new one instead of showing the saved one
+cs2a review --facts            # print exactly what the model is given, and stop
+```
+
+Claude runs without tools and without your own Claude Code setup: it gets the
+facts and returns the review. Other players appear as "Enemy 1" or
+"Teammate 2"; their names are not sent. Numbers in a review that aren't in the
+facts are flagged below it.
+
+**Coaching knowledge.** Every `.md` or `.txt` file in
+`~/.local/share/cs2-demo/knowledge/` is given to Claude with each match, as
+reference to explain what it sees and choose advice from: map callouts and
+default setups, utility line-ups, your role, what you are working on.
+
+**A local model instead.** Nothing leaves your machine, but the review is
+shorter and shallower: a summary, up to three things to work on and what went
+well, from the match's stats alone. It needs a build that compiles
+[llama.cpp](https://github.com/ggml-org/llama.cpp), which takes a few minutes:
 
 ```bash
 cargo install --path crates/cli --features cuda     # NVIDIA, needs the CUDA toolkit
 cargo install --path crates/cli --features vulkan   # any GPU, needs the Vulkan SDK
 cargo install --path crates/cli --features ai       # CPU only (slow)
-```
 
-The desktop app takes the same features (`cargo install --path crates/gnome
---features cuda`). It then shows an **AI review** group on a match's page, for
-the player picked: the saved review, or a button to write one. The model is
-loaded for the one review and unloaded again, so it doesn't hold video memory
-while you play. The app and `cs2a review` share their saved reviews.
-
-Then download a model:
-
-```bash
 cs2a model pull                # Gemma 4 12B, 6.7 GB; needs about 10 GB of video memory
 cs2a model list                # known models and which are installed
-cs2a model remove gemma-12b
+cs2a review --model gemma-12b  # or the path of any chat model in GGUF format
 ```
 
-A download that breaks off continues where it stopped when you run it again,
-and the file is checked against its checksum before it is used. Models live in
-`~/.local/share/cs2-demo/models/`. `cs2a review` uses the best one installed;
-`--model` (or `CS2A_MODEL`) takes another name from the list, or the path of
-any chat model in GGUF format.
+A local model is also what `cs2a review` uses when Claude Code isn't installed.
+A download that breaks off continues where it stopped, and the file is checked
+against its checksum. The model is loaded for the one review and unloaded
+again, so it doesn't hold video memory while you play.
 
-A review is saved in the match database, so asking again shows it at once.
-`--fresh` writes a new one. Saved reviews are per model and comparison
-(`--group`, `--last`), and are dropped when the match is analyzed again or
-gets new Leetify stats.
+Reviews are saved in the match database per model and comparison, so asking
+again shows the saved one at once. They are dropped when the match is analyzed
+again or gets new Leetify stats.
 
-The model never sees the demo. It gets the facts the analysis already worked
-out: the match's stats, every skill's value against your earlier matches
-(`--last`) and its percentile in a group (`--group`, as in `cs2a skills`), and
-the coaching notes. `cs2a review --facts` prints exactly that, and works
-without the AI build. The answer is forced into a fixed shape, and numbers it
-quotes that aren't in the facts are flagged below the review.
+The desktop app shows the same on a match's page, in an **AI review** group
+for the player picked: the saved review, or a button to write one. It takes
+the same build features for local models (`cargo install --path crates/gnome
+--features cuda`).
 
 ## Older matches
 

@@ -1,6 +1,5 @@
 //! The main window's tabs, plus the match page pushed on top of them.
 
-#[cfg(feature = "ai")]
 mod ai_review;
 pub mod compare;
 pub mod match_detail;

@@ -5,6 +5,8 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result, bail};
 use cs2_analysis::timeline::{Death, Timeline};
+#[cfg(test)]
+use cs2_analysis::timeline::Grenades;
 use cs2_store::{PlayerMatch, Store};
 
 use crate::review::Which;
@@ -15,6 +17,10 @@ const UNITS_PER_METRE: f32 = 52.5;
 const RUNNING_SPEED: f32 = 150.0;
 /// Sightings closer together than this count as seeing each other at once.
 const SAME_MOMENT_SECONDS: f32 = 0.1;
+/// A teammate further away than this can rarely trade a death in time.
+const TRADE_METRES: f32 = 20.0;
+/// Going into a fight on this much health or less is fighting hurt.
+const HURT_HEALTH: i32 = 50;
 
 pub struct MatchDeaths {
     pub played: PlayerMatch,
@@ -168,6 +174,76 @@ pub fn notes(d: &Death) -> Vec<String> {
     out
 }
 
+/// A known way of dying, as a coach would name it, worked out from what the
+/// demo recorded about the death.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Lesson {
+    /// The enemy had you in view first, or you never saw them.
+    CaughtOffGuard,
+    /// You had them in view first and still lost the fight.
+    LostAfterSeeingFirst,
+    /// No teammate close enough to trade, and nobody did.
+    NoTrade,
+    Outnumbered,
+    Running,
+    Hurt,
+    Blind,
+    Reloading,
+    /// A flash, HE or molotov still in hand. Smokes and decoys don't count:
+    /// they are often kept for later on purpose.
+    UtilityUnused,
+}
+
+impl Lesson {
+    pub fn label(self) -> &'static str {
+        match self {
+            Lesson::CaughtOffGuard => "caught by an enemy who saw you first",
+            Lesson::LostAfterSeeingFirst => "saw the enemy first and still lost the fight",
+            Lesson::NoTrade => "no teammate close enough to trade you",
+            Lesson::Outnumbered => "took a fight with fewer players alive than the enemy",
+            Lesson::Running => "shot while running",
+            Lesson::Hurt => "took the fight already hurt",
+            Lesson::Blind => "died while flashed",
+            Lesson::Reloading => "died while reloading",
+            Lesson::UtilityUnused => "died with a flash, HE or molotov unused",
+        }
+    }
+}
+
+/// What a death teaches. Deaths that cost nothing (after the round was
+/// decided), to a teammate, or without a killer teach nothing.
+pub fn lessons(d: &Death) -> Vec<Lesson> {
+    if d.after_round_end || d.teamkill || d.killer.is_none() {
+        return Vec::new();
+    }
+    let blind_shot = d.through_smoke || d.wallbang;
+    let caught = match (d.victim_saw_seconds, d.killer_saw_seconds) {
+        (Some(you), Some(they)) => they - you > SAME_MOMENT_SECONDS,
+        (None, Some(_)) => !blind_shot,
+        _ => false,
+    };
+    let saw_first = match (d.victim_saw_seconds, d.killer_saw_seconds) {
+        (Some(you), Some(they)) => you - they > SAME_MOMENT_SECONDS,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    let g = d.grenades;
+    [
+        (caught, Lesson::CaughtOffGuard),
+        (saw_first, Lesson::LostAfterSeeingFirst),
+        (!d.traded && d.nearest_teammate.is_some_and(|u| metres(u) > TRADE_METRES), Lesson::NoTrade),
+        (d.alive_team < d.alive_enemies, Lesson::Outnumbered),
+        (d.speed > RUNNING_SPEED, Lesson::Running),
+        (d.health > 0 && d.health <= HURT_HEALTH, Lesson::Hurt),
+        (d.blind_seconds > 0.0, Lesson::Blind),
+        (d.reloading, Lesson::Reloading),
+        (g.flash + g.he + g.fire > 0, Lesson::UtilityUnused),
+    ]
+    .into_iter()
+    .filter_map(|(applies, lesson)| applies.then_some(lesson))
+    .collect()
+}
+
 pub fn print(m: &MatchDeaths) {
     let p = &m.played;
     let deaths: Vec<&Death> = m.mine().collect();
@@ -191,8 +267,71 @@ pub fn print(m: &MatchDeaths) {
             None => println!("    by {}", d.weapon),
         }
         println!("    {}", notes(d).join(" · "));
+        let lessons: Vec<&str> = lessons(d).into_iter().map(Lesson::label).collect();
+        if !lessons.is_empty() {
+            println!("    → {}", lessons.join(" · "));
+        }
     }
     if deaths.is_empty() {
         println!("You didn't die in this match.");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn death() -> Death {
+        Death {
+            killer: Some(2),
+            health: 100,
+            alive_team: 5,
+            alive_enemies: 5,
+            nearest_teammate: Some(5.0 * 52.5),
+            victim_saw_seconds: Some(1.0),
+            killer_saw_seconds: Some(1.0),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_even_fight_teaches_nothing() {
+        assert!(lessons(&death()).is_empty());
+    }
+
+    #[test]
+    fn names_who_saw_whom_first() {
+        let caught = Death { killer_saw_seconds: Some(1.5), ..death() };
+        assert_eq!(lessons(&caught), [Lesson::CaughtOffGuard]);
+        let never = Death { victim_saw_seconds: None, ..death() };
+        assert_eq!(lessons(&never), [Lesson::CaughtOffGuard]);
+        // Shot through a smoke you couldn't see through is not being caught out.
+        let smoke = Death { victim_saw_seconds: None, through_smoke: true, ..death() };
+        assert!(lessons(&smoke).is_empty());
+        let lost = Death { victim_saw_seconds: Some(1.5), ..death() };
+        assert_eq!(lessons(&lost), [Lesson::LostAfterSeeingFirst]);
+    }
+
+    #[test]
+    fn a_far_teammate_is_no_trade_unless_they_traded() {
+        let alone = Death { nearest_teammate: Some(30.0 * 52.5), ..death() };
+        assert_eq!(lessons(&alone), [Lesson::NoTrade]);
+        assert!(lessons(&Death { traded: true, ..alone }).is_empty());
+    }
+
+    #[test]
+    fn only_deaths_that_cost_something_teach() {
+        let running = Death { speed: 240.0, ..death() };
+        assert_eq!(lessons(&running), [Lesson::Running]);
+        assert!(lessons(&Death { after_round_end: true, ..running.clone() }).is_empty());
+        assert!(lessons(&Death { killer: None, ..running }).is_empty());
+    }
+
+    #[test]
+    fn smokes_kept_for_later_are_not_unused_utility() {
+        let smoke = Death { grenades: Grenades { smoke: 1, ..Default::default() }, ..death() };
+        assert!(lessons(&smoke).is_empty());
+        let flash = Death { grenades: Grenades { flash: 1, ..Default::default() }, ..death() };
+        assert_eq!(lessons(&flash), [Lesson::UtilityUnused]);
     }
 }
