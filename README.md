@@ -134,6 +134,12 @@ cargo install --path crates/cli --features vulkan   # any GPU, needs the Vulkan 
 cargo install --path crates/cli --features ai       # CPU only (slow)
 ```
 
+The desktop app takes the same features (`cargo install --path crates/gnome
+--features cuda`). It then shows an **AI review** group on a match's page, for
+the player picked: the saved review, or a button to write one. The model is
+loaded for the one review and unloaded again, so it doesn't hold video memory
+while you play. The app and `cs2a review` share their saved reviews.
+
 Then download a model:
 
 ```bash

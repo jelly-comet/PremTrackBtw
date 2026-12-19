@@ -9,6 +9,14 @@ description = "GNOME app for the cs2a match history"
 name = "cs2a-gnome"
 path = "src/main.rs"
 
+[features]
+# The "AI review" group on the match page: reviews written by a local model.
+# Building it compiles llama.cpp, so it is off by default. Pick a GPU backend
+# with cuda or vulkan; plain `ai` runs the model on the CPU.
+ai = ["cs2-cli/ai"]
+cuda = ["ai", "cs2-cli/cuda"]
+vulkan = ["ai", "cs2-cli/vulkan"]
+
 [dependencies]
 cs2-analysis = { path = "../analysis" }
 cs2-cli = { path = "../cli" }

@@ -382,7 +382,7 @@ fn main() -> Result<()> {
             let store = open_store()?;
             let steamid = resolve_player(&store, player)?;
             let choice = skills::group_choice(&group, steamid)?;
-            let f = review::facts(&store, steamid, nth, &choice, last)?;
+            let f = review::facts(&store, steamid, review::Which::Nth(nth), &choice, last)?;
             if facts {
                 println!("{}", serde_json::to_string_pretty(&f.json)?);
                 return Ok(());
@@ -458,63 +458,37 @@ fn write_review(store: &Store, facts: &review::Facts, model: Option<String>, fre
         Some(m) => models::resolve(&dir, &m)?,
         None => models::default_model(&dir)?,
     };
-    let name = model.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let version = format!("{}.{}", cs2_coach::PROMPT_VERSION, review::FACTS_VERSION);
-    let key = cs2_store::ReviewKey {
-        match_id: facts.played.match_id,
-        steamid: facts.played.report.steamid,
-        model: &name,
-        compared: &facts.compared,
-        version: &version,
-    };
-
-    if !fresh && let Some(saved) = store.review(key)? {
-        let review: cs2_coach::Review = serde_json::from_str(&saved.review).context("reading the saved review")?;
-        // Check against the facts it was written from: ranks shift as matches are added.
-        let written_from = serde_json::from_str(&saved.facts).context("reading the saved review's facts")?;
-        print_review(facts, &review, &written_from, json)?;
-        eprintln!("\nWritten {} by {name}; `--fresh` writes a new one", history::date(saved.created_at));
+    if !fresh && let Some(saved) = review::saved(store, facts, &model)? {
+        print_review(facts, &saved, json)?;
+        eprintln!("\nWritten {} by {}; `--fresh` writes a new one", history::date(saved.created_at), saved.model);
         return Ok(());
     }
 
     let progress = std::io::stderr().is_terminal();
     if progress {
-        eprint!("Loading {name}…");
+        eprint!("Loading the model…");
     }
     let started = std::time::Instant::now();
-    // A new seed each time, so `--fresh` gives a different review of the same facts.
-    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos());
-    let coach = cs2_coach::Coach::load(&model, cs2_coach::Options { seed, ..Default::default() })?;
-    let loaded = started.elapsed();
     let mut pieces = 0;
-    let review = coach.review(&facts.json, |_| {
+    let written = review::write(store, facts, &model, |_| {
         pieces += 1;
         if progress {
             eprint!("\r\x1b[KWriting the review… {pieces} tokens");
             let _ = std::io::stderr().flush();
         }
-    })?;
+    });
     if progress {
         eprint!("\r\x1b[K");
     }
-    store.save_review(key, &serde_json::to_string(&review)?, &facts.json.to_string())?;
-    print_review(facts, &review, &facts.json, json)?;
-    eprintln!(
-        "\n{name} on {} · loaded in {:.1} s, written in {:.1} s",
-        if coach.gpu() { "GPU" } else { "CPU" },
-        loaded.as_secs_f32(),
-        (started.elapsed() - loaded).as_secs_f32()
-    );
+    let written = written?;
+    print_review(facts, &written, json)?;
+    eprintln!("\nWritten by {} in {:.1} s", written.model, started.elapsed().as_secs_f32());
     Ok(())
 }
 
 #[cfg(feature = "ai")]
-fn print_review(
-    facts: &review::Facts,
-    review: &cs2_coach::Review,
-    written_from: &serde_json::Value,
-    json: bool,
-) -> Result<()> {
+fn print_review(facts: &review::Facts, written: &review::Written, json: bool) -> Result<()> {
+    let review = &written.review;
     if json {
         println!("{}", serde_json::to_string_pretty(review)?);
         return Ok(());
@@ -541,11 +515,10 @@ fn print_review(
             println!("  + {s}");
         }
     }
-    let invented = cs2_coach::unsupported_numbers(review, written_from);
-    if !invented.is_empty() {
+    if !written.unsupported.is_empty() {
         println!(
             "\nnote: the model wrote numbers that aren't in the match facts, so check them: {}",
-            invented.join(", ")
+            written.unsupported.join(", ")
         );
     }
     Ok(())

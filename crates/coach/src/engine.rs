@@ -2,6 +2,7 @@
 
 use std::num::NonZeroU32;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, Result, anyhow, bail};
 use llama_cpp_2::context::params::LlamaContextParams;
@@ -34,27 +35,34 @@ impl Default for Options {
     }
 }
 
-/// A loaded model. Loading takes seconds and several GB of memory, so keep
-/// one around rather than loading per review. llama.cpp allows one backend
-/// per process, so there can only be one `Coach` at a time.
+/// A loaded model, holding several GB of memory until it is dropped.
+/// llama.cpp allows one backend per process, so there is only ever one
+/// `Coach`: loading a second waits until the first is dropped.
 pub struct Coach {
-    backend: LlamaBackend,
+    // Dropped in this order: the model before the backend it lives in, and
+    // the lock last, so the next `load` finds llama.cpp fully shut down.
     model: LlamaModel,
+    backend: LlamaBackend,
     options: Options,
+    _only_one: MutexGuard<'static, ()>,
 }
+
+/// Held by the one `Coach` that exists; a second `load` waits for it.
+static ONLY_ONE: Mutex<()> = Mutex::new(());
 
 impl Coach {
     pub fn load(model: &Path, options: Options) -> Result<Self> {
         if !model.is_file() {
             bail!("no model file at {}", model.display());
         }
+        let only_one = ONLY_ONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         // llama.cpp is chatty on stderr; route it to tracing (RUST_LOG=llama_cpp_2=info shows it).
         send_logs_to_tracing(LogOptions::default());
         let backend = LlamaBackend::init().context("couldn't start llama.cpp")?;
         let params = LlamaModelParams::default().with_n_gpu_layers(options.gpu_layers);
         let model = LlamaModel::load_from_file(&backend, model, &params)
             .with_context(|| format!("couldn't load the model {}", model.display()))?;
-        Ok(Coach { backend, model, options })
+        Ok(Coach { model, backend, options, _only_one: only_one })
     }
 
     /// Whether this build can put the model on a GPU.

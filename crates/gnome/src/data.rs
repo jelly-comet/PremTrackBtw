@@ -180,3 +180,56 @@ pub fn leetify(steamid: u64) -> Result<Option<cs2_fetch::leetify::Profile>> {
         None => Ok(None),
     }
 }
+
+/// What the match page's "AI review" group has to show.
+#[cfg(feature = "ai")]
+pub enum ReviewState {
+    /// There is no model to write one with.
+    NoModel,
+    /// None written yet; `model` (its title) would write it.
+    Ready { model: String },
+    Saved(cs2_cli::review::Written),
+}
+
+/// The match is compared the way `cs2a review` does by default, so both
+/// share their saved reviews.
+#[cfg(feature = "ai")]
+fn review_facts(store: &Store, match_id: i64, steamid: u64) -> Result<cs2_cli::review::Facts> {
+    use cs2_cli::review::{Which, facts};
+    facts(store, steamid, Which::Id(match_id), &skills::group_choice("lobbies", steamid)?, 10)
+}
+
+#[cfg(feature = "ai")]
+pub fn review_state(db: &Path, match_id: i64, steamid: u64) -> Result<ReviewState> {
+    let Ok(model) = cs2_cli::models::default_model(&cs2_cli::local::models_dir()?) else {
+        return Ok(ReviewState::NoModel);
+    };
+    let store = Store::open(db)?;
+    let facts = review_facts(&store, match_id, steamid)?;
+    Ok(match cs2_cli::review::saved(&store, &facts, &model)? {
+        Some(written) => ReviewState::Saved(written),
+        None => ReviewState::Ready { model: model_title(&model.file_name().unwrap_or_default().to_string_lossy()) },
+    })
+}
+
+/// Write and save a new review, counting the pieces of text written in `progress`.
+#[cfg(feature = "ai")]
+pub fn write_review(
+    db: &Path,
+    match_id: i64,
+    steamid: u64,
+    progress: &std::sync::atomic::AtomicUsize,
+) -> Result<cs2_cli::review::Written> {
+    let model = cs2_cli::models::default_model(&cs2_cli::local::models_dir()?)?;
+    let store = Store::open(db)?;
+    let facts = review_facts(&store, match_id, steamid)?;
+    cs2_cli::review::write(&store, &facts, &model, |_| {
+        progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    })
+}
+
+/// A model's name for people: "Gemma 4 12B (4-bit)" for a known file.
+#[cfg(feature = "ai")]
+pub fn model_title(file: &str) -> String {
+    cs2_cli::models::MODELS.iter().find(|m| m.file == file).map_or(file, |m| m.title).to_string()
+}
