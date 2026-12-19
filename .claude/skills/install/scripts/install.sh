@@ -5,6 +5,8 @@
 #   install.sh --cli      CLI only (no GTK needed)
 #   install.sh --check    only check prerequisites, install nothing
 #   install.sh --uninstall
+#   install.sh --features cuda   with the AI coach on an NVIDIA GPU (or: vulkan, ai);
+#                                goes with the default mode or --cli
 #
 # Run from anywhere; paths are resolved from the repo root.
 set -euo pipefail
@@ -16,13 +18,26 @@ desktop="$apps_dir/$app_id.desktop"
 cargo_bin="${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin"
 
 mode="all"
-case "${1:-}" in
-  --cli) mode="cli" ;;
-  --check) mode="check" ;;
-  --uninstall) mode="uninstall" ;;
-  "") ;;
-  *) echo "unknown option: $1" >&2; exit 2 ;;
+features=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --cli) mode="cli" ;;
+    --check) mode="check" ;;
+    --uninstall) mode="uninstall" ;;
+    --features)
+      [ $# -ge 2 ] || { echo "--features needs a value: cuda, vulkan or ai" >&2; exit 2; }
+      features="$2"; shift ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+case "$features" in
+  ""|cuda|vulkan|ai) ;;
+  *) echo "unknown feature: $features (use cuda, vulkan or ai)" >&2; exit 2 ;;
 esac
+# Both crates take the same feature; it compiles llama.cpp into them.
+feature_args=()
+[ -n "$features" ] && feature_args=(--features "$features")
 
 if [ "$mode" = uninstall ]; then
   for pkg in cs2-gnome cs2-cli; do
@@ -56,6 +71,15 @@ if [ "$mode" != cli ]; then
       "Arch: pacman -S libadwaita · Fedora: dnf install libadwaita-devel · Debian/Ubuntu: apt install libadwaita-1-dev"
   fi
 fi
+if [ -n "$features" ]; then
+  need cmake "$(has cmake)" "install cmake (llama.cpp is built with it)"
+  need "a C++ compiler" "$(has c++)" "Arch: pacman -S base-devel · Fedora: dnf install gcc-c++ · Debian/Ubuntu: apt install build-essential"
+fi
+if [ "$features" = cuda ]; then
+  nvcc_ok=0
+  { command -v nvcc >/dev/null 2>&1 || [ -x /opt/cuda/bin/nvcc ]; } && nvcc_ok=1
+  need "CUDA toolkit (nvcc)" "$nvcc_ok" "Arch: pacman -S cuda · others: https://developer.nvidia.com/cuda-downloads"
+fi
 if [ "$missing" = 1 ]; then
   echo "Install the missing pieces above, then run this again." >&2
   exit 1
@@ -65,12 +89,12 @@ fi
 cd "$repo"
 # --force: the version number rarely changes, and without it cargo would
 # keep an older build of the same version.
-cargo install --locked --force --path crates/cli
+cargo install --locked --force --path crates/cli "${feature_args[@]}"
 if [ "$mode" = cli ]; then
   echo "Installed: $cargo_bin/cs2a"
   exit 0
 fi
-cargo install --locked --force --path crates/gnome
+cargo install --locked --force --path crates/gnome "${feature_args[@]}"
 
 # The desktop session often has no ~/.cargo/bin on its PATH, so point the
 # launcher at the binary itself.

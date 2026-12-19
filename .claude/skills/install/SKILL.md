@@ -16,6 +16,11 @@ This repo builds two programs: `cs2a` (the CLI, `crates/cli`) and `cs2a-gnome`
    - Both programs (the default, and what "update" or "reinstall" means):
      `.claude/skills/install/scripts/install.sh`
    - CLI only, e.g. on a machine without GTK: `… install.sh --cli`
+   - With the AI coach (`cs2a review`, and the app's "AI review" group): add
+     `--features cuda` on an NVIDIA GPU, `--features vulkan` on any other GPU,
+     or `--features ai` for CPU only. Check which the installed build has with
+     `cs2a review` (a build without it says so), and keep the same one when
+     updating: a plain install would silently drop the AI coach.
    - Removal: `… install.sh --uninstall`. It keeps the match database and
      settings; say so, and delete those only if the user asks in so many words,
      since they hold every analyzed match.
@@ -29,7 +34,8 @@ This repo builds two programs: `cs2a` (the CLI, `crates/cli`) and `cs2a-gnome`
 
 3. **Run the install** in the background or with a long timeout: a release
    build of both crates takes a few minutes from scratch and well under one
-   when only this repo's code changed.
+   when only this repo's code changed. With `--features`, the first build also
+   compiles llama.cpp, which adds about 8 minutes.
 
 4. **Verify** and report what's installed:
    - `~/.cargo/bin/cs2a --version`
