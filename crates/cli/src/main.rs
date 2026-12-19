@@ -354,10 +354,12 @@ fn import(store: &mut Store, paths: &[PathBuf], maps_dir: &Path, force: bool) ->
             .unwrap_or_default();
         println!("  + {}  {:<12}{mine}", history::date(report.played_at), report.map);
     }
-    println!(
-        "Imported {added}, skipped {skipped} already saved, {failed} failed · {} matches in history",
-        store.match_count()?
-    );
+    // FACEIT demos live in the same database; count only your own matches.
+    let history = match me {
+        Some(id) => format!("{} of your matches in history", store.player_match_count(id)?),
+        None => format!("{} matches saved", store.match_count()?),
+    };
+    println!("Imported {added}, skipped {skipped} already saved, {failed} failed · {history}");
     Ok(())
 }
 

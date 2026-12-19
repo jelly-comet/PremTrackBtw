@@ -407,6 +407,15 @@ impl Store {
         Ok(GroupReports { reports, matches: matches.len() as i64 })
     }
 
+    /// How many stored matches a player played in.
+    pub fn player_match_count(&self, steamid: u64) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT count(*) FROM player_matches WHERE steamid = ?1",
+            [steamid as i64],
+            |r| r.get(0),
+        )?)
+    }
+
     pub fn match_count(&self) -> Result<i64> {
         Ok(self.conn.query_row("SELECT count(*) FROM matches", [], |r| r.get(0))?)
     }
@@ -506,6 +515,9 @@ mod tests {
         assert_eq!(store.faceit_match_id("v")?, Some(None));
         assert_eq!(store.faceit_match_id("none")?, None);
         assert!(store.faceit_match_imported("1-abc")?);
+        assert_eq!(store.player_match_count(2)?, 2);
+        assert_eq!(store.player_match_count(me)?, 1);
+        assert_eq!(store.player_match_count(999)?, 0);
         assert!(!store.faceit_match_imported("1-zzz")?);
         Ok(())
     }
