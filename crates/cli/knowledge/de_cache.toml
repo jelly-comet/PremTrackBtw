@@ -1,0 +1,253 @@
+# Cache, keyed by the map's own place names. Each place says what it is,
+# then (t, ct) how a player on that side should play it and the usual
+# mistake there. Angles describe being shot in `to` from `from`.
+# No numbers anywhere: a review must take every number from the match.
+# Places players rarely stand in (Middle, TTruck, Back Hall, Mid Roof,
+# Ladder) are left out.
+
+summary = """
+Cache has A to the north, reached by Ts through A Main and Squeaky, and B to the \
+south, reached through B Main and B Halls. Mid runs from Garage to the CT side, \
+and Ts who win it can split B through Checkers and Vents or A through Highway. \
+CTs rotate quickly between the sites through Highway, Connector and CT Lane, so \
+Ts gain most from fast, flashed entries with teammates close enough to trade.\
+"""
+
+[places."TSpawn"]
+what = "The T spawn at the east end of the map."
+t = "Safe ground. Leave it with a plan for A, mid or B."
+
+[places."TYard"]
+what = "The T yard in front of spawn, leading to A, Garage and B."
+t = "T ground. Deaths here are long shots from a CT pushing far forward."
+
+[places."Outside A"]
+what = "The T-side approach to A Main."
+t = "Ts gather here before an A hit, so CT grenades land here. Don't wait bunched up."
+ct = "A CT here has pushed far up A Main. Only go with a way back."
+
+[places."AStairs"]
+what = "The stairs at the T end of A Main."
+t = "On the way into A Main. CTs pushing Main can catch you here."
+
+[places."AMain"]
+what = "A Main: the T lane onto the A site."
+t = "A Main is long and watched from the site. Smoke the CT angles and go in with teammates close behind."
+ct = "Holding Main from close up is a fight against several Ts. Take one contact and fall back to the site."
+
+[places."Long A"]
+what = "The open part of A Main next to the site."
+t = "In view of the site and the CT side. Don't stop in it; go onto the site together."
+ct = "An open angle on Main. Hold it from cover and fall back after a shot."
+
+[places."Lockers"]
+what = "The raised spot beside A Main."
+ct = "An off-angle on Main that Ts may not check. Once used, they will."
+
+[places."AHalls"]
+what = "The T halls north of A Main, leading to Squeaky."
+t = "A second way to A. CTs listen for it, so go with a plan, not alone."
+ct = "Pushing into the halls is a close fight in T ground. Get information and fall back."
+
+[places."Squeaky"]
+what = "The noisy door from the halls onto the north side of A."
+t = "CTs hear Squeaky and pre-aim it. Flash before you go through and hit together with Main."
+ct = "Squeaky is a close angle. Hold it from the site with cover, and expect a flash."
+
+[places."Bombsite A"]
+what = "The A bombsite, entered by Ts from A Main and Squeaky, and by CTs from Highway and Truck."
+t = "CTs retake from Highway, Truck and Toxic. After the plant, watch those from cover instead of standing on the bomb."
+ct = "Holding A means watching Main and Squeaky. Hold one from cover and fall back toward Highway to retake with your team."
+
+[places."Fork Lift"]
+what = "The forklift on the T side of the A site."
+t = "Cover on the way onto A. CTs on the site pre-aim around it."
+ct = "A close angle on Main. Have a teammate ready to trade you."
+
+[places."Quad"]
+what = "The box stack at the back of A."
+t = "A post-plant spot. CTs retaking from the CT side will check it."
+ct = "A spot Ts often use after the plant. Clear it with a flash when you retake."
+
+[places."Corner"]
+what = "The corner at the north side of A by Squeaky."
+t = "A corner to clear when you enter through Squeaky."
+ct = "A close angle on Squeaky. Once you have shot, Ts know where you are."
+
+[places."ABoost"]
+what = "A raised spot on A."
+ct = "An unusual angle that works once. After that, Ts check it."
+
+[places."Toxic"]
+what = "The CT side of the A site."
+t = "CTs come back from here. Watch it after the plant."
+ct = "A retake and hold spot. Don't stand in view of Main and the site at once."
+
+[places."Catwalk"]
+what = "The raised walkway above the CT side of A."
+ct = "A high angle on the site. Ts know it; move after a shot."
+
+[places."Electrical Box"]
+what = "The CT corner between Highway and A."
+ct = "A rotation spot. Check the site before you step out."
+
+[places."Truck"]
+what = "The truck on the CT side of A."
+t = "CTs hold and retake A from here. Clear it after you take the site."
+ct = "Cover on the CT side of A. Hold from it, not in the open in front of it."
+
+[places."Highway"]
+what = "The CT path between mid, CT spawn and A."
+t = "Ts who win mid can reach A through here. Expect CTs rotating."
+ct = "Highway links mid and A for CTs. Don't run through it in the open once Ts hold mid or the site."
+
+[places."Garage"]
+what = "The T-side garage that opens onto mid."
+t = "The way into mid. CTs hold it from the CT side; smoke before you walk out."
+ct = "A CT here has pushed deep into the T side. Only go with a way back."
+
+[places."Boost"]
+what = "The T boost spot overlooking mid."
+t = "A high angle into mid. CTs know it, so peek once and move."
+
+[places."Cubby"]
+what = "A small corner on the T side of mid."
+t = "A hiding spot on the way through mid. CTs pushing mid check it."
+
+[places."Mid"]
+what = "The middle lane from Garage to the CT side."
+t = "Mid is watched from the CT end and Connector. Cross it with a smoke or with teammates who can trade you."
+ct = "Standing in mid in the open lets Ts at Garage and Boost see you first. Hold it from cover with a way back."
+
+[places."Sandbags"]
+what = "The sandbags at the CT end of mid."
+t = "CTs hold mid from here. Smoke or flash it before you push."
+ct = "Cover on mid. After a shot, Ts will aim at it; move."
+
+[places."Checkers"]
+what = "The passage between mid and B."
+t = "Ts who win mid can split B through Checkers. CTs on B watch it, so flash before you go."
+ct = "Checkers lets Ts reach B from mid. Watch it from the site with a teammate."
+
+[places."Vents"]
+what = "The vents from mid toward B."
+t = "A quieter way toward B. CTs listen for it."
+ct = "Ts in the vents can drop behind you. Watch them as well as B Main."
+
+[places."Connector"]
+what = "The CT passage between mid, B and CT spawn."
+t = "Ts who win mid can push Connector to split the CTs. Expect CTs rotating."
+ct = "Connector links mid and B for CTs. Don't run through it in the open once Ts hold mid."
+
+[places."CTLane"]
+what = "The CT lane between Connector and CT spawn."
+ct = "Rotation ground. Check before you cross once Ts are on the CT side."
+
+[places."Bus Stop"]
+what = "The CT area near CT spawn."
+ct = "Rotation ground. Check before you cross once Ts are on the CT side."
+
+[places."CTSpawn"]
+what = "The CT spawn at the west end of the map."
+t = "Ts get here by pushing past a site. It is open ground that CTs cross from both sites."
+ct = "Rotating from here is safe early. Once Ts hold a site, check before you run in."
+
+[places."Useless"]
+what = "A T-side area between Garage and the B halls."
+t = "T ground; dying here usually means a CT pushed far forward."
+
+[places."Outside B"]
+what = "The T-side approach to the B halls."
+t = "Ts gather here before a B hit, so CT grenades land here. Don't wait bunched up."
+
+[places."Sun Room"]
+what = "The T room off the B halls."
+t = "On the way to B. CTs pushing B Main can catch you here."
+
+[places."BHalls"]
+what = "The T halls leading to B Main."
+t = "On the way to B Main. Grenades thrown down Main reach the halls."
+ct = "Pushing into the halls is a close fight in T ground. Get information and fall back."
+
+[places."BMain"]
+what = "B Main: the T lane onto the B site."
+t = "The end of B Main is pre-aimed from Headshot, Heaven and the site. Flash before you go and go with teammates close behind."
+ct = "Holding Main from close up is a fight against several Ts. Fall back to the site after the first contact."
+
+[places."Bombsite B"]
+what = "The B bombsite, entered by Ts from B Main and Checkers, and by CTs from Connector and Tree Room."
+t = "CTs retake from Connector, Tree Room and Heaven. After the plant, watch those from cover instead of standing on the bomb."
+ct = "Holding B means watching Main and Checkers. Hold one from cover and fall back to retake with your team."
+
+[places."Headshot"]
+what = "The CT spot at the end of B Main, named for the close headshots it gives."
+t = "CTs pre-aim B Main from here. Flash it before you come out."
+ct = "A strong close angle on Main, but Ts know it. After a shot, move."
+
+[places."Heaven"]
+what = "The raised CT spot above B."
+t = "Heaven sees much of B. Smoke or flash it when you take the site."
+ct = "Heaven is strong, but Ts know it. After a shot, step back."
+
+[places."Rafters"]
+what = "The beams above B."
+ct = "A high angle on the site. Once used, Ts will check it."
+
+[places."Tree Room"]
+what = "The CT room beside B toward CT spawn."
+t = "CTs come back through here. Watch it after the plant."
+ct = "A retake and hold spot. Come in together, not one at a time."
+
+[places."Bear"]
+what = "The CT corner between B and Connector."
+ct = "A rotation spot. Check the site before you step out."
+
+[[angles]]
+from = "Bombsite A"
+to = "AMain"
+note = "Shot in A Main by a CT on the site: Main was held. Smoke the CT angles and go together."
+
+[[angles]]
+from = "AMain"
+to = "Bombsite A"
+note = "Shot on A from A Main: your spot was in view of Main. Hold it from cover, or fall back when Ts come out."
+
+[[angles]]
+from = "Bombsite A"
+to = "Squeaky"
+note = "Shot coming through Squeaky by a CT on the site: the door is loud and pre-aimed. Flash and hit with Main."
+
+[[angles]]
+from = "Headshot"
+to = "BMain"
+note = "Shot in B Main from Headshot: the end of Main was pre-aimed. Flash it before you come out."
+
+[[angles]]
+from = "Heaven"
+to = "BMain"
+note = "Shot in B Main from Heaven: Heaven sees the end of Main. Smoke or flash it first."
+
+[[angles]]
+from = "BMain"
+to = "Bombsite B"
+note = "Shot on B from B Main: your spot was in view of Main. Hold it from cover, or fall back when Ts come out."
+
+[[angles]]
+from = "Checkers"
+to = "Bombsite B"
+note = "Shot on B from Checkers: Ts split B from mid. Watch Checkers as well as Main."
+
+[[angles]]
+from = "Sandbags"
+to = "Mid"
+note = "Shot in mid from the sandbags: you crossed mid in the open. Smoke the CT end first."
+
+[[angles]]
+from = "Boost"
+to = "Mid"
+note = "Shot in mid from the T boost: Ts watch mid from above. Hold it from cover."
+
+[[angles]]
+from = "Garage"
+to = "Mid"
+note = "Shot in mid from Garage: Ts came out of Garage with you in the open. Hold mid from cover."

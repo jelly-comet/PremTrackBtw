@@ -12,9 +12,16 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-/// The maps with a guide. The Active Duty pool as of December 2026 is
-/// Ancient, Anubis, Cache, Dust II, Inferno, Mirage and Nuke.
-const GUIDES: &[(&str, &str)] = &[("de_mirage", include_str!("../knowledge/de_mirage.toml"))];
+/// The maps with a guide: the Active Duty pool as of December 2026.
+const GUIDES: &[(&str, &str)] = &[
+    ("de_ancient", include_str!("../knowledge/de_ancient.toml")),
+    ("de_anubis", include_str!("../knowledge/de_anubis.toml")),
+    ("de_cache", include_str!("../knowledge/de_cache.toml")),
+    ("de_dust2", include_str!("../knowledge/de_dust2.toml")),
+    ("de_inferno", include_str!("../knowledge/de_inferno.toml")),
+    ("de_mirage", include_str!("../knowledge/de_mirage.toml")),
+    ("de_nuke", include_str!("../knowledge/de_nuke.toml")),
+];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -114,5 +121,8 @@ mod tests {
         assert!(mirage.angle("Snipers Nest", "Top of Mid").is_some());
         assert!(mirage.angle("Top of Mid", "TSpawn").is_none());
         assert!(guide("de_nowhere").is_none());
+        for map in ["de_ancient", "de_anubis", "de_cache", "de_dust2", "de_inferno", "de_nuke"] {
+            assert!(guide(map).is_some_and(|g| g.places.contains_key("Bombsite A")), "{map}");
+        }
     }
 }
