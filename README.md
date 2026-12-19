@@ -25,6 +25,7 @@ cs2a faceit import                     # import FACEIT demos from ~/Downloads wi
 cs2a compare [--level 10]              # your recent matches vs FACEIT players by skill level
 cs2a compare --elo                     # vs level-10 Elo bands: 2.0k, 2.5k, 2.8k, 3.2k+
 cs2a compare --vs donk                 # vs one player's stored matches
+cs2a serve --open                      # web dashboard at http://localhost:7878
 ```
 
 If you don't pass `--player`, the report is for the Steam account logged in on
@@ -88,6 +89,25 @@ month, so fetch at least that often.
   FACEIT matches aren't included.
 - Login data (`steam-login.json`, `steam-guard.json`) is kept in
   `~/.local/share/cs2-demo/`, readable only by you. Your password is never stored.
+
+## Dashboard
+
+`cs2a serve` starts a local web dashboard at http://localhost:7878 (`--open`
+opens it in your browser, `--port` picks another port). It has four pages:
+
+- **Overview:** your last 10 matches against the 10 before them, what to work
+  on and what went well in your latest match, and your recent matches.
+- **Matches:** every saved match. Click one for both scoreboards and any
+  player's full breakdown, compared with your own average.
+- **Trends:** a small chart per metric across your matches, with an optional
+  reference line for a FACEIT level or Elo band.
+- **Compare:** the same comparisons as `cs2a compare` (levels, Elo bands, one
+  player), with a dot per baseline on each row.
+
+The player box at the top switches to anyone in your database. The server
+listens on 127.0.0.1 only, is read-only, and answers only requests addressed to
+localhost, so other devices and websites can't read your stats. The page is
+built into the binary and needs no internet connection.
 
 ## Comparing with FACEIT levels
 
@@ -158,7 +178,7 @@ placement and reaction look far better than it is.
 | `crates/analysis` | `analyze(path, maps_dir) -> MatchReport`: awpy stats plus the metrics in `metrics.rs`, line of sight in `engagements.rs` and the coaching rules in `insights.rs` |
 | `crates/store` | SQLite match history: save reports, read a player's matches |
 | `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download, FACEIT Data API, unpacking `.zst`/`.gz`/`.bz2` |
-| `crates/cli` | `cs2a` binary: analyze, fetch, import, history, trends, compare, faceit, maps |
+| `crates/cli` | `cs2a` binary: analyze, fetch, import, history, trends, compare, faceit, maps, serve (dashboard in `crates/cli/web`) |
 
 Examples in `crates/analysis/examples` help when adding or checking a metric:
 `probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`
@@ -183,4 +203,4 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 3. ~~Store matches and show trends over time~~
 4. ~~Fetch new matchmaking demos automatically~~ (run by hand; a timer can come later)
 5. ~~Import FACEIT demos to build baselines per skill level~~ (demos downloaded by hand)
-6. Web dashboard
+6. ~~Web dashboard~~ (`cs2a serve`)

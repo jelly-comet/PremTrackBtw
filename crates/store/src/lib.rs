@@ -105,6 +105,34 @@ pub struct LevelSample {
     pub matches: i64,
 }
 
+/// One stored match with every player's report.
+#[derive(Debug, Clone)]
+pub struct StoredMatch {
+    pub id: i64,
+    pub map: String,
+    pub rounds: i32,
+    pub played_at: i64,
+    pub duration_s: f64,
+    pub source: String,
+    pub faceit_match_id: Option<String>,
+    pub players: Vec<StoredPlayer>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StoredPlayer {
+    pub report: PlayerReport,
+    pub faceit_level: Option<u8>,
+    pub faceit_elo: Option<u32>,
+}
+
+/// A player in the database and how many matches they have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownPlayer {
+    pub steamid: u64,
+    pub name: String,
+    pub matches: i64,
+}
+
 /// What [`Store::save`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Saved {
@@ -267,6 +295,67 @@ impl Store {
             .optional()?)
     }
 
+    /// A stored match with all its players, if it exists.
+    pub fn stored_match(&self, id: i64) -> Result<Option<StoredMatch>> {
+        let Some(mut m) = self
+            .conn
+            .query_row(
+                "SELECT map, rounds, played_at, duration_s, source, faceit_match_id
+                 FROM matches WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok(StoredMatch {
+                        id,
+                        map: r.get(0)?,
+                        rounds: r.get(1)?,
+                        played_at: r.get(2)?,
+                        duration_s: r.get(3)?,
+                        source: r.get(4)?,
+                        faceit_match_id: r.get(5)?,
+                        players: Vec::new(),
+                    })
+                },
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let mut stmt = self.conn.prepare(
+            "SELECT report, faceit_level, faceit_elo FROM player_matches
+             WHERE match_id = ?1 ORDER BY kills DESC",
+        )?;
+        let rows = stmt.query_map([id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<u8>>(1)?, r.get::<_, Option<u32>>(2)?))
+        })?;
+        for row in rows {
+            let (json, faceit_level, faceit_elo) = row?;
+            let report = serde_json::from_str(&json)
+                .with_context(|| format!("reading stored report for match {id}"))?;
+            m.players.push(StoredPlayer { report, faceit_level, faceit_elo });
+        }
+        Ok(Some(m))
+    }
+
+    /// Players whose latest name contains `query` (all players if empty),
+    /// those with the most matches first.
+    pub fn players(&self, query: &str, limit: usize) -> Result<Vec<KnownPlayer>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.steamid,
+                    (SELECT p2.name FROM player_matches p2 JOIN matches m2 ON m2.id = p2.match_id
+                     WHERE p2.steamid = p.steamid ORDER BY m2.played_at DESC LIMIT 1) AS name,
+                    count(*) AS n
+             FROM player_matches p
+             GROUP BY p.steamid
+             HAVING name LIKE '%' || ?1 || '%'
+             ORDER BY n DESC, name
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![query, limit as i64], |r| {
+            Ok(KnownPlayer { steamid: r.get::<_, i64>(0)? as u64, name: r.get(1)?, matches: r.get(2)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Whether a FACEIT match is already stored.
     pub fn faceit_match_imported(&self, faceit_match_id: &str) -> Result<bool> {
         Ok(self.conn.query_row(
@@ -418,6 +507,33 @@ mod tests {
         assert_eq!(store.faceit_match_id("none")?, None);
         assert!(store.faceit_match_imported("1-abc")?);
         assert!(!store.faceit_match_imported("1-zzz")?);
+        Ok(())
+    }
+
+    #[test]
+    fn reads_whole_matches_and_lists_players() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let meta = MatchMeta {
+            faceit_match_id: Some("1-x".into()),
+            faceit_levels: [(2, 9)].into(),
+            faceit_elos: [(2, 1900)].into(),
+        };
+        let Saved::Inserted(id) =
+            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "alice", 5), player(2, "bob", 9)]), &meta)?
+        else {
+            panic!("expected an insert")
+        };
+        store.save("b", Path::new("b.dem"), &report(2, vec![player(1, "alice2", 3)]), &MatchMeta::default())?;
+
+        let m = store.stored_match(id)?.expect("stored");
+        assert_eq!((m.source.as_str(), m.faceit_match_id.as_deref()), ("faceit", Some("1-x")));
+        assert_eq!(m.players[0].report.name, "bob", "sorted by kills");
+        assert_eq!((m.players[0].faceit_level, m.players[0].faceit_elo), (Some(9), Some(1900)));
+        assert!(store.stored_match(999)?.is_none());
+
+        let all = store.players("", 10)?;
+        assert_eq!(all[0], KnownPlayer { steamid: 1, name: "alice2".into(), matches: 2 });
+        assert_eq!(store.players("bo", 10)?.len(), 1);
         Ok(())
     }
 

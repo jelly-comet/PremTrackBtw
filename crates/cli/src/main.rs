@@ -1,15 +1,17 @@
+mod compare;
 mod faceit;
 mod history;
 mod local;
 mod maps;
 mod report;
+mod serve;
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use cs2_analysis::{ANALYSIS_VERSION, MatchReport};
-use cs2_store::{Group, MatchMeta, Saved, Store};
+use cs2_store::{MatchMeta, Saved, Store};
 
 #[derive(Parser)]
 #[command(name = "cs2a", about = "CS2 demo analyzer", version)]
@@ -94,6 +96,18 @@ enum Command {
         /// Compare with one player's stored matches (SteamID64 or part of a name), e.g. donk.
         #[arg(long)]
         vs: Option<String>,
+    },
+    /// Open a local web dashboard with your matches, trends and comparisons.
+    Serve {
+        /// Port to listen on (localhost only).
+        #[arg(long, default_value_t = 7878)]
+        port: u16,
+        /// SteamID64 or part of a name to show by default. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        /// Open the dashboard in your browser.
+        #[arg(long)]
+        open: bool,
     },
     /// FACEIT demos: import them with players' skill levels, or list match rooms.
     Faceit {
@@ -256,38 +270,19 @@ fn main() -> Result<()> {
             let Some(latest) = mine.first() else {
                 bail!("no saved matches for {steamid}; run `cs2a fetch` or `cs2a import` first");
             };
-            let group = |label: String, group: Group| -> Result<history::Baseline> {
-                let g = store.group_reports(group, Some(steamid))?;
-                Ok(history::Baseline { label, matches: g.matches, reports: g.reports })
+            let mode = match (vs, elo) {
+                (Some(query), _) => compare::Mode::Player(resolve_player(&store, Some(query))?),
+                (None, true) => compare::Mode::Elo,
+                (None, false) => compare::Mode::Levels(level),
             };
-            let (title, baselines, min) = if let Some(query) = vs {
-                let other = resolve_player(&store, Some(query))?;
-                let theirs = store.player_matches(other, None)?;
-                let Some(first) = theirs.first() else { bail!("no saved matches for {other}") };
-                let name = first.report.name.clone();
-                let baseline = history::Baseline {
-                    label: name.clone(),
-                    matches: theirs.len() as i64,
-                    reports: theirs.into_iter().map(|m| m.report).collect(),
-                };
-                (name, vec![baseline], 1)
-            } else if elo {
-                let bands = [("2.0k", 2001, Some(2299)), ("2.5k", 2300, Some(2649)), ("2.8k", 2650, Some(2999)), ("3.2k+", 3000, None)];
-                let baselines = bands
-                    .into_iter()
-                    .map(|(label, min, max)| group(label.into(), Group::Elo { min, max }))
-                    .collect::<Result<Vec<_>>>()?;
-                ("level-10 FACEIT players by Elo".into(), baselines, history::MIN_BASELINE_PLAYERS)
-            } else {
-                let baselines = store
-                    .level_samples()?
-                    .into_iter()
-                    .filter(|s| level.is_none_or(|l| l == s.level))
-                    .map(|s| group(format!("L{}", s.level), Group::Level(s.level)))
-                    .collect::<Result<Vec<_>>>()?;
-                ("FACEIT players by level".into(), baselines, history::MIN_BASELINE_PLAYERS)
-            };
-            history::print_compare(&latest.report.name, &mine, &title, &baselines, min);
+            let b = compare::baselines(&store, steamid, mode)?;
+            history::print_compare(&latest.report.name, &mine, &b.title, &b.groups, b.min_players);
+        }
+        Command::Serve { port, player, open } => {
+            let store = open_store()?;
+            let default = resolve_player(&store, player).ok();
+            drop(store);
+            serve::run(&db_path, port, default, open)?;
         }
         Command::Faceit { action: FaceitAction::Import { paths, force } } => {
             faceit::import(&mut open_store()?, &paths, &maps_dir, force)?;
