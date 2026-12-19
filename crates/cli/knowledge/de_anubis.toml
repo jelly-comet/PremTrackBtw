@@ -1,0 +1,183 @@
+# Anubis, keyed by the map's own place names. Each place says what it is,
+# then (t, ct) how a player on that side should play it and the usual
+# mistake there. Angles describe being shot in `to` from `from`.
+# No numbers anywhere: a review must take every number from the match.
+
+summary = """
+Anubis has B to the west, reached by Ts from Ruins and Outside Long or through \
+Connector from mid, and A to the north-east, reached through Main from the \
+T-side streets or from mid by the Canal and Walkway. Mid is split by water: Ts \
+cross at the Bridge and the Canal, CTs hold it from Mid Doors, Middle and Palace. \
+Ts who win mid can split either site, so CTs lose rounds when mid falls without a fight.\
+"""
+
+[places."TSpawn"]
+what = "The T spawn at the south end of the map."
+t = "Safe ground. Leave it with a plan for B, mid or A."
+
+[places."Ruins"]
+what = "The T-side ruins on the way to B."
+t = "Ts gather here before a B hit, so CT grenades land here. Don't wait bunched up."
+ct = "A CT here has pushed deep into the T side. Only go with a way back."
+
+[places."Outside Long"]
+what = "The T-side approach to B from Ruins."
+t = "The way onto B is pre-aimed from the site. Flash before you go and go with teammates."
+ct = "Pushing out here is a fight against Ts coming from Ruins. Take one contact and fall back."
+
+[places."Bridge"]
+what = "The T-side bridge over the water into mid."
+t = "The Bridge is watched from Mid Doors and Middle. Cross it behind a smoke."
+ct = "Being on the Bridge as a CT is a push into T ground. It works once as a surprise."
+
+[places."Canal"]
+what = "The water canal through mid, a T route toward Middle and A."
+t = "The Canal is low ground watched from above. Go through it with a teammate and a flash."
+ct = "Holding the Canal from above is strong, but after a shot, move: Ts will throw grenades at your spot."
+
+[places."Street"]
+what = "The T-side street toward A."
+t = "T ground on the way to A. CTs can push it early, so check corners."
+
+[places."TStairs"]
+what = "The T-side stairs between Street and mid."
+t = "T ground. Dying here usually means a CT pushed far forward."
+
+[places."TSide Upper"]
+what = "The upper T-side approach to A main."
+t = "On the way into Main. CT grenades land here before A hits."
+
+[places."Mid Doors"]
+what = "The doors at the T end of the CT side of mid, between the Bridge and Middle."
+t = "Ts who win mid go through here. CTs in Middle and Palace watch the doors, so flash before you go through."
+ct = "Holding the doors from close up is a fight with Ts crossing the Bridge. Hold from further back with a way out."
+
+[places."Middle"]
+what = "The CT side of mid, between Mid Doors, Palace and Walkway."
+t = "Reaching Middle splits the CTs. Expect fire from Palace and Walkway."
+ct = "Middle links both sites for CTs. Don't hold it alone in the open; hold from Palace or Walkway."
+
+[places."Palace Interior"]
+what = "The CT building between mid and B."
+t = "CTs rotate between mid and B through here. Clear it when you take mid."
+ct = "A strong spot to watch mid and help B. After a shot, move, because Ts in mid will be aiming at its openings."
+
+[places."Connector"]
+what = "The passage from mid to the B site."
+t = "Ts who win mid split B through here. CTs on B watch the exit, so flash it."
+ct = "Connector lets Ts reach B from mid. Watch it from the site, not from inside it."
+
+[places."Back of B"]
+what = "The back of the B site, toward Connector."
+t = "A corner Ts must clear after they enter B."
+ct = "An angle on Ts entering B. Once you have shot, they know where you are."
+
+[places."Bombsite B"]
+what = "The B bombsite, entered by Ts from Outside Long and Connector."
+t = "CTs come back from Alley, Bricks and Palace. After the plant, watch those from cover instead of standing on the bomb."
+ct = "B is hit from Outside Long and Connector at once. Hold one entrance from cover, and if Ts come in numbers, fall back and retake with your team."
+
+[places."Bricks"]
+what = "The CT side of B, toward Alley."
+t = "CTs hold and retake B from here. Clear it when you take the site."
+ct = "A hold and retake spot on B. Come in together, not one at a time."
+
+[places."Alley"]
+what = "The CT way between CT spawn and B."
+t = "CTs come back through Alley. Watch it after the plant."
+ct = "Retaking B through Alley alone means walking into Ts waiting for you. Wait for your teammates."
+
+[places."Snipers Nest"]
+what = "A CT window near Alley overlooking the way to B."
+ct = "A strong angle, but Ts know it. After a shot, step away."
+
+[places."Lower Tunnel"]
+what = "The CT tunnel near Alley, between CT spawn and B."
+ct = "A rotation path to B. Check the site before you come out."
+
+[places."CTSide Upper"]
+what = "The upper CT side near CT spawn, linking both sites."
+ct = "Rotation ground. Once Ts hold a site, check before you run through."
+
+[places."CTSpawn"]
+what = "The CT spawn at the north end of the map."
+ct = "Rotating from here is safe early. Once Ts hold a site, check before you run in."
+
+[places."Walkway"]
+what = "The walkway between mid and A."
+t = "Ts from mid reach A along the Walkway. CTs on A and in Heaven watch it, so flash before you push."
+ct = "Walkway links mid to A. Hold it from cover and fall back to the site when Ts commit."
+
+[places."Main"]
+what = "A main: the T way onto A from the T-side streets."
+t = "The exit onto A is pre-aimed from the site and Heaven. Flash and go with teammates close behind."
+ct = "Holding Main from close up is a fight against several Ts. Take one contact and fall back."
+
+[places."Bombsite A"]
+what = "The A bombsite, entered by Ts from Main and Walkway."
+t = "CTs retake from Heaven, the tunnels and CT spawn. After the plant, watch them from cover instead of standing on the bomb."
+ct = "Holding A means watching Main and Walkway. Hold one from cover and fall back to retake with your team."
+
+[places."Fountain"]
+what = "The fountain on the A site."
+t = "A corner Ts must clear on A."
+ct = "A close angle on the site. Have a teammate ready to trade you."
+
+[places."Heaven"]
+what = "The raised CT spot above A."
+t = "Heaven sees much of A. Smoke or flash it when you take the site."
+ct = "Heaven is strong, but Ts know it. After a shot, step back."
+
+[places."Tunnel Stairs"]
+what = "The CT stairs between the tunnels and A."
+t = "CTs come back through here. Watch it after the plant."
+ct = "A rotation path to A. Check the site before you come out."
+
+[places."Tunnel"]
+what = "The CT tunnel between CT spawn and A."
+ct = "A rotation path to A. Check the site before you come out."
+
+[[angles]]
+from = "Bombsite B"
+to = "Outside Long"
+note = "Shot on the way onto B by a CT on the site: the entrance was pre-aimed. Flash and go together."
+
+[[angles]]
+from = "Outside Long"
+to = "Bombsite B"
+note = "Shot on B from Outside Long: your spot was in view of the T entrance. Hold it from cover, or fall back when Ts come in."
+
+[[angles]]
+from = "Connector"
+to = "Bombsite B"
+note = "Shot on B from Connector: Ts split B from mid. Watch Connector, not only the T entrance."
+
+[[angles]]
+from = "Mid Doors"
+to = "Bridge"
+note = "Shot on the Bridge from Mid Doors: you crossed in the doors' view without a smoke."
+
+[[angles]]
+from = "Middle"
+to = "Bridge"
+note = "Shot on the Bridge from Middle: you crossed in the open. Smoke it first."
+
+[[angles]]
+from = "Bombsite A"
+to = "Main"
+note = "Shot coming out of Main by a CT on A: the exit was pre-aimed. Flash and go together."
+
+[[angles]]
+from = "Heaven"
+to = "Main"
+note = "Shot coming out of Main from Heaven: Heaven sees the exit. Smoke or flash it first."
+
+[[angles]]
+from = "Main"
+to = "Bombsite A"
+note = "Shot on A from Main: your spot was in view of Main's exit. Hold it from cover, or fall back when Ts come out."
+
+[[angles]]
+from = "Walkway"
+to = "Bombsite A"
+note = "Shot on A from the Walkway: Ts came from mid. Watch Walkway as well as Main."

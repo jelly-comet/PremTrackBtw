@@ -1,0 +1,170 @@
+# Inferno, keyed by the map's own place names. Each place says what it is,
+# then (t, ct) how a player on that side should play it and the usual
+# mistake there. Angles describe being shot in `to` from `from`.
+# No numbers anywhere: a review must take every number from the match.
+
+summary = """
+Inferno is a map of narrow chokes. B is reached only through Banana, A through \
+Apartments and Balcony or through mid. CTs fight for Banana early with grenades, \
+and Ts must use theirs to take it; on A, Ts come from Apartments and mid at once \
+while CTs hold Pit, Library and Arch. Trading and utility decide more rounds than \
+long-range aim.\
+"""
+
+[places."TSpawn"]
+what = "The T spawn at the west end of the map."
+t = "It is safe ground. Leave it with a plan for Banana, mid or Apartments."
+
+[places."TRamp"]
+what = "The T ramp from spawn toward Banana and mid."
+t = "CTs who win Banana early can shoot down toward the ramp. Don't walk up without knowing who holds Banana."
+
+[places."Lower Mid"]
+what = "The low T-side passage from spawn toward mid."
+t = "A T route into mid. CTs rarely push here, so deaths here mean a deep CT push or a long shot down mid."
+
+[places."Upstairs"]
+what = "The T-side building near spawn, on the way to Apartments."
+t = "T ground; dying here means a CT pushed through Apartments."
+
+[places."Kitchen"]
+what = "A T-side room near spawn on the way to Apartments."
+t = "T ground; dying here means a CT pushed through Apartments."
+
+[places."Bridge"]
+what = "The T-side bridge near spawn, on the way to Apartments."
+t = "T ground; dying here means a CT pushed through Apartments or caught you on the way."
+
+[places."Deck"]
+what = "A T-side spot between spawn and Second Mid."
+t = "T ground; dying here usually means a CT pushed far forward."
+
+[places."Second Mid"]
+what = "The T-side lane into mid, south of Middle, toward Apartments."
+t = "Second Mid links Apartments and mid. CTs can push it early, so check the corners before you walk through."
+ct = "Pushing into Second Mid is a deep play into T ground. Get information and fall back."
+
+[places."Back Alley"]
+what = "The T-side alley leading to Apartments."
+t = "Ts gather here before going up into Apartments, so CT grenades land here. Don't wait bunched up."
+ct = "A CT here has pushed through Apartments deep into the T side. Only go with a plan to get back."
+
+[places."Apartments"]
+what = "The building Ts go through to reach A by Balcony."
+t = "CTs can push Apartments or hold its exit from Balcony and the site. Go through with a flash and a teammate close behind."
+ct = "Pushing into Apartments wins information but is a close fight in tight rooms. Take one contact and fall back toward Balcony or the site."
+
+[places."Balcony"]
+what = "The balcony where Apartments opens onto A from above."
+t = "Coming out on Balcony shows you to Pit, the site and Library. Flash before you step out and go with teammates."
+ct = "Holding Balcony from close up is a fight with Ts coming out of Apartments. Hold it from the site or Pit instead."
+
+[places."Quad"]
+what = "The corner area between Apartments, mid and A, below Balcony."
+t = "Quad is in view of the A site. Clear it with a flash when you take A from mid."
+ct = "An angle on Ts coming from mid toward A. After a shot, Ts know you are there, so move."
+
+[places."Middle"]
+what = "The middle lane between Second Mid and the CT end of mid near A."
+t = "Mid is watched from the CT end and from Arch. Cross it with a smoke, or with teammates who can trade you."
+ct = "Standing in the open in mid lets Ts see you first. Hold it from the CT end with a way back."
+
+[places."Underpass"]
+what = "The low passage under mid near the Banana side."
+t = "A quieter route for Ts. CTs listen for it, so don't use it alone."
+ct = "A close fight in a tight space. Hold it from an angle you can leave."
+
+[places."Top of Mid"]
+what = "The CT end of mid, near A and Arch."
+t = "Reaching here means you are close to the A site and to CTs from Arch and Library. Flash before you push further."
+ct = "From here you watch mid and the way to A. Ts in mid can line you up, so after a shot, step back toward the site or Arch."
+
+[places."Bombsite A"]
+what = "The A bombsite, entered by Ts from Balcony, Quad and mid, and by CTs from Arch, Library and Pit."
+t = "CTs retake from Arch, Library and Pit. After the plant, watch those entrances from cover instead of standing on the bomb."
+ct = "A is hit from Balcony and mid at once. Hold one entrance from cover, and when Ts commit, fall back toward Arch or Library and retake with your team."
+
+[places."Pit"]
+what = "The low corner at the south end of A, below the site."
+t = "CTs play the Pit to watch Balcony and the site. Clear or flash it when you take A."
+ct = "The Pit sees Balcony and the site, but once Ts are on site you are trapped. Shoot and fall back while you still can."
+
+[places."Library"]
+what = "The CT room beside A, between the site and CT spawn."
+t = "CTs come back through Library. After a plant, watch it from cover."
+ct = "A safe retake and hold spot. Don't stand in the doorway in view of the site when Ts already hold it."
+
+[places."Arch"]
+what = "The CT passage between CT spawn, mid and A."
+t = "CTs rotate and retake through Arch. Watch it after the plant, and expect it when you push from mid."
+ct = "Arch links B and A for CTs. Don't run through it in the open if Ts already hold mid or the site."
+
+[places."CTSpawn"]
+what = "The CT spawn, between A and B."
+t = "Ts get here by pushing past a site. It is open ground that CTs cross from both sites."
+ct = "Rotating through CT spawn is safe early. Once Ts hold a site, check before you cross."
+
+[places."Banana"]
+what = "The long lane from the T side up to B, the only T way onto B."
+t = "Banana is fought over early with molotovs and HEs. Don't walk up into a CT holding it; win it with your own utility and a teammate who can trade you."
+ct = "Holding Banana early slows every B hit, but it is a fight you can lose to grenades. Use your molotov and fall back to the site after the first contact."
+
+[places."Bombsite B"]
+what = "The B bombsite at the top of Banana, with CTs coming from CT spawn and Ruins."
+t = "B has many corners to clear. After the plant, watch the CT side from cover instead of standing on the bomb."
+ct = "B is often held by one or two players. Hold Banana from an angle you can leave, and if Ts come in numbers, fall back and wait for your team."
+
+[places."Ruins"]
+what = "The CT side of B, between the site and CT spawn."
+t = "CTs come back through here to retake B. Watch it after the plant."
+ct = "A retake and hold spot on B. Come in together with your teammates instead of one at a time."
+
+[[angles]]
+from = "Banana"
+to = "Bombsite B"
+note = "Shot on B from Banana: your spot on the site was in view of Banana. Hold it from cover or from further back."
+
+[[angles]]
+from = "Bombsite B"
+to = "Banana"
+note = "Shot in Banana by a CT on B: the top of Banana was held. Clear it with grenades first, not by walking into it."
+
+[[angles]]
+from = "Pit"
+to = "Balcony"
+note = "Shot on Balcony from the Pit: the Pit watches Balcony. Flash before you step out."
+
+[[angles]]
+from = "Bombsite A"
+to = "Balcony"
+note = "Shot on Balcony by a CT on the site: Balcony's exit was pre-aimed. Flash and go out together."
+
+[[angles]]
+from = "Balcony"
+to = "Bombsite A"
+note = "Shot on A from Balcony: your spot was in view of Balcony. Hold it from cover, or fall back when Ts come out."
+
+[[angles]]
+from = "Arch"
+to = "Middle"
+note = "Shot in mid from Arch: Arch watches mid. Cross it with a smoke or with teammates."
+
+[[angles]]
+from = "Top of Mid"
+to = "Middle"
+note = "Shot in mid from the CT end: you crossed mid in the open."
+
+[[angles]]
+from = "Middle"
+to = "Top of Mid"
+note = "Shot at the CT end of mid by a T in mid: Ts were lined up on you. Step back after each shot."
+
+[[angles]]
+from = "Library"
+to = "Bombsite A"
+note = "Shot on A from Library: CTs came back through Library. After a plant, watch it from cover."
+
+[[angles]]
+from = "Arch"
+to = "Bombsite A"
+note = "Shot on A from Arch: CTs came back through Arch. After a plant, watch it from cover."

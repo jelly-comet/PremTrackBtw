@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Bump when a prompt or the answer's shape changes, so cached reviews are redone.
-pub const PROMPT_VERSION: u32 = 3;
+pub const PROMPT_VERSION: u32 = 4;
 
 /// How much a review covers, which follows from the model writing it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +152,8 @@ When the facts have them: `how_you_died` counts the ways of dying that fixed rul
 found in several of the player's deaths. `where_you_died` lists the places the player \
 died most, with their side, the rounds, where the killers stood, what those deaths had \
 in common, and a coach's notes on the place (`about`, `advice`, `angle`). A positioning \
-focus should come from these, with its advice taken from the place's notes.
+focus should come from these, with its advice taken from the place's notes. Give that \
+advice as your own, without mentioning notes or rules.
 
 Rules: use only numbers that appear in the facts, copied exactly. Never invent rounds, \
 places, weapons or events that are not in the facts, and say nothing about the map \
@@ -188,7 +189,9 @@ when there is one, is a coach's note on the line of fire it came from.
 - `map_guide` (on maps that have one): what each place in these deaths is, and how to \
 play it on the side the player died there on (`as_T`, `as_CT`). It is written for the \
 map, not this match. Use it to explain the deaths and for advice on where to stand, \
-and where it differs from what you remember of the map, follow the guide.
+and where it differs from what you remember of the map, follow the guide. Give its \
+advice, the lessons and the angle notes as your own: never mention a guide, notes, \
+lessons or rules to the player.
 
 How to review:
 - Look for patterns across the deaths before looking at totals: the same place or the \

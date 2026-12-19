@@ -1,0 +1,203 @@
+# Nuke, keyed by the map's own place names. Each place says what it is,
+# then (t, ct) how a player on that side should play it and the usual
+# mistake there. Angles describe being shot in `to` from `from`.
+# No numbers anywhere: a review must take every number from the match.
+
+summary = """
+Nuke is built in layers: A is on the upper floor of the main building and B is \
+right below it, so CTs rotate in seconds through Vents, Hell and the stairs while \
+Ts take long routes. Ts hit A through Lobby, Squeaky and Hut, or from Outside; \
+B through Ramp, Secret and Vents. Outside is a wide yard of long angles from Silo, \
+Roof, Garage and Mini. Sound and fast rotations make lone pushes very costly.\
+"""
+
+[places."TSpawn"]
+what = "The T spawn at the west end of the map."
+t = "Safe ground. Leave it with a plan: Lobby for A and Ramp, Outside for Secret and the yard."
+
+[places."Lobby"]
+what = "The T-side room in front of the main building, leading to Squeaky, Hut and Ramp."
+t = "CTs can push or nade Lobby. Don't stand bunched up in it, and check Ramp and Trophy before you turn your back on them."
+ct = "A CT here has pushed deep into the T side. Get information and fall back to Ramp or the site."
+
+[places."Trophy"]
+what = "The T-side room off Lobby toward Ramp."
+t = "On the way to Ramp. CTs holding Ramp can see the exit, so flash before you push."
+ct = "Being here as a CT is an aggressive push from Ramp. Do it with a teammate covering Ramp."
+
+[places."Vending"]
+what = "The T-side corner by Lobby on the way to Ramp."
+t = "Ts gather here before Ramp. CT grenades come down Ramp into it."
+
+[places."Control"]
+what = "The control room off Ramp, between Lobby and the CT side."
+t = "A way past Ramp. CTs hold it close, so clear it with a flash."
+ct = "A close angle on Ts coming from Lobby and Ramp. Have a teammate on Ramp to trade you."
+
+[places."Ramp"]
+what = "The ramp room from the T side down to B."
+t = "Ramp is held by CTs from below and from the sides. Take it with grenades and a teammate, not by walking down alone."
+ct = "Holding Ramp slows B hits, but it is a fight against several Ts with grenades. Fall back toward B after the first contact."
+
+[places."Admin"]
+what = "The CT office room by Ramp and CT spawn."
+t = "CTs rotate through here. Watch it after you take Ramp."
+ct = "A rotation and hold spot. Don't run out of it into Ts who have already taken Ramp."
+
+[places."Squeaky"]
+what = "The noisy door from Lobby onto the A site."
+t = "CTs hear Squeaky open and pre-aim it. Flash before you go through, and go together with Hut."
+ct = "Squeaky is a close angle on the site. Hold it from cover and expect a flash."
+
+[places."Hut"]
+what = "The small hut on the A site that Ts use as an entrance from Lobby."
+t = "The Hut exit is pre-aimed from the site, Heaven and Hell. Flash out and hit with Squeaky at the same time."
+ct = "Hut is a close fight with Ts coming from Lobby. Hold it from the site or from above, not from inside."
+
+[places."Hut Roof"]
+what = "The roof of the Hut, above the A site."
+ct = "A high angle on the site that Ts know about. After a shot, move."
+
+[places."Bombsite A"]
+what = "The A bombsite on the main building's upper floor, entered by Ts from Hut, Squeaky and Outside."
+t = "CTs retake from Heaven, Hell, Rafters and the stairs below. After the plant, watch those from cover; Heaven sees most of the site."
+ct = "Holding A means watching Hut, Squeaky and Outside. Hold one entrance from cover and fall back toward Heaven or Hell to retake with your team."
+
+[places."Heaven"]
+what = "The CT balcony above A."
+t = "Heaven sees most of A. Ts taking A need to smoke or flash it."
+ct = "Heaven is strong, but Ts know it. After a shot, step back, and don't keep peeking the same angle."
+
+[places."Rafters"]
+what = "The beams and walkways high above A."
+t = "A CT spot that sees much of A from above. Clear it when you take the site."
+ct = "A high angle Ts may miss. After a shot, they know you are there."
+
+[places."Catwalk"]
+what = "The CT walkway near Heaven, between the site and CT spawn."
+t = "CTs rotate onto A through here. Watch it after the plant."
+ct = "A rotation path to Heaven. Don't run out of it into Ts holding the site."
+
+[places."Hell"]
+what = "The CT area below Heaven, at the A site's CT side."
+t = "CTs come back from here. Clear it or watch it from cover after the plant."
+ct = "A close angle on the site. Hold it with a teammate in Heaven who can trade you."
+
+[places."Locker Room"]
+what = "The CT room between CT spawn and A."
+ct = "A rotation path to A. Check the site before you run out of it."
+
+[places."Crane"]
+what = "The crane high above A."
+ct = "An unusual high angle. Once used, Ts will check it."
+
+[places."Outside"]
+what = "The wide yard outside the main building, between T spawn, Silo, Garage and Secret."
+t = "Outside is watched from Garage, Mini, Heaven windows and the CT side. Cross it behind smokes and with teammates, never alone in the open."
+ct = "Outside rewards long angles, but Ts can line you up from Silo and Roof. Shoot from cover and fall back after one kill."
+
+[places."Silo"]
+what = "The T-side silo at the edge of Outside."
+t = "A high T spot to watch Outside. CTs at Garage and Mini know it, so don't stay after a shot."
+
+[places."Roof"]
+what = "The T-side roof above Lobby."
+t = "A high spot over Outside. You are in view of CT long angles, so peek once and move."
+
+[places."Mini"]
+what = "The CT spot at the end of Outside near Garage and Secret."
+t = "CTs hold Outside from here. Smoke it before crossing."
+ct = "A long angle on Outside. After a shot, Ts at Silo and Roof will be aiming at you."
+
+[places."Garage"]
+what = "The CT garage at the far end of Outside."
+t = "CTs watch Outside from Garage. Smoke it before crossing."
+ct = "Garage holds Outside and Secret, but Ts crossing with smokes can trap you. Fall back once they commit."
+
+[places."Secret"]
+what = "The passage from Outside down toward B."
+t = "Secret is a long way to B and CTs listen for it. Go with a plan and teammates, not alone."
+ct = "Pushing up Secret is a fight against Ts coming down. Hold it from below with a teammate."
+
+[places."Tunnels"]
+what = "The lower tunnels between Secret and B."
+t = "On the way to B from Secret. CTs on B pre-aim the exit."
+ct = "A close fight in tight space. Hold it from an angle you can leave."
+
+[places."Vents"]
+what = "The vents that drop from the A side down to B."
+t = "A fast but loud way to B. CTs hear it, so don't drop alone."
+ct = "CTs rotate from A to B through Vents. Ts may be waiting at the bottom after a plant."
+
+[places."Decon"]
+what = "The room at the edge of B on the way in from Secret and Tunnels."
+t = "Ts come into B through here. Flash before you step onto the site."
+ct = "A close angle on Ts entering B. Have a teammate ready to trade you."
+
+[places."Observation"]
+what = "A CT room by B."
+ct = "A rotation and hold spot near B. Check the site before you step out."
+
+[places."Bombsite B"]
+what = "The B bombsite below A, entered by Ts from Ramp, Secret and Vents."
+t = "CTs come back fast from above. After the plant, spread out on angles that cover Ramp, Vents and the CT side instead of standing on the bomb."
+ct = "B is often held by one or two players. Hold one entrance from cover, and if Ts come in numbers, fall back and retake with your team."
+
+[places."CTSpawn"]
+what = "The CT spawn at the east end of the map."
+ct = "Rotating from here is fast. Once Ts hold a site, check before you run in."
+
+[[angles]]
+from = "Bombsite A"
+to = "Hut"
+note = "Shot coming out of Hut by a CT on the site: the exit was pre-aimed. Flash and hit with Squeaky."
+
+[[angles]]
+from = "Heaven"
+to = "Hut"
+note = "Shot coming out of Hut from Heaven: Heaven sees the Hut exit. Smoke or flash Heaven first."
+
+[[angles]]
+from = "Heaven"
+to = "Bombsite A"
+note = "Shot on A from Heaven: Heaven sees most of the site. Smoke it, or hold from cover it can't see."
+
+[[angles]]
+from = "Bombsite A"
+to = "Squeaky"
+note = "Shot coming through Squeaky by a CT on the site: the door is loud and pre-aimed. Flash and go with Hut."
+
+[[angles]]
+from = "Hut"
+to = "Bombsite A"
+note = "Shot on A from Hut: your spot was in view of the Hut exit. Hold it from cover, or fall back when Ts come out."
+
+[[angles]]
+from = "Ramp"
+to = "Lobby"
+note = "Shot in Lobby from Ramp: Ramp sees into Lobby. Don't stand in its line."
+
+[[angles]]
+from = "Lobby"
+to = "Ramp"
+note = "Shot on Ramp from Lobby: Ts came from Lobby with you in view. Fall back after the first contact."
+
+[[angles]]
+from = "Garage"
+to = "Outside"
+note = "Shot Outside from Garage: you crossed Outside in Garage's view. Smoke it first."
+
+[[angles]]
+from = "Mini"
+to = "Outside"
+note = "Shot Outside from Mini: you crossed Outside in Mini's view. Smoke it first."
+
+[[angles]]
+from = "Silo"
+to = "Outside"
+note = "Shot Outside from Silo: Ts on Silo watch the yard. Hold it from cover, not in the open."
+
+[[angles]]
+from = "Roof"
+to = "Outside"
+note = "Shot Outside from the T roof: Ts on Roof watch the yard. Hold it from cover, not in the open."

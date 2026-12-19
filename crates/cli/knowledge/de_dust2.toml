@@ -1,0 +1,182 @@
+# Dust II, keyed by the map's own place names. Each place says what it is,
+# then (t, ct) how a player on that side should play it and the usual
+# mistake there. Angles describe being shot in `to` from `from`.
+# No numbers anywhere: a review must take every number from the match.
+
+summary = """
+Dust II has two long, open lanes and a mid that links them. Ts reach A by Long \
+or by Catwalk up to Short, and B through Upper Tunnel; mid control opens a split \
+on B through Mid Doors or a hit on A through Short. Most fights are long-range \
+duels, so who holds the angle and who has to cross it matters more than on most maps.\
+"""
+
+[places."TSpawn"]
+what = "The T spawn at the south end of the map."
+t = "Deaths here are early long shots down mid. Don't walk straight out into the line from Mid Doors."
+
+[places."Outside Long"]
+what = "The T-side approach to Long Doors."
+t = "CTs can push Long Doors early. Come round the corner ready to shoot, and don't run into Long Doors alone."
+ct = "A CT here has pushed through Long Doors into the T side. It only pays off as a surprise, and you need a way back."
+
+[places."Long Doors"]
+what = "The double doors between Outside Long and Long A, the main T way onto Long."
+t = "CTs on Long and at the Pit watch the doors. Smoke or flash before going through, and don't stop in the doorway."
+ct = "Holding the doors from close up wins early information but is a fight against several Ts at once. Fall back down Long after first contact."
+
+[places."Pit"]
+what = "The low corner at the T end of Long A, beside Long Doors."
+t = "CTs hide in the Pit to catch Ts walking up Long. Clear it before you turn your back on it."
+ct = "The Pit is a good off-angle on Long Doors, but once Ts are through you are cut off. Take one shot and get out, or play it with an AWP and a teammate covering Long."
+
+[places."Side"]
+what = "The side of Long next to the Pit, by Long Doors."
+t = "A spot CTs sometimes hold to catch Ts coming through the doors. Check it when you come out."
+ct = "A close angle on Long Doors: once you have shot, Ts know where you are, so be ready to fall back."
+
+[places."Long A"]
+what = "The long open lane from Long Doors up to A."
+t = "Long is wide and watched from the A site, the car and Ramp. Walk up it with a smoke on the CT cross and a teammate close enough to trade."
+ct = "Holding Long from the open means fighting Ts who can line up several players at once. Hold it from the car or the site with a way to back off, and call for help when Ts commit."
+
+[places."ARamp"]
+what = "The ramp from the top of Long up onto the A site."
+t = "Coming up Ramp shows you to the site and Short. Flash before you go up, and go with teammates."
+ct = "Ramp is where Ts from Long land on the site. Hold it from cover on the site, not in the open on top of it."
+
+[places."Bombsite A"]
+what = "The A bombsite, reached from Long through Ramp and from mid through Short."
+t = "CTs come back from CT spawn and Short. After the plant, cover those entrances from cover instead of standing on the bomb."
+ct = "Holding A means watching Long and Short at once. Play an angle where only one of them sees you, and fall back toward CT spawn to retake with your team rather than dying alone."
+
+[places."Extended A"]
+what = "The CT side of A, toward CT spawn, above Under A."
+t = "CTs stand here to retake or to watch Short. Clear it after you take the site."
+ct = "A retake spot. Come in with a teammate, because Ts on site usually hold this angle."
+
+[places."Under A"]
+what = "The CT path below A that leads from CT spawn up to the site."
+t = "CTs rotate through here from B and CT spawn. Watch it after the plant."
+ct = "Running up from Under A into Ts on the site is a fight on their terms. Use a flash and come up with a teammate."
+
+[places."Short Stairs"]
+what = "The stairs at the top of Catwalk, leading onto A from Short."
+t = "Ts coming from mid reach A here. CTs on the site and at Extended A pre-aim the top, so flash before you go up."
+ct = "Holding the top of Short from close up is a fight with Ts coming from mid. Hold it from the site or from Extended A."
+
+[places."Catwalk"]
+what = "The raised walkway from mid up to Short and A."
+t = "Catwalk is in view of Mid Doors and Short. Take it with a smoke on Mid Doors and a teammate behind you."
+ct = "A CT on Catwalk controls mid and Short, but Ts at Top of Mid can see you. Fall back toward Short after you have shot."
+
+[places."Middle"]
+what = "The open middle of the map, from Top of Mid up to Mid Doors."
+t = "Middle is watched from Mid Doors, often by an AWP. Cross it behind a smoke on the doors, never in the open."
+ct = "Standing in mid in the open gives Ts at Top of Mid an easy shot. Hold mid from Mid Doors or Catwalk instead."
+
+[places."Top of Mid"]
+what = "The T end of mid, facing up toward Mid Doors."
+t = "From here you are in the line of Mid Doors. Peeking it before a smoke is a duel against whoever holds the doors, often an AWP."
+ct = "Being here as a CT is a deep push into the T side. It surprises Ts once, not every round."
+
+[places."Mid Doors"]
+what = "The CT doors at the top of mid, between CT spawn and B."
+t = "Ts who win mid come up to the doors to split B. CTs hold it from the B side and from CT spawn."
+ct = "The doors watch all of mid. Peek with a teammate ready, and after a shot, step back, because Ts will be aiming at the gap."
+
+[places."BDoors"]
+what = "The doors between Mid Doors and the B site, the CT way into B."
+t = "After a B plant, CTs come back through the doors. Hold them from cover."
+ct = "Retaking B through the doors alone means walking into Ts waiting for you. Wait for your teammates and go together."
+
+[places."Hole"]
+what = "The hole in the wall between B Doors and the B site."
+t = "A CT angle onto the B site. Clear it when you take the site."
+ct = "A strong angle on the site, but Ts know it. After you have shot, move."
+
+[places."Bombsite B"]
+what = "The B bombsite, reached by Ts through Upper Tunnel and by CTs through B Doors."
+t = "B has many close corners. Clear them one at a time, and after the plant watch B Doors and the Hole from cover."
+ct = "B is often held by one or two players. Hold Tunnel from an angle you can leave, and if Ts come in numbers, fall back toward B Doors and wait for your team."
+
+[places."Upper Tunnel"]
+what = "The upper tunnel the Ts use to walk onto B."
+t = "The tunnel exit is pre-aimed and gets grenades. Flash out of it and go with teammates right behind you."
+ct = "Pushing into Upper Tunnel is a close fight against several Ts. Go with a flash and fall back after one contact."
+
+[places."Lower Tunnel"]
+what = "The lower tunnel that links the T-side tunnels to mid."
+t = "Lower Tunnel opens into mid near Mid Doors. Watch for CTs pushing through it."
+ct = "Pushing Lower Tunnel is a deep play into T ground. Have a teammate know you went."
+
+[places."Tunnel Stairs"]
+what = "The stairs between Upper and Lower Tunnel."
+t = "A crossroads in the tunnels. CTs pushing from mid can catch you here."
+
+[places."TRamp"]
+what = "The T-side ramp near spawn on the way to the tunnels."
+t = "T ground; dying here usually means a CT pushed far through the tunnels."
+
+[places."Outside Tunnel"]
+what = "The T-side yard outside the tunnels."
+t = "Ts gather here before going into the tunnels, so CT grenades land here. Don't wait bunched up."
+
+[places."CTSpawn"]
+what = "The CT spawn, below A and close to Mid Doors."
+t = "Ts get here by pushing past A or mid. It is open ground between both sites, so a lone T here is easy to catch."
+ct = "Rotating through CT spawn is safe early. Once Ts hold A or mid, check before you cross."
+
+[[angles]]
+from = "Mid Doors"
+to = "Top of Mid"
+note = "Shot from Mid Doors at Top of Mid: you peeked the doors' line without a smoke."
+
+[[angles]]
+from = "Mid Doors"
+to = "Middle"
+note = "Shot from Mid Doors while in mid: you crossed in the doors' view without a smoke."
+
+[[angles]]
+from = "Top of Mid"
+to = "Mid Doors"
+note = "Shot at Mid Doors from Top of Mid: Ts were aiming at the gap, waiting for you to peek again."
+
+[[angles]]
+from = "Long Doors"
+to = "Long A"
+note = "Shot on Long from Long Doors: you were in the open in front of the doors when Ts came through."
+
+[[angles]]
+from = "Long A"
+to = "Long Doors"
+note = "Shot in Long Doors from Long: the doors were held. Smoke or flash before going through."
+
+[[angles]]
+from = "Bombsite A"
+to = "ARamp"
+note = "Shot coming up Ramp by a CT on the site: flash before going up and go with teammates."
+
+[[angles]]
+from = "Bombsite A"
+to = "Short Stairs"
+note = "Shot at the top of Short by a CT on the site: the top of the stairs was pre-aimed. Flash before you go up."
+
+[[angles]]
+from = "Bombsite B"
+to = "Upper Tunnel"
+note = "Shot in the tunnel exit by a CT on B: the exit was pre-aimed. Flash out and go with a teammate."
+
+[[angles]]
+from = "Upper Tunnel"
+to = "Bombsite B"
+note = "Shot on B from the tunnel: your spot was in view of the tunnel exit. Hold it from an angle you can leave."
+
+[[angles]]
+from = "BDoors"
+to = "Bombsite B"
+note = "Shot on B from the doors: CTs came back through B Doors. After a plant, watch them from cover."
+
+[[angles]]
+from = "Catwalk"
+to = "Middle"
+note = "Shot in mid from Catwalk: Catwalk sees most of mid. Smoke it or cross with a teammate."

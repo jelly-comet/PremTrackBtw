@@ -1,0 +1,132 @@
+# Ancient, keyed by the map's own place names. Each place says what it is,
+# then (t, ct) how a player on that side should play it and the usual
+# mistake there. Angles describe being shot in `to` from `from`.
+# No numbers anywhere: a review must take every number from the match.
+
+summary = """
+Ancient has A to the west, reached by Ts through Outside and Main Hall, and B to \
+the east, reached up the Ramp and through Side Entrance from mid. Mid is narrow \
+and steep: CTs hold it from Top of Mid and House, and Ts who win it can split \
+A through Side Hall or B through Side Entrance. Most entries are tight chokes, so \
+flashes and trades matter more than long-range duels.\
+"""
+
+[places."TSpawn"]
+what = "The T spawn at the south end of the map."
+t = "Safe ground. Leave it with a plan for A main, mid or B."
+
+[places."Tunnel"]
+what = "A T-side tunnel near spawn, on the way toward mid and B."
+t = "T ground; dying here usually means a CT pushed far forward."
+
+[places."Water"]
+what = "The T-side water near spawn, on the way toward B."
+t = "T ground; dying here usually means a CT pushed far forward."
+
+[places."Outside"]
+what = "The T-side approach to A main."
+t = "CTs can push A main early. Come round corners ready, and don't run in alone."
+ct = "A CT here has pushed deep through A main. Only go with a way back and a teammate who knows."
+
+[places."Main Hall"]
+what = "A main: the T way from Outside onto the A site."
+t = "The exit onto A is pre-aimed from the site. Flash before you go out and go with teammates close behind."
+ct = "Holding A main from close up is a fight against several Ts at once. Take one contact and fall back to the site."
+
+[places."Side Hall"]
+what = "The passage between mid and A, coming out at A's side."
+t = "Ts who win mid come through here to split A. CTs on A and at Top of Mid watch the exit, so flash it."
+ct = "Side Hall lets Ts reach A from mid. Watch it from the site, not from inside it."
+
+[places."Bombsite A"]
+what = "The A bombsite, entered by Ts from Main Hall and Side Hall."
+t = "CTs retake from CT spawn and Side Hall. After the plant, watch those from cover instead of standing on the bomb."
+ct = "Holding A means watching Main Hall and Side Hall. Hold one from cover and fall back toward CT spawn to retake with your team."
+
+[places."Middle"]
+what = "The narrow middle of the map, between the T side and Top of Mid."
+t = "Mid is watched from Top of Mid and House. Take it with a smoke and a teammate, not by walking up alone."
+ct = "Holding mid from the open lets Ts see you first. Hold it from Top of Mid or House with a way back."
+
+[places."Top of Mid"]
+what = "The CT end of mid, near House and CT spawn."
+t = "Reaching here puts you between both sites and CT spawn. Expect CTs from House and CT spawn."
+ct = "From here you watch all of mid. Ts with flashes will push it, so after a shot, step back."
+
+[places."House"]
+what = "The CT building between Top of Mid, A and CT spawn."
+t = "CTs hold mid and rotate through House. Clear it when you push past mid."
+ct = "A strong hold on mid. Don't stay on the same angle after you have shot."
+
+[places."CTSpawn"]
+what = "The CT spawn at the north end of the map."
+t = "Ts get here by pushing past a site. It is open ground between both sites."
+ct = "Rotating through CT spawn is safe early. Once Ts hold a site, check before you cross."
+
+[places."TSide Upper"]
+what = "The upper T-side approach toward B and Side Entrance."
+t = "On the way to B. CTs can push here early, so check corners."
+ct = "A CT here has pushed into T ground. Get information and fall back."
+
+[places."TSide Lower"]
+what = "The lower T-side approach toward the B Ramp."
+t = "On the way to Ramp. CT grenades land here before B hits, so don't wait bunched up."
+
+[places."Ruins"]
+what = "The T-side ruins on the way to the B Ramp."
+t = "Ts gather here before going up Ramp. Don't wait bunched up."
+
+[places."Ramp"]
+what = "The ramp Ts walk up onto B."
+t = "The top of Ramp is pre-aimed from the site. Flash and go with teammates."
+ct = "Holding Ramp from close up is a fight against several Ts. Hold it from the site and fall back after one contact."
+
+[places."Side Entrance"]
+what = "The raised entrance into B from the mid side."
+t = "A second way onto B. CTs on the site watch it, so flash before you step out, ideally while Ramp hits too."
+ct = "Ts come into B here as well as up Ramp. Don't stand where both see you."
+
+[places."Bombsite B"]
+what = "The B bombsite, entered by Ts up Ramp and through Side Entrance, by CTs from Alley."
+t = "CTs come back through Alley. After the plant, watch it from cover instead of standing on the bomb."
+ct = "B is often held by one or two players. Hold one entrance from cover, and if Ts come in numbers, fall back toward Alley and wait for your team."
+
+[places."Alley"]
+what = "The CT way between CT spawn and B."
+t = "CTs come back through Alley. Watch it after the plant."
+ct = "Retaking B through Alley alone means walking into Ts waiting for you. Wait for your teammates."
+
+[[angles]]
+from = "Bombsite A"
+to = "Main Hall"
+note = "Shot coming out of A main by a CT on the site: the exit was pre-aimed. Flash and go together."
+
+[[angles]]
+from = "Main Hall"
+to = "Bombsite A"
+note = "Shot on A from A main: your spot was in view of the main exit. Hold it from cover, or fall back when Ts come out."
+
+[[angles]]
+from = "Top of Mid"
+to = "Middle"
+note = "Shot in mid from Top of Mid: you walked up mid in its view. Smoke it or go with a teammate."
+
+[[angles]]
+from = "Middle"
+to = "Top of Mid"
+note = "Shot at Top of Mid from mid: Ts were lined up on you. Step back after each shot."
+
+[[angles]]
+from = "Bombsite B"
+to = "Ramp"
+note = "Shot coming up Ramp by a CT on B: the top of Ramp was pre-aimed. Flash and go together."
+
+[[angles]]
+from = "Ramp"
+to = "Bombsite B"
+note = "Shot on B from Ramp: your spot was in view of the Ramp. Hold it from cover, or fall back when Ts come up."
+
+[[angles]]
+from = "Alley"
+to = "Bombsite B"
+note = "Shot on B from Alley: CTs came back through Alley. After a plant, watch it from cover."
