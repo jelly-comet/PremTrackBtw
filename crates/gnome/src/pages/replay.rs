@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use anyhow::{Context, Result};
-use cs2_analysis::replay::{self, BombAction, GrenadeKind, Replay, Side, State};
+use cs2_analysis::replay::{self, BombAction, Clock, GrenadeKind, Replay, Side, State};
 use cs2_cli::maps::Radar;
 use gtk::{cairo, gdk, glib, pango};
 
@@ -43,7 +43,7 @@ pub struct Moment {
 }
 
 pub fn open(app: &App, parent: &impl IsA<gtk::Widget>, moment: Moment) {
-    let title = adw::WindowTitle::new(&format!("Round {} at {}", moment.round, moment.time), "Loading the demo…");
+    let title = adw::WindowTitle::new(&format!("Round {}", moment.round), "Loading the demo…");
     let header = adw::HeaderBar::builder().title_widget(&title).build();
     let cs2 = gtk::Button::builder()
         .child(&adw::ButtonContent::builder().icon_name("edit-copy-symbolic").label("Copy for CS2").build())
@@ -68,6 +68,8 @@ pub fn open(app: &App, parent: &impl IsA<gtk::Widget>, moment: Moment) {
         let viewer = loaded.and_then(|d| Viewer::new(d, &moment));
         match viewer {
             Ok(viewer) => {
+                // The review counts time from the round start; the title shows the game's clock.
+                title.set_title(&format!("Round {} at {}", moment.round, round_clock(&viewer.replay, viewer.tick.get())));
                 title.set_subtitle(&ui::map_name(&viewer.replay.map));
                 bin.set_child(Some(&viewer.widget(&moment.why)));
                 cs2.set_sensitive(true);
@@ -111,6 +113,14 @@ pub fn open(app: &App, parent: &impl IsA<gtk::Widget>, moment: Moment) {
 fn parse_clock(time: &str) -> Option<f32> {
     let (m, s) = time.trim().split_once(':')?;
     Some(m.parse::<f32>().ok()? * 60.0 + s.parse::<f32>().ok()?)
+}
+
+/// What CS2's round clock shows at `tick`: "1:30", or "C4 0:32" once the bomb is planted.
+fn round_clock(replay: &Replay, tick: f64) -> String {
+    match replay.clock_at(tick) {
+        Clock::Round(left) => clock(f64::from(left)),
+        Clock::Bomb(left) => format!("C4 {}", clock(f64::from(left))),
+    }
 }
 
 fn clock(seconds: f64) -> String {
@@ -245,7 +255,8 @@ impl Viewer {
         let v = self.clone();
         self.play.connect_clicked(move |_| v.toggle());
         bar.append(&self.play);
-        self.time.set_width_chars(5);
+        self.time.set_width_chars(7);
+        self.time.set_tooltip_text(Some("Round clock, as in the game"));
         self.time.set_valign(gtk::Align::Center);
         bar.append(&self.time);
         let v = self.clone();
@@ -381,7 +392,7 @@ impl Viewer {
         self.syncing.set(true);
         self.scale.set_value(seconds);
         self.syncing.set(false);
-        self.time.set_label(&clock(seconds));
+        self.time.set_label(&round_clock(&self.replay, self.tick.get()));
         self.area.queue_draw();
     }
 
@@ -580,7 +591,7 @@ impl Viewer {
     fn overlay(&self, fonts: &pango::Context, cr: &cairo::Context, states: &[State], now: f64, w: f64) {
         let r = &self.replay;
         let alive = |side: Side| states.iter().filter(|s| r.players[usize::from(s.player)].side == side).count();
-        let mut header = format!("{} into the round · {} T vs {} CT", clock(r.seconds_at(now)), alive(Side::T), alive(Side::Ct));
+        let mut header = format!("{} · {} T vs {} CT", round_clock(r, now), alive(Side::T), alive(Side::Ct));
         if self.level.lower.is_some() {
             header.push_str(if self.lower.get() { " · lower level" } else { " · upper level" });
         }

@@ -12,6 +12,10 @@ use awpy::{EventDatasetSelection, Parser, Round};
 pub const TICK_STEP: i32 = 2;
 /// Keep showing the replay this long after the round is decided.
 const AFTER_END_SECONDS: f32 = 3.0;
+/// CS2's defaults, for demos that don't record the convars: 1.92 minutes
+/// (the 1:55 on the round clock) and 40 seconds.
+const DEFAULT_ROUND_SECONDS: f32 = 115.2;
+const DEFAULT_BOMB_SECONDS: f32 = 40.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -117,6 +121,10 @@ pub struct Replay {
     pub round: i32,
     /// When the round went live (freeze time ended): the round clock's zero.
     pub live_tick: i32,
+    /// Length of the round clock (`mp_roundtime_defuse`) and of the bomb
+    /// timer (`mp_c4timer`), in seconds.
+    pub round_seconds: f32,
+    pub bomb_seconds: f32,
     /// The first and last tick there are frames for: from the round going
     /// live until a few seconds after it is decided.
     pub first_tick: i32,
@@ -132,7 +140,27 @@ pub struct Replay {
     pub bomb: Vec<Bomb>,
 }
 
+/// What CS2's round clock shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Clock {
+    /// Seconds left in the round.
+    Round(f32),
+    /// Seconds left until the planted bomb goes off.
+    Bomb(f32),
+}
+
 impl Replay {
+    /// The round clock at `tick`: counting down from the round time, then
+    /// from the bomb timer once the bomb is planted.
+    pub fn clock_at(&self, tick: f64) -> Clock {
+        let since = |from: f64| ((tick - from) / f64::from(self.tickrate)) as f32;
+        let planted = self.bomb.iter().find(|b| b.action == BombAction::Planted && f64::from(b.tick) <= tick);
+        match planted {
+            Some(b) => Clock::Bomb((self.bomb_seconds - since(f64::from(b.tick))).max(0.0)),
+            None => Clock::Round((self.round_seconds - since(f64::from(self.live_tick))).max(0.0)),
+        }
+    }
+
     /// The tick `seconds` into the round.
     pub fn tick_at(&self, seconds: f32) -> i32 {
         (self.live_tick + (seconds * self.tickrate).round() as i32).clamp(self.first_tick, self.last_tick)
@@ -230,6 +258,17 @@ pub fn load(path: &Path, round: i32) -> Result<Replay> {
     let map = parser.file_header().context("reading demo header")?.map_name.unwrap_or_default();
     let tickrate = parser.tickrate();
     let rounds = parser.rounds().context("reading rounds")?;
+    let convars = parser.convars().context("reading the server settings")?;
+    // A setting can change after warmup: the last value counts.
+    let setting = |names: &[&str]| {
+        names
+            .iter()
+            .find_map(|name| convars.iter().rev().find(|(k, _)| k == name))
+            .and_then(|(_, v)| v.trim().parse::<f32>().ok())
+            .filter(|v| *v > 0.0)
+    };
+    let round_seconds = setting(&["mp_roundtime_defuse", "mp_roundtime"]).map_or(DEFAULT_ROUND_SECONDS, |m| m * 60.0);
+    let bomb_seconds = setting(&["mp_c4timer"]).unwrap_or(DEFAULT_BOMB_SECONDS);
     let Some((first_tick, last_tick)) = window(&rounds, round, tickrate) else {
         bail!("the demo has no round {round}");
     };
@@ -368,6 +407,8 @@ pub fn load(path: &Path, round: i32) -> Result<Replay> {
         tickrate,
         round,
         live_tick: first_tick,
+        round_seconds,
+        bomb_seconds,
         first_tick,
         last_tick,
         players,
@@ -395,6 +436,8 @@ mod tests {
             tickrate: 64.0,
             round: 1,
             live_tick: 100,
+            round_seconds: 115.2,
+            bomb_seconds: 40.0,
             first_tick: 100,
             last_tick: 200,
             players: vec![],
@@ -423,6 +466,16 @@ mod tests {
         assert_eq!(s[1].x, 5.0);
         assert_eq!(r.states_at(500.0)[0].x, 100.0);
         assert_eq!(r.states_at(0.0).len(), 2);
+    }
+
+    #[test]
+    fn the_clock_counts_down_the_round_then_the_bomb() {
+        let mut r = replay(vec![]);
+        r.bomb.push(Bomb { tick: 100 + 64 * 60, action: BombAction::Planted, x: 0.0, y: 0.0 });
+        assert_eq!(r.clock_at(100.0), Clock::Round(115.2));
+        assert_eq!(r.clock_at(100.0 + 64.0 * 30.0), Clock::Round(85.2));
+        assert_eq!(r.clock_at(100.0 + 64.0 * 70.0), Clock::Bomb(30.0));
+        assert_eq!(r.clock_at(100.0 + 64.0 * 200.0), Clock::Bomb(0.0));
     }
 
     #[test]
