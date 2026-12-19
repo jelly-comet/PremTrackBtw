@@ -62,6 +62,8 @@ pub struct Pawn {
     pub chest: [f32; 3],
     pub pitch: f32,
     pub yaw: f32,
+    /// Where they are, as an index into the place names [`frames`] returns.
+    pub place: u16,
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +92,7 @@ struct Keys {
     cell: [Option<u64>; 3],
     offset: [Option<u64>; 3],
     steamid: Option<u64>,
+    place: Option<u64>,
 }
 
 impl Keys {
@@ -108,6 +111,7 @@ impl Keys {
             cell: ["m_cellX", "m_cellY", "m_cellZ"].map(|a| pawn(&format!("{ORIGIN}.{a}"))),
             offset: ["m_vecX", "m_vecY", "m_vecZ"].map(|a| pawn(&format!("{ORIGIN}.{a}"))),
             steamid: ctrl("m_steamID"),
+            place: pawn("m_szLastPlaceName"),
         }
     }
 
@@ -123,8 +127,26 @@ impl Keys {
     }
 }
 
-/// Player states every [`TICK_STEP`] ticks, in tick order.
-pub fn frames(parser: &Parser) -> Result<Vec<Frame>> {
+/// "Bombsite A" for the game's `BombsiteA`, "Top of Mid" for `TopofMid`.
+fn spaced(place: &str) -> String {
+    let place = place.replace("Topof", "TopOf").replace("Sideof", "SideOf").replace("Backof", "BackOf");
+    let mut out = String::with_capacity(place.len() + 2);
+    let mut previous = ' ';
+    for c in place.chars() {
+        if c.is_uppercase() && previous.is_lowercase() {
+            out.push(' ');
+        }
+        out.push(c);
+        previous = c;
+    }
+    out.replace(" Of ", " of ")
+}
+
+/// Player states every [`TICK_STEP`] ticks, in tick order, and the map's
+/// place names that [`Pawn::place`] indexes into (the first is empty: unknown).
+pub fn frames(parser: &Parser) -> Result<(Vec<Frame>, Vec<String>)> {
+    let mut places: Vec<String> = vec![String::new()];
+    let mut place_index: HashMap<String, u16> = HashMap::new();
     let classes: HashSet<&str> = [PAWN, CONTROLLER].into();
     let mut keys: Option<Keys> = None;
     let mut out = Vec::new();
@@ -152,6 +174,13 @@ pub fn frames(parser: &Parser) -> Result<Vec<Frame>> {
             };
             let eye_height = if e.get_bool(k.ducked) { EYE_CROUCHED } else { EYE_STANDING };
             let angles = e.get_qangle(k.angles);
+            let place = match e.get_string(k.place).filter(|p| !p.is_empty()) {
+                Some(name) => *place_index.entry(name).or_insert_with_key(|name| {
+                    places.push(spaced(name));
+                    (places.len() - 1) as u16
+                }),
+                None => 0,
+            };
             pawns.push(Pawn {
                 steamid,
                 team,
@@ -160,11 +189,12 @@ pub fn frames(parser: &Parser) -> Result<Vec<Frame>> {
                 chest: [pos[0], pos[1], pos[2] + eye_height * CHEST_SHARE],
                 pitch: angles[0],
                 yaw: angles[1],
+                place,
             });
         }
         out.push(Frame { tick, pawns });
     })?;
-    Ok(out)
+    Ok((out, places))
 }
 
 /// Every [`Sighting`] during the live windows, in tick order.
@@ -310,8 +340,16 @@ mod tests {
     use super::*;
     use awpy::geometry::Mesh;
 
+    #[test]
+    fn place_names_get_spaces() {
+        assert_eq!(spaced("BombsiteA"), "Bombsite A");
+        assert_eq!(spaced("TopofMid"), "Top of Mid");
+        assert_eq!(spaced("TSpawn"), "TSpawn");
+        assert_eq!(spaced("Lobby"), "Lobby");
+    }
+
     fn pawn(steamid: u64, team: i64, pos: [f32; 3], pitch: f32, yaw: f32) -> Pawn {
-        Pawn { steamid, team, alive: true, eye: pos, chest: [pos[0], pos[1], pos[2] - 20.0], pitch, yaw }
+        Pawn { steamid, team, alive: true, eye: pos, chest: [pos[0], pos[1], pos[2] - 20.0], pitch, yaw, place: 0 }
     }
 
     /// A wall in the plane x = 0, spanning y ∈ [-100, 100], z ∈ [0, 100].

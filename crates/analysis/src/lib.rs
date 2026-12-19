@@ -16,6 +16,7 @@ pub mod engagements;
 pub mod insights;
 pub mod metrics;
 pub mod stats;
+pub mod timeline;
 pub mod trends;
 pub mod weapons;
 
@@ -24,7 +25,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 3;
+pub const ANALYSIS_VERSION: i32 = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -43,6 +44,9 @@ pub struct MatchReport {
     pub line_of_sight: bool,
     /// Players sorted by kills, then ADR.
     pub players: Vec<PlayerReport>,
+    /// Every round and death (empty for matches analyzed before version 4).
+    #[serde(default)]
+    pub timeline: timeline::Timeline,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,7 +113,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         .unwrap_or_default();
 
     // Independent passes over the demo, run side by side.
-    let (inputs, frames, smokes, mesh) = std::thread::scope(|scope| {
+    let (inputs, (frames, places), smokes, mesh) = std::thread::scope(|scope| {
         let mesh = scope.spawn(|| match maps_dir {
             Some(dir) => engagements::load_mesh(dir, &map),
             None => Ok(None),
@@ -122,15 +126,15 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
             .player_stats_inputs_selected(None, EventDatasetSelection::ALL)
             .context("decoding demo events")?;
         let join = |name: &str| anyhow::anyhow!("{name} pass panicked");
-        let frames = match frames {
+        let (frames, places) = match frames {
             Some(h) => h.join().map_err(|_| join("position"))?.context("reading positions")?,
-            None => Vec::new(),
+            None => Default::default(),
         };
         let smokes = match smokes {
             Some(h) => h.join().map_err(|_| join("smoke"))?.context("reading smokes")?,
             None => Vec::new(),
         };
-        anyhow::Ok((inputs, frames, smokes, mesh))
+        anyhow::Ok((inputs, (frames, places), smokes, mesh))
     })?;
     let events = inputs.event_datasets();
     let rounds: Vec<&Round> = inputs.rounds().iter().filter(|r| !r.is_knife_round).collect();
@@ -139,7 +143,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     // A second pass reads player state at every shot, just before every
     // death, and at the start of every round (to know each player's side).
     let mut ticks = metrics::snapshot_ticks(&events.shots, &events.kills);
-    ticks.extend(rounds.iter().map(|r| side_tick(r)));
+    ticks.extend(rounds.iter().map(|r| timeline::live_tick(r)));
     let snapshots: HashMap<(i32, u64), awpy::PlayerState> = parser
         .snapshots_query(None, &ticks, 0, i32::MAX)
         .context("reading player snapshots")?
@@ -197,7 +201,20 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
             .then(b.stats.adr.total_cmp(&a.stats.adr))
     });
 
+    let timeline = timeline::build(&timeline::Inputs {
+        tickrate,
+        rounds: &rounds,
+        kills: &events.kills,
+        damages: &events.damages,
+        bomb: &events.bomb,
+        snapshots: &snapshots,
+        sightings: &sightings,
+        frames: &frames,
+        places: &places,
+    });
+
     Ok(MatchReport {
+        timeline,
         line_of_sight: mesh.is_some(),
         map,
         tickrate,
@@ -209,11 +226,6 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     })
 }
 
-/// A tick inside the round where every connected player has a side.
-fn side_tick(r: &Round) -> i32 {
-    r.freeze_end_tick.or(r.start_tick).unwrap_or(r.end_tick - 1)
-}
-
 fn round_record(
     rounds: &[&Round],
     snapshots: &HashMap<(i32, u64), awpy::PlayerState>,
@@ -222,7 +234,7 @@ fn round_record(
     let sides: HashSet<&str> = ["terrorist", "counter-terrorist"].into();
     let (mut won, mut lost) = (0, 0);
     for r in rounds {
-        let Some(side) = snapshots.get(&(side_tick(r), steamid)).and_then(|s| s.side) else {
+        let Some(side) = snapshots.get(&(timeline::live_tick(r), steamid)).and_then(|s| s.side) else {
             continue;
         };
         if !sides.contains(side) || !sides.contains(r.winner_side.as_str()) {

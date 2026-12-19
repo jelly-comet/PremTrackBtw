@@ -14,7 +14,7 @@ fn main() -> anyhow::Result<()> {
     let mesh = engagements::load_mesh(std::path::Path::new(&args[2]), &map)?.expect("mesh");
     println!("mesh {map}: {} triangles, loaded in {:.2?}", mesh.triangle_count(), t.elapsed());
     let t = Instant::now();
-    let frames = engagements::frames(&p)?;
+    let (frames, _) = engagements::frames(&p)?;
     println!("{} frames in {:.2?}", frames.len(), t.elapsed());
     let smokes = p.smokes()?;
     let rounds = p.rounds()?;

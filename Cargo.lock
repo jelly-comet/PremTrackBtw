@@ -666,6 +666,7 @@ dependencies = [
  "awpy-proto",
  "prost",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

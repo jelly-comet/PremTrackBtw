@@ -28,6 +28,7 @@ cs2a faceit matches <nickname>         # a FACEIT player's recent match rooms, t
 cs2a faceit import                     # import FACEIT demos from ~/Downloads with every player's level
 cs2a skills [--group lobbies|L10|2.5k] # percentile per skill and your focus areas
 cs2a compare --lobbies                 # vs the other players in your own matches
+cs2a deaths                            # how you died in your newest match, death by death
 cs2a model pull                        # one-time, for `cs2a review`: download the AI model (6.7 GB)
 cs2a review                            # an AI coach's review of your newest match (see "AI review")
 cs2a compare [--level 10]              # your recent matches vs FACEIT players by skill level
@@ -116,6 +117,30 @@ first-bullet accuracy, spray control, counter-strafing, opening duels, trading,
 flashbangs, utility). The three weakest are your **focus areas**, each with
 concrete practice advice; the strongest are listed as strengths. The desktop
 app has the same on its Skills tab and the focus areas on the Overview.
+
+## Deaths
+
+`cs2a deaths` lists your deaths in one match (`cs2a deaths 3` for your
+third-newest), each with what was going on around it:
+
+```
+Round 11  0:40  T   Bombsite B  (3v4)
+    by SHARMAN from Shop: m4a1_silencer, headshot, 21 m
+    not traded · nearest teammate 36 m away · they saw you 0.6 s before you saw them · still holding flash
+```
+
+That is: the round and time, your side, where you stood, how many were alive
+on each side, who killed you from where and how, whether a teammate traded
+you and how far the nearest one was, who had whom in view first, whether you
+were flashed, reloading or running, the health you went into the fight with,
+and the grenades you died holding. `--json` prints the whole match: every
+round (winner, reason, bomb plant, each player's side, equipment, kills and
+damage) and every player's deaths.
+
+Place names and who-saw-whom need the map's mesh (`cs2a maps update`).
+Matches saved before this existed have no deaths until their demos are
+analyzed again: `cs2a import` does that for every demo it finds, and keeps
+their Leetify stats.
 
 ## AI review
 

@@ -1,0 +1,489 @@
+//! The match round by round: who had what, and every death with the
+//! situation around it. This is what a review needs to talk about how you
+//! died, not just how often.
+
+use std::collections::HashMap;
+
+use awpy::{BombEvent, Damage, Kill, PlayerState, Round};
+use serde::{Deserialize, Serialize};
+
+use crate::engagements::{Frame, Sighting};
+
+/// A sighting this long before a death still belongs to the fight that ended in it.
+const FIGHT_SECONDS: f32 = 5.0;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Timeline {
+    pub rounds: Vec<RoundInfo>,
+    /// In the order they happened.
+    pub deaths: Vec<Death>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoundInfo {
+    /// From 1, not counting a knife round.
+    pub number: i32,
+    /// `T` or `CT`.
+    pub winner: String,
+    /// Why it ended, in the game's words (e.g. `bomb_defused`).
+    pub reason: String,
+    /// Length of the live part, from freeze time ending to the round being decided.
+    pub seconds: f32,
+    /// When the bomb was planted, in seconds into the round.
+    pub bomb_planted: Option<f32>,
+    pub players: Vec<RoundPlayer>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoundPlayer {
+    pub steamid: u64,
+    /// `T` or `CT`.
+    pub side: String,
+    /// Value of everything carried when the round went live.
+    pub equipment: i32,
+    pub kills: u32,
+    /// Damage to enemies, capped at their remaining health.
+    pub damage: i32,
+    pub died: bool,
+}
+
+/// Grenades still carried.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Grenades {
+    pub flash: i32,
+    pub smoke: i32,
+    pub he: i32,
+    pub fire: i32,
+    pub decoy: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Death {
+    pub round: i32,
+    /// Seconds into the round, from freeze time ending.
+    pub seconds: f32,
+    /// The round was already decided: these deaths cost nothing.
+    pub after_round_end: bool,
+
+    pub victim: u64,
+    /// `T` or `CT`.
+    pub victim_side: String,
+    /// The map's own name for where the victim stood (needs the map's mesh).
+    pub place: Option<String>,
+    /// Weapon in hand.
+    pub held: Option<String>,
+    /// Health going into the fight: before the first damage taken in the
+    /// last few seconds.
+    pub health: i32,
+    /// Horizontal speed just before the kill, in units per second (running is about 215–250).
+    pub speed: f32,
+    /// Seconds of flash blindness left, 0 when not blind.
+    pub blind_seconds: f32,
+    pub reloading: bool,
+    /// Grenades the victim died holding.
+    pub grenades: Grenades,
+
+    /// `None` for deaths without a killer: the bomb, a fall.
+    pub killer: Option<u64>,
+    pub killer_place: Option<String>,
+    pub killer_health: Option<i32>,
+    pub weapon: String,
+    pub headshot: bool,
+    pub through_smoke: bool,
+    pub wallbang: bool,
+    pub noscope: bool,
+    pub teamkill: bool,
+    /// Between killer and victim, in game units (1 m ≈ 52 units).
+    pub distance: Option<f32>,
+
+    /// The first kill of the round.
+    pub opening: bool,
+    /// Players alive on the victim's team just before, the victim included.
+    pub alive_team: u32,
+    pub alive_enemies: u32,
+    /// Distance to the closest living teammate, in game units.
+    pub nearest_teammate: Option<f32>,
+    /// A teammate killed the killer soon after.
+    pub traded: bool,
+    pub trade_seconds: Option<f32>,
+    /// How long before dying the victim got the killer in view, and the other
+    /// way round: `None` if never within the last few seconds, or without the
+    /// map's mesh. The larger number saw the other first.
+    pub victim_saw_seconds: Option<f32>,
+    pub killer_saw_seconds: Option<f32>,
+    /// Damage the victim had dealt to the killer this round.
+    pub damage_to_killer: i32,
+    pub bomb_planted: bool,
+}
+
+pub struct Inputs<'a> {
+    pub tickrate: f32,
+    /// Without the knife round.
+    pub rounds: &'a [&'a Round],
+    pub kills: &'a [Kill],
+    pub damages: &'a [Damage],
+    pub bomb: &'a [BombEvent],
+    /// Player states keyed by `(tick, steamid)`: needs the tick before every
+    /// kill and [`live_tick`] of every round, for all players.
+    pub snapshots: &'a HashMap<(i32, u64), PlayerState>,
+    pub sightings: &'a [Sighting],
+    /// Positions over time and the place names their pawns index into; both
+    /// empty without the map's mesh.
+    pub frames: &'a [Frame],
+    pub places: &'a [String],
+}
+
+/// The tick a round goes live, when every connected player has a side and
+/// has finished buying.
+pub fn live_tick(r: &Round) -> i32 {
+    r.freeze_end_tick.or(r.start_tick).unwrap_or(r.end_tick - 1)
+}
+
+fn first_tick(r: &Round) -> i32 {
+    r.start_tick.unwrap_or_else(|| live_tick(r))
+}
+
+fn last_tick(r: &Round) -> i32 {
+    r.official_end_tick.unwrap_or(r.end_tick).max(r.end_tick)
+}
+
+/// `T` or `CT` for the game's side names, empty for anything else.
+fn side(name: Option<&str>) -> &'static str {
+    match name {
+        Some("terrorist") => "T",
+        Some("counter-terrorist") => "CT",
+        _ => "",
+    }
+}
+
+fn distance(a: [Option<f32>; 3], b: [Option<f32>; 3]) -> Option<f32> {
+    let d = |i: usize| Some((a[i]? - b[i]?).powi(2));
+    Some((d(0)? + d(1)? + d(2)?).sqrt())
+}
+
+fn position(s: &PlayerState) -> [Option<f32>; 3] {
+    [s.x, s.y, s.z]
+}
+
+/// Damage as it counts for ADR: capped at the health that was left.
+fn dealt(d: &Damage) -> i32 {
+    d.dmg_health.min(d.health_pre)
+}
+
+pub fn build(inp: &Inputs) -> Timeline {
+    let seconds = |ticks: i32| ticks as f32 / inp.tickrate;
+    // The round a tick belongs to: the last one that had started by then.
+    let round_at = |tick: i32| {
+        let i = inp.rounds.partition_point(|r| first_tick(r) <= tick).checked_sub(1)?;
+        (tick <= last_tick(inp.rounds[i])).then_some(i)
+    };
+    let planted: Vec<Option<i32>> = inp
+        .rounds
+        .iter()
+        .map(|r| {
+            inp.bomb
+                .iter()
+                .filter(|b| b.event == "finish_plant" && b.tick >= first_tick(r) && b.tick <= last_tick(r))
+                .map(|b| b.tick)
+                .min()
+        })
+        .collect();
+
+    // Everyone's state just before each kill.
+    let mut before: HashMap<i32, Vec<&PlayerState>> = HashMap::new();
+    for ((tick, _), state) in inp.snapshots {
+        before.entry(*tick).or_default().push(state);
+    }
+    let place = |tick: i32, steamid: u64| {
+        let frame = inp.frames.get(inp.frames.partition_point(|f| f.tick <= tick).checked_sub(1)?)?;
+        let pawn = frame.pawns.iter().find(|p| p.steamid == steamid)?;
+        inp.places.get(pawn.place as usize).filter(|p| !p.is_empty()).cloned()
+    };
+    let fight = (FIGHT_SECONDS * inp.tickrate).round() as i32;
+    // When `observer` last got `target` in view in the fight that ended at `tick`.
+    let saw = |observer: u64, target: u64, tick: i32| {
+        inp.sightings
+            .iter()
+            .filter(|s| s.observer == observer && s.target == target && s.tick <= tick && s.tick >= tick - fight)
+            .map(|s| s.tick)
+            .max()
+            .map(|t| seconds(tick - t))
+    };
+
+    let mut kills: Vec<&Kill> = inp.kills.iter().collect();
+    kills.sort_by_key(|k| k.tick);
+    let mut deaths = Vec::new();
+    let mut opened: Vec<bool> = vec![false; inp.rounds.len()];
+    for k in &kills {
+        let (Some(victim), Some(r)) = (k.victim_steamid, round_at(k.tick)) else {
+            continue;
+        };
+        let round = inp.rounds[r];
+        let at = k.tick - 1;
+        let states = before.get(&at).map(Vec::as_slice).unwrap_or_default();
+        let state = |id: u64| states.iter().find(|s| s.steamid == Some(id)).copied();
+        let me = state(victim);
+        let my_side = me.and_then(|s| s.side);
+        let killer = k.attacker_steamid.filter(|a| *a != victim);
+        let alive = |same_side: bool| {
+            states
+                .iter()
+                .filter(|s| s.health > 0 && !side(s.side).is_empty() && (s.side == my_side) == same_side)
+                .count() as u32
+        };
+        let nearest_teammate = me.and_then(|me| {
+            states
+                .iter()
+                .filter(|s| s.health > 0 && s.side == my_side && s.steamid != Some(victim))
+                .filter_map(|s| distance(position(me), position(s)))
+                .min_by(f32::total_cmp)
+        });
+        // The teammate's kill that awpy matched to this death as its trade.
+        let trade = inp
+            .kills
+            .iter()
+            .filter(|t| t.is_trade && t.traded_steamid == Some(victim) && t.traded_death_tick == Some(k.tick))
+            .map(|t| t.tick)
+            .min();
+        // Health before the fight, not before the last bullet of it.
+        let health = inp
+            .damages
+            .iter()
+            .filter(|d| d.victim_steamid == Some(victim) && d.tick <= k.tick && d.tick >= k.tick - fight)
+            .min_by_key(|d| d.tick)
+            .map(|d| d.health_pre)
+            .or(me.map(|s| s.health))
+            .unwrap_or(0);
+        let live = k.tick <= round.end_tick;
+        let opening = live && !std::mem::replace(&mut opened[r], true);
+        deaths.push(Death {
+            round: r as i32 + 1,
+            seconds: seconds(k.tick - live_tick(round)).max(0.0),
+            after_round_end: !live,
+            victim,
+            victim_side: side(k.victim_side.as_deref().or(my_side)).into(),
+            place: place(at, victim),
+            held: me.and_then(|s| s.active_weapon).map(|w| crate::weapons::short_name(w).to_string()),
+            health,
+            speed: me.and_then(|s| s.velocity_x.zip(s.velocity_y)).map_or(0.0, |(x, y)| x.hypot(y)),
+            blind_seconds: me.filter(|s| s.is_blinded).map_or(0.0, |s| s.flash_duration),
+            reloading: me.is_some_and(|s| s.is_reloading == Some(true)),
+            grenades: me.map_or_else(Grenades::default, |s| Grenades {
+                flash: s.flashbangs,
+                smoke: s.smoke_grenades,
+                he: s.he_grenades,
+                fire: s.fire_grenades,
+                decoy: s.decoy_grenades,
+            }),
+            killer,
+            killer_place: killer.and_then(|id| place(at, id)),
+            killer_health: killer.and_then(state).map(|s| s.health),
+            weapon: crate::weapons::short_name(&k.weapon).to_string(),
+            headshot: k.headshot,
+            through_smoke: k.thrusmoke,
+            wallbang: k.penetrated > 0,
+            noscope: k.noscope,
+            teamkill: killer.is_some() && k.attacker_side.is_some() && k.attacker_side == k.victim_side,
+            distance: killer.and(distance(
+                [k.attacker_x, k.attacker_y, k.attacker_z],
+                [k.victim_x, k.victim_y, k.victim_z],
+            )),
+            opening,
+            alive_team: alive(true),
+            alive_enemies: alive(false),
+            nearest_teammate,
+            traded: k.victim_traded,
+            trade_seconds: trade.map(|t| seconds(t - k.tick)),
+            victim_saw_seconds: killer.and_then(|id| saw(victim, id, k.tick)),
+            killer_saw_seconds: killer.and_then(|id| saw(id, victim, k.tick)),
+            damage_to_killer: inp
+                .damages
+                .iter()
+                .filter(|d| {
+                    d.attacker_steamid == Some(victim)
+                        && d.victim_steamid == killer
+                        && killer.is_some()
+                        && d.tick >= first_tick(round)
+                        && d.tick <= k.tick
+                })
+                .map(dealt)
+                .sum(),
+            bomb_planted: planted[r].is_some_and(|t| t <= k.tick),
+        });
+    }
+
+    let rounds = inp
+        .rounds
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let live = live_tick(r);
+            let in_round = |tick: i32| tick >= first_tick(r) && tick <= last_tick(r);
+            let mut players: Vec<RoundPlayer> = inp
+                .snapshots
+                .iter()
+                .filter(|((tick, _), s)| *tick == live && !side(s.side).is_empty())
+                .map(|((_, steamid), s)| RoundPlayer {
+                    steamid: *steamid,
+                    side: side(s.side).into(),
+                    equipment: s.equipment_value,
+                    kills: inp
+                        .kills
+                        .iter()
+                        .filter(|k| {
+                            in_round(k.tick)
+                                && k.attacker_steamid == Some(*steamid)
+                                && k.victim_steamid != Some(*steamid)
+                                && k.attacker_side != k.victim_side
+                        })
+                        .count() as u32,
+                    damage: inp
+                        .damages
+                        .iter()
+                        .filter(|d| {
+                            in_round(d.tick)
+                                && d.attacker_steamid == Some(*steamid)
+                                && d.victim_side.is_some()
+                                && d.victim_side != d.attacker_side
+                        })
+                        .map(dealt)
+                        .sum(),
+                    died: inp.kills.iter().any(|k| in_round(k.tick) && k.victim_steamid == Some(*steamid)),
+                })
+                .collect();
+            players.sort_by(|a, b| a.side.cmp(&b.side).then(a.steamid.cmp(&b.steamid)));
+            RoundInfo {
+                number: i as i32 + 1,
+                winner: side(Some(r.winner_side.as_str())).into(),
+                reason: r.reason_name.clone(),
+                seconds: seconds(r.end_tick - live).max(0.0),
+                bomb_planted: planted[i].map(|t| seconds(t - live).max(0.0)),
+                players,
+            }
+        })
+        .collect();
+
+    Timeline { rounds, deaths }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const T: &str = "terrorist";
+    const CT: &str = "counter-terrorist";
+
+    fn state(tick: i32, steamid: u64, side: &'static str, health: i32, x: f32) -> ((i32, u64), PlayerState) {
+        let s = PlayerState {
+            tick,
+            steamid: Some(steamid),
+            side: Some(side),
+            health,
+            x: Some(x),
+            y: Some(0.0),
+            z: Some(0.0),
+            flashbangs: 2,
+            equipment_value: 4000,
+            ..Default::default()
+        };
+        ((tick, steamid), s)
+    }
+
+    fn kill(tick: i32, attacker: (u64, &str), victim: (u64, &str)) -> Kill {
+        Kill {
+            tick,
+            attacker_steamid: Some(attacker.0),
+            attacker_side: Some(attacker.1.into()),
+            victim_steamid: Some(victim.0),
+            victim_side: Some(victim.1.into()),
+            weapon: "weapon_ak47".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn describes_deaths_and_rounds() {
+        // One round live from tick 100 to 1000, decided at 1000, over at 1200.
+        // T players 1 and 2 against CT players 3 and 4, at 64 ticks a second.
+        let round = Round {
+            round_num: 1,
+            start_tick: Some(0),
+            freeze_end_tick: Some(100),
+            end_tick: 1000,
+            official_end_tick: Some(1200),
+            winner_side: CT.into(),
+            reason_name: "ct_win".into(),
+            ..Default::default()
+        };
+        // 3 kills 1 at tick 420; 2 trades it at 484; 4 kills 2 after the round is decided.
+        let mut trade = kill(484, (2, T), (3, CT));
+        trade.is_trade = true;
+        trade.traded_steamid = Some(1);
+        trade.traded_death_tick = Some(420);
+        let mut first = kill(420, (3, CT), (1, T));
+        first.victim_traded = true;
+        let kills = vec![first, trade, kill(1100, (4, CT), (2, T))];
+        let damages = vec![
+            // 1 hits 3 for 30, then takes 60 and 40 from 3.
+            Damage { tick: 400, attacker_steamid: Some(1), attacker_side: Some(T.into()), victim_steamid: Some(3), victim_side: Some(CT.into()), dmg_health: 30, health_pre: 100, ..Default::default() },
+            Damage { tick: 410, attacker_steamid: Some(3), attacker_side: Some(CT.into()), victim_steamid: Some(1), victim_side: Some(T.into()), dmg_health: 60, health_pre: 100, ..Default::default() },
+            Damage { tick: 420, attacker_steamid: Some(3), attacker_side: Some(CT.into()), victim_steamid: Some(1), victim_side: Some(T.into()), dmg_health: 90, health_pre: 40, ..Default::default() },
+        ];
+        let bomb = vec![BombEvent { tick: 450, event: "finish_plant".into(), ..Default::default() }];
+        let snapshots: HashMap<(i32, u64), PlayerState> = [
+            state(100, 1, T, 100, 0.0), state(100, 2, T, 100, 0.0), state(100, 3, CT, 100, 0.0), state(100, 4, CT, 100, 0.0),
+            state(419, 1, T, 40, 0.0), state(419, 2, T, 100, 300.0), state(419, 3, CT, 70, 900.0), state(419, 4, CT, 100, 0.0),
+            state(483, 1, T, 0, 0.0), state(483, 2, T, 100, 0.0), state(483, 3, CT, 70, 0.0), state(483, 4, CT, 100, 0.0),
+            state(1099, 1, T, 0, 0.0), state(1099, 2, T, 100, 0.0), state(1099, 3, CT, 0, 0.0), state(1099, 4, CT, 100, 0.0),
+        ]
+        .into();
+        // 3 had 1 in view a second before the kill; 1 only saw 3 half a second before.
+        let sight = |tick, observer, target| Sighting { tick, observer, target, angle: 0.0, pitch_below: 0.0, yaw_off: 0.0, distance: 0.0 };
+        let sightings = vec![sight(356, 3, 1), sight(388, 1, 3)];
+        let rounds = [&round];
+        let t = build(&Inputs {
+            tickrate: 64.0,
+            rounds: &rounds,
+            kills: &kills,
+            damages: &damages,
+            bomb: &bomb,
+            snapshots: &snapshots,
+            sightings: &sightings,
+            frames: &[],
+            places: &[],
+        });
+
+        let d = &t.deaths[0];
+        assert_eq!((d.round, d.victim, d.killer, d.seconds), (1, 1, Some(3), 5.0));
+        assert_eq!((d.victim_side.as_str(), d.weapon.as_str()), ("T", "ak47"));
+        assert!(d.opening && d.traded && !d.after_round_end && !d.bomb_planted);
+        assert_eq!(d.trade_seconds, Some(1.0));
+        assert_eq!((d.alive_team, d.alive_enemies), (2, 2));
+        assert_eq!(d.health, 100, "before the fight, not before the last bullet");
+        assert_eq!((d.damage_to_killer, d.killer_health), (30, Some(70)));
+        assert_eq!(d.nearest_teammate, Some(300.0));
+        assert_eq!((d.victim_saw_seconds, d.killer_saw_seconds), (Some(0.5), Some(1.0)));
+        assert_eq!(d.grenades.flash, 2);
+        assert_eq!(d.place, None, "no positions without the map mesh");
+
+        let d = &t.deaths[1];
+        assert!(!d.opening && d.bomb_planted && !d.traded);
+        assert_eq!((d.alive_team, d.alive_enemies), (2, 1), "CT 3 and 4 against T 2");
+
+        assert!(t.deaths[2].after_round_end);
+        assert_eq!(t.deaths[2].nearest_teammate, None, "last one alive");
+
+        let r = &t.rounds[0];
+        assert_eq!((r.number, r.winner.as_str(), r.seconds), (1, "CT", 900.0 / 64.0));
+        assert_eq!(r.bomb_planted, Some(350.0 / 64.0));
+        let p = |id: u64| r.players.iter().find(|p| p.steamid == id).expect("player");
+        assert_eq!((p(1).side.as_str(), p(1).kills, p(1).damage, p(1).died), ("T", 0, 30, true));
+        assert_eq!((p(3).kills, p(3).damage, p(3).died), (1, 100, true), "damage capped at health left");
+        assert_eq!((p(4).kills, p(4).died, p(4).equipment), (1, false, 4000));
+    }
+}

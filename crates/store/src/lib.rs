@@ -10,6 +10,7 @@ use std::fs::File;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use cs2_analysis::timeline::Timeline;
 use cs2_analysis::{MatchReport, PlayerReport};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -69,6 +70,9 @@ const MIGRATIONS: &[&str] = &[r#"
         created_at INTEGER NOT NULL,
         PRIMARY KEY (match_id, steamid, model, compared)
     );
+"#, r#"
+    -- Rounds and deaths as JSON; NULL for matches analyzed before they existed.
+    ALTER TABLE matches ADD COLUMN timeline TEXT;
 "#];
 
 pub struct Store {
@@ -257,11 +261,30 @@ impl Store {
         meta: &MatchMeta,
     ) -> Result<Saved> {
         let tx = self.conn.transaction()?;
+        // Leetify's stats come from their API, not the demo: keep them when
+        // the demo is analyzed again.
+        let leetify_id: Option<String> = tx
+            .query_row("SELECT leetify_id FROM matches WHERE demo_hash = ?1", [demo_hash], |r| r.get(0))
+            .optional()?
+            .flatten();
+        let mut leetify: HashMap<u64, std::collections::BTreeMap<String, f64>> = HashMap::new();
+        if leetify_id.is_some() {
+            let mut read = tx.prepare(
+                "SELECT p.report FROM player_matches p JOIN matches m ON m.id = p.match_id WHERE m.demo_hash = ?1",
+            )?;
+            for json in read.query_map([demo_hash], |r| r.get::<_, String>(0))? {
+                let old: PlayerReport = serde_json::from_str(&json?)?;
+                if let Some(stats) = old.leetify {
+                    leetify.insert(old.steamid, stats);
+                }
+            }
+        }
         let replaced = tx.execute("DELETE FROM matches WHERE demo_hash = ?1", [demo_hash])? > 0;
         tx.execute(
             "INSERT INTO matches (demo_hash, demo_path, source, valve_match_id, faceit_match_id,
-                 map, rounds, tickrate, duration_s, played_at, analyzed_at, analysis_version)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, unixepoch(), ?11)",
+                 map, rounds, tickrate, duration_s, played_at, analyzed_at, analysis_version,
+                 leetify_id, timeline)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, unixepoch(), ?11, ?12, ?13)",
             params![
                 demo_hash,
                 demo_path.to_string_lossy(),
@@ -274,6 +297,8 @@ impl Store {
                 report.duration_seconds,
                 report.played_at,
                 cs2_analysis::ANALYSIS_VERSION,
+                leetify_id,
+                serde_json::to_string(&report.timeline)?,
             ],
         )?;
         let match_id = tx.last_insert_rowid();
@@ -285,6 +310,10 @@ impl Store {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             )?;
             for p in &report.players {
+                let mut p = p.clone();
+                if p.leetify.is_none() {
+                    p.leetify = leetify.remove(&p.steamid);
+                }
                 insert.execute(params![
                     match_id,
                     p.steamid as i64,
@@ -297,7 +326,7 @@ impl Store {
                     p.stats.assists,
                     p.stats.adr,
                     p.stats.kast,
-                    serde_json::to_string(p)?,
+                    serde_json::to_string(&p)?,
                     meta.faceit_levels.get(&p.steamid),
                     meta.faceit_elos.get(&p.steamid),
                 ])?;
@@ -526,6 +555,18 @@ impl Store {
         Ok(updated)
     }
 
+    /// A match's rounds and deaths: `None` if it was analyzed before they
+    /// were recorded (analyze the demo again to get them).
+    pub fn timeline(&self, match_id: i64) -> Result<Option<Timeline>> {
+        let json: Option<String> = self
+            .conn
+            .query_row("SELECT timeline FROM matches WHERE id = ?1", [match_id], |r| r.get(0))
+            .optional()?
+            .flatten();
+        json.map(|j| serde_json::from_str(&j).with_context(|| format!("reading the timeline of match {match_id}")))
+            .transpose()
+    }
+
     /// The saved review for `key`, unless it was written under another version.
     pub fn review(&self, key: ReviewKey) -> Result<Option<SavedReview>> {
         Ok(self
@@ -615,7 +656,37 @@ mod tests {
             valve_match_id: Some(3842710995680100754),
             line_of_sight: false,
             players,
+            timeline: Timeline::default(),
         }
+    }
+
+    #[test]
+    fn analyzing_again_keeps_leetify_stats_and_stores_the_timeline() -> Result<()> {
+        use cs2_analysis::timeline::Death;
+
+        let mut store = Store::open_in_memory()?;
+        let Saved::Inserted(id) =
+            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3), player(2, "q", 1)]), &MatchMeta::default())?
+        else {
+            panic!("expected an insert")
+        };
+        assert_eq!(store.timeline(id)?, Some(Timeline::default()));
+        store.set_leetify(id, "leetify-1", &[(1, [("leetify_rating".to_string(), 0.05)].into())].into())?;
+
+        let mut again = report(1, vec![player(1, "p", 4), player(2, "q", 1)]);
+        again.timeline.deaths.push(Death { round: 3, victim: 2, killer: Some(1), ..Default::default() });
+        let Saved::Replaced(new_id) = store.save("a", Path::new("a.dem"), &again, &MatchMeta::default())? else {
+            panic!("expected a replacement")
+        };
+        let stored = store.stored_match(new_id)?.expect("stored");
+        assert_eq!(stored.leetify_id.as_deref(), Some("leetify-1"));
+        let p = stored.players.iter().find(|p| p.report.steamid == 1).expect("player 1");
+        assert_eq!(p.report.stats.kills, 4, "the new analysis");
+        assert_eq!(p.report.leetify.as_ref().and_then(|l| l.get("leetify_rating")), Some(&0.05));
+        assert!(stored.players.iter().find(|p| p.report.steamid == 2).expect("player 2").report.leetify.is_none());
+        assert_eq!(store.timeline(new_id)?.expect("timeline").deaths[0].round, 3);
+        assert_eq!(store.timeline(999)?, None);
+        Ok(())
     }
 
     #[test]

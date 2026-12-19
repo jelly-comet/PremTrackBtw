@@ -10,3 +10,6 @@ awpy-proto = "0.2"
 prost = "0.14"
 anyhow.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

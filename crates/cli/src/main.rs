@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use cs2_analysis::{ANALYSIS_VERSION, MatchReport};
 use cs2_store::{MatchMeta, Saved, Store};
-use cs2_cli::{compare, faceit, history, leetify, local, maps, models, report, review, skills};
+use cs2_cli::{compare, deaths, faceit, history, leetify, local, maps, models, report, review, skills};
 
 #[derive(Parser)]
 #[command(name = "cs2a", about = "CS2 demo analyzer", version)]
@@ -115,6 +115,19 @@ enum Command {
         /// Who to rank against: lobbies (players in your matches), L1…L10, or an Elo band (2.0k, 2.5k, 2.8k, 3.2k+).
         #[arg(short, long, default_value = "lobbies")]
         group: String,
+    },
+    /// How you died in one match: where, to whom, and the situation around
+    /// each death (traded or not, who saw whom first, grenades left unused).
+    Deaths {
+        /// Which match: 1 is your newest, in the order `cs2a history` lists them.
+        #[arg(default_value_t = 1)]
+        nth: usize,
+        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        /// Print the match's rounds and all deaths as JSON instead.
+        #[arg(long)]
+        json: bool,
     },
     /// An AI coach's review of one match, written on this machine by a local
     /// model (a .gguf file; needs a build with `--features cuda`, `vulkan` or `ai`).
@@ -377,6 +390,16 @@ fn main() -> Result<()> {
             let choice = skills::group_choice(&group, steamid)?;
             let report = skills::report(&store, steamid, choice, last)?;
             history::print_skills(&report);
+        }
+        Command::Deaths { nth, player, json } => {
+            let store = open_store()?;
+            let steamid = resolve_player(&store, player)?;
+            let m = deaths::load(&store, steamid, review::Which::Nth(nth))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&m.timeline)?);
+            } else {
+                deaths::print(&m);
+            }
         }
         Command::Review { nth, player, last, group, model, fresh, facts, json } => {
             let store = open_store()?;
