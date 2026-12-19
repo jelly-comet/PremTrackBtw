@@ -1,3 +1,4 @@
+mod faceit;
 mod history;
 mod local;
 mod maps;
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use cs2_analysis::{ANALYSIS_VERSION, MatchReport};
-use cs2_store::{Saved, Store};
+use cs2_store::{Group, MatchMeta, Saved, Store};
 
 #[derive(Parser)]
 #[command(name = "cs2a", about = "CS2 demo analyzer", version)]
@@ -75,10 +76,55 @@ enum Command {
         #[arg(long)]
         no_import: bool,
     },
+    /// Compare your recent matches with FACEIT players by skill level
+    /// (built from demos imported with `cs2a faceit import`).
+    Compare {
+        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        /// How many of your recent matches to use.
+        #[arg(short, long, default_value_t = 10)]
+        last: usize,
+        /// Compare with one FACEIT level only (1–10).
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=10), conflicts_with_all = ["elo", "vs"])]
+        level: Option<u8>,
+        /// Compare with level-10 Elo bands (2.0k, 2.5k, 2.8k, 3.2k+) instead of levels.
+        #[arg(long, conflicts_with = "vs")]
+        elo: bool,
+        /// Compare with one player's stored matches (SteamID64 or part of a name), e.g. donk.
+        #[arg(long)]
+        vs: Option<String>,
+    },
+    /// FACEIT demos: import them with players' skill levels, or list match rooms.
+    Faceit {
+        #[command(subcommand)]
+        action: FaceitAction,
+    },
     /// Map collision meshes, needed for crosshair placement and time-to-damage.
     Maps {
         #[command(subcommand)]
         action: MapsAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum FaceitAction {
+    /// Import FACEIT demos (.dem.zst, .dem.gz or .dem) whose file names contain
+    /// the match ID, looking up every player's level. Defaults to ~/Downloads.
+    Import {
+        /// Demo files or folders.
+        paths: Vec<PathBuf>,
+        /// Re-analyze demos that are already saved.
+        #[arg(long)]
+        force: bool,
+    },
+    /// List a player's recent FACEIT match rooms, to download demos from.
+    Matches {
+        /// FACEIT nickname.
+        nickname: String,
+        /// How many matches to list.
+        #[arg(short = 'n', long, default_value_t = 20)]
+        limit: u32,
     },
 }
 
@@ -200,6 +246,55 @@ fn main() -> Result<()> {
                 import(&mut open_store()?, &outcome.downloaded, &maps_dir, false)?;
             }
         }
+        Command::Compare { player, last, level, elo, vs } => {
+            if last == 0 {
+                bail!("--last must be at least 1");
+            }
+            let store = open_store()?;
+            let steamid = resolve_player(&store, player)?;
+            let mine = store.player_matches(steamid, Some(last))?;
+            let Some(latest) = mine.first() else {
+                bail!("no saved matches for {steamid}; run `cs2a fetch` or `cs2a import` first");
+            };
+            let group = |label: String, group: Group| -> Result<history::Baseline> {
+                let g = store.group_reports(group, Some(steamid))?;
+                Ok(history::Baseline { label, matches: g.matches, reports: g.reports })
+            };
+            let (title, baselines, min) = if let Some(query) = vs {
+                let other = resolve_player(&store, Some(query))?;
+                let theirs = store.player_matches(other, None)?;
+                let Some(first) = theirs.first() else { bail!("no saved matches for {other}") };
+                let name = first.report.name.clone();
+                let baseline = history::Baseline {
+                    label: name.clone(),
+                    matches: theirs.len() as i64,
+                    reports: theirs.into_iter().map(|m| m.report).collect(),
+                };
+                (name, vec![baseline], 1)
+            } else if elo {
+                let bands = [("2.0k", 2001, Some(2299)), ("2.5k", 2300, Some(2649)), ("2.8k", 2650, Some(2999)), ("3.2k+", 3000, None)];
+                let baselines = bands
+                    .into_iter()
+                    .map(|(label, min, max)| group(label.into(), Group::Elo { min, max }))
+                    .collect::<Result<Vec<_>>>()?;
+                ("level-10 FACEIT players by Elo".into(), baselines, history::MIN_BASELINE_PLAYERS)
+            } else {
+                let baselines = store
+                    .level_samples()?
+                    .into_iter()
+                    .filter(|s| level.is_none_or(|l| l == s.level))
+                    .map(|s| group(format!("L{}", s.level), Group::Level(s.level)))
+                    .collect::<Result<Vec<_>>>()?;
+                ("FACEIT players by level".into(), baselines, history::MIN_BASELINE_PLAYERS)
+            };
+            history::print_compare(&latest.report.name, &mine, &title, &baselines, min);
+        }
+        Command::Faceit { action: FaceitAction::Import { paths, force } } => {
+            faceit::import(&mut open_store()?, &paths, &maps_dir, force)?;
+        }
+        Command::Faceit { action: FaceitAction::Matches { nickname, limit } } => {
+            faceit::matches(&open_store()?, &nickname, limit)?;
+        }
         Command::Maps { action: MapsAction::Update { force } } => maps::update(&maps_dir, force)?,
         Command::Maps { action: MapsAction::Status } => {
             let mut names: Vec<String> = std::fs::read_dir(&maps_dir)
@@ -226,7 +321,7 @@ fn main() -> Result<()> {
 
 fn save(store: &mut Store, demo: &Path, report: &MatchReport) -> Result<Saved> {
     let hash = cs2_store::demo_hash(demo)?;
-    store.save(&hash, &demo.canonicalize()?, report)
+    store.save(&hash, &demo.canonicalize()?, report, &MatchMeta::default())
 }
 
 fn import(store: &mut Store, paths: &[PathBuf], maps_dir: &Path, force: bool) -> Result<()> {
@@ -237,7 +332,9 @@ fn import(store: &mut Store, paths: &[PathBuf], maps_dir: &Path, force: bool) ->
     for demo in &demos {
         let name = demo.file_name().unwrap_or_default().to_string_lossy();
         let hash = cs2_store::demo_hash(demo)?;
-        if !force && store.analysis_version(&hash)? == Some(ANALYSIS_VERSION) {
+        // FACEIT matches keep their skill levels: re-import them with `cs2a faceit import`.
+        let is_faceit = store.faceit_match_id(&hash)?.flatten().is_some();
+        if is_faceit || (!force && store.analysis_version(&hash)? == Some(ANALYSIS_VERSION)) {
             skipped += 1;
             continue;
         }
@@ -249,7 +346,7 @@ fn import(store: &mut Store, paths: &[PathBuf], maps_dir: &Path, force: bool) ->
                 continue;
             }
         };
-        store.save(&hash, &demo.canonicalize()?, &report)?;
+        store.save(&hash, &demo.canonicalize()?, &report, &MatchMeta::default())?;
         added += 1;
         let mine = me
             .and_then(|id| report.players.iter().find(|p| p.steamid == id))

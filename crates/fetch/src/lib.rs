@@ -11,8 +11,10 @@ use anyhow::{Context, Result};
 
 pub mod config;
 pub mod download;
+pub mod faceit;
 pub mod gc;
 pub mod sharecode;
+pub mod unpack;
 pub mod webapi;
 
 use config::{Config, MAX_ATTEMPTS, State};

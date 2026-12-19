@@ -69,6 +69,11 @@ pub fn fetched_demos_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("demos"))
 }
 
+/// Where FACEIT demos are unpacked to.
+pub fn faceit_demos_dir() -> Result<PathBuf> {
+    Ok(data_dir()?.join("faceit"))
+}
+
 /// Files `cs2a fetch` reads and writes.
 pub fn fetch_paths() -> Result<cs2_fetch::Paths> {
     let data = data_dir()?;

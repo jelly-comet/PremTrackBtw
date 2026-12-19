@@ -5,6 +5,7 @@
 //! JSON. Demos are identified by a hash of their contents, so importing the
 //! same file twice (even renamed) is a no-op.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
 
@@ -45,6 +46,13 @@ const MIGRATIONS: &[&str] = &[r#"
         PRIMARY KEY (match_id, steamid)
     );
     CREATE INDEX player_matches_steamid ON player_matches(steamid);
+"#, r#"
+    ALTER TABLE matches ADD COLUMN faceit_match_id TEXT;
+    ALTER TABLE player_matches ADD COLUMN faceit_level INTEGER;
+    CREATE INDEX player_matches_faceit_level ON player_matches(faceit_level)
+        WHERE faceit_level IS NOT NULL;
+"#, r#"
+    ALTER TABLE player_matches ADD COLUMN faceit_elo INTEGER;
 "#];
 
 pub struct Store {
@@ -60,6 +68,41 @@ pub struct PlayerMatch {
     pub played_at: i64,
     pub demo_path: String,
     pub report: PlayerReport,
+}
+
+/// Where a match came from, beyond what the demo itself says.
+#[derive(Debug, Clone, Default)]
+pub struct MatchMeta {
+    /// FACEIT match ID, for FACEIT demos.
+    pub faceit_match_id: Option<String>,
+    /// FACEIT skill level (1–10) per SteamID64, for FACEIT demos.
+    pub faceit_levels: HashMap<u64, u8>,
+    /// FACEIT Elo per SteamID64, where known.
+    pub faceit_elos: HashMap<u64, u32>,
+}
+
+/// A set of FACEIT players to compare with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Level(u8),
+    /// Elo from `min` up to and including `max`.
+    Elo { min: u32, max: Option<u32> },
+}
+
+/// Stored reports of one [`Group`].
+#[derive(Debug, Clone)]
+pub struct GroupReports {
+    pub reports: Vec<PlayerReport>,
+    pub matches: i64,
+}
+
+/// How much baseline data there is for one FACEIT level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LevelSample {
+    pub level: u8,
+    /// Player-matches at this level.
+    pub players: i64,
+    pub matches: i64,
 }
 
 /// What [`Store::save`] did.
@@ -108,18 +151,39 @@ impl Store {
             .optional()?)
     }
 
+    /// The FACEIT match ID a stored demo was saved with: `None` if the demo
+    /// isn't stored, `Some(None)` if it's stored without one.
+    pub fn faceit_match_id(&self, demo_hash: &str) -> Result<Option<Option<String>>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT faceit_match_id FROM matches WHERE demo_hash = ?1",
+                [demo_hash],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Store a match, replacing an earlier analysis of the same demo.
-    pub fn save(&mut self, demo_hash: &str, demo_path: &Path, report: &MatchReport) -> Result<Saved> {
+    pub fn save(
+        &mut self,
+        demo_hash: &str,
+        demo_path: &Path,
+        report: &MatchReport,
+        meta: &MatchMeta,
+    ) -> Result<Saved> {
         let tx = self.conn.transaction()?;
         let replaced = tx.execute("DELETE FROM matches WHERE demo_hash = ?1", [demo_hash])? > 0;
         tx.execute(
-            "INSERT INTO matches (demo_hash, demo_path, valve_match_id, map, rounds, tickrate,
-                 duration_s, played_at, analyzed_at, analysis_version)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9)",
+            "INSERT INTO matches (demo_hash, demo_path, source, valve_match_id, faceit_match_id,
+                 map, rounds, tickrate, duration_s, played_at, analyzed_at, analysis_version)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, unixepoch(), ?11)",
             params![
                 demo_hash,
                 demo_path.to_string_lossy(),
+                if meta.faceit_match_id.is_some() { "faceit" } else { "local" },
                 report.valve_match_id.map(|id| id as i64),
+                meta.faceit_match_id,
                 report.map,
                 report.rounds,
                 report.tickrate,
@@ -132,8 +196,9 @@ impl Store {
         {
             let mut insert = tx.prepare(
                 "INSERT INTO player_matches (match_id, steamid, name, result, rounds_won,
-                     rounds_lost, kills, deaths, assists, adr, kast, report)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                     rounds_lost, kills, deaths, assists, adr, kast, report, faceit_level,
+                     faceit_elo)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             )?;
             for p in &report.players {
                 insert.execute(params![
@@ -149,6 +214,8 @@ impl Store {
                     p.stats.adr,
                     p.stats.kast,
                     serde_json::to_string(p)?,
+                    meta.faceit_levels.get(&p.steamid),
+                    meta.faceit_elos.get(&p.steamid),
                 ])?;
             }
         }
@@ -200,6 +267,57 @@ impl Store {
             .optional()?)
     }
 
+    /// Whether a FACEIT match is already stored.
+    pub fn faceit_match_imported(&self, faceit_match_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM matches WHERE faceit_match_id = ?1)",
+            [faceit_match_id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// How many players and matches each FACEIT level has, lowest level first.
+    pub fn level_samples(&self) -> Result<Vec<LevelSample>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT faceit_level, count(*), count(DISTINCT match_id) FROM player_matches
+             WHERE faceit_level IS NOT NULL GROUP BY faceit_level ORDER BY faceit_level",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(LevelSample { level: r.get(0)?, players: r.get(1)?, matches: r.get(2)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Every stored report of a player at a FACEIT level, except `exclude`'s.
+    pub fn level_reports(&self, level: u8, exclude: Option<u64>) -> Result<Vec<PlayerReport>> {
+        Ok(self.group_reports(Group::Level(level), exclude)?.reports)
+    }
+
+    /// Every stored report of a player in `group`, except `exclude`'s.
+    pub fn group_reports(&self, group: Group, exclude: Option<u64>) -> Result<GroupReports> {
+        let (lo, hi, by_elo) = match group {
+            Group::Level(l) => (i64::from(l), i64::from(l), false),
+            Group::Elo { min, max } => (i64::from(min), max.map_or(i64::MAX, i64::from), true),
+        };
+        let column = if by_elo { "faceit_elo" } else { "faceit_level" };
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT match_id, report FROM player_matches
+             WHERE {column} BETWEEN ?1 AND ?2 AND steamid != ?3"
+        ))?;
+        let exclude = exclude.map_or(-1, |id| id as i64);
+        let rows = stmt.query_map(params![lo, hi, exclude], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut reports = Vec::new();
+        let mut matches = std::collections::HashSet::new();
+        for row in rows {
+            let (match_id, json) = row?;
+            matches.insert(match_id);
+            reports.push(serde_json::from_str(&json)?);
+        }
+        Ok(GroupReports { reports, matches: matches.len() as i64 })
+    }
+
     pub fn match_count(&self) -> Result<i64> {
         Ok(self.conn.query_row("SELECT count(*) FROM matches", [], |r| r.get(0))?)
     }
@@ -248,8 +366,8 @@ mod tests {
     fn saves_and_reads_back_newest_first() -> Result<()> {
         let mut store = Store::open_in_memory()?;
         let me = 76561198000000001;
-        store.save("a", Path::new("a.dem"), &report(100, vec![player(me, "me", 10)]))?;
-        store.save("b", Path::new("b.dem"), &report(200, vec![player(me, "me", 20), player(2, "x", 5)]))?;
+        store.save("a", Path::new("a.dem"), &report(100, vec![player(me, "me", 10)]), &MatchMeta::default())?;
+        store.save("b", Path::new("b.dem"), &report(200, vec![player(me, "me", 20), player(2, "x", 5)]), &MatchMeta::default())?;
 
         let matches = store.player_matches(me, None)?;
         assert_eq!(matches.iter().map(|m| m.report.stats.kills).collect::<Vec<_>>(), [20, 10]);
@@ -262,12 +380,44 @@ mod tests {
     #[test]
     fn saving_the_same_demo_replaces_it() -> Result<()> {
         let mut store = Store::open_in_memory()?;
-        assert!(matches!(store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]))?, Saved::Inserted(_)));
-        assert!(matches!(store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 4)]))?, Saved::Replaced(_)));
+        assert!(matches!(store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]), &MatchMeta::default())?, Saved::Inserted(_)));
+        assert!(matches!(store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 4)]), &MatchMeta::default())?, Saved::Replaced(_)));
         assert_eq!(store.match_count()?, 1);
         assert_eq!(store.player_matches(1, None)?[0].report.stats.kills, 4);
         assert_eq!(store.analysis_version("a")?, Some(cs2_analysis::ANALYSIS_VERSION));
         assert_eq!(store.analysis_version("missing")?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn faceit_levels_feed_baselines() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let me = 76561198000000001;
+        let meta = MatchMeta {
+            faceit_match_id: Some("1-abc".into()),
+            faceit_levels: [(me, 5), (2, 10), (3, 10)].into(),
+            faceit_elos: [(2, 2100), (3, 2900)].into(),
+        };
+        let players = vec![player(me, "me", 1), player(2, "a", 20), player(3, "b", 30), player(4, "nolevel", 0)];
+        store.save("f", Path::new("f.dem"), &report(1, players), &meta)?;
+        store.save("v", Path::new("v.dem"), &report(2, vec![player(2, "a", 9)]), &MatchMeta::default())?;
+
+        assert_eq!(
+            store.level_samples()?,
+            [LevelSample { level: 5, players: 1, matches: 1 }, LevelSample { level: 10, players: 2, matches: 1 }]
+        );
+        let mut tens: Vec<i32> = store.level_reports(10, Some(me))?.iter().map(|r| r.stats.kills).collect();
+        tens.sort();
+        assert_eq!(tens, [20, 30]);
+        assert!(store.level_reports(5, Some(me))?.is_empty(), "you are left out of your own baseline");
+        let band = store.group_reports(Group::Elo { min: 2500, max: None }, None)?;
+        assert_eq!((band.reports.len(), band.reports[0].stats.kills, band.matches), (1, 30, 1));
+        assert_eq!(store.group_reports(Group::Elo { min: 2000, max: Some(2100) }, None)?.reports.len(), 1);
+        assert_eq!(store.faceit_match_id("f")?, Some(Some("1-abc".into())));
+        assert_eq!(store.faceit_match_id("v")?, Some(None));
+        assert_eq!(store.faceit_match_id("none")?, None);
+        assert!(store.faceit_match_imported("1-abc")?);
+        assert!(!store.faceit_match_imported("1-zzz")?);
         Ok(())
     }
 
@@ -277,7 +427,7 @@ mod tests {
         let path = dir.join("m.db");
         {
             let mut store = Store::open(&path)?;
-            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]))?;
+            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]), &MatchMeta::default())?;
         }
         let store = Store::open(&path)?;
         assert_eq!(store.match_count()?, 1);

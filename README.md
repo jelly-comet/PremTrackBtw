@@ -20,6 +20,11 @@ cs2a fetch                             # download your new matchmaking demos and
 cs2a import                            # save every demo in your replays folder (or pass files/folders)
 cs2a history                           # your saved matches, newest first
 cs2a trends --last 10                  # last 10 matches vs the 10 before, plus per-map results
+cs2a faceit matches <nickname>         # a FACEIT player's recent match rooms, to download demos from
+cs2a faceit import                     # import FACEIT demos from ~/Downloads with every player's level
+cs2a compare [--level 10]              # your recent matches vs FACEIT players by skill level
+cs2a compare --elo                     # vs level-10 Elo bands: 2.0k, 2.5k, 2.8k, 3.2k+
+cs2a compare --vs donk                 # vs one player's stored matches
 ```
 
 If you don't pass `--player`, the report is for the Steam account logged in on
@@ -84,6 +89,48 @@ month, so fetch at least that often.
 - Login data (`steam-login.json`, `steam-guard.json`) is kept in
   `~/.local/share/cs2-demo/`, readable only by you. Your password is never stored.
 
+## Comparing with FACEIT levels
+
+`cs2a compare` puts your recent averages next to FACEIT players at each skill
+level (1–10). With `--level N` it shows how far you are from that level. The
+baselines come from FACEIT demos you import: every player in them counts
+towards their own level, and your own games are left out. A level needs at
+least 10 player-matches before it is shown. `--elo` splits level 10 into Elo
+bands (2001–2299, 2300–2649, 2650–2999, 3000+), and `--vs <name>` compares you
+with one player's imported matches, such as a pro's FACEIT games.
+
+**Setup (once):** create a server-side API key at https://developers.faceit.com
+(App Studio → API Keys) and add it to `~/.config/cs2-demo/fetch.toml`:
+
+```toml
+faceit_api_key = "…"
+```
+
+`FACEIT_API_KEY` in the environment works too.
+
+**Collecting demos:**
+
+1. `cs2a faceit matches <nickname>` lists a player's recent match rooms. Use
+   players around the levels you want to compare with, e.g. level-10 players
+   from the FACEIT rankings. Matches already imported are marked ✓.
+2. Open a room and click **Watch demo** to download the `.dem.zst`.
+3. `cs2a faceit import` imports every FACEIT demo in `~/Downloads`, or pass
+   files or folders. It unpacks them to `~/.local/share/cs2-demo/faceit` and
+   asks FACEIT's Data API for each player's level. The file name must still
+   contain the match ID (`1-xxxxxxxx-…`).
+
+Levels and Elo can also come from `~/.local/share/cs2-demo/faceit/matches.json`
+instead of the API (Elo is only available this way), keyed by match ID:
+
+```json
+{"1-…": {"started_at": 1766000000,
+         "players": [{"steamid": "7656…", "level": 10, "elo": 2510}]}}
+```
+
+Demos have to be downloaded by hand because FACEIT's Downloads API, the only
+way to fetch them automatically, isn't accepting new applications. The Data API
+used for levels and match lists is free.
+
 ## Line of sight
 
 Crosshair placement, reaction time and time to damage need to know when an
@@ -110,8 +157,8 @@ placement and reaction look far better than it is.
 |---|---|
 | `crates/analysis` | `analyze(path, maps_dir) -> MatchReport`: awpy stats plus the metrics in `metrics.rs`, line of sight in `engagements.rs` and the coaching rules in `insights.rs` |
 | `crates/store` | SQLite match history: save reports, read a player's matches |
-| `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download |
-| `crates/cli` | `cs2a` binary: analyze, fetch, import, history, trends, maps |
+| `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download, FACEIT Data API, unpacking `.zst`/`.gz`/`.bz2` |
+| `crates/cli` | `cs2a` binary: analyze, fetch, import, history, trends, compare, faceit, maps |
 
 Examples in `crates/analysis/examples` help when adding or checking a metric:
 `probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`
@@ -135,5 +182,5 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 2. ~~More metrics: time to damage, crosshair placement, reaction time, spray control~~
 3. ~~Store matches and show trends over time~~
 4. ~~Fetch new matchmaking demos automatically~~ (run by hand; a timer can come later)
-5. Import FACEIT demos to build baselines per skill level
+5. ~~Import FACEIT demos to build baselines per skill level~~ (demos downloaded by hand)
 6. Web dashboard

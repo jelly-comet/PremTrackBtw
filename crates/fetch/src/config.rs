@@ -31,6 +31,10 @@ account_name = ""
 
 # Your SteamID64. Leave commented out to use the account logged in on this machine.
 # steam_id = 76561198000000000
+
+# FACEIT Data API key, for `cs2a faceit` (skill levels of players in FACEIT demos).
+# Create a server-side key at https://developers.faceit.com (App Studio -> API Keys).
+# faceit_api_key = ""
 "#;
 
 #[derive(Debug, Deserialize)]
@@ -73,6 +77,28 @@ impl Config {
         ShareCode::parse(&config.known_share_code).context("known_share_code in fetch.toml")?;
         Ok(config)
     }
+}
+
+#[derive(Deserialize)]
+struct FaceitOnly {
+    faceit_api_key: Option<String>,
+}
+
+/// The FACEIT Data API key: `FACEIT_API_KEY` if set, else `faceit_api_key`
+/// in the config file.
+pub fn faceit_api_key(config_path: &Path) -> Result<Option<String>> {
+    if let Some(key) = std::env::var("FACEIT_API_KEY").ok().filter(|k| !k.trim().is_empty()) {
+        return Ok(Some(key.trim().to_string()));
+    }
+    let text = match fs::read_to_string(config_path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", config_path.display())),
+    };
+    warn_if_readable_by_others(config_path);
+    let config: FaceitOnly =
+        toml::from_str(&text).with_context(|| format!("reading {}", config_path.display()))?;
+    Ok(config.faceit_api_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()))
 }
 
 /// Progress between runs.
@@ -187,6 +213,17 @@ mod tests {
         let c = Config::load_or_create(&path).unwrap();
         assert_eq!(c.steam_id, Some(76561198000000001));
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn faceit_key_is_optional_and_independent_of_steam_fields() {
+        let path = temp("faceit.toml");
+        write_private(&path, b"faceit_api_key = \" abc \"\n").unwrap();
+        assert_eq!(faceit_api_key(&path).unwrap().as_deref(), Some("abc"));
+        write_private(&path, b"steam_api_key = \"x\"\n# faceit_api_key = \"\"\n").unwrap();
+        assert_eq!(faceit_api_key(&path).unwrap(), None);
+        fs::remove_file(path).unwrap();
+        assert_eq!(faceit_api_key(&temp("missing.toml")).unwrap(), None);
     }
 
     #[test]
