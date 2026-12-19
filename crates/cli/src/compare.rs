@@ -1,5 +1,5 @@
 //! Baselines to compare a player with, shared by `cs2a compare` and the
-//! dashboard.
+//! desktop app.
 
 use anyhow::{Result, bail};
 use cs2_store::{Group, Store};

@@ -1,0 +1,281 @@
+//! Formatting and small widget helpers shared by the pages.
+
+use adw::prelude::*;
+use cs2_analysis::trends::{Better, Metric, Unit};
+use cs2_analysis::{Area, Insight, MatchResult, Verdict};
+
+pub const AREAS: [Area; 5] = [Area::Impact, Area::Positioning, Area::Aim, Area::Movement, Area::Utility];
+
+pub fn area_name(a: Area) -> &'static str {
+    match a {
+        Area::Impact => "Impact",
+        Area::Positioning => "Positioning",
+        Area::Aim => "Aim",
+        Area::Movement => "Movement",
+        Area::Utility => "Utility",
+    }
+}
+
+pub fn fmt(unit: Unit, v: Option<f64>) -> String {
+    let Some(v) = v.filter(|v| v.is_finite()) else { return "–".into() };
+    match unit {
+        Unit::Percent => format!("{v:.1}%"),
+        Unit::Money => format!("${v:.0}"),
+        Unit::Degrees => format!("{v:.1}°"),
+        Unit::Millis => format!("{v:.0} ms"),
+        Unit::Number if v.abs() >= 20.0 => format!("{v:.0}"),
+        Unit::Number => format!("{v:.2}"),
+    }
+}
+
+/// Axis labels: like [`fmt`], with fewer decimals.
+pub fn tick(unit: Unit, v: f64) -> String {
+    match unit {
+        Unit::Percent => format!("{v:.0}%"),
+        Unit::Number if v.abs() >= 10.0 => format!("{v:.0}"),
+        Unit::Number => format!("{v:.1}"),
+        _ => fmt(unit, Some(v)),
+    }
+}
+
+/// A Leetify-style signed rating, e.g. +1.27.
+pub fn signed(v: Option<f64>) -> String {
+    match v {
+        Some(v) => format!("{}{:.2}", if v >= 0.0 { "+" } else { "−" }, v.abs()),
+        None => "–".into(),
+    }
+}
+
+pub fn date(unix: i64) -> String {
+    gtk::glib::DateTime::from_unix_local(unix)
+        .and_then(|d| d.format("%-d %b %Y"))
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
+
+pub fn map_name(map: &str) -> String {
+    let m = map.strip_prefix("de_").unwrap_or(map);
+    let mut c = m.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+pub fn result_word(r: MatchResult) -> &'static str {
+    match r {
+        MatchResult::Win => "Win",
+        MatchResult::Loss => "Loss",
+        MatchResult::Tie => "Tie",
+    }
+}
+
+pub fn result_class(r: MatchResult) -> &'static str {
+    match r {
+        MatchResult::Win => "result-win",
+        MatchResult::Loss => "result-loss",
+        MatchResult::Tie => "result-tie",
+    }
+}
+
+pub fn label(text: &str) -> gtk::Label {
+    gtk::Label::builder().label(text).xalign(0.0).wrap(true).max_width_chars(30).build()
+}
+
+pub fn styled(text: &str, classes: &[&str]) -> gtk::Label {
+    let l = label(text);
+    for c in classes {
+        l.add_css_class(c);
+    }
+    l
+}
+
+pub fn vbox(spacing: i32) -> gtk::Box {
+    gtk::Box::new(gtk::Orientation::Vertical, spacing)
+}
+
+pub fn hbox(spacing: i32) -> gtk::Box {
+    gtk::Box::new(gtk::Orientation::Horizontal, spacing)
+}
+
+/// A rounded, raised box, like the ones in GNOME Settings.
+pub fn card() -> gtk::Box {
+    let b = vbox(6);
+    b.add_css_class("card");
+    b.add_css_class("pad");
+    b
+}
+
+/// A grid of equal-width cards that wraps with the window.
+pub fn flow() -> gtk::FlowBox {
+    gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(true)
+        .column_spacing(12)
+        .row_spacing(12)
+        .min_children_per_line(1)
+        .max_children_per_line(6)
+        .build()
+}
+
+pub fn flow_add(flow: &gtk::FlowBox, child: &impl IsA<gtk::Widget>, min_width: i32) {
+    child.set_size_request(min_width, -1);
+    child.set_valign(gtk::Align::Start);
+    let c = gtk::FlowBoxChild::builder().child(child).focusable(false).build();
+    flow.append(&c);
+}
+
+pub fn section_title(text: &str) -> gtk::Label {
+    let l = styled(text, &["title-4"]);
+    l.set_margin_top(18);
+    l
+}
+
+/// A section title with a flat button at the far end, e.g. "All skills".
+pub fn section_header(text: &str, button: &str, clicked: impl Fn() + 'static) -> gtk::Box {
+    let b = hbox(12);
+    b.set_margin_top(18);
+    let t = styled(text, &["title-4"]);
+    t.set_hexpand(true);
+    b.append(&t);
+    let button = gtk::Button::builder().label(button).css_classes(["flat"]).valign(gtk::Align::Center).build();
+    button.connect_clicked(move |_| clicked());
+    b.append(&button);
+    b
+}
+
+/// Page content: scrollable, centered, at most `width` wide.
+pub fn page(content: &impl IsA<gtk::Widget>, width: i32) -> gtk::ScrolledWindow {
+    let clamp = adw::Clamp::builder()
+        .maximum_size(width)
+        .tightening_threshold(width - 200)
+        .child(content)
+        .margin_top(24)
+        .margin_bottom(48)
+        .margin_start(18)
+        .margin_end(18)
+        .build();
+    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).vexpand(true).build()
+}
+
+pub fn spinner_page() -> gtk::Widget {
+    let s = adw::Spinner::builder().width_request(32).height_request(32).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    s.upcast()
+}
+
+pub fn status(icon: &str, title: &str, description: &str) -> gtk::Widget {
+    adw::StatusPage::builder().icon_name(icon).title(title).description(description).vexpand(true).build().upcast()
+}
+
+pub fn error_page(e: &anyhow::Error) -> gtk::Widget {
+    status("dialog-warning-symbolic", "Couldn't load this", &gtk::glib::markup_escape_text(&format!("{e:#}")))
+}
+
+/// "▲ 1.2% better" comparing `mine` with `theirs`, coloured by which way is better.
+pub fn delta(metric: &Metric, mine: Option<f64>, theirs: Option<f64>) -> gtk::Label {
+    let (text, class) = match (mine, theirs) {
+        (Some(mine), Some(theirs)) => {
+            let diff = mine - theirs;
+            if diff.abs() < 0.005 * theirs.abs().max(1.0) {
+                ("≈ same".to_string(), "dim-label")
+            } else {
+                let better = match metric.better {
+                    Better::Higher => diff > 0.0,
+                    Better::Lower => diff < 0.0,
+                };
+                (
+                    format!(
+                        "{} {} {}",
+                        if diff > 0.0 { "▲" } else { "▼" },
+                        fmt(metric.unit, Some(diff.abs())),
+                        if better { "better" } else { "worse" }
+                    ),
+                    if better { "success" } else { "error" },
+                )
+            }
+        }
+        _ => ("–".to_string(), "dim-label"),
+    };
+    let l = styled(&text, &[class, "caption"]);
+    l.set_wrap(false);
+    l
+}
+
+/// "▲ Good", coloured by how good, always with its word.
+pub fn verdict(word: &str) -> gtk::Label {
+    let (icon, class) = match word {
+        "Poor" | "Subpar" => ("▼", "error"),
+        "Average" => ("●", "dim-label"),
+        _ => ("▲", "success"),
+    };
+    let l = styled(&format!("{icon} {word}"), &[class, "caption-heading"]);
+    l.set_wrap(false);
+    l.set_halign(gtk::Align::End);
+    l.set_valign(gtk::Align::Start);
+    l
+}
+
+/// A 0–100 bar: yellow when weak, accent when fine, green when strong.
+pub fn percentile_bar(p: Option<f64>) -> gtk::LevelBar {
+    let bar = gtk::LevelBar::builder().min_value(0.0).max_value(100.0).value(p.unwrap_or(0.0)).build();
+    for name in ["low", "high", "full"] {
+        bar.remove_offset_value(Some(name));
+    }
+    bar.add_offset_value("low", 40.0);
+    bar.add_offset_value("high", 80.0);
+    bar.add_offset_value("full", 100.0);
+    if let Some(p) = p {
+        bar.update_property(&[gtk::accessible::Property::ValueText(&format!("Better than {p:.0}%"))]);
+    }
+    bar
+}
+
+/// A stat tile: small label, big value, and a note under it.
+pub fn tile(title: &str, value: &str, note: &gtk::Widget) -> gtk::Box {
+    let b = card();
+    b.remove_css_class("pad");
+    b.add_css_class("tile");
+    b.set_spacing(2);
+    b.append(&styled(title, &["caption", "dim-label"]));
+    b.append(&styled(value, &["value", "numeric"]));
+    b.append(note);
+    b
+}
+
+/// Insights as a boxed list, or a placeholder row when there are none.
+pub fn insights_list(list: &[&Insight], empty: &str) -> gtk::ListBox {
+    let lb = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+    lb.add_css_class("boxed-list");
+    if list.is_empty() {
+        lb.append(&adw::ActionRow::builder().title(empty).css_classes(["dim-label"]).build());
+    }
+    for i in list {
+        let (icon, class) = match i.verdict {
+            Verdict::Improve => ("dialog-warning-symbolic", "warning"),
+            Verdict::Strength => ("object-select-symbolic", "success"),
+        };
+        let row = adw::ActionRow::builder()
+            .title(gtk::glib::markup_escape_text(&i.message).as_str())
+            .subtitle(area_name(i.area))
+            .build();
+        let img = gtk::Image::from_icon_name(icon);
+        img.add_css_class(class);
+        row.add_prefix(&img);
+        lb.append(&row);
+    }
+    lb
+}
+
+/// A boxed list in a titled group.
+pub fn group(title: &str, description: Option<&str>) -> adw::PreferencesGroup {
+    let g = adw::PreferencesGroup::builder().title(gtk::glib::markup_escape_text(title).as_str()).build();
+    if let Some(d) = description {
+        g.set_description(Some(&gtk::glib::markup_escape_text(d)));
+    }
+    g
+}
+
+/// A combo row over fixed choices, calling `changed` with the picked index.
+pub fn combo_row(title: &str, items: &[String], selected: usize, changed: impl Fn(usize) + 'static) -> adw::ComboRow {
+    let model = gtk::StringList::new(&items.iter().map(String::as_str).collect::<Vec<_>>());
+    let row = adw::ComboRow::builder().title(title).model(&model).selected(selected as u32).build();
+    row.connect_selected_notify(move |r| changed(r.selected() as usize));
+    row
+}

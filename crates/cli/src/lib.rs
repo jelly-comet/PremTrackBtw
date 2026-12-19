@@ -1,0 +1,10 @@
+//! The CLI's building blocks, shared with the GNOME app (`crates/gnome`).
+
+pub mod compare;
+pub mod faceit;
+pub mod history;
+pub mod leetify;
+pub mod local;
+pub mod maps;
+pub mod report;
+pub mod skills;

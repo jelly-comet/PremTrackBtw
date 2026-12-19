@@ -4,6 +4,10 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[lib]
+name = "cs2_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "cs2a"
 path = "src/main.rs"
@@ -22,4 +26,3 @@ rpassword = "7.5.5"
 cs2-fetch = { version = "0.1.0", path = "../fetch" }
 tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
-tiny_http = "0.12"

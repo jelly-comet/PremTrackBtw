@@ -10,6 +10,7 @@ analysis on top.
 
 ```bash
 cargo install --path crates/cli        # installs the `cs2a` command
+cargo install --path crates/gnome      # optional: the `cs2a-gnome` desktop app (needs GTK 4 and libadwaita)
 cs2a maps update                       # one-time: map meshes for line-of-sight metrics (~50 MB)
 
 cs2a analyze                           # newest demo in your CS2 replays folder (saved to history)
@@ -30,7 +31,7 @@ cs2a compare --lobbies                 # vs the other players in your own matche
 cs2a compare [--level 10]              # your recent matches vs FACEIT players by skill level
 cs2a compare --elo                     # vs level-10 Elo bands: 2.0k, 2.5k, 2.8k, 3.2k+
 cs2a compare --vs donk                 # vs one player's stored matches
-cs2a serve --open                      # web dashboard at http://localhost:7878
+
 ```
 
 If you don't pass `--player`, the report is for the Steam account logged in on
@@ -111,8 +112,8 @@ matchmaking games, so roughly your own rank. `--group L10` or an Elo band
 Metrics are grouped into skill areas (crosshair placement, reaction, headshots,
 first-bullet accuracy, spray control, counter-strafing, opening duels, trading,
 flashbangs, utility). The three weakest are your **focus areas**, each with
-concrete practice advice; the strongest are listed as strengths. The dashboard
-has the same on its Skills page and the focus areas on the Overview.
+concrete practice advice; the strongest are listed as strengths. The desktop
+app has the same on its Skills tab and the focus areas on the Overview.
 
 ## Older matches
 
@@ -134,36 +135,48 @@ and time), for every player in them. It also tries the imported FACEIT demos.
 `cs2a fetch` runs it after importing.
 
 The synced numbers appear as extra metrics in `trends`, `compare` and the
-dashboard, marked "(Leetify)": Leetify rating, preaim, reaction time, accuracy
+desktop app, marked "(Leetify)": Leetify rating, preaim, reaction time, accuracy
 when an enemy is spotted, counter-strafing, trade success and flashes leading
-to kills. The dashboard also shows your overall Leetify ratings. Leetify's
+to kills. The app's Overview also shows your overall Leetify ratings. Leetify's
 definitions differ from this tool's (their preaim is not our crosshair angle),
 so the two sets are kept apart rather than merged.
 
 Leetify's developer guidelines ask apps not to store their data beyond an
 8-hour cache; this is a personal tool that does, so the key could be revoked.
 
-## Dashboard
+## Desktop app
 
-`cs2a serve` starts a local web dashboard at http://localhost:7878 (`--open`
-opens it in your browser, `--port` picks another port). It has five pages:
+`cs2a-gnome` is a native GNOME app (GTK 4 and libadwaita) over the same match
+database. It follows the system's dark mode and accent colour, and switches to
+a bottom tab bar in narrow windows. Its five tabs:
 
-- **Overview:** your last 10 matches against the 10 before them, what to work
-  on and what went well in your latest match, and your recent matches.
-- **Matches:** every saved match. Click one for both scoreboards and any
-  player's full breakdown, compared with your own average.
+- **Overview:** your last 10 matches against the 10 before them, focus areas,
+  your Leetify ratings, what your latest match flagged, and recent matches.
+- **Matches:** every saved match, filterable by map. Open one for both
+  scoreboards and any player's full breakdown, compared with your own average.
 - **Skills:** a percentile for every skill against players in your matches,
   a FACEIT level or an Elo band, with your focus areas and practice advice.
-- **Trends:** a small chart per metric: the line is the average of the last 5
+- **Trends:** a chart per metric: the line is the average of the last 5
   matches at each point, dots are single matches (win rate has a win/loss
-  strip). An optional reference line shows a group's average.
-- **Compare:** the same comparisons as `cs2a compare` (levels, Elo bands, one
-  player), with a dot per baseline on each row.
+  strip). Hover for a match's values. An optional reference line shows a
+  group's average.
+- **Compare:** the same comparisons as `cs2a compare` (lobbies, levels, Elo
+  bands, one player), with a dot per baseline on each row.
 
-The player box at the top switches to anyone in your database. The server
-listens on 127.0.0.1 only, is read-only, and answers only requests addressed to
-localhost, so other devices and websites can't read your stats. The page is
-built into the binary and needs no internet connection.
+The player button at the top left (Ctrl+P) switches to anyone in your
+database; Ctrl+R reloads after a `cs2a fetch`. It reads `CS2A_DB` like the CLI
+and remembers its choices in `~/.config/cs2-demo/app.json`.
+
+To install or update both programs, with a launcher in the app grid:
+
+```bash
+.claude/skills/install/scripts/install.sh              # --cli for the CLI only, --check, --uninstall
+```
+
+It runs `cargo install` for both crates and writes the launcher with the full
+path to `cs2a-gnome`, because GNOME's session PATH usually doesn't include
+`~/.cargo/bin`. In Claude Code, `/install` does the same and checks the
+prerequisites (GTK 4.18+ and libadwaita 1.7+ development packages) first.
 
 ## Comparing with FACEIT levels
 
@@ -234,7 +247,8 @@ placement and reaction look far better than it is.
 | `crates/analysis` | `analyze(path, maps_dir) -> MatchReport`: awpy stats plus the metrics in `metrics.rs`, line of sight in `engagements.rs` and the coaching rules in `insights.rs` |
 | `crates/store` | SQLite match history: save reports, read a player's matches |
 | `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download, FACEIT Data API, unpacking `.zst`/`.gz`/`.bz2` |
-| `crates/cli` | `cs2a` binary: analyze, fetch, import, history, trends, compare, faceit, maps, serve (dashboard in `crates/cli/web`) |
+| `crates/cli` | `cs2a` binary: analyze, fetch, import, history, trends, compare, faceit, maps; its modules double as a library for the app |
+| `crates/gnome` | `cs2a-gnome`: the GTK 4 / libadwaita desktop app (pages in `src/pages`, charts in `src/chart.rs`) |
 
 Examples in `crates/analysis/examples` help when adding or checking a metric:
 `probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`
@@ -259,4 +273,4 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 3. ~~Store matches and show trends over time~~
 4. ~~Fetch new matchmaking demos automatically~~ (run by hand; a timer can come later)
 5. ~~Import FACEIT demos to build baselines per skill level~~ (demos downloaded by hand)
-6. ~~Web dashboard~~ (`cs2a serve`)
+6. ~~Dashboard~~ (now the `cs2a-gnome` desktop app)

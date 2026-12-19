@@ -1,0 +1,460 @@
+//! cs2a for GNOME: your match history, skills, trends and comparisons in a
+//! native libadwaita window. It reads the same database as the `cs2a` command.
+
+mod chart;
+mod data;
+mod pages;
+mod settings;
+mod ui;
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use adw::prelude::*;
+use anyhow::{Result, anyhow};
+use cs2_store::KnownPlayer;
+use gtk::{gio, glib};
+
+use crate::data::Summary;
+use crate::settings::Settings;
+
+const APP_ID: &str = "io.github.cs2a.Dashboard";
+const LEETIFY_CACHE: Duration = Duration::from_secs(3600);
+
+type LocalFuture<T> = Pin<Box<dyn Future<Output = T>>>;
+type Render = fn(Rc<App>) -> LocalFuture<Result<gtk::Widget>>;
+/// Leetify profiles by SteamID64 (`None`: no API key), kept for an hour.
+type LeetifyCache = HashMap<u64, (Instant, Rc<Option<cs2_fetch::leetify::Profile>>)>;
+
+fn main() -> glib::ExitCode {
+    gio::resources_register_include!("cs2a.gresource").expect("bundled resources");
+    let app = adw::Application::builder().application_id(APP_ID).build();
+    // The window's state lives as long as the application; closures hold weak references to it.
+    let state: RefCell<Option<Rc<App>>> = RefCell::new(None);
+    app.connect_activate(move |app| {
+        if let Some(window) = app.active_window() {
+            window.present();
+            return;
+        }
+        match App::new(app) {
+            Ok(a) => {
+                a.window.present();
+                state.replace(Some(a));
+            }
+            Err(e) => eprintln!("cs2a: {e:#}"),
+        }
+    });
+    app.set_accels_for_action("win.reload", &["<Control>r", "F5"]);
+    app.set_accels_for_action("win.pick-player", &["<Control>p"]);
+    app.set_accels_for_action("window.close", &["<Control>w"]);
+    app.set_accels_for_action("app.quit", &["<Control>q"]);
+    let quit = gio::ActionEntry::builder("quit").activate(|app: &adw::Application, _, _| app.quit()).build();
+    app.add_action_entries([quit]);
+    app.run()
+}
+
+/// One tab of the main window, rendered when first shown after a change.
+struct Page {
+    name: &'static str,
+    bin: adw::Bin,
+    render: Render,
+    dirty: Cell<bool>,
+    generation: Cell<u64>,
+}
+
+pub struct App {
+    pub db: PathBuf,
+    pub settings: RefCell<Settings>,
+    window: adw::ApplicationWindow,
+    nav: adw::NavigationView,
+    toasts: adw::ToastOverlay,
+    stack: adw::ViewStack,
+    player_button: gtk::MenuButton,
+    player_list: gtk::ListBox,
+    pages: Vec<Page>,
+    summary: RefCell<Option<(u64, Rc<Summary>)>>,
+    players: RefCell<Rc<Vec<KnownPlayer>>>,
+    leetify: RefCell<LeetifyCache>,
+}
+
+impl App {
+    fn new(application: &adw::Application) -> Result<Rc<Self>> {
+        let db = match std::env::var_os("CS2A_DB") {
+            Some(p) => PathBuf::from(p),
+            None => cs2_cli::local::default_db_path()?,
+        };
+        let mut settings = Settings::load();
+        if settings.player.is_none() {
+            settings.player = cs2_cli::local::local_steamid().and_then(|s| s.parse().ok());
+        }
+
+        let stack = adw::ViewStack::builder().vexpand(true).build();
+        let tabs: [(&str, &str, &str, Render); 5] = [
+            ("overview", "Overview", "go-home-symbolic", pages::overview::render),
+            ("matches", "Matches", "view-list-symbolic", pages::matches::render),
+            ("skills", "Skills", "cs2a-skills-symbolic", pages::skills::render),
+            ("trends", "Trends", "cs2a-trends-symbolic", pages::trends::render),
+            ("compare", "Compare", "cs2a-compare-symbolic", pages::compare::render),
+        ];
+        let pages = tabs
+            .into_iter()
+            .map(|(name, title, icon, render)| {
+                let bin = adw::Bin::new();
+                stack.add_titled_with_icon(&bin, Some(name), title, icon);
+                Page { name, bin, render, dirty: Cell::new(true), generation: Cell::new(0) }
+            })
+            .collect();
+
+        let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build();
+        let switcher_bar = adw::ViewSwitcherBar::builder().stack(&stack).build();
+        let header = adw::HeaderBar::builder().title_widget(&switcher).build();
+
+        let player_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+        player_list.add_css_class("navigation-sidebar");
+        let search = gtk::SearchEntry::builder().placeholder_text("Search players").build();
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .max_content_height(420)
+            .propagate_natural_height(true)
+            .child(&player_list)
+            .build();
+        let popover_box = ui::vbox(6);
+        popover_box.append(&search);
+        popover_box.append(&scroller);
+        popover_box.set_size_request(280, -1);
+        let popover = gtk::Popover::builder().child(&popover_box).build();
+        let player_button = gtk::MenuButton::builder()
+            .popover(&popover)
+            .tooltip_text("Player (Ctrl+P)")
+            .child(&adw::ButtonContent::builder().icon_name("avatar-default-symbolic").label("Player").build())
+            .build();
+        header.pack_start(&player_button);
+
+        let menu = gio::Menu::new();
+        menu.append(Some("_Reload"), Some("win.reload"));
+        menu.append(Some("_About cs2a"), Some("win.about"));
+        let menu_button = gtk::MenuButton::builder()
+            .icon_name("open-menu-symbolic")
+            .menu_model(&menu)
+            .primary(true)
+            .tooltip_text("Main Menu")
+            .build();
+        header.pack_end(&menu_button);
+
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&header);
+        toolbar.add_bottom_bar(&switcher_bar);
+        toolbar.set_content(Some(&stack));
+        let main_page = adw::NavigationPage::builder().title("cs2a").tag("main").child(&toolbar).build();
+        let nav = adw::NavigationView::new();
+        nav.add(&main_page);
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&nav));
+
+        let window = adw::ApplicationWindow::builder()
+            .application(application)
+            .title("cs2a")
+            .default_width(settings.width.max(360))
+            .default_height(settings.height.max(400))
+            .width_request(360)
+            .height_request(400)
+            .content(&toasts)
+            .build();
+        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 720sp").expect("valid condition"));
+        narrow.add_setter(&switcher_bar, "reveal", Some(&true.to_value()));
+        narrow.add_setter(&header, "title-widget", Some(&None::<gtk::Widget>.to_value()));
+        window.add_breakpoint(narrow);
+
+        let app = Rc::new(App {
+            db,
+            settings: RefCell::new(settings),
+            window,
+            nav,
+            toasts,
+            stack,
+            player_button,
+            player_list,
+            pages,
+            summary: RefCell::new(None),
+            players: RefCell::new(Rc::new(Vec::new())),
+            leetify: RefCell::new(HashMap::new()),
+        });
+
+        let tab = app.settings.borrow().tab.clone();
+        if app.pages.iter().any(|p| p.name == tab) {
+            app.stack.set_visible_child_name(&tab);
+        }
+        let weak = Rc::downgrade(&app);
+        app.stack.connect_visible_child_name_notify(move |stack| {
+            if let (Some(app), Some(name)) = (weak.upgrade(), stack.visible_child_name()) {
+                app.settings.borrow_mut().tab = name.to_string();
+                app.render_visible();
+            }
+        });
+
+        let weak = Rc::downgrade(&app);
+        search.connect_search_changed(move |entry| {
+            if let Some(app) = weak.upgrade() {
+                let q = entry.text().to_lowercase();
+                let players = app.players.borrow().clone();
+                let mut i = 0;
+                while let Some(row) = app.player_list.row_at_index(i) {
+                    row.set_visible(players.get(i as usize).is_some_and(|p| p.name.to_lowercase().contains(&q)));
+                    i += 1;
+                }
+            }
+        });
+        let weak = Rc::downgrade(&app);
+        search.connect_activate(move |_| {
+            if let Some(app) = weak.upgrade() {
+                let mut i = 0;
+                while let Some(row) = app.player_list.row_at_index(i) {
+                    if row.is_visible() {
+                        row.activate();
+                        return;
+                    }
+                    i += 1;
+                }
+            }
+        });
+        popover.connect_show(move |_| {
+            search.set_text("");
+            search.grab_focus();
+        });
+        let weak = Rc::downgrade(&app);
+        app.player_list.connect_row_activated(move |_, row| {
+            if let Some(app) = weak.upgrade() {
+                let player = app.players.borrow().get(row.index() as usize).map(|p| p.steamid);
+                if let Some(id) = player {
+                    app.player_button.popdown();
+                    app.set_player(id);
+                }
+            }
+        });
+
+        app.add_actions();
+        let weak = Rc::downgrade(&app);
+        app.window.connect_close_request(move |w| {
+            if let Some(app) = weak.upgrade() {
+                let mut s = app.settings.borrow_mut();
+                (s.width, s.height) = w.default_size();
+                s.save();
+            }
+            glib::Propagation::Proceed
+        });
+
+        app.load_players();
+        app.render_visible();
+        Ok(app)
+    }
+
+    fn add_actions(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let reload = gio::ActionEntry::builder("reload")
+            .activate(move |_: &adw::ApplicationWindow, _, _| {
+                if let Some(app) = weak.upgrade() {
+                    app.reload();
+                    app.toast("Reloaded the match history");
+                }
+            })
+            .build();
+        let weak = Rc::downgrade(self);
+        let pick = gio::ActionEntry::builder("pick-player")
+            .activate(move |_: &adw::ApplicationWindow, _, _| {
+                if let Some(app) = weak.upgrade() {
+                    app.player_button.popup();
+                }
+            })
+            .build();
+        let about = gio::ActionEntry::builder("about")
+            .activate(|window: &adw::ApplicationWindow, _, _| {
+                adw::AboutDialog::builder()
+                    .application_name("cs2a")
+                    .application_icon("applications-games")
+                    .version(env!("CARGO_PKG_VERSION"))
+                    .comments("Your CS2 matches, skills and trends, from your own demos.")
+                    .license_type(gtk::License::MitX11)
+                    .build()
+                    .present(Some(window));
+            })
+            .build();
+        let weak = Rc::downgrade(self);
+        let open_match = gio::ActionEntry::builder("open-match")
+            .parameter_type(Some(&i64::static_variant_type()))
+            .activate(move |_: &adw::ApplicationWindow, _, id| {
+                if let (Some(app), Some(id)) = (weak.upgrade(), id.and_then(|v| v.get::<i64>())) {
+                    app.open_match(id);
+                }
+            })
+            .build();
+        self.window.add_action_entries([reload, pick, about, open_match]);
+    }
+
+    pub fn player(&self) -> Option<u64> {
+        self.settings.borrow().player
+    }
+
+    fn set_player(self: &Rc<Self>, steamid: u64) {
+        {
+            let mut s = self.settings.borrow_mut();
+            s.player = Some(steamid);
+            s.save();
+        }
+        self.nav.pop_to_tag("main");
+        self.reload();
+    }
+
+    /// Forget everything read from the database and render the visible tab again.
+    pub fn reload(self: &Rc<Self>) {
+        self.summary.replace(None);
+        self.leetify.borrow_mut().clear();
+        self.load_players();
+        self.invalidate();
+    }
+
+    /// Mark every tab for rendering again; the visible one renders now.
+    pub fn invalidate(self: &Rc<Self>) {
+        for p in &self.pages {
+            p.dirty.set(true);
+        }
+        self.render_visible();
+    }
+
+    /// Render one tab again, now if visible, else when next shown.
+    pub fn refresh(self: &Rc<Self>, name: &str) {
+        if let Some(p) = self.pages.iter().find(|p| p.name == name) {
+            p.dirty.set(true);
+        }
+        self.render_visible();
+    }
+
+    fn render_visible(self: &Rc<Self>) {
+        let visible = self.stack.visible_child_name();
+        let Some(page) = self.pages.iter().find(|p| Some(p.name) == visible.as_deref()) else { return };
+        if !page.dirty.replace(false) {
+            return;
+        }
+        let generation = page.generation.get() + 1;
+        page.generation.set(generation);
+        let name = page.name;
+        // Keep the old content up for a moment, so quick reloads don't flash.
+        let pending = Rc::new(Cell::new(true));
+        let bin = page.bin.clone();
+        if bin.child().is_none() {
+            bin.set_child(Some(&ui::spinner_page()));
+        } else {
+            let pending = pending.clone();
+            let bin = bin.clone();
+            glib::timeout_add_local_once(Duration::from_millis(250), move || {
+                if pending.get() {
+                    bin.set_child(Some(&ui::spinner_page()));
+                }
+            });
+        }
+        let future = (page.render)(self.clone());
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let widget = future.await.unwrap_or_else(|e| ui::error_page(&e));
+            pending.set(false);
+            let Some(app) = weak.upgrade() else { return };
+            let current = app.pages.iter().find(|p| p.name == name).map(|p| p.generation.get());
+            if current == Some(generation) {
+                bin.set_child(Some(&widget));
+            }
+        });
+    }
+
+    pub fn show_tab(&self, name: &str) {
+        self.stack.set_visible_child_name(name);
+    }
+
+    pub fn toast(&self, text: &str) {
+        self.toasts.add_toast(adw::Toast::new(text));
+    }
+
+    /// The selected player, or an error page asking to pick one.
+    pub fn require_player(&self) -> Result<u64> {
+        self.player().ok_or_else(|| anyhow!("Couldn't tell which Steam account is yours. Pick a player with the button at the top left."))
+    }
+
+    /// The selected player's matches, read once per reload.
+    pub async fn summary(&self) -> Result<Rc<Summary>> {
+        let steamid = self.require_player()?;
+        if let Some((id, s)) = self.summary.borrow().as_ref()
+            && *id == steamid
+        {
+            return Ok(s.clone());
+        }
+        let db = self.db.clone();
+        let s = Rc::new(background(move || data::summary(&db, steamid)).await?);
+        self.summary.replace(Some((steamid, s.clone())));
+        if !s.name.is_empty() {
+            self.set_player_label(&s.name);
+        }
+        Ok(s)
+    }
+
+    pub async fn leetify(&self, steamid: u64) -> Result<Rc<Option<cs2_fetch::leetify::Profile>>> {
+        if let Some((at, p)) = self.leetify.borrow().get(&steamid)
+            && at.elapsed() < LEETIFY_CACHE
+        {
+            return Ok(p.clone());
+        }
+        let p = Rc::new(background(move || data::leetify(steamid)).await?);
+        self.leetify.borrow_mut().insert(steamid, (Instant::now(), p.clone()));
+        Ok(p)
+    }
+
+    pub fn players(&self) -> Rc<Vec<KnownPlayer>> {
+        self.players.borrow().clone()
+    }
+
+    fn set_player_label(&self, name: &str) {
+        if let Some(content) = self.player_button.child().and_downcast::<adw::ButtonContent>() {
+            content.set_label(name);
+        }
+    }
+
+    fn load_players(self: &Rc<Self>) {
+        let db = self.db.clone();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Ok(players) = background(move || data::players(&db)).await else { return };
+            let Some(app) = weak.upgrade() else { return };
+            app.player_list.remove_all();
+            for p in &players {
+                let row = adw::ActionRow::builder()
+                    .title(glib::markup_escape_text(&p.name).as_str())
+                    .subtitle(format!("{} matches", p.matches))
+                    .activatable(true)
+                    .build();
+                if Some(p.steamid) == app.player() {
+                    row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
+                    app.set_player_label(&p.name);
+                }
+                app.player_list.append(&row);
+            }
+            app.players.replace(Rc::new(players));
+        });
+    }
+
+    /// Show one match, with every player's numbers.
+    pub fn open_match(self: &Rc<Self>, id: i64) {
+        let page = pages::match_detail::page(self.clone(), id);
+        self.nav.push(&page);
+    }
+
+    pub fn open_uri(&self, uri: &str) {
+        gtk::UriLauncher::new(uri).launch(Some(&self.window), gio::Cancellable::NONE, |_| {});
+    }
+}
+
+/// Run `f` on a worker thread, so the window stays responsive.
+pub async fn background<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    gio::spawn_blocking(f).await.map_err(|_| anyhow!("the database read crashed"))?
+}

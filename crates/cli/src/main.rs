@@ -1,12 +1,3 @@
-mod compare;
-mod faceit;
-mod history;
-mod leetify;
-mod local;
-mod maps;
-mod report;
-mod serve;
-mod skills;
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +5,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use cs2_analysis::{ANALYSIS_VERSION, MatchReport};
 use cs2_store::{MatchMeta, Saved, Store};
+use cs2_cli::{compare, faceit, history, leetify, local, maps, report, skills};
 
 #[derive(Parser)]
 #[command(name = "cs2a", about = "CS2 demo analyzer", version)]
@@ -128,18 +120,6 @@ enum Command {
     Leetify {
         #[command(subcommand)]
         action: LeetifyAction,
-    },
-    /// Open a local web dashboard with your matches, trends and comparisons.
-    Serve {
-        /// Port to listen on (localhost only).
-        #[arg(long, default_value_t = 7878)]
-        port: u16,
-        /// SteamID64 or part of a name to show by default. Defaults to the Steam account logged in on this machine.
-        #[arg(short, long)]
-        player: Option<String>,
-        /// Open the dashboard in your browser.
-        #[arg(long)]
-        open: bool,
     },
     /// FACEIT demos: import them with players' skill levels, or list match rooms.
     Faceit {
@@ -350,12 +330,6 @@ fn main() -> Result<()> {
             let mut store = open_store()?;
             let steamid = resolve_player(&store, player)?;
             leetify::sync(&mut store, &leetify::require_client()?, steamid, force)?;
-        }
-        Command::Serve { port, player, open } => {
-            let store = open_store()?;
-            let default = resolve_player(&store, player).ok();
-            drop(store);
-            serve::run(&db_path, port, default, open)?;
         }
         Command::Faceit { action: FaceitAction::Import { paths, force } } => {
             faceit::import(&mut open_store()?, &paths, &maps_dir, force)?;

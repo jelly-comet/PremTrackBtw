@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=cs2a
+GenericName=CS2 Demo Analyzer
+Comment=Your CS2 matches, skills and trends
+Exec=cs2a-gnome
+Icon=applications-games
+Terminal=false
+Type=Application
+Categories=Game;
+Keywords=CS2;Counter-Strike;demo;stats;
+StartupNotify=true

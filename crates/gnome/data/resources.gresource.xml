@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/cs2a/Dashboard">
+    <file>style.css</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/cs2a-trends-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/cs2a-skills-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/cs2a-compare-symbolic.svg</file>
+  </gresource>
+</gresources>

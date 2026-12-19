@@ -1,0 +1,182 @@
+//! Everything the pages show, read from the match database on a worker
+//! thread. Nothing here touches GTK, so it can all be sent between threads.
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use cs2_analysis::PlayerReport;
+use cs2_analysis::trends::{METRICS, Metric};
+use cs2_cli::compare::{self, Mode};
+use cs2_cli::skills;
+use cs2_store::{KnownPlayer, PlayerMatch, Store, StoredMatch};
+
+/// Matches in the trend charts' moving average.
+pub const ROLLING: usize = 5;
+
+/// One value per entry of [`METRICS`], in the same order (`None`: no data).
+#[derive(Debug, Clone, Default)]
+pub struct Values(pub Vec<Option<f64>>);
+
+impl Values {
+    /// Every metric pooled over `reports`, like `cs2a trends`: accuracy over 10
+    /// matches is total hits / total shots, not the mean of 10 percentages.
+    pub fn of<'a>(reports: impl IntoIterator<Item = &'a PlayerReport> + Clone) -> Self {
+        Values(METRICS.iter().map(|m| m.aggregate(reports.clone())).collect())
+    }
+
+    pub fn get(&self, metric: &Metric) -> Option<f64> {
+        let i = METRICS.iter().position(|m| std::ptr::eq(m, metric))?;
+        self.0.get(i).copied().flatten()
+    }
+
+    pub fn key(&self, key: &str) -> Option<f64> {
+        self.get(metric(key)?)
+    }
+}
+
+pub fn metric(key: &str) -> Option<&'static Metric> {
+    METRICS.iter().find(|m| m.key == key)
+}
+
+pub struct MatchRow {
+    pub m: PlayerMatch,
+    pub values: Values,
+    /// This match and the [`ROLLING`] − 1 before it, pooled.
+    pub rolling: Values,
+}
+
+pub struct Summary {
+    pub steamid: u64,
+    pub name: String,
+    /// Newest first.
+    pub matches: Vec<MatchRow>,
+    pub last5: Values,
+    pub last10: Values,
+    pub previous10: Values,
+    pub all: Values,
+}
+
+pub fn summary(db: &Path, steamid: u64) -> Result<Summary> {
+    let store = Store::open(db)?;
+    let matches = store.player_matches(steamid, None)?;
+    let name = matches.first().map(|m| m.report.name.clone()).unwrap_or_default();
+    let reports: Vec<&PlayerReport> = matches.iter().map(|m| &m.report).collect();
+    let window = |from: usize, to: usize| {
+        Values::of(reports[from.min(reports.len())..to.min(reports.len())].iter().copied())
+    };
+    let rows = matches
+        .iter()
+        .enumerate()
+        .map(|(i, m)| MatchRow {
+            m: m.clone(),
+            values: Values::of([&m.report]),
+            rolling: window(i, i + ROLLING),
+        })
+        .collect();
+    Ok(Summary {
+        steamid,
+        name,
+        last5: window(0, 5),
+        last10: window(0, 10),
+        previous10: window(10, 20),
+        all: window(0, reports.len()),
+        matches: rows,
+    })
+}
+
+pub fn stored_match(db: &Path, id: i64) -> Result<StoredMatch> {
+    Store::open(db)?.stored_match(id)?.with_context(|| format!("no match {id}"))
+}
+
+pub fn players(db: &Path) -> Result<Vec<KnownPlayer>> {
+    Store::open(db)?.players("", 200)
+}
+
+/// A SteamID64, or the saved player whose name matches.
+pub fn find_player(db: &Path, query: &str) -> Result<(u64, String)> {
+    let store = Store::open(db)?;
+    if let Ok(id) = query.parse::<u64>() {
+        let name = store.player_matches(id, Some(1))?.first().map(|m| m.report.name.clone()).unwrap_or_default();
+        return Ok((id, name));
+    }
+    store.find_player(query)?.with_context(|| format!("no saved player matching “{query}”"))
+}
+
+pub struct Group {
+    pub label: String,
+    pub players: usize,
+    pub matches: i64,
+    /// Enough player-matches to be worth showing.
+    pub enough: bool,
+    pub values: Values,
+}
+
+pub struct Comparison {
+    pub title: String,
+    pub single_player: bool,
+    pub min_players: usize,
+    pub you_matches: usize,
+    pub you: Values,
+    pub groups: Vec<Group>,
+}
+
+pub fn comparison(db: &Path, steamid: u64, mode: Mode, last: usize) -> Result<Comparison> {
+    let store = Store::open(db)?;
+    let mine = store.player_matches(steamid, Some(last))?;
+    let b = compare::baselines(&store, steamid, mode)?;
+    Ok(Comparison {
+        title: b.title,
+        single_player: matches!(mode, Mode::Player(_)),
+        min_players: b.min_players,
+        you_matches: mine.len(),
+        you: Values::of(mine.iter().map(|m| &m.report)),
+        groups: b
+            .groups
+            .iter()
+            .map(|g| Group {
+                label: g.label.clone(),
+                players: g.reports.len(),
+                matches: g.matches,
+                enough: !g.reports.is_empty() && g.reports.len() >= b.min_players,
+                values: Values::of(&g.reports),
+            })
+            .collect(),
+    })
+}
+
+/// Reference lines for the trend charts: your lobbies, FACEIT levels and
+/// level-10 Elo bands that have enough data.
+pub fn references(db: &Path, steamid: u64) -> Result<Vec<Group>> {
+    let mut out = Vec::new();
+    for (mode, prefix) in [(Mode::Lobbies, ""), (Mode::Levels(None), ""), (Mode::Elo, "L10 ")] {
+        for mut g in comparison(db, steamid, mode, 1)?.groups.into_iter().filter(|g| g.enough) {
+            g.label = format!("{prefix}{}", g.label);
+            out.push(g);
+        }
+    }
+    Ok(out)
+}
+
+pub struct Skills {
+    pub report: skills::Report,
+    /// Groups with enough data, and their player-matches.
+    pub groups: Vec<(String, String, usize)>,
+}
+
+pub fn skills(db: &Path, steamid: u64, group: &str, last: usize) -> Result<Skills> {
+    let store = Store::open(db)?;
+    let groups = skills::available_groups(&store, steamid)?
+        .into_iter()
+        .map(|(g, n)| (g.id, g.label, n))
+        .collect();
+    let choice = skills::group_choice(group, steamid).or_else(|_| skills::group_choice("lobbies", steamid))?;
+    Ok(Skills { report: skills::report(&store, steamid, choice, last)?, groups })
+}
+
+/// Leetify's overall ratings, or `None` without an API key.
+pub fn leetify(steamid: u64) -> Result<Option<cs2_fetch::leetify::Profile>> {
+    match cs2_cli::leetify::client()? {
+        Some(client) => Ok(Some(client.profile(steamid)?)),
+        None => Ok(None),
+    }
+}
