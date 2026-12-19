@@ -202,8 +202,15 @@ fn review_facts(
     facts(store, steamid, Which::Id(match_id), &skills::group_choice("lobbies", steamid)?, 10, engine.depth())
 }
 
-pub fn review_state(db: &Path, match_id: i64, steamid: u64) -> Result<ReviewState> {
-    let engine = match cs2_cli::review::Engine::resolve(None) {
+/// The engine for the model picked in the app, or the default when none is
+/// picked or the pick is gone (a local model that was removed, say).
+pub fn review_engine(model: Option<&str>) -> Result<cs2_cli::review::Engine> {
+    use cs2_cli::review::Engine;
+    model.and_then(|m| Engine::resolve(Some(m)).ok()).map_or_else(|| Engine::resolve(None), Ok)
+}
+
+pub fn review_state(db: &Path, match_id: i64, steamid: u64, model: Option<&str>) -> Result<ReviewState> {
+    let engine = match review_engine(model) {
         Ok(engine) => engine,
         Err(e) => return Ok(ReviewState::NoEngine(format!("{e:#}"))),
     };
@@ -221,12 +228,12 @@ pub fn write_review(
     db: &Path,
     match_id: i64,
     steamid: u64,
+    engine: &cs2_cli::review::Engine,
     progress: &std::sync::atomic::AtomicUsize,
 ) -> Result<cs2_cli::review::Written> {
-    let engine = cs2_cli::review::Engine::resolve(None)?;
     let store = Store::open(db)?;
-    let facts = review_facts(&store, match_id, steamid, &engine)?;
-    cs2_cli::review::write(&store, &facts, &engine, |_| {
+    let facts = review_facts(&store, match_id, steamid, engine)?;
+    cs2_cli::review::write(&store, &facts, engine, |_| {
         progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     })
 }

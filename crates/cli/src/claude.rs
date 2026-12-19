@@ -10,9 +10,9 @@ use anyhow::{Context, Result, bail};
 use cs2_coach::{Depth, Review};
 use serde_json::Value;
 
-/// Model names `claude --model` takes; anything else passed as a model is a
-/// local one.
-const ALIASES: [&str; 4] = ["sonnet", "opus", "haiku", "fable"];
+/// Model names `claude --model` takes, in the order to offer them; anything
+/// else passed as a model is a local one.
+pub const ALIASES: [&str; 4] = ["sonnet", "opus", "fable", "haiku"];
 /// The model used when none is named: strong enough for a full review, and
 /// lighter on a subscription's limits than Opus.
 pub const DEFAULT_MODEL: &str = "sonnet";

@@ -3,6 +3,7 @@
 //! saved and written on request otherwise.
 
 use std::path::PathBuf;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -11,25 +12,97 @@ use adw::prelude::*;
 use cs2_cli::review::{Engine, Written, model_title};
 use gtk::glib;
 
-use crate::background;
+use crate::{App, background};
 use crate::data::{self, ReviewState};
 use crate::ui;
 
 /// Whose match to review. Cheap to clone into callbacks.
 #[derive(Clone)]
 struct Target {
+    /// Weak: these widgets live in the window, which the app owns.
+    app: Weak<App>,
     db: PathBuf,
     match_id: i64,
     steamid: u64,
-    group: adw::PreferencesGroup,
     body: adw::Bin,
+    /// Picks the model; `None` when there is only one, or none.
+    picker: Option<gtk::DropDown>,
+    /// Writes a new review; shown next to a saved one.
+    again: gtk::Button,
 }
 
-pub fn section(db: PathBuf, match_id: i64, steamid: u64) -> adw::PreferencesGroup {
+impl Target {
+    /// The model picked in the app, as `cs2a review --model` takes it.
+    fn model(&self) -> Option<String> {
+        self.app.upgrade().and_then(|app| app.settings.borrow().review_model.clone())
+    }
+
+    /// While a review is being written the model can't be changed.
+    fn set_busy(&self, busy: bool) {
+        if let Some(picker) = &self.picker {
+            picker.set_sensitive(!busy);
+        }
+    }
+}
+
+pub fn section(app: &Rc<App>, match_id: i64, steamid: u64) -> adw::PreferencesGroup {
     let group = ui::group("AI review", None);
     let body = adw::Bin::new();
     group.add(&body);
-    let target = Target { db, match_id, steamid, group: group.clone(), body };
+
+    let again = gtk::Button::builder()
+        .icon_name("view-refresh-symbolic")
+        .tooltip_text("Write a new review")
+        .valign(gtk::Align::Center)
+        .visible(false)
+        .build();
+    again.add_css_class("flat");
+    let header = ui::hbox(6);
+    let choices = Engine::choices();
+    let picker = (choices.len() > 1).then(|| {
+        let titles: Vec<String> = choices.iter().map(Engine::title).collect();
+        let model = gtk::StringList::new(&titles.iter().map(String::as_str).collect::<Vec<_>>());
+        let picked = data::review_engine(app.settings.borrow().review_model.as_deref()).ok();
+        let selected = picked.and_then(|e| choices.iter().position(|c| *c == e)).unwrap_or(0);
+        gtk::DropDown::builder()
+            .model(&model)
+            .selected(selected as u32)
+            .valign(gtk::Align::Center)
+            .tooltip_text("Who writes the review")
+            .build()
+    });
+    if let Some(picker) = &picker {
+        header.append(picker);
+    }
+    header.append(&again);
+    group.set_header_suffix(Some(&header));
+
+    let target = Target {
+        app: Rc::downgrade(app),
+        db: app.db.clone(),
+        match_id,
+        steamid,
+        body,
+        picker: picker.clone(),
+        again: again.clone(),
+    };
+    if let Some(picker) = picker {
+        let t = target.clone();
+        picker.connect_selected_notify(move |picker| {
+            let (Some(app), Some(engine)) = (t.app.upgrade(), choices.get(picker.selected() as usize)) else {
+                return;
+            };
+            app.settings.borrow_mut().review_model = Some(engine.id());
+            app.settings.borrow().save();
+            // Each model keeps its own review of a match.
+            load(t.clone());
+        });
+    }
+    let t = target.clone();
+    again.connect_clicked(move |_| match data::review_engine(t.model().as_deref()) {
+        Ok(engine) => write(t.clone(), engine),
+        Err(e) => failed(&t, &e),
+    });
     load(target);
     group
 }
@@ -61,10 +134,10 @@ fn failed(t: &Target, e: &anyhow::Error) {
 
 /// Show the saved review, or the offer to write one.
 fn load(t: Target) {
-    t.group.set_header_suffix(gtk::Widget::NONE);
-    let (db, match_id, steamid) = (t.db.clone(), t.match_id, t.steamid);
+    t.again.set_visible(false);
+    let (db, match_id, steamid, model) = (t.db.clone(), t.match_id, t.steamid, t.model());
     glib::spawn_future_local(async move {
-        match background(move || data::review_state(&db, match_id, steamid)).await {
+        match background(move || data::review_state(&db, match_id, steamid, model.as_deref())).await {
             Ok(ReviewState::Saved(written)) => show(&t, &written),
             Ok(ReviewState::Ready(engine)) => {
                 let subtitle = match engine {
@@ -101,7 +174,8 @@ fn load(t: Target) {
 
 /// Have the engine write a review, showing how far it is.
 fn write(t: Target, engine: Engine) {
-    t.group.set_header_suffix(gtk::Widget::NONE);
+    t.again.set_visible(false);
+    t.set_busy(true);
     let row = match &engine {
         Engine::Claude(_) => adw::ActionRow::builder()
             .title(escape(&format!("{} is reviewing the match…", engine.title())).as_str())
@@ -131,8 +205,9 @@ fn write(t: Target, engine: Engine) {
 
     let (db, match_id, steamid) = (t.db.clone(), t.match_id, t.steamid);
     glib::spawn_future_local(async move {
-        let result = background(move || data::write_review(&db, match_id, steamid, &written)).await;
+        let result = background(move || data::write_review(&db, match_id, steamid, &engine, &written)).await;
         done.store(true, Ordering::Relaxed);
+        t.set_busy(false);
         match result {
             Ok(written) => show(&t, &written),
             Err(e) => failed(&t, &e),
@@ -217,18 +292,7 @@ fn show(t: &Target, written: &Written) {
     content.append(&note);
     t.body.set_child(Some(&content));
 
-    let again = gtk::Button::builder()
-        .icon_name("view-refresh-symbolic")
-        .tooltip_text("Write a new review")
-        .valign(gtk::Align::Center)
-        .build();
-    again.add_css_class("flat");
-    let target = t.clone();
-    again.connect_clicked(move |_| match Engine::resolve(None) {
-        Ok(engine) => write(target.clone(), engine),
-        Err(e) => failed(&target, &e),
-    });
-    t.group.set_header_suffix(Some(&again));
+    t.again.set_visible(true);
 }
 
 fn capitalize(word: &str) -> String {

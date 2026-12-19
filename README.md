@@ -208,7 +208,10 @@ again shows the saved one at once. They are dropped when the match is analyzed
 again or gets new Leetify stats.
 
 The desktop app shows the same on a match's page, in an **AI review** group
-for the player picked: the saved review, or a button to write one. It takes
+for the player picked: the saved review, or a button to write one. A dropdown
+in the group's header picks who writes it (Claude Sonnet, Opus, Fable or
+Haiku, or an installed local model); the app remembers the choice, and each
+model keeps its own review of a match. It takes
 the same build features for local models (`cargo install --path crates/gnome
 --features cuda`).
 

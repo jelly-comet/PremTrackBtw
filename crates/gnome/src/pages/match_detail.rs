@@ -1,6 +1,5 @@
 //! One match: both teams' scoreboards, and a breakdown of the player picked.
 
-use std::path::Path;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -50,7 +49,7 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
                         }
                     });
                 }
-                bin.set_child(Some(&content(m, s, &app.db)));
+                bin.set_child(Some(&content(m, s, &app)));
             }
             Err(e) => bin.set_child(Some(&ui::error_page(&e))),
         }
@@ -74,7 +73,7 @@ fn teams(m: &StoredMatch) -> Vec<(i32, i32, Vec<&StoredPlayer>)> {
 
 const COLUMNS: [&str; 8] = ["K", "D", "A", "ADR", "KAST", "Xhair", "TTD", "LR"];
 
-fn content(m: StoredMatch, s: Option<Rc<Summary>>, db: &Path) -> gtk::Widget {
+fn content(m: StoredMatch, s: Option<Rc<Summary>>, app: &Rc<App>) -> gtk::Widget {
     let me = s.as_ref().map(|s| s.steamid);
     let leetify = m.leetify_id.is_some();
     let columns = if leetify { &COLUMNS[..] } else { &COLUMNS[..7] };
@@ -157,11 +156,14 @@ fn content(m: StoredMatch, s: Option<Rc<Summary>>, db: &Path) -> gtk::Widget {
             }
             list.append(&row);
         }
-        let (panel, m, s, db) = (panel.clone(), m.clone(), s.clone(), db.to_path_buf());
+        // Weak: the list lives in the window, which the app owns.
+        let (panel, m, s, weak) = (panel.clone(), m.clone(), s.clone(), Rc::downgrade(app));
         let ids: Vec<u64> = players.iter().map(|p| p.report.steamid).collect();
         list.connect_row_activated(move |_, row| {
-            if let Some(p) = ids.get(row.index() as usize).and_then(|id| m.players.iter().find(|p| p.report.steamid == *id)) {
-                panel.set_child(Some(&player_panel(p, s.as_deref(), &db, m.id)));
+            if let Some(p) = ids.get(row.index() as usize).and_then(|id| m.players.iter().find(|p| p.report.steamid == *id))
+                && let Some(app) = weak.upgrade()
+            {
+                panel.set_child(Some(&player_panel(p, s.as_deref(), &app, m.id)));
             }
         });
         b.append(&list);
@@ -171,13 +173,13 @@ fn content(m: StoredMatch, s: Option<Rc<Summary>>, db: &Path) -> gtk::Widget {
     root.append(&ui::styled("Pick a player to see their breakdown.", &["dim-label", "caption"]));
     let focus = m.players.iter().find(|p| Some(p.report.steamid) == me).or(m.players.first());
     if let Some(p) = focus {
-        panel.set_child(Some(&player_panel(p, s.as_deref(), db, m.id)));
+        panel.set_child(Some(&player_panel(p, s.as_deref(), app, m.id)));
     }
     root.append(&panel);
     ui::page(&root, 1200).upcast()
 }
 
-fn player_panel(p: &StoredPlayer, s: Option<&Summary>, db: &Path, match_id: i64) -> gtk::Widget {
+fn player_panel(p: &StoredPlayer, s: Option<&Summary>, app: &Rc<App>, match_id: i64) -> gtk::Widget {
     let r = &p.report;
     let mine = s.filter(|s| s.steamid == r.steamid && s.matches.len() > 1);
     let values = Values::of([r]);
@@ -195,7 +197,7 @@ fn player_panel(p: &StoredPlayer, s: Option<&Summary>, db: &Path, match_id: i64)
         head.append(&badge);
     }
     b.append(&head);
-    b.append(&super::ai_review::section(db.to_path_buf(), match_id, r.steamid));
+    b.append(&super::ai_review::section(app, match_id, r.steamid));
     let g = ui::group("Insights", None);
     g.add(&ui::insights_list(&r.insights.iter().collect::<Vec<_>>(), "No insights."));
     b.append(&g);

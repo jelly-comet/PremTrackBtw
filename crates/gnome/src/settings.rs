@@ -21,6 +21,9 @@ pub struct Settings {
     pub compare_last: usize,
     /// Trends: label of the reference line, if any.
     pub trend_reference: Option<String>,
+    /// AI review: the model picked (as `cs2a review --model` takes it), or
+    /// `None` for the default.
+    pub review_model: Option<String>,
 }
 
 impl Default for Settings {
@@ -36,6 +39,7 @@ impl Default for Settings {
             compare_vs: None,
             compare_last: 10,
             trend_reference: None,
+            review_model: None,
         }
     }
 }

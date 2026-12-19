@@ -393,6 +393,37 @@ impl Engine {
         }
     }
 
+    /// Every engine that could write a review here, the default first:
+    /// Claude's models if its command is installed, then the local models
+    /// that are installed, if this build can run them.
+    pub fn choices() -> Vec<Engine> {
+        let mut out = Vec::new();
+        if claude::program().is_some() {
+            out.extend(claude::ALIASES.iter().map(|m| Engine::Claude(m.to_string())));
+        }
+        if cfg!(feature = "ai")
+            && let Ok(dir) = crate::local::models_dir()
+        {
+            out.extend(models::MODELS.iter().filter(|m| m.installed(&dir)).map(|m| Engine::Local(m.path(&dir))));
+            out.extend(models::others(&dir).into_iter().map(Engine::Local));
+        }
+        out
+    }
+
+    /// What [`Engine::resolve`] turns back into this engine: for remembering a choice.
+    pub fn id(&self) -> String {
+        match self {
+            Engine::Claude(model) => model.clone(),
+            Engine::Local(path) => {
+                let file = path.file_name().unwrap_or_default().to_string_lossy();
+                match models::MODELS.iter().find(|m| m.file == file) {
+                    Some(known) => known.name.to_string(),
+                    None => path.to_string_lossy().into_owned(),
+                }
+            }
+        }
+    }
+
     /// How much the engine can be trusted with.
     pub fn depth(&self) -> Depth {
         match self {
@@ -597,5 +628,10 @@ mod tests {
         assert_eq!(local.depth(), Depth::Brief);
         assert_eq!(model_title("mine.gguf"), "mine.gguf");
         assert_eq!(Engine::resolve(Some("Sonnet")).ok(), Some(Engine::Claude("sonnet".into())));
+        assert_eq!((claude.id().as_str(), local.id().as_str()), ("opus", models::MODELS[0].name));
+        assert_eq!(Engine::Local("/elsewhere/mine.gguf".into()).id(), "/elsewhere/mine.gguf");
+        for engine in Engine::choices() {
+            assert_eq!(Engine::resolve(Some(&engine.id())).ok(), Some(engine), "a choice can be remembered");
+        }
     }
 }
