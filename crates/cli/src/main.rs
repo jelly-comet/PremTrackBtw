@@ -6,6 +6,7 @@ mod local;
 mod maps;
 mod report;
 mod serve;
+mod skills;
 
 use std::path::{Path, PathBuf};
 
@@ -103,9 +104,25 @@ enum Command {
         /// Compare with level-10 Elo bands (2.0k, 2.5k, 2.8k, 3.2k+) instead of levels.
         #[arg(long, conflicts_with = "vs")]
         elo: bool,
+        /// Compare with the other players in your own matches.
+        #[arg(long, conflicts_with_all = ["vs", "elo", "level"])]
+        lobbies: bool,
         /// Compare with one player's stored matches (SteamID64 or part of a name), e.g. donk.
         #[arg(long)]
         vs: Option<String>,
+    },
+    /// Percentiles for every skill against a group of players, and the
+    /// areas to work on first.
+    Skills {
+        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        /// How many of your recent matches to rank (and compare with the same number before).
+        #[arg(short, long, default_value_t = 10)]
+        last: usize,
+        /// Who to rank against: lobbies (players in your matches), L1…L10, or an Elo band (2.0k, 2.5k, 2.8k, 3.2k+).
+        #[arg(short, long, default_value = "lobbies")]
+        group: String,
     },
     /// Leetify: attach their per-player stats to your saved matches.
     Leetify {
@@ -300,7 +317,7 @@ fn main() -> Result<()> {
                 }
             }
         }
-        Command::Compare { player, last, level, elo, vs } => {
+        Command::Compare { player, last, level, elo, vs, lobbies } => {
             if last == 0 {
                 bail!("--last must be at least 1");
             }
@@ -313,10 +330,21 @@ fn main() -> Result<()> {
             let mode = match (vs, elo) {
                 (Some(query), _) => compare::Mode::Player(resolve_player(&store, Some(query))?),
                 (None, true) => compare::Mode::Elo,
+                (None, false) if lobbies => compare::Mode::Lobbies,
                 (None, false) => compare::Mode::Levels(level),
             };
             let b = compare::baselines(&store, steamid, mode)?;
             history::print_compare(&latest.report.name, &mine, &b.title, &b.groups, b.min_players);
+        }
+        Command::Skills { player, last, group } => {
+            if last == 0 {
+                bail!("--last must be at least 1");
+            }
+            let store = open_store()?;
+            let steamid = resolve_player(&store, player)?;
+            let choice = skills::group_choice(&group, steamid)?;
+            let report = skills::report(&store, steamid, choice, last)?;
+            history::print_skills(&report);
         }
         Command::Leetify { action: LeetifyAction::Sync { player, force } } => {
             let mut store = open_store()?;

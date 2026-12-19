@@ -84,7 +84,7 @@ macro_rules! metric {
 }
 
 pub static METRICS: &[Metric] = &[
-    // ── Impact ──
+    // ── Impact ──  (metrics marked Leetify come from `cs2a leetify sync`, in their definitions)
     metric!("win_rate", "Win rate", Impact, Percent, Higher,
         |r| u8::from(r.result == MatchResult::Win), one),
     metric!("kd", "K/D", Impact, Number, Higher,
@@ -93,11 +93,17 @@ pub static METRICS: &[Metric] = &[
         |r| r.stats.adr * r.stats.rounds_played as f32, rounds),
     metric!("kast", "KAST", Impact, Percent, Higher,
         |r| r.stats.kast / 100.0 * r.stats.rounds_played as f32, rounds),
+    metric!("leetify_rating", "Leetify rating", Impact, Number, Higher,
+        |r| 100.0 * lf(r, "leetify_rating") * rounds(r), leetify_rounds),
     metric!("opening_win", "Opening duels won", Positioning, Percent, Higher,
         |r| r.stats.opening_kills,
         |r| (r.stats.opening_kills + r.stats.opening_deaths) as f64),
     metric!("traded_deaths", "Deaths traded", Positioning, Percent, Higher,
         |r| r.metrics.deaths.traded, |r| r.metrics.deaths.deaths as f64),
+    metric!("leetify_trade_kills", "Trade kill success (Leetify)", Positioning, Percent, Higher,
+        |r| lf(r, "trade_kills_succeed"), |r| lf(r, "trade_kill_attempts")),
+    metric!("leetify_traded_deaths", "Traded death success (Leetify)", Positioning, Percent, Higher,
+        |r| lf(r, "traded_deaths_succeed"), |r| lf(r, "traded_death_attempts")),
     // ── Aim ──
     metric!("accuracy", "Accuracy", Aim, Percent, Higher,
         |r| r.metrics.aim.shots_hit, |r| r.metrics.aim.shots_fired as f64),
@@ -122,6 +128,12 @@ pub static METRICS: &[Metric] = &[
     metric!("ttd", "Time to damage (median)", Aim, Millis, Lower,
         |r| r.metrics.engagements.ttd_median_ms * r.metrics.engagements.damaged as f32,
         |r| r.metrics.engagements.damaged as f64),
+    metric!("leetify_preaim", "Preaim (Leetify)", Aim, Degrees, Lower,
+        |r| lf(r, "preaim") * rounds(r), leetify_rounds),
+    metric!("leetify_reaction", "Reaction time (Leetify)", Aim, Millis, Lower,
+        |r| 1000.0 * lf(r, "reaction_time") * rounds(r), leetify_rounds),
+    metric!("leetify_spotted_accuracy", "Accuracy, enemy spotted (Leetify)", Aim, Percent, Higher,
+        |r| lf(r, "shots_hit_enemy_spotted"), |r| lf(r, "shots_fired_enemy_spotted")),
     // ── Movement ──
     metric!("moving_first_shots", "First shots while moving", Movement, Percent, Lower,
         |r| r.metrics.movement.moving_first_shots,
@@ -130,6 +142,8 @@ pub static METRICS: &[Metric] = &[
         |r| r.metrics.movement.moving_shots, |r| r.metrics.movement.shots_checked as f64),
     metric!("airborne_shots", "Shots mid-air", Movement, Percent, Lower,
         |r| r.metrics.movement.airborne_shots, |r| r.metrics.movement.shots_checked as f64),
+    metric!("leetify_counter_strafing", "Counter-strafing (Leetify)", Movement, Percent, Higher,
+        |r| lf(r, "counter_strafing_shots_good"), |r| lf(r, "counter_strafing_shots_all")),
     // ── Utility ──
     metric!("grenades_per_round", "Grenades per round", Utility, Number, Higher,
         |r| { let u = &r.metrics.utility; u.flashes_thrown + u.smokes_thrown + u.he_thrown + u.fire_thrown },
@@ -142,21 +156,6 @@ pub static METRICS: &[Metric] = &[
         |r| r.stats.utility_damage, rounds),
     metric!("unused_utility", "Unused utility per death", Utility, Money, Lower,
         |r| r.metrics.utility.unused_utility_value, |r| r.metrics.deaths.deaths as f64),
-    // ── From Leetify (`cs2a leetify sync`); their definitions, not ours ──
-    metric!("leetify_rating", "Leetify rating", Impact, Number, Higher,
-        |r| 100.0 * lf(r, "leetify_rating") * rounds(r), leetify_rounds),
-    metric!("leetify_preaim", "Preaim (Leetify)", Aim, Degrees, Lower,
-        |r| lf(r, "preaim") * rounds(r), leetify_rounds),
-    metric!("leetify_reaction", "Reaction time (Leetify)", Aim, Millis, Lower,
-        |r| 1000.0 * lf(r, "reaction_time") * rounds(r), leetify_rounds),
-    metric!("leetify_spotted_accuracy", "Accuracy, enemy spotted (Leetify)", Aim, Percent, Higher,
-        |r| lf(r, "shots_hit_enemy_spotted"), |r| lf(r, "shots_fired_enemy_spotted")),
-    metric!("leetify_counter_strafing", "Counter-strafing (Leetify)", Movement, Percent, Higher,
-        |r| lf(r, "counter_strafing_shots_good"), |r| lf(r, "counter_strafing_shots_all")),
-    metric!("leetify_trade_kills", "Trade kill success (Leetify)", Positioning, Percent, Higher,
-        |r| lf(r, "trade_kills_succeed"), |r| lf(r, "trade_kill_attempts")),
-    metric!("leetify_traded_deaths", "Traded death success (Leetify)", Positioning, Percent, Higher,
-        |r| lf(r, "traded_deaths_succeed"), |r| lf(r, "traded_death_attempts")),
     metric!("leetify_flash_kills", "Flashes leading to a kill (Leetify)", Utility, Percent, Higher,
         |r| lf(r, "flashbang_leading_to_kill"), |r| lf(r, "flashbang_thrown")),
 ];

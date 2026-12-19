@@ -49,8 +49,21 @@ pub fn sync(store: &mut Store, leetify: &Leetify, steamid: u64, force: bool) -> 
             already += 1;
             continue;
         }
-        store.set_leetify(key.id, &m.id, &m.players)?;
+        // The list only has your stats; the match itself has everyone's.
+        std::thread::sleep(Duration::from_millis(1100)); // 60 requests a minute
+        let full = match leetify.match_by_id(&m.id) {
+            Ok(full) if full.players.len() > m.players.len() => full,
+            Ok(_) => m.clone(),
+            Err(e) => {
+                eprintln!("  Leetify match {}: {e:#}; storing your stats only", m.id);
+                m.clone()
+            }
+        };
+        store.set_leetify(key.id, &m.id, &full.players)?;
         synced += 1;
+        if synced % 10 == 0 {
+            eprintln!("  {synced} matches synced…");
+        }
     }
     println!(
         "Leetify: {} of your matches listed · {synced} synced, {already} already synced, \

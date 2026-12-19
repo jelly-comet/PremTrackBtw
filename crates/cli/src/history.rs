@@ -232,6 +232,62 @@ pub fn date(unix: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// Percentiles for every metric and the focus areas they point to.
+pub fn print_skills(r: &crate::skills::Report) {
+    use crate::skills::{MIN_GROUP_SAMPLES, verdict};
+    println!(
+        "Your last {} matches vs {} ({} player-matches in {} matches)",
+        r.recent, r.group.label, r.group_players, r.group_matches
+    );
+    if r.group_players < MIN_GROUP_SAMPLES {
+        println!("Not enough data in this group yet (under {MIN_GROUP_SAMPLES} player-matches).");
+        return;
+    }
+    println!("Percentile = the share of the group's single matches you beat.\n");
+    println!("  {:<36} {:>9} {:>9}  {:>14}  Before", "", "You", "Group", "Better than");
+    let mut area = None;
+    for s in &r.scores {
+        if area != Some(s.metric.area) {
+            area = Some(s.metric.area);
+            println!("{}", area_name(s.metric.area));
+        }
+        let pct = s.percentile.map_or("–".into(), |p| format!("{p:.0}% {}", verdict(p)));
+        let before = match (s.percentile, s.previous_percentile) {
+            (Some(now), Some(then)) if (now - then).abs() >= 5.0 => {
+                format!("{} from {then:.0}%", if now > then { "▲" } else { "▼" })
+            }
+            (Some(_), Some(_)) => "≈ same".into(),
+            _ => String::new(),
+        };
+        println!(
+            "  {:<36} {:>9} {:>9}  {:>14}  {before}",
+            s.metric.label,
+            s.you.map_or("–".into(), |v| fmt(s.metric, v)),
+            s.group_avg.map_or("–".into(), |v| fmt(s.metric, v)),
+            pct,
+        );
+    }
+    println!("\nFocus areas");
+    for f in r.families.iter().take(3) {
+        println!("  {} · better than {:.0}% ({})", f.family.title, f.percentile, verdict(f.percentile));
+        println!("    {}", f.family.what);
+        for tip in f.family.advice {
+            println!("    - {tip}");
+        }
+    }
+    let strengths: Vec<String> = r
+        .families
+        .iter()
+        .rev()
+        .filter(|f| f.percentile >= 50.0)
+        .take(3)
+        .map(|f| format!("{} ({:.0}%)", f.family.title, f.percentile))
+        .collect();
+    if !strengths.is_empty() {
+        println!("\nStrengths: {}", strengths.join(", "));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::date;

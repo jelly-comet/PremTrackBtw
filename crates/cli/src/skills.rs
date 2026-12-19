@@ -1,0 +1,325 @@
+//! Percentiles and focus areas: how your recent matches rank against a group
+//! of players, and which skills to work on first.
+//!
+//! A percentile here is the share of the group's single matches you beat
+//! with your pooled recent value (ties count half). Single matches spread
+//! wider than a 10-match average, so percentiles lean towards the middle:
+//! "better than 80%" is a real strength.
+
+use anyhow::{Result, bail};
+use cs2_analysis::PlayerReport;
+use cs2_analysis::trends::{Better, METRICS, Metric};
+use cs2_store::{Group, Store};
+
+use crate::compare::ELO_BANDS;
+
+/// Fewer group values than this and a percentile means little.
+pub const MIN_GROUP_SAMPLES: usize = 20;
+
+/// A skill area to work on, made of related metrics.
+pub struct Family {
+    pub key: &'static str,
+    pub title: &'static str,
+    /// What it measures, in a sentence.
+    pub what: &'static str,
+    pub metrics: &'static [&'static str],
+    pub advice: &'static [&'static str],
+}
+
+pub static FAMILIES: &[Family] = &[
+    Family {
+        key: "crosshair",
+        title: "Crosshair placement",
+        what: "How far your crosshair is from an enemy's head when they come into view.",
+        metrics: &["crosshair", "crosshair_good", "leetify_preaim"],
+        advice: &[
+            "Clear angles with your crosshair at head height, aimed where an enemy would appear rather than at the wall in front of you.",
+            "Play prefire maps for your main maps for 10 minutes before you queue.",
+            "Watch a few rounds of your own demo and pause when an enemy appears: how far did you have to flick?",
+        ],
+    },
+    Family {
+        key: "reaction",
+        title: "Reaction and time to damage",
+        what: "How quickly you shoot and land damage after an enemy appears.",
+        metrics: &["reaction", "ttd", "leetify_reaction"],
+        advice: &[
+            "Warm up for 10 minutes on fast first shots (Aim Botz or an aim trainer), not big flicks.",
+            "Better crosshair placement cuts time to damage more than raw reflexes do.",
+            "Hold one angle at a time and commit to it instead of checking several.",
+        ],
+    },
+    Family {
+        key: "headshots",
+        title: "Headshots",
+        what: "How many of your hits and kills are headshots.",
+        metrics: &["head_hits", "hs_kills"],
+        advice: &[
+            "Keep your crosshair at head height while moving; most body shots start from aiming at chest level.",
+            "Play a few minutes of headshot-only deathmatch each session.",
+        ],
+    },
+    Family {
+        key: "first_bullet",
+        title: "First-bullet accuracy",
+        what: "How often your opening shots hit.",
+        metrics: &["first_shot_accuracy", "leetify_spotted_accuracy", "accuracy"],
+        advice: &[
+            "Stand completely still for the first bullet, and tap or burst at range instead of spraying.",
+            "Practise one-taps at mid range in Aim Botz.",
+        ],
+    },
+    Family {
+        key: "spray",
+        title: "Spray control",
+        what: "How many bullets land after the third in a spray.",
+        metrics: &["spray_accuracy"],
+        advice: &[
+            "Learn the first 10 bullets of the AK-47 and M4 patterns on a recoil map.",
+            "Spray at close range only; burst or tap at range.",
+        ],
+    },
+    Family {
+        key: "counter_strafing",
+        title: "Counter-strafing",
+        what: "Whether you've stopped moving when you shoot.",
+        metrics: &["moving_first_shots", "leetify_counter_strafing"],
+        advice: &[
+            "Tap the opposite movement key as you shoot, so you're standing still for the first bullet.",
+            "Drill strafe, stop, shoot in Aim Botz or a counter-strafe map until it's automatic.",
+        ],
+    },
+    Family {
+        key: "openings",
+        title: "Opening duels",
+        what: "How often you win the first fight of a round.",
+        metrics: &["opening_win"],
+        advice: &[
+            "Take first contact with an edge: utility, a teammate ready to trade, or an unusual angle.",
+            "Don't dry wide-peek known angles; jiggle-peek for information first.",
+        ],
+    },
+    Family {
+        key: "trading",
+        title: "Trading",
+        what: "Whether you and your teammates avenge each other's deaths.",
+        metrics: &["traded_deaths", "leetify_trade_kills", "leetify_traded_deaths"],
+        advice: &[
+            "Stay close enough to a teammate to swing their killer within a second or two.",
+            "When a teammate takes a fight, pre-aim where their opponent will be.",
+        ],
+    },
+    Family {
+        key: "flashes",
+        title: "Flashbangs",
+        what: "Whether your flashes blind enemies and set up kills, not teammates.",
+        metrics: &["flash_efficiency", "team_flashes", "leetify_flash_kills"],
+        advice: &[
+            "Learn two or three pop-flashes for each site on your main maps.",
+            "Call your flashes, and throw them where teammates aren't looking.",
+        ],
+    },
+    Family {
+        key: "utility",
+        title: "Utility usage",
+        what: "Damage from grenades, and how much utility you die holding.",
+        metrics: &["utility_damage", "unused_utility", "grenades_per_round"],
+        advice: &[
+            "Throw your utility before a fight you might lose; don't die holding grenades.",
+            "Learn one molotov and one HE spot for common holds on each map.",
+        ],
+    },
+];
+
+/// One metric for you against a group.
+#[derive(Clone)]
+pub struct Score {
+    pub metric: &'static Metric,
+    pub you: Option<f64>,
+    pub previous: Option<f64>,
+    pub group_avg: Option<f64>,
+    pub percentile: Option<f64>,
+    pub previous_percentile: Option<f64>,
+    /// Group single matches with a value for this metric.
+    pub samples: usize,
+}
+
+/// A family's standing: the mean percentile of its metrics.
+#[derive(Clone)]
+pub struct FamilyScore {
+    pub family: &'static Family,
+    pub percentile: f64,
+    pub previous_percentile: Option<f64>,
+}
+
+/// Every metric's score for `recent` (and `previous`, the matches before)
+/// against `group`.
+pub fn scores(recent: &[&PlayerReport], previous: &[&PlayerReport], group: &[PlayerReport]) -> Vec<Score> {
+    METRICS
+        .iter()
+        .map(|metric| {
+            let values: Vec<f64> = group.iter().filter_map(|r| metric.aggregate([r])).collect();
+            let you = metric.aggregate(recent.iter().copied());
+            let previous = metric.aggregate(previous.iter().copied());
+            Score {
+                metric,
+                you,
+                previous,
+                group_avg: metric.aggregate(group.iter()),
+                percentile: you.and_then(|v| percentile(metric, v, &values)),
+                previous_percentile: previous.and_then(|v| percentile(metric, v, &values)),
+                samples: values.len(),
+            }
+        })
+        .collect()
+}
+
+/// The share of `group` values (0–100) that `value` is better than; ties
+/// count half.
+pub fn percentile(metric: &Metric, value: f64, group: &[f64]) -> Option<f64> {
+    if group.len() < MIN_GROUP_SAMPLES {
+        return None;
+    }
+    let beaten: f64 = group
+        .iter()
+        .map(|&g| {
+            if (g - value).abs() < 1e-9 {
+                0.5
+            } else if match metric.better {
+                Better::Higher => value > g,
+                Better::Lower => value < g,
+            } {
+                1.0
+            } else {
+                0.0
+            }
+        })
+        .sum();
+    Some(100.0 * beaten / group.len() as f64)
+}
+
+/// Leetify-style words for a percentile.
+pub fn verdict(percentile: f64) -> &'static str {
+    match percentile {
+        p if p < 20.0 => "Poor",
+        p if p < 40.0 => "Subpar",
+        p if p < 60.0 => "Average",
+        p if p < 80.0 => "Good",
+        _ => "Great",
+    }
+}
+
+/// Skill areas, weakest first (only those with a percentile).
+pub fn families(scores: &[Score]) -> Vec<FamilyScore> {
+    let mean = |xs: Vec<f64>| (!xs.is_empty()).then(|| xs.iter().sum::<f64>() / xs.len() as f64);
+    let mut out: Vec<FamilyScore> = FAMILIES
+        .iter()
+        .filter_map(|family| {
+            let of = |key: &&str| scores.iter().find(|s| s.metric.key == *key);
+            let now = mean(family.metrics.iter().filter_map(|k| of(k)?.percentile).collect())?;
+            let before = mean(family.metrics.iter().filter_map(|k| of(k)?.previous_percentile).collect());
+            Some(FamilyScore { family, percentile: now, previous_percentile: before })
+        })
+        .collect();
+    out.sort_by(|a, b| a.percentile.total_cmp(&b.percentile));
+    out
+}
+
+/// A group to rank against, as named on the command line and in the API:
+/// `lobbies`, `L1`…`L10`, or an Elo band label such as `2.5k`.
+pub struct GroupChoice {
+    pub id: String,
+    pub label: String,
+    pub group: Group,
+}
+
+pub fn group_choice(id: &str, steamid: u64) -> Result<GroupChoice> {
+    let choice = |label: String, group| Ok(GroupChoice { id: id.to_string(), label, group });
+    if id.eq_ignore_ascii_case("lobbies") {
+        return choice("players in your matches".into(), Group::Lobbies(steamid));
+    }
+    if let Some(level) = id.strip_prefix(['L', 'l']).and_then(|l| l.parse::<u8>().ok()) {
+        return choice(format!("FACEIT level {level}"), Group::Level(level));
+    }
+    if let Some((label, min, max)) = ELO_BANDS.iter().find(|(label, ..)| label.eq_ignore_ascii_case(id)) {
+        return choice(format!("level-10 {label} Elo"), Group::Elo { min: *min, max: *max });
+    }
+    bail!("unknown group {id:?}: use lobbies, L1…L10, or an Elo band ({})",
+        ELO_BANDS.iter().map(|b| b.0).collect::<Vec<_>>().join(", "))
+}
+
+/// Groups with enough data to rank against, with how many player-matches each has.
+pub fn available_groups(store: &Store, steamid: u64) -> Result<Vec<(GroupChoice, usize)>> {
+    let mut ids = vec!["lobbies".to_string()];
+    ids.extend(store.level_samples()?.into_iter().map(|s| format!("L{}", s.level)));
+    ids.extend(ELO_BANDS.iter().map(|b| b.0.to_string()));
+    let mut out = Vec::new();
+    for id in ids {
+        let choice = group_choice(&id, steamid)?;
+        let n = store.group_reports(choice.group, Some(steamid))?.reports.len();
+        if n >= MIN_GROUP_SAMPLES {
+            out.push((choice, n));
+        }
+    }
+    Ok(out)
+}
+
+/// Your last `last` matches and the `last` before them, ranked against a group.
+pub struct Report {
+    pub group: GroupChoice,
+    pub group_players: usize,
+    pub group_matches: i64,
+    pub recent: usize,
+    pub previous: usize,
+    pub scores: Vec<Score>,
+    pub families: Vec<FamilyScore>,
+}
+
+pub fn report(store: &Store, steamid: u64, group: GroupChoice, last: usize) -> Result<Report> {
+    let mine = store.player_matches(steamid, Some(last * 2))?;
+    let reports: Vec<&PlayerReport> = mine.iter().map(|m| &m.report).collect();
+    let (recent, previous) = reports.split_at(last.min(reports.len()));
+    let g = store.group_reports(group.group, Some(steamid))?;
+    let scores = scores(recent, previous, &g.reports);
+    let families = families(&scores);
+    Ok(Report {
+        group,
+        group_players: g.reports.len(),
+        group_matches: g.matches,
+        recent: recent.len(),
+        previous: previous.len(),
+        scores,
+        families,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn metric(key: &str) -> &'static Metric {
+        METRICS.iter().find(|m| m.key == key).unwrap()
+    }
+
+    #[test]
+    fn percentiles_respect_direction_and_ties() {
+        let group: Vec<f64> = (1..=20).map(f64::from).collect();
+        let acc = metric("accuracy"); // higher is better
+        let xhair = metric("crosshair"); // lower is better
+        assert_eq!(percentile(acc, 15.5, &group), Some(75.0));
+        assert_eq!(percentile(xhair, 15.5, &group), Some(25.0));
+        assert_eq!(percentile(acc, 10.0, &group), Some(47.5), "a tie counts half");
+        assert_eq!(percentile(acc, 10.0, &group[..5]), None, "too few samples");
+        assert_eq!(verdict(10.0), "Poor");
+        assert_eq!(verdict(85.0), "Great");
+    }
+
+    #[test]
+    fn families_name_real_metrics() {
+        for family in FAMILIES {
+            for key in family.metrics {
+                assert!(METRICS.iter().any(|m| m.key == *key), "{} uses unknown metric {key}", family.key);
+            }
+        }
+    }
+}

@@ -89,6 +89,12 @@ impl Leetify {
         raw.into_iter().map(parse_match).collect()
     }
 
+    /// One match with every player's stats (the profile's match list only
+    /// has the profile owner's).
+    pub fn match_by_id(&self, id: &str) -> Result<LeetifyMatch> {
+        parse_match(self.get(&format!("/v2/matches/{id}"))?)
+    }
+
     /// One match by its source's ID, e.g. (`faceit`, `1-…`).
     pub fn match_by_source(&self, source: &str, id: &str) -> Result<LeetifyMatch> {
         parse_match(self.get(&format!("/v2/matches/{source}/{id}"))?)

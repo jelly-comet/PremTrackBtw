@@ -25,6 +25,8 @@ cs2a fetch --from CSGO-xxxxx-…         # every match since an older share code
 cs2a leetify sync                      # attach Leetify's stats to your saved matches
 cs2a faceit matches <nickname>         # a FACEIT player's recent match rooms, to download demos from
 cs2a faceit import                     # import FACEIT demos from ~/Downloads with every player's level
+cs2a skills [--group lobbies|L10|2.5k] # percentile per skill and your focus areas
+cs2a compare --lobbies                 # vs the other players in your own matches
 cs2a compare [--level 10]              # your recent matches vs FACEIT players by skill level
 cs2a compare --elo                     # vs level-10 Elo bands: 2.0k, 2.5k, 2.8k, 3.2k+
 cs2a compare --vs donk                 # vs one player's stored matches
@@ -93,6 +95,25 @@ month, so fetch at least that often.
 - Login data (`steam-login.json`, `steam-guard.json`) is kept in
   `~/.local/share/cs2-demo/`, readable only by you. Your password is never stored.
 
+## Skills and focus areas
+
+`cs2a skills` ranks your last 10 matches (`--last`) against a group of players.
+For every metric it shows your value, the group's average, and "better than
+X%": the share of the group's single matches you beat, with Leetify-style
+words (Poor, Subpar, Average, Good, Great) and the change from your 10 matches
+before. Single matches spread wider than a 10-match average, so percentiles
+lean towards the middle; 80% is a real strength.
+
+The default group is **players in your matches**: everyone else in your saved
+matchmaking games, so roughly your own rank. `--group L10` or an Elo band
+(`--group 2.5k`) ranks you against imported FACEIT players instead.
+
+Metrics are grouped into skill areas (crosshair placement, reaction, headshots,
+first-bullet accuracy, spray control, counter-strafing, opening duels, trading,
+flashbangs, utility). The three weakest are your **focus areas**, each with
+concrete practice advice; the strongest are listed as strengths. The dashboard
+has the same on its Skills page and the focus areas on the Overview.
+
 ## Older matches
 
 `cs2a fetch` only walks forward from the last match it knows. To pick up
@@ -125,14 +146,17 @@ Leetify's developer guidelines ask apps not to store their data beyond an
 ## Dashboard
 
 `cs2a serve` starts a local web dashboard at http://localhost:7878 (`--open`
-opens it in your browser, `--port` picks another port). It has four pages:
+opens it in your browser, `--port` picks another port). It has five pages:
 
 - **Overview:** your last 10 matches against the 10 before them, what to work
   on and what went well in your latest match, and your recent matches.
 - **Matches:** every saved match. Click one for both scoreboards and any
   player's full breakdown, compared with your own average.
-- **Trends:** a small chart per metric across your matches, with an optional
-  reference line for a FACEIT level or Elo band.
+- **Skills:** a percentile for every skill against players in your matches,
+  a FACEIT level or an Elo band, with your focus areas and practice advice.
+- **Trends:** a small chart per metric: the line is the average of the last 5
+  matches at each point, dots are single matches (win rate has a win/loss
+  strip). An optional reference line shows a group's average.
 - **Compare:** the same comparisons as `cs2a compare` (levels, Elo bands, one
   player), with a dot per baseline on each row.
 

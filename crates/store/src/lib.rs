@@ -89,6 +89,9 @@ pub enum Group {
     Level(u8),
     /// Elo from `min` up to and including `max`.
     Elo { min: u32, max: Option<u32> },
+    /// Everyone else in this player's own (non-FACEIT) matches: teammates and
+    /// opponents at their skill level.
+    Lobbies(u64),
 }
 
 /// Stored reports of one [`Group`].
@@ -401,23 +404,28 @@ impl Store {
 
     /// Every stored report of a player in `group`, except `exclude`'s.
     pub fn group_reports(&self, group: Group, exclude: Option<u64>) -> Result<GroupReports> {
-        let (lo, hi, by_elo) = match group {
-            Group::Level(l) => (i64::from(l), i64::from(l), false),
-            Group::Elo { min, max } => (i64::from(min), max.map_or(i64::MAX, i64::from), true),
-        };
-        let column = if by_elo { "faceit_elo" } else { "faceit_level" };
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT match_id, report FROM player_matches
-             WHERE {column} BETWEEN ?1 AND ?2 AND steamid != ?3"
-        ))?;
         let exclude = exclude.map_or(-1, |id| id as i64);
-        let rows = stmt.query_map(params![lo, hi, exclude], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        })?;
+        let rows: Vec<(i64, String)> = match group {
+            Group::Level(l) => self.rows(
+                "SELECT match_id, report FROM player_matches
+                 WHERE faceit_level = ?1 AND steamid != ?2",
+                params![l, exclude],
+            )?,
+            Group::Elo { min, max } => self.rows(
+                "SELECT match_id, report FROM player_matches
+                 WHERE faceit_elo BETWEEN ?1 AND ?2 AND steamid != ?3",
+                params![min, max.map_or(i64::MAX, i64::from), exclude],
+            )?,
+            Group::Lobbies(steamid) => self.rows(
+                "SELECT p.match_id, p.report FROM player_matches p JOIN matches m ON m.id = p.match_id
+                 WHERE m.source = 'local' AND p.steamid != ?1 AND p.steamid != ?2
+                   AND p.match_id IN (SELECT match_id FROM player_matches WHERE steamid = ?1)",
+                params![steamid as i64, exclude],
+            )?,
+        };
         let mut reports = Vec::new();
         let mut matches = std::collections::HashSet::new();
-        for row in rows {
-            let (match_id, json) = row?;
+        for (match_id, json) in rows {
             matches.insert(match_id);
             reports.push(serde_json::from_str(&json)?);
         }
@@ -493,6 +501,13 @@ impl Store {
             [steamid as i64],
             |r| r.get(0),
         )?)
+    }
+
+    /// (match ID, report JSON) rows of a query.
+    fn rows(&self, sql: &str, params: impl rusqlite::Params) -> Result<Vec<(i64, String)>> {
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(params, |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn match_count(&self) -> Result<i64> {
@@ -591,6 +606,8 @@ mod tests {
         let band = store.group_reports(Group::Elo { min: 2500, max: None }, None)?;
         assert_eq!((band.reports.len(), band.reports[0].stats.kills, band.matches), (1, 30, 1));
         assert_eq!(store.group_reports(Group::Elo { min: 2000, max: Some(2100) }, None)?.reports.len(), 1);
+        // Player 2 played the FACEIT match and a local one with nobody else.
+        assert!(store.group_reports(Group::Lobbies(2), None)?.reports.is_empty(), "FACEIT matches aren't lobbies");
         assert_eq!(store.faceit_match_id("f")?, Some(Some("1-abc".into())));
         assert_eq!(store.faceit_match_id("v")?, Some(None));
         assert_eq!(store.faceit_match_id("none")?, None);
@@ -652,6 +669,8 @@ mod tests {
         (late_joiner.rounds_won, late_joiner.rounds_lost) = (2, 3);
         store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "a", 9), loser, late_joiner]), &MatchMeta::default())?;
         assert_eq!(store.match_keys()?[0].scores, (13, 7));
+        let lobby = store.group_reports(Group::Lobbies(1), None)?;
+        assert_eq!((lobby.reports.len(), lobby.matches), (2, 1));
         Ok(())
     }
 

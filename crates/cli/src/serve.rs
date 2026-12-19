@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::compare::{self, Mode};
+use crate::skills;
 
 const PAGE: &str = include_str!("../web/index.html");
 
@@ -45,6 +46,9 @@ struct App {
     leetify_cache: RefCell<HashMap<u64, (Instant, Value)>>,
 }
 
+/// Matches in the trend charts' moving average.
+const ROLLING: usize = 5;
+
 const LEETIFY_CACHE: Duration = Duration::from_secs(3600);
 
 type Reply = Response<std::io::Cursor<Vec<u8>>>;
@@ -69,6 +73,7 @@ impl App {
             "/api/compare" => self.compare(&query),
             "/api/players" => self.players(&query),
             "/api/leetify" => self.leetify_profile(&query),
+            "/api/skills" => self.skills(&query),
             _ => return text(404, "not found"),
         };
         match result {
@@ -96,10 +101,14 @@ impl App {
         let steamid = self.player(query)?;
         let matches = self.store.player_matches(steamid, None)?;
         let name = matches.first().map(|m| m.report.name.clone()).unwrap_or_default();
+        let reports: Vec<&PlayerReport> = matches.iter().map(|m| &m.report).collect();
         let rows: Vec<Value> = matches
             .iter()
-            .map(|m| {
+            .enumerate()
+            .map(|(i, m)| {
                 let r = &m.report;
+                // This match and the ones just before it (the list is newest first).
+                let rolling = values(reports[i..(i + ROLLING).min(reports.len())].iter().copied());
                 json!({
                     "id": m.match_id,
                     "played_at": m.played_at,
@@ -112,13 +121,13 @@ impl App {
                     "deaths": r.stats.deaths,
                     "assists": r.stats.assists,
                     "values": values([r]),
+                    "rolling": rolling,
                     "insights": r.insights,
                 })
             })
             .collect();
         // Pooled over each window, like `cs2a trends`: accuracy over 10 matches
         // is total hits / total shots, not the mean of 10 percentages.
-        let reports: Vec<&PlayerReport> = matches.iter().map(|m| &m.report).collect();
         let window = |from: usize, to: usize| values(reports[from.min(reports.len())..to.min(reports.len())].iter().copied());
         Ok(json!({
             "player": { "steamid": steamid.to_string(), "name": name },
@@ -184,6 +193,7 @@ impl App {
                     Err(_) => self.store.find_player(vs)?.map(|(id, _)| id).with_context(|| format!("no saved player matching {vs:?}"))?,
                 })
             }
+            Some("lobbies") => Mode::Lobbies,
             Some(level) if level.starts_with('L') => Mode::Levels(level[1..].parse().ok()),
             _ => Mode::Levels(None),
         };
@@ -237,6 +247,54 @@ impl App {
         });
         self.leetify_cache.borrow_mut().insert(steamid, (Instant::now(), value.clone()));
         Ok(value)
+    }
+
+    /// Percentiles against a group and the focus areas they suggest.
+    fn skills(&self, query: &HashMap<String, String>) -> Result<Value> {
+        let steamid = self.player(query)?;
+        let last: usize = query.get("last").and_then(|l| l.parse().ok()).filter(|&l| l > 0).unwrap_or(10);
+        let groups = skills::available_groups(&self.store, steamid)?;
+        let wanted = query.get("group").map(String::as_str).unwrap_or("lobbies");
+        let choice = skills::group_choice(wanted, steamid)?;
+        let r = skills::report(&self.store, steamid, choice, last)?;
+        let opt = |v: Option<f64>| v.map_or(Value::Null, |v| json!(v));
+        let family = |f: &skills::FamilyScore| {
+            json!({
+                "key": f.family.key,
+                "title": f.family.title,
+                "what": f.family.what,
+                "advice": f.family.advice,
+                "metrics": f.family.metrics,
+                "percentile": f.percentile,
+                "previous_percentile": opt(f.previous_percentile),
+                "verdict": skills::verdict(f.percentile),
+            })
+        };
+        let focus: Vec<Value> = r.families.iter().take(3).map(family).collect();
+        let strengths: Vec<Value> =
+            r.families.iter().rev().filter(|f| f.percentile >= 50.0).take(3).map(family).collect();
+        Ok(json!({
+            "group": { "id": r.group.id, "label": r.group.label, "players": r.group_players, "matches": r.group_matches },
+            "groups": groups.iter().map(|(g, n)| json!({ "id": g.id, "label": g.label, "players": n })).collect::<Vec<_>>(),
+            "recent": r.recent,
+            "previous": r.previous,
+            "scores": r.scores.iter().map(|s| {
+                let mut def = metric_definition(s.metric);
+                let extra = json!({
+                    "you": opt(s.you),
+                    "previous": opt(s.previous),
+                    "group_avg": opt(s.group_avg),
+                    "percentile": opt(s.percentile),
+                    "previous_percentile": opt(s.previous_percentile),
+                    "verdict": s.percentile.map(skills::verdict),
+                    "samples": s.samples,
+                });
+                def.as_object_mut().expect("object").extend(extra.as_object().expect("object").clone());
+                def
+            }).collect::<Vec<_>>(),
+            "focus": focus,
+            "strengths": strengths,
+        }))
     }
 
     fn players(&self, query: &HashMap<String, String>) -> Result<Value> {

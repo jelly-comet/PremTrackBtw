@@ -22,6 +22,8 @@ pub enum Mode {
     Elo,
     /// One player's stored matches.
     Player(u64),
+    /// Everyone else in your own matches.
+    Lobbies,
 }
 
 /// What to compare with.
@@ -50,6 +52,11 @@ pub fn baselines(store: &Store, steamid: u64, mode: Mode) -> Result<Baselines> {
             };
             Baselines { title: name, groups: vec![baseline], min_players: 1 }
         }
+        Mode::Lobbies => Baselines {
+            title: "the other players in your matches".into(),
+            groups: vec![group("Your lobbies".into(), Group::Lobbies(steamid))?],
+            min_players: MIN_BASELINE_PLAYERS,
+        },
         Mode::Elo => Baselines {
             title: "level-10 FACEIT players by Elo".into(),
             groups: ELO_BANDS

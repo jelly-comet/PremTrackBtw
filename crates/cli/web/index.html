@@ -120,6 +120,20 @@ svg text { fill: var(--text-secondary); font-size: 10px; }
 .dot.you { background: var(--series-1); }
 .dot.group { border: 2px solid var(--reference); }
 details summary { cursor: pointer; color: var(--text-secondary); margin-top: 12px; }
+.verdict { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.verdict.low { color: var(--bad); }
+.verdict.mid { color: var(--text-secondary); }
+.verdict.high { color: var(--good); }
+.pbar { position: relative; height: 6px; border-radius: 3px; background: var(--surface-2); margin: 10px 0 4px; }
+.pbar .mid { position: absolute; left: 50%; top: -3px; width: 1px; height: 12px; background: var(--reference); }
+.pbar .mark { position: absolute; top: -4px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--series-1); border: 2px solid var(--surface-1); }
+.pbar .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: color-mix(in srgb, var(--series-1) 35%, transparent); }
+.skill .value { font-size: 24px; font-weight: 650; }
+.skill .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.skill .meta { color: var(--text-secondary); font-size: 12px; }
+.focus h3 { font-size: 15px; }
+.focus ul { margin: 8px 0 0; padding-left: 18px; }
+.focus li { margin: 4px 0; }
 @media (forced-colors: active) { .dot.you { forced-color-adjust: none; } }
 </style>
 </head>
@@ -130,6 +144,7 @@ details summary { cursor: pointer; color: var(--text-secondary); margin-top: 12p
     <nav>
       <a href="#/overview" data-page="overview">Overview</a>
       <a href="#/matches" data-page="matches">Matches</a>
+      <a href="#/skills" data-page="skills">Skills</a>
       <a href="#/trends" data-page="trends">Trends</a>
       <a href="#/compare" data-page="compare">Compare</a>
     </nav>
@@ -239,13 +254,14 @@ const pages = {
       <div class="sub">${m.length} matches saved · last played ${date(latest.played_at)} on ${esc(mapName(latest.map))}</div>
       <h2>Your last ${recent.length} matches</h2>
       <div class="tiles">${tiles}</div>
+      <div id="focus-areas"></div>
       <div id="leetify"></div>
       <div class="cols" style="margin-top:16px">
-        <div class="card"><h3>What to work on <span class="sub">· latest match</span></h3>${insights(improve, "Nothing flagged in your latest match.")}</div>
+        <div class="card"><h3>To work on <span class="sub">· latest match</span></h3>${insights(improve, "Nothing flagged in your latest match.")}</div>
         <div class="card"><h3>Strengths <span class="sub">· latest match</span></h3>${insights(strengths, "No standout strengths flagged.")}</div>
       </div>
       <h2>Recent matches</h2>
-      <div class="card">${matchTable(m.slice(0, 10), byKey)}</div>${(setTimeout(loadLeetify), "")}`;
+      <div class="card">${matchTable(m.slice(0, 10), byKey)}</div>${(setTimeout(() => { loadFocus(); loadLeetify(); }), "")}`;
   },
 
   async matches() {
@@ -290,11 +306,36 @@ const pages = {
       <div class="sub" style="margin-top:8px">Click a player to see their breakdown.</div>`;
   },
 
+  async skills() {
+    const group = localStorage.getItem("cs2a.skillsGroup") || "lobbies";
+    const last = localStorage.getItem("cs2a.skillsLast") || "10";
+    const [k] = await Promise.all([api("skills", { player: state.player, group, last }), summary()]);
+    setTimeout(() => {
+      const save = (key, v) => { localStorage.setItem(key, v); route(); };
+      document.getElementById("sgroup").addEventListener("change", (e) => save("cs2a.skillsGroup", e.target.value));
+      document.getElementById("slast").addEventListener("change", (e) => save("cs2a.skillsLast", e.target.value));
+    });
+    const options = k.groups.some((g) => g.id === k.group.id) ? k.groups : [{ id: k.group.id, label: k.group.label, players: k.group.players }, ...k.groups];
+    const controls = `<div class="controls">
+      <label>Compare to <select id="sgroup">${options.map((g) => `<option value="${esc(g.id)}"${g.id === k.group.id ? " selected" : ""}>${esc(capital(g.label))} (${g.players})</option>`).join("")}</select></label>
+      <label>Your last <select id="slast">${[5, 10, 20, 30].map((n) => `<option${String(n) === last ? " selected" : ""}>${n}</option>`).join("")}</select> matches</label></div>`;
+    const head = `<h1>Skills</h1><div class="sub">Your last ${k.recent} matches against ${esc(k.group.label)}: ${k.group.players} player-matches from ${k.group.matches} matches. "Better than" counts the group's single matches you beat${k.previous ? `; "before" is your ${k.previous} matches before that` : ""}.</div>${controls}`;
+    if (!k.scores.some((x) => x.percentile != null)) return `${head}<div class="card empty">Not enough data in this group yet.</div>`;
+    const areas = AREAS.map((area) => {
+      const cards = k.scores.filter((x) => x.area === area && x.you != null).map(skillCard).join("");
+      return cards ? `<h2>${area}</h2><div class="grid">${cards}</div>` : "";
+    }).join("");
+    return `${head}
+      <h2>Focus areas</h2><div class="grid">${k.focus.map(focusCard).join("")}</div>
+      ${k.strengths.length ? `<div class="sub" style="margin-top:10px">Strengths: ${k.strengths.map((f) => `<b>${esc(f.title)}</b> (better than ${f.percentile.toFixed(0)}%)`).join(" · ")}</div>` : ""}
+      ${areas}`;
+  },
+
   async trends() {
     const s = await summary();
     if (s.matches.length < 2) return `<h1>Trends</h1><div class="empty">Trends need at least 2 matches; you have ${s.matches.length}.</div>`;
-    const [levels, elo] = await Promise.all([api("compare", { player: state.player, mode: "levels" }), api("compare", { player: state.player, mode: "elo" })]);
-    const refs = [...levels.groups, ...elo.groups.map((g) => ({ ...g, label: `L10 ${g.label}` }))].filter((g) => g.enough);
+    const [lobbies, levels, elo] = await Promise.all(["lobbies", "levels", "elo"].map((mode) => api("compare", { player: state.player, mode })));
+    const refs = [...lobbies.groups, ...levels.groups, ...elo.groups.map((g) => ({ ...g, label: `L10 ${g.label}` }))].filter((g) => g.enough);
     const chosen = localStorage.getItem("cs2a.trendRef") || "";
     const ref = refs.find((g) => g.label === chosen);
     const series = [...s.matches].reverse();
@@ -334,6 +375,7 @@ const pages = {
     const vsName = state.players.find((p) => p.steamid === vs)?.name || vs;
     const controls = `<div class="controls">
       <label>Compare with <select id="mode">
+        <option value="lobbies"${mode === "lobbies" ? " selected" : ""}>Players in your matches</option>
         <option value="levels"${mode === "levels" ? " selected" : ""}>FACEIT levels</option>
         <option value="elo"${mode === "elo" ? " selected" : ""}>Level-10 Elo bands</option>
         <option value="player"${mode === "player" ? " selected" : ""}>One player</option></select></label>
@@ -374,6 +416,54 @@ const pages = {
 };
 
 // ── pieces ──
+const capital = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** "Good", coloured by how good, always with its word. */
+function verdictTag(verdict) {
+  if (!verdict) return "";
+  const cls = verdict === "Poor" || verdict === "Subpar" ? "low" : verdict === "Average" ? "mid" : "high";
+  const icon = cls === "low" ? "▼" : cls === "high" ? "▲" : "●";
+  return `<span class="verdict ${cls}">${icon} ${verdict}</span>`;
+}
+
+/** A 0–100 percentile track with a marker; the tick is the group's middle. */
+function percentileBar(p) {
+  if (p == null) return `<div class="pbar"><span class="mid"></span></div>`;
+  return `<div class="pbar" role="img" aria-label="Better than ${p.toFixed(0)}%"><span class="fill" style="width:${p}%"></span><span class="mid"></span><span class="mark" style="left:${p}%"></span></div>`;
+}
+
+function skillCard(x) {
+  const before = x.previous_percentile == null || x.percentile == null ? "" :
+    Math.abs(x.percentile - x.previous_percentile) < 5 ? "≈ same as before" :
+    `${x.percentile > x.previous_percentile ? "▲ up" : "▼ down"} from ${x.previous_percentile.toFixed(0)}% before`;
+  return `<div class="card skill">
+    <div class="row"><h3>${esc(x.label)}</h3>${verdictTag(x.verdict)}</div>
+    <div class="row"><span class="value">${fmt(x.unit, x.you)}</span><span class="meta">group ${fmt(x.unit, x.group_avg)}</span></div>
+    ${percentileBar(x.percentile)}
+    <div class="row meta"><span>${x.percentile == null ? "not enough group data" : `Better than ${x.percentile.toFixed(0)}%`}</span><span>${before}</span></div>
+  </div>`;
+}
+
+function focusCard(f) {
+  return `<div class="card focus">
+    <div class="row" style="display:flex;justify-content:space-between;gap:8px"><h3>${esc(f.title)}</h3>${verdictTag(f.verdict)}</div>
+    <div class="sub">${esc(f.what)} Better than ${f.percentile.toFixed(0)}%${f.previous_percentile == null ? "" : ` (before: ${f.previous_percentile.toFixed(0)}%)`}.</div>
+    ${percentileBar(f.percentile)}
+    <ul>${f.advice.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></div>`;
+}
+
+/** Focus areas on the overview, against players in your matches. */
+async function loadFocus() {
+  const box = document.getElementById("focus-areas");
+  if (!box) return;
+  try {
+    const k = await api("skills", { player: state.player, group: localStorage.getItem("cs2a.skillsGroup") || "lobbies", last: 10 });
+    if (!k.focus.length) return;
+    box.innerHTML = `<h2>Focus areas <span class="sub">· your last ${k.recent} matches vs ${esc(k.group.label)} · <a href="#/skills" style="color:inherit">all skills →</a></span></h2>
+      <div class="grid">${k.focus.map(focusCard).join("")}</div>`;
+  } catch { /* the overview works without it */ }
+}
+
 /** A Leetify-style signed rating, e.g. +1.27. */
 const signed = (v) => v == null ? "–" : `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`;
 
@@ -436,36 +526,54 @@ function playerPanel(p, byKey, s) {
     <div class="card"><table><tbody>${rows}</tbody></table></div></div>`;
 }
 
-/** One small line chart per metric: the player's matches, plus an optional dashed baseline. */
+/** One small chart per metric: a line for the average of the last 5 matches
+ *  at each point, with single matches as faint dots (win rate: a win/loss strip). */
 function trendChart(metric, series, ref, latest) {
-  const W = 300, H = 130, L = 46, R = 10, T = 10, B = 12;
-  const pts = series.map((m, i) => ({ i, v: m.values[metric.key], m })).filter((p) => p.v != null);
+  const W = 300, H = 130, L = 46, R = 10, T = 10;
+  const isWin = metric.key === "win_rate";
+  const B = isWin ? 22 : 12;
+  const pts = series.map((m, i) => ({ i, v: m.values[metric.key], avg: m.rolling[metric.key], m }));
+  const line = pts.filter((p) => p.avg != null);
+  const dots = isWin ? [] : pts.filter((p) => p.v != null);
   const refV = ref ? ref.values[metric.key] : null;
   const head = `<h3><span>${esc(metric.label)}</span><span class="now">${fmt(metric.unit, latest)}</span></h3>
-    <div class="hint">${metric.better === "higher" ? "Higher" : "Lower"} is better · big number = last 5 matches</div>`;
-  if (pts.length < 2) return `<div class="card chart">${head}<div class="empty" style="padding:30px 0">Not enough data</div></div>`;
-  const vals = pts.map((p) => p.v).concat(refV == null ? [] : [refV]);
-  let lo = Math.min(...vals), hi = Math.max(...vals);
-  if (hi === lo) { lo -= Math.abs(lo) * 0.1 || 1; hi += Math.abs(hi) * 0.1 || 1; }
-  const pad = (hi - lo) * 0.12;
-  lo = lo >= 0 ? Math.max(0, lo - pad) : lo - pad;
-  hi = metric.unit === "percent" ? Math.min(100, hi + pad) : hi + pad;
+    <div class="hint">${metric.better === "higher" ? "Higher" : "Lower"} is better · line: average of 5 matches${isWin ? "" : " · dots: single matches"}</div>`;
+  if (line.length < 2) return `<div class="card chart">${head}<div class="empty" style="padding:30px 0">Not enough data</div></div>`;
+  let lo, hi;
+  if (isWin) { lo = 0; hi = 100; }
+  else {
+    const vals = line.map((p) => p.avg).concat(dots.map((p) => p.v), refV == null ? [] : [refV]);
+    lo = Math.min(...vals); hi = Math.max(...vals);
+    if (hi === lo) { lo -= Math.abs(lo) * 0.1 || 1; hi += Math.abs(hi) * 0.1 || 1; }
+    const pad = (hi - lo) * 0.08;
+    lo = lo >= 0 ? Math.max(0, lo - pad) : lo - pad;
+    hi = metric.unit === "percent" ? Math.min(100, hi + pad) : hi + pad;
+  }
   const n = series.length;
   const x = (i) => L + (n === 1 ? 0 : (i / (n - 1)) * (W - L - R));
   const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const ticks = [lo, (lo + hi) / 2, hi];
-  const path = pts.map((p, k) => `${k ? "L" : "M"}${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
-  const data = esc(JSON.stringify(pts.map((p) => ({ x: x(p.i), y: y(p.v), label: `${date(p.m.played_at)} · ${mapName(p.m.map)}`, value: fmt(metric.unit, p.v) }))));
+  const path = line.map((p, k) => `${k ? "L" : "M"}${x(p.i).toFixed(1)},${y(p.avg).toFixed(1)}`).join("");
+  const strip = isWin ? pts.map((p) => {
+    const cx = x(p.i), cy = H - 7, won = p.m.result === "win", lost = p.m.result === "loss";
+    return `<rect x="${cx - 2.5}" y="${cy - 4}" width="5" height="8" rx="1" fill="${won ? "var(--series-1)" : "var(--surface-1)"}" stroke="${lost ? "var(--reference)" : won ? "none" : "var(--grid)"}" stroke-width="1.2"/>`;
+  }).join("") : "";
+  const data = esc(JSON.stringify(pts.map((p) => ({
+    x: x(p.i), label: `${date(p.m.played_at)} · ${mapName(p.m.map)}`,
+    single: isWin ? (p.m.result === "win" ? "Win" : p.m.result === "loss" ? "Loss" : "Tie") : fmt(metric.unit, p.v),
+    avg: fmt(metric.unit, p.avg),
+  }))));
   return `<div class="card chart">${head}
-    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(metric.label)} per match" data-points="${data}">
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(metric.label)}: 5-match average per match" data-points="${data}">
       ${ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(t) + 3}" text-anchor="end">${tick(metric.unit, t)}</text>`).join("")}
       ${refV == null ? "" : `<line x1="${L}" x2="${W - R}" y1="${y(refV)}" y2="${y(refV)}" stroke="var(--reference)" stroke-width="1.5" stroke-dasharray="4 3"/>
         <text x="${W - R}" y="${y(refV) - 4}" text-anchor="end">${esc(ref.label)} ${fmt(metric.unit, refV)}</text>`}
+      ${dots.map((p) => `<circle cx="${x(p.i)}" cy="${y(p.v)}" r="2.5" fill="var(--series-1)" fill-opacity="0.3"/>`).join("")}
       <path d="${path}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-      ${pts.map((p) => `<circle cx="${x(p.i)}" cy="${y(p.v)}" r="4" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2"/>`).join("")}
+      ${strip}
       <line class="cross" y1="${T}" y2="${H - B}" stroke="var(--text-secondary)" stroke-width="1" visibility="hidden"/>
-      <rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent"/>
-    </svg></div>`;
+      <rect x="${L - 4}" y="0" width="${W - L - R + 8}" height="${H}" fill="transparent"/>
+    </svg>${isWin ? `<div class="legend" style="margin-top:2px"><span><span class="dot you" style="border-radius:1px"></span>Win</span><span><span class="dot group" style="border-radius:1px"></span>Loss</span></div>` : ""}</div>`;
 }
 
 function bindChart(svg) {
@@ -476,7 +584,7 @@ function bindChart(svg) {
     const vx = ((e.clientX - box.left) / box.width) * svg.viewBox.baseVal.width;
     const p = pts.reduce((a, b) => (Math.abs(b.x - vx) < Math.abs(a.x - vx) ? b : a));
     cross.setAttribute("x1", p.x); cross.setAttribute("x2", p.x); cross.setAttribute("visibility", "visible");
-    showTip(`${esc(p.label)}<br><b>${esc(p.value)}</b>`, e.clientX, e.clientY);
+    showTip(`${esc(p.label)}<br>This match: <b>${esc(p.single)}</b><br>5-match average: <b>${esc(p.avg)}</b>`, e.clientX, e.clientY);
   });
   svg.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
 }
