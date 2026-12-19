@@ -18,3 +18,7 @@ cs2-store = { version = "0.1.0", path = "../store" }
 ureq = { version = "3.6.0", features = ["json"] }
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 serde = { workspace = true, features = ["derive"] }
+rpassword = "7.5.5"
+cs2-fetch = { version = "0.1.0", path = "../fetch" }
+tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }

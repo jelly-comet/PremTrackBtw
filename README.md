@@ -16,6 +16,7 @@ cs2a analyze                           # newest demo in your CS2 replays folder 
 cs2a analyze path/to/match.dem         # a specific demo
 cs2a analyze --player "name"           # someone else (SteamID64 or part of a name)
 cs2a analyze --json                    # full report as JSON
+cs2a fetch                             # download your new matchmaking demos and add them to history
 cs2a import                            # save every demo in your replays folder (or pass files/folders)
 cs2a history                           # your saved matches, newest first
 cs2a trends --last 10                  # last 10 matches vs the 10 before, plus per-map results
@@ -39,6 +40,49 @@ time and Valve match ID are read from it. Otherwise the demo file's date is used
 Trends combine matches by volume (accuracy over 10 matches is total hits ÷
 total shots), so one short match can't skew them. Tracked metrics are defined in
 `crates/analysis/src/trends.rs`.
+
+## Fetching your demos
+
+`cs2a fetch` finds matches you played since last time, downloads their demos
+from Valve into `~/.local/share/cs2-demo/demos`, and adds them to your history.
+
+**Setup (once):**
+
+1. Run `cs2a fetch`. It creates `~/.config/cs2-demo/fetch.toml`, readable only by you.
+2. Fill it in:
+   - `steam_api_key`: from https://steamcommunity.com/dev/apikey
+   - `auth_code` and `known_share_code`: on Steam's
+     [match history page](https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&issueid=128),
+     create the authentication code and copy the share code of a recent match
+   - `account_name`: your Steam login name
+3. Run `cs2a fetch` again in a terminal. Type your Steam password when asked,
+   then approve the login in the Steam mobile app (or type the Steam Guard code).
+
+After that, `cs2a fetch` logs in with a saved token (about 200 days) and won't
+ask again until it expires.
+
+**How it works:**
+
+1. The Steam Web API (`GetNextMatchSharingCode`) walks your share codes from
+   the last one seen to your latest match.
+2. For each match, the tool logs in to Steam and asks CS2's Game Coordinator
+   for the match details. Those include the demo's download link.
+3. The `.dem.bz2` is downloaded and unpacked, and a `.dem.info` with the match
+   details is written next to it, the same way CS2 does.
+
+Progress lives in `~/.local/share/cs2-demo/fetch-state.json`. A match that fails
+is retried on later runs, up to 3 times. Valve deletes demos after about a
+month, so fetch at least that often.
+
+**Things to know:**
+
+- Fetching logs your account in and shows it as playing CS2 for a few seconds.
+  Don't run it while you're in a CS2 match: Steam allows one game session, so
+  it can disconnect you.
+- Only Valve matchmaking (Premier, Competitive, Wingman) has share codes.
+  FACEIT matches aren't included.
+- Login data (`steam-login.json`, `steam-guard.json`) is kept in
+  `~/.local/share/cs2-demo/`, readable only by you. Your password is never stored.
 
 ## Line of sight
 
@@ -66,7 +110,8 @@ placement and reaction look far better than it is.
 |---|---|
 | `crates/analysis` | `analyze(path, maps_dir) -> MatchReport`: awpy stats plus the metrics in `metrics.rs`, line of sight in `engagements.rs` and the coaching rules in `insights.rs` |
 | `crates/store` | SQLite match history: save reports, read a player's matches |
-| `crates/cli` | `cs2a` binary: analyze, import, history, trends, maps |
+| `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download |
+| `crates/cli` | `cs2a` binary: analyze, fetch, import, history, trends, maps |
 
 Examples in `crates/analysis/examples` help when adding or checking a metric:
 `probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`
@@ -89,6 +134,6 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 1. ~~Parse a local demo and print stats~~
 2. ~~More metrics: time to damage, crosshair placement, reaction time, spray control~~
 3. ~~Store matches and show trends over time~~
-4. Fetch new matchmaking demos automatically (share codes, Game Coordinator bot)
+4. ~~Fetch new matchmaking demos automatically~~ (run by hand; a timer can come later)
 5. Import FACEIT demos to build baselines per skill level
 6. Web dashboard

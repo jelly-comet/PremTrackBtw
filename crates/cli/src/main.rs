@@ -43,7 +43,8 @@ enum Command {
     /// Analyze and save every demo in the given files or folders. Demos already
     /// saved are skipped.
     Import {
-        /// Demo files or folders. Defaults to your CS2 replays folder.
+        /// Demo files or folders. Defaults to your CS2 replays folder and the
+        /// folder `cs2a fetch` downloads to.
         paths: Vec<PathBuf>,
         /// Re-analyze demos that are already saved.
         #[arg(long)]
@@ -67,6 +68,13 @@ enum Command {
         #[arg(short, long, default_value_t = 10)]
         last: usize,
     },
+    /// Download your new matchmaking demos from Valve and add them to your
+    /// history. Settings live in ~/.config/cs2-demo/fetch.toml (created on first run).
+    Fetch {
+        /// Download only; don't analyze and save the demos.
+        #[arg(long)]
+        no_import: bool,
+    },
     /// Map collision meshes, needed for crosshair placement and time-to-damage.
     Maps {
         #[command(subcommand)]
@@ -87,6 +95,13 @@ enum MapsAction {
 }
 
 fn main() -> Result<()> {
+    // RUST_LOG=steam_vent=debug shows Steam and Game Coordinator traffic.
+    if std::env::var_os("RUST_LOG").is_some() {
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_writer(std::io::stderr)
+            .init();
+    }
     let cli = Cli::parse();
     let db_path = match cli.db {
         Some(p) => p,
@@ -135,7 +150,16 @@ fn main() -> Result<()> {
             }
         }
         Command::Import { paths, force } => {
-            let paths = if paths.is_empty() { vec![local::replays_dir()?] } else { paths };
+            let paths = if paths.is_empty() {
+                let mut defaults = vec![local::replays_dir()?];
+                let fetched = local::fetched_demos_dir()?;
+                if fetched.is_dir() {
+                    defaults.push(fetched);
+                }
+                defaults
+            } else {
+                paths
+            };
             import(&mut open_store()?, &paths, &maps_dir, force)?;
         }
         Command::History { player, limit } => {
@@ -158,6 +182,23 @@ fn main() -> Result<()> {
                 bail!("no saved matches for {steamid}; run `cs2a import` first");
             };
             history::print_trends(&latest.report.name, &matches, last);
+        }
+        Command::Fetch { no_import } => {
+            let paths = local::fetch_paths()?;
+            let me = local::local_steamid().and_then(|id| id.parse().ok());
+            let outcome = cs2_fetch::run(&paths, me, || {
+                Ok(rpassword::prompt_password("Steam password: ")?)
+            })?;
+            if !outcome.failed.is_empty() {
+                println!(
+                    "{} match(es) couldn't be fetched; they are retried next time (up to {} tries).",
+                    outcome.failed.len(),
+                    cs2_fetch::config::MAX_ATTEMPTS
+                );
+            }
+            if !no_import && !outcome.downloaded.is_empty() {
+                import(&mut open_store()?, &outcome.downloaded, &maps_dir, false)?;
+            }
         }
         Command::Maps { action: MapsAction::Update { force } } => maps::update(&maps_dir, force)?,
         Command::Maps { action: MapsAction::Status } => {

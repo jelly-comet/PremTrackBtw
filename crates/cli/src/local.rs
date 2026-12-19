@@ -13,11 +13,15 @@ pub fn steam_dir() -> Option<PathBuf> {
         .find(|d| d.is_dir())
 }
 
+fn cs2_game_dir() -> Option<PathBuf> {
+    Some(steam_dir()?.join("steamapps/common/Counter-Strike Global Offensive/game/csgo"))
+}
+
 /// CS2's replays folder, where demos downloaded in-game land.
 pub fn replays_dir() -> Result<PathBuf> {
-    Ok(steam_dir()
+    Ok(cs2_game_dir()
         .context("no Steam folder found; pass a demo path")?
-        .join("steamapps/common/Counter-Strike Global Offensive/game/csgo/replays"))
+        .join("replays"))
 }
 
 /// The newest `.dem` in CS2's replays folder.
@@ -54,6 +58,32 @@ pub fn find_demos(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     out.sort();
     out.dedup();
     Ok(out)
+}
+
+fn data_dir() -> Result<PathBuf> {
+    Ok(dirs::data_dir().context("no data folder found")?.join("cs2-demo"))
+}
+
+/// Where `cs2a fetch` saves demos.
+pub fn fetched_demos_dir() -> Result<PathBuf> {
+    Ok(data_dir()?.join("demos"))
+}
+
+/// Files `cs2a fetch` reads and writes.
+pub fn fetch_paths() -> Result<cs2_fetch::Paths> {
+    let data = data_dir()?;
+    Ok(cs2_fetch::Paths {
+        config: dirs::config_dir()
+            .context("no config folder found")?
+            .join("cs2-demo/fetch.toml"),
+        state: data.join("fetch-state.json"),
+        demos: fetched_demos_dir()?,
+        login: cs2_fetch::gc::LoginFiles {
+            token: data.join("steam-login.json"),
+            guard: data.join("steam-guard.json"),
+        },
+        steam_inf: cs2_game_dir().map(|d| d.join("steam.inf")).filter(|p| p.exists()),
+    })
 }
 
 /// Where the match database lives by default.

@@ -1,0 +1,18 @@
+[package]
+name = "cs2-fetch"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bzip2 = "0.6.1"
+futures-util = "0.3.34"
+num-bigint = "0.5.1"
+serde.workspace = true
+serde_json.workspace = true
+steam-vent = "0.5"
+steam-vent-proto = { version = "0.5", features = ["csgo"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time"] }
+toml = "1.2.3"
+ureq = { version = "3.6", features = ["json"] }
