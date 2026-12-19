@@ -170,6 +170,14 @@ facts and returns the review. Other players appear as "Enemy 1" or
 "Teammate 2"; their names are not sent. Numbers in a review that aren't in the
 facts are flagged below it.
 
+**How you died, and where.** Fixed rules label each of your deaths with what
+it shows, such as "caught by an enemy who saw you first", "no teammate close
+enough to trade you" or "died with a flash, HE or molotov unused"; `cs2a
+deaths` prints them too. On maps with a built-in guide (so far Mirage), the
+review also gets what each place in your deaths is, how to play it on the side
+you were on, and notes on the angles you were shot from. The guides are
+keyed by the game's own place names and live in `crates/cli/knowledge/`.
+
 **Coaching knowledge.** Every `.md` or `.txt` file in
 `~/.local/share/cs2-demo/knowledge/` is given to Claude with each match, as
 reference to explain what it sees and choose advice from: map callouts and
@@ -177,7 +185,7 @@ default setups, utility line-ups, your role, what you are working on.
 
 **A local model instead.** Nothing leaves your machine, but the review is
 shorter and shallower: a summary, up to three things to work on and what went
-well, from the match's stats alone. It needs a build that compiles
+well, from the match's stats and a summary of where and how you died. It needs a build that compiles
 [llama.cpp](https://github.com/ggml-org/llama.cpp), which takes a few minutes:
 
 ```bash

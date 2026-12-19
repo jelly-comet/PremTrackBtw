@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use cs2_analysis::timeline::Timeline;
+use cs2_analysis::timeline::{Death, Timeline};
 use cs2_analysis::trends::Better;
 use cs2_analysis::{MatchResult, PlayerReport, Verdict};
 use cs2_coach::{Depth, Review};
@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 
 use crate::history::{area_name, date, fmt};
 use crate::skills::{self, GroupChoice, Score};
+use crate::deaths::Lesson;
+use crate::knowledge::{self, MapGuide};
 use crate::{claude, deaths, models};
 
 /// A skill resting on fewer events than this in one match (say, two opening
@@ -27,7 +29,7 @@ const MIN_EVENTS: f64 = 5.0;
 const SAME_WITHIN: f64 = 0.05;
 
 /// Bump when the facts change shape or meaning, so saved reviews are redone.
-pub const FACTS_VERSION: u32 = 3;
+pub const FACTS_VERSION: u32 = 4;
 
 pub struct Facts {
     pub player: String,
@@ -110,14 +112,29 @@ pub fn facts(
         "problems_found": notes(r, Verdict::Improve),
         "strengths_found": notes(r, Verdict::Strength),
     });
-    if depth == Depth::Full {
-        let timeline = store.timeline(played.match_id)?.with_context(|| {
+    let guide = knowledge::guide(&played.map);
+    let timeline = store.timeline(played.match_id)?;
+    match (depth, timeline) {
+        (Depth::Full, None) => bail!(
             "this match was analyzed before rounds and deaths were recorded; run `cs2a import` \
              (or `cs2a faceit import` for FACEIT demos) to analyze your demos again"
-        })?;
-        let (rounds, deaths) = timeline_facts(&timeline, steamid);
-        json["rounds"] = rounds;
-        json["deaths"] = deaths;
+        ),
+        (Depth::Full, Some(timeline)) => {
+            let (rounds, deaths) = timeline_facts(&timeline, steamid, guide.as_ref());
+            json["rounds"] = rounds;
+            json["deaths"] = deaths;
+            if let Some(guide) = &guide {
+                json["map_guide"] = guide_facts(guide, timeline.deaths.iter().filter(|d| d.victim == steamid));
+            }
+        }
+        // A brief review gets the deaths summed up: all of them would not fit
+        // a small model's context.
+        (Depth::Brief, Some(timeline)) => {
+            let mine: Vec<&Death> = timeline.deaths.iter().filter(|d| d.victim == steamid).collect();
+            json["how_you_died"] = how_you_died(&mine);
+            json["where_you_died"] = where_you_died(&mine, guide.as_ref());
+        }
+        (Depth::Brief, None) => {}
     }
     Ok(Facts { player: r.name.clone(), compared: format!("{}/{last}", group.id), played: played.clone(), json })
 }
@@ -166,7 +183,7 @@ fn notes(report: &PlayerReport, verdict: Verdict) -> Vec<&str> {
 /// The player's rounds and deaths, with everyone else called "Enemy 1" or
 /// "Teammate 2": names are of no use to a review, and need not leave this
 /// computer.
-fn timeline_facts(timeline: &Timeline, me: u64) -> (Value, Value) {
+fn timeline_facts(timeline: &Timeline, me: u64, guide: Option<&MapGuide>) -> (Value, Value) {
     let mut labels: HashMap<u64, String> = HashMap::new();
     let (mut teammates, mut enemies) = (0, 0);
     let mut rounds = Vec::new();
@@ -224,10 +241,128 @@ fn timeline_facts(timeline: &Timeline, me: u64) -> (Value, Value) {
                 None => entry["killed_by"] = d.weapon.as_str().into(),
             }
             entry["notes"] = deaths::notes(d).into();
+            let lessons: Vec<&str> = deaths::lessons(d).into_iter().map(Lesson::label).collect();
+            if !lessons.is_empty() {
+                entry["lessons"] = lessons.into();
+            }
+            if let Some(angle) = angle(d, guide) {
+                entry["angle"] = angle.into();
+            }
             entry
         })
         .collect();
     (rounds.into(), deaths.into())
+}
+
+/// The guide's note on the line of fire a death came from.
+fn angle<'a>(d: &Death, guide: Option<&'a MapGuide>) -> Option<&'a str> {
+    guide?.angle(d.killer_place.as_deref()?, d.place.as_deref()?)
+}
+
+/// The map guide's entries for the places in these deaths: what each place
+/// is, and how to play it on the side the player died there on.
+fn guide_facts<'a>(guide: &MapGuide, deaths: impl Iterator<Item = &'a Death>) -> Value {
+    // Place -> the sides the player died there on, in the order first met.
+    let mut places: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut add = |place: Option<&'a str>, side: Option<&'a str>| {
+        let Some(place) = place.filter(|p| guide.places.contains_key(*p)) else { return };
+        let i = places.iter().position(|(p, _)| *p == place).unwrap_or_else(|| {
+            places.push((place, Vec::new()));
+            places.len() - 1
+        });
+        if let Some(side) = side.filter(|s| !places[i].1.contains(s)) {
+            places[i].1.push(side);
+        }
+    };
+    for d in deaths.filter(|d| !d.after_round_end) {
+        add(d.place.as_deref(), Some(d.victim_side.as_str()));
+        add(d.killer_place.as_deref(), None);
+    }
+    let places: Vec<Value> = places
+        .into_iter()
+        .map(|(place, sides)| {
+            let mut entry = json!({ "place": place, "what": guide.places[place].what });
+            for side in sides {
+                if let Some(advice) = guide.advice(place, side) {
+                    entry[format!("as_{side}")] = advice.into();
+                }
+            }
+            entry
+        })
+        .collect();
+    json!({ "summary": guide.summary, "places": places })
+}
+
+/// Deaths that cost the round something: not after it was decided.
+fn counted<'a>(deaths: &[&'a Death]) -> impl Iterator<Item = &'a Death> {
+    deaths.iter().copied().filter(|d| !d.after_round_end)
+}
+
+/// `(item, count)`, most common first, ties in the order first met.
+fn tally<T: PartialEq>(items: impl Iterator<Item = T>) -> Vec<(T, usize)> {
+    let mut out: Vec<(T, usize)> = Vec::new();
+    for item in items {
+        match out.iter_mut().find(|(t, _)| *t == item) {
+            Some((_, n)) => *n += 1,
+            None => out.push((item, 1)),
+        }
+    }
+    out.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    out
+}
+
+/// A lesson needs this many deaths in a match before it is a pattern.
+const PATTERN_DEATHS: usize = 2;
+/// At most this many places, for a small model's context.
+const BRIEF_PLACES: usize = 3;
+
+/// How often each lesson showed in the player's deaths, for a brief review.
+fn how_you_died(deaths: &[&Death]) -> Value {
+    let lessons = tally(counted(deaths).flat_map(deaths::lessons));
+    json!({
+        "deaths_counted": counted(deaths).count(),
+        "patterns": lessons.into_iter()
+            .filter(|(_, n)| *n >= PATTERN_DEATHS)
+            .map(|(lesson, n)| format!("{}: {n} deaths", lesson.label()))
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// The places the player died most, with what the deaths there had in
+/// common and the map guide's advice, for a brief review.
+fn where_you_died(deaths: &[&Death], guide: Option<&MapGuide>) -> Value {
+    let spots = tally(counted(deaths).filter_map(|d| Some((d.place.as_deref()?, d.victim_side.as_str()))));
+    let spots = spots.into_iter().filter(|(_, n)| *n >= PATTERN_DEATHS).take(BRIEF_PLACES).map(|((place, side), n)| {
+        let here: Vec<&Death> =
+            counted(deaths).filter(|d| d.place.as_deref() == Some(place) && d.victim_side == side).collect();
+        let from = tally(here.iter().filter_map(|d| d.killer_place.as_deref()));
+        let common = tally(here.iter().flat_map(|d| deaths::lessons(d)));
+        let mut entry = json!({
+            "place": place,
+            "side": side,
+            "deaths": n,
+            "rounds": here.iter().map(|d| d.round).collect::<Vec<_>>(),
+            "killed_from": from.iter().map(|(p, n)| format!("{n} from {p}")).collect::<Vec<_>>(),
+            "common": common.iter()
+                .filter(|(_, n)| *n >= PATTERN_DEATHS)
+                .map(|(lesson, n)| format!("{}: {n} of these deaths", lesson.label()))
+                .collect::<Vec<_>>(),
+        });
+        if let Some(guide) = guide {
+            if let Some(about) = guide.places.get(place) {
+                entry["about"] = about.what.as_str().into();
+            }
+            if let Some(advice) = guide.advice(place, side) {
+                entry["advice"] = advice.into();
+            }
+            let usual = from.first().filter(|(_, n)| *n >= PATTERN_DEATHS);
+            if let Some(angle) = usual.and_then(|(from, _)| guide.angle(from, place)) {
+                entry["angle"] = angle.into();
+            }
+        }
+        entry
+    });
+    spots.collect::<Vec<_>>().into()
 }
 
 /// What writes a review.
@@ -388,7 +523,7 @@ mod tests {
                 Death { round: 1, victim: 2, killer: Some(3), ..Default::default() },
             ],
         };
-        let (rounds, deaths) = timeline_facts(&timeline, 1);
+        let (rounds, deaths) = timeline_facts(&timeline, 1, None);
         assert_eq!(rounds.as_array().map(Vec::len), Some(1));
         assert_eq!(rounds[0]["result"], "lost");
         assert_eq!((rounds[0]["team_equipment"].as_i64(), rounds[0]["enemy_equipment"].as_i64()), (Some(1500), Some(4000)));
@@ -397,6 +532,59 @@ mod tests {
         assert_eq!((deaths[0]["killed_by"].as_str(), deaths[0]["time"].as_str()), (Some("Enemy 1"), Some("0:42")));
         assert_eq!(deaths[0]["alive"], "2v1");
         assert!(deaths[0]["notes"].as_array().is_some_and(|n| n.iter().any(|x| x == "not traded")));
+    }
+
+    /// A CT on Mirage's A site, shot from Palace with nobody near to trade.
+    fn on_a(round: i32) -> Death {
+        Death {
+            round,
+            victim: 1,
+            victim_side: "CT".into(),
+            place: Some("Bombsite A".into()),
+            killer: Some(3),
+            killer_place: Some("Palace Interior".into()),
+            alive_team: 5,
+            alive_enemies: 5,
+            nearest_teammate: Some(30.0 * 52.5),
+            health: 100,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn deaths_get_lessons_and_the_guides_angle() {
+        let mirage = knowledge::guide("de_mirage").unwrap();
+        let timeline = Timeline { deaths: vec![on_a(3)], ..Default::default() };
+        let (_, deaths) = timeline_facts(&timeline, 1, Some(&mirage));
+        assert_eq!(deaths[0]["lessons"], json!(["no teammate close enough to trade you"]));
+        assert_eq!(deaths[0]["angle"].as_str(), mirage.angle("Palace Interior", "Bombsite A"));
+        let guide = guide_facts(&mirage, timeline.deaths.iter());
+        let places = guide["places"].as_array().unwrap();
+        assert_eq!(places.len(), 2);
+        assert!(places[0]["as_CT"].is_string() && places[0]["as_T"].is_null(), "advice for the side died on");
+        assert!(places[1]["as_CT"].is_null() && places[1]["as_T"].is_null(), "where the killer stood: what it is only");
+    }
+
+    #[test]
+    fn brief_facts_sum_up_where_deaths_repeat() {
+        let mirage = knowledge::guide("de_mirage").unwrap();
+        let late = Death { after_round_end: true, ..on_a(9) };
+        let mid = Death { place: Some("Middle".into()), ..on_a(5) };
+        let deaths = [on_a(3), mid, on_a(7), late];
+        let mine: Vec<&Death> = deaths.iter().collect();
+
+        let how = how_you_died(&mine);
+        assert_eq!(how["deaths_counted"], 3, "deaths after the round was decided cost nothing");
+        assert_eq!(how["patterns"], json!(["no teammate close enough to trade you: 3 deaths"]));
+
+        let spots = where_you_died(&mine, Some(&mirage));
+        assert_eq!(spots.as_array().map(Vec::len), Some(1), "one death in mid is not a pattern");
+        assert_eq!(spots[0]["rounds"], json!([3, 7]));
+        assert_eq!(spots[0]["killed_from"], json!(["2 from Palace Interior"]));
+        assert_eq!(spots[0]["common"], json!(["no teammate close enough to trade you: 2 of these deaths"]));
+        assert_eq!(spots[0]["advice"].as_str(), mirage.advice("Bombsite A", "CT"));
+        assert!(spots[0]["angle"].is_string());
+        assert!(where_you_died(&mine, None)[0]["advice"].is_null(), "no guide, no notes");
     }
 
     #[test]

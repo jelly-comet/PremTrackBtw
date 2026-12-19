@@ -5,6 +5,7 @@ pub mod compare;
 pub mod deaths;
 pub mod faceit;
 pub mod history;
+pub mod knowledge;
 pub mod leetify;
 pub mod local;
 pub mod maps;

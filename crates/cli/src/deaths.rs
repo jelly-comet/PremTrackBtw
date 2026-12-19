@@ -184,6 +184,7 @@ pub enum Lesson {
     LostAfterSeeingFirst,
     /// No teammate close enough to trade, and nobody did.
     NoTrade,
+    /// Two or more players down: a fight to avoid, not take.
     Outnumbered,
     Running,
     Hurt,
@@ -200,7 +201,7 @@ impl Lesson {
             Lesson::CaughtOffGuard => "caught by an enemy who saw you first",
             Lesson::LostAfterSeeingFirst => "saw the enemy first and still lost the fight",
             Lesson::NoTrade => "no teammate close enough to trade you",
-            Lesson::Outnumbered => "took a fight with fewer players alive than the enemy",
+            Lesson::Outnumbered => "took a fight two or more players down",
             Lesson::Running => "shot while running",
             Lesson::Hurt => "took the fight already hurt",
             Lesson::Blind => "died while flashed",
@@ -232,7 +233,7 @@ pub fn lessons(d: &Death) -> Vec<Lesson> {
         (caught, Lesson::CaughtOffGuard),
         (saw_first, Lesson::LostAfterSeeingFirst),
         (!d.traded && d.nearest_teammate.is_some_and(|u| metres(u) > TRADE_METRES), Lesson::NoTrade),
-        (d.alive_team < d.alive_enemies, Lesson::Outnumbered),
+        (d.alive_enemies >= d.alive_team + 2, Lesson::Outnumbered),
         (d.speed > RUNNING_SPEED, Lesson::Running),
         (d.health > 0 && d.health <= HURT_HEALTH, Lesson::Hurt),
         (d.blind_seconds > 0.0, Lesson::Blind),
@@ -325,6 +326,12 @@ mod tests {
         assert_eq!(lessons(&running), [Lesson::Running]);
         assert!(lessons(&Death { after_round_end: true, ..running.clone() }).is_empty());
         assert!(lessons(&Death { killer: None, ..running }).is_empty());
+    }
+
+    #[test]
+    fn one_player_down_is_not_outnumbered() {
+        assert!(lessons(&Death { alive_team: 4, ..death() }).is_empty());
+        assert_eq!(lessons(&Death { alive_team: 3, ..death() }), [Lesson::Outnumbered]);
     }
 
     #[test]

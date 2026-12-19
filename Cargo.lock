@@ -685,6 +685,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "toml",
  "tracing-subscriber",
  "ureq",
  "zip",

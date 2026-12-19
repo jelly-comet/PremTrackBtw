@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Bump when a prompt or the answer's shape changes, so cached reviews are redone.
-pub const PROMPT_VERSION: u32 = 2;
+pub const PROMPT_VERSION: u32 = 3;
 
 /// How much a review covers, which follows from the model writing it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,9 +148,16 @@ skills with a low rank that were also worse than the player's own average. \
 differently next match.
 - strengths: up to two things that went well.
 
+When the facts have them: `how_you_died` counts the ways of dying that fixed rules \
+found in several of the player's deaths. `where_you_died` lists the places the player \
+died most, with their side, the rounds, where the killers stood, what those deaths had \
+in common, and a coach's notes on the place (`about`, `advice`, `angle`). A positioning \
+focus should come from these, with its advice taken from the place's notes.
+
 Rules: use only numbers that appear in the facts, copied exactly. Never invent rounds, \
-positions, weapons or events that are not in the facts. A single match is a small \
-sample, so do not build a focus on a skill that only happened once or twice. Address \
+places, weapons or events that are not in the facts, and say nothing about the map \
+beyond the notes given. A single match is a small sample, so do not build a focus on \
+a skill that only happened once or twice. Address \
 the player as \"you\". Plain English, no markdown.";
 
 const FULL: &str = "\
@@ -175,7 +182,13 @@ who killed them from where and how, and notes: whether a teammate traded the dea
 and after how long, how far the nearest teammate was, who had whom in view first, \
 the health they went into the fight with, whether they were flashed, reloading or \
 running, and the grenades they died holding. Other players are called Enemy 1, \
-Teammate 2 and so on.
+Teammate 2 and so on. `lessons` says what fixed rules make of the death (seen first, \
+no teammate close enough to trade, two players down, utility unused…), and `angle`, \
+when there is one, is a coach's note on the line of fire it came from.
+- `map_guide` (on maps that have one): what each place in these deaths is, and how to \
+play it on the side the player died there on (`as_T`, `as_CT`). It is written for the \
+map, not this match. Use it to explain the deaths and for advice on where to stand, \
+and where it differs from what you remember of the map, follow the guide.
 
 How to review:
 - Look for patterns across the deaths before looking at totals: the same place or the \
