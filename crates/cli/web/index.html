@@ -220,7 +220,8 @@ const pages = {
     const m = s.matches;
     if (!m.length) return `<div class="empty">No matches saved for this player yet. Run <code>cs2a fetch</code> or <code>cs2a import</code>.</div>`;
     const recent = m.slice(0, 10), before = m.slice(10, 20);
-    const keys = ["win_rate", "kd", "adr", "head_hits", "crosshair", "ttd", "moving_first_shots", "utility_damage"];
+    const keys = ["win_rate", "kd", "adr", "leetify_rating", "head_hits", "crosshair", "ttd", "leetify_counter_strafing", "moving_first_shots", "utility_damage"]
+      .filter((k) => s.windows.all[k] != null);
     const byKey = Object.fromEntries(s.metrics.map((x) => [x.key, x]));
     const tiles = keys.map((k) => {
       const metric = byKey[k];
@@ -238,12 +239,13 @@ const pages = {
       <div class="sub">${m.length} matches saved · last played ${date(latest.played_at)} on ${esc(mapName(latest.map))}</div>
       <h2>Your last ${recent.length} matches</h2>
       <div class="tiles">${tiles}</div>
+      <div id="leetify"></div>
       <div class="cols" style="margin-top:16px">
         <div class="card"><h3>What to work on <span class="sub">· latest match</span></h3>${insights(improve, "Nothing flagged in your latest match.")}</div>
         <div class="card"><h3>Strengths <span class="sub">· latest match</span></h3>${insights(strengths, "No standout strengths flagged.")}</div>
       </div>
       <h2>Recent matches</h2>
-      <div class="card">${matchTable(m.slice(0, 10), byKey)}</div>`;
+      <div class="card">${matchTable(m.slice(0, 10), byKey)}</div>${(setTimeout(loadLeetify), "")}`;
   },
 
   async matches() {
@@ -266,12 +268,12 @@ const pages = {
       const [won, lost] = k.split("-").map(Number);
       const result = won > lost ? "win" : won < lost ? "loss" : "tie";
       return `<div class="card"><h3><span class="${result}">${result === "win" ? "Won" : result === "loss" ? "Lost" : "Tied"} ${won}–${lost}</span></h3>
-        <table><thead><tr><th>Player</th><th class="num">K</th><th class="num">D</th><th class="num">A</th><th class="num">ADR</th><th class="num">KAST</th><th class="num">Xhair</th><th class="num">TTD</th></tr></thead><tbody>
+        <table><thead><tr><th>Player</th><th class="num">K</th><th class="num">D</th><th class="num">A</th><th class="num">ADR</th><th class="num">KAST</th><th class="num">Xhair</th><th class="num">TTD</th>${m.leetify_id ? `<th class="num" title="Leetify rating">LR</th>` : ""}</tr></thead><tbody>
         ${players.map((p) => `<tr class="link${p.steamid === me ? " me" : ""}" data-player="${esc(p.steamid)}">
           <td>${esc(p.name)}${p.faceit_level ? `<span class="badge" title="FACEIT level${p.faceit_elo ? `, ${p.faceit_elo} Elo` : ""}">${p.faceit_level}</span>` : ""}</td>
           <td class="num">${p.kills}</td><td class="num">${p.deaths}</td><td class="num">${p.assists}</td>
           <td class="num">${p.adr.toFixed(0)}</td><td class="num">${p.kast.toFixed(0)}%</td>
-          <td class="num">${fmt("degrees", p.values.crosshair)}</td><td class="num">${fmt("millis", p.values.ttd)}</td></tr>`).join("")}
+          <td class="num">${fmt("degrees", p.values.crosshair)}</td><td class="num">${fmt("millis", p.values.ttd)}</td>${m.leetify_id ? `<td class="num">${signed(p.values.leetify_rating)}</td>` : ""}</tr>`).join("")}
         </tbody></table></div>`;
     }).join("");
     setTimeout(() => {
@@ -282,7 +284,7 @@ const pages = {
     });
     return `<div class="sub"><a href="#/matches" style="color:inherit">← Matches</a></div>
       <h1>${esc(mapName(m.map))} · ${score}</h1>
-      <div class="sub">${date(m.played_at)} · ${m.rounds} rounds · ${Math.round(m.duration_s / 60)} min${m.source === "faceit" ? " · FACEIT" : ""}</div>
+      <div class="sub">${date(m.played_at)} · ${m.rounds} rounds · ${Math.round(m.duration_s / 60)} min${m.source === "faceit" ? " · FACEIT" : ""}${m.leetify_id ? ` · <a href="https://leetify.com/app/match-details/${encodeURIComponent(m.leetify_id)}" target="_blank" rel="noopener" style="color:inherit">View on Leetify ↗</a>` : ""}</div>
       <div class="cols" style="margin-top:16px">${scoreboard}</div>
       <div id="focus" style="margin-top:16px">${playerPanel(focus, byKey, s)}</div>
       <div class="sub" style="margin-top:8px">Click a player to see their breakdown.</div>`;
@@ -372,6 +374,32 @@ const pages = {
 };
 
 // ── pieces ──
+/** A Leetify-style signed rating, e.g. +1.27. */
+const signed = (v) => v == null ? "–" : `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`;
+
+/** Leetify's overall ratings for the player, shown on the overview. */
+async function loadLeetify() {
+  const box = document.getElementById("leetify");
+  if (!box) return;
+  let p;
+  try { p = await api("leetify", { player: state.player }); } catch (e) { box.innerHTML = `<div class="sub" style="margin-top:12px">Leetify: ${esc(e.message)}</div>`; return; }
+  if (!p.available) return;
+  const r = p.rating || {}, ranks = p.ranks || {};
+  const item = (label, value, hint) => `<div class="card tile"><div class="label">${label}</div><div class="value">${value}</div><span class="sub delta">${hint}</span></div>`;
+  const score = (v) => v == null ? "–" : v.toFixed(0);
+  const pct = (v) => v == null ? "–" : signed(v * 100);
+  box.innerHTML = `<h2>Leetify <span class="sub">· all your Leetify matches · <a href="https://leetify.com/app/profile/${esc(p.steamid)}" target="_blank" rel="noopener" style="color:inherit">profile ↗</a></span></h2>
+    <div class="tiles">
+      ${item("Leetify rating", ranks.leetify == null ? "–" : signed(ranks.leetify), "average per match")}
+      ${item("Aim", score(r.aim), "rating, 0–100")}
+      ${item("Positioning", score(r.positioning), "rating, 0–100")}
+      ${item("Utility", score(r.utility), "rating, 0–100")}
+      ${item("Clutching", pct(r.clutch), "rating")}
+      ${item("Opening duels", pct(r.opening), "rating")}
+      ${ranks.premier ? item("Premier", Number(ranks.premier).toLocaleString(), "current rating") : ""}
+    </div><div class="sub" style="margin-top:6px">Data provided by Leetify.</div>`;
+}
+
 /** Axis labels: like fmt, with fewer decimals. */
 function tick(unit, v) {
   if (unit === "percent") return `${v.toFixed(0)}%`;

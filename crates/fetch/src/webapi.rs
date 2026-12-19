@@ -70,15 +70,38 @@ pub fn next_code(creds: &Credentials, known: &str) -> Result<Option<String>> {
 pub fn codes_after(creds: &Credentials, known: &str) -> Result<Vec<String>> {
     let mut codes = Vec::new();
     let mut current = known.to_string();
-    while let Some(next) = next_code(creds, &current)? {
+    loop {
+        // Steam rate-limits this endpoint; pace requests and wait out a 429.
+        if !codes.is_empty() {
+            std::thread::sleep(PACE);
+        }
+        let mut retries = 0;
+        let next = loop {
+            match next_code(creds, &current) {
+                Err(e) if e.to_string().contains("(429)") && retries < MAX_RETRIES => {
+                    retries += 1;
+                    eprintln!("  Steam asks us to slow down; waiting {}s…", RATE_LIMIT_WAIT.as_secs());
+                    std::thread::sleep(RATE_LIMIT_WAIT);
+                }
+                other => break other?,
+            }
+        };
+        let Some(next) = next else { break };
         if codes.len() >= MAX_CODES {
             bail!("more than {MAX_CODES} new matches in one go; is the known share code very old?");
         }
         codes.push(next.clone());
+        if codes.len() % 10 == 0 {
+            eprintln!("  {} matches found so far…", codes.len());
+        }
         current = next;
     }
     Ok(codes)
 }
+
+const PACE: std::time::Duration = std::time::Duration::from_millis(1500);
+const RATE_LIMIT_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+const MAX_RETRIES: u32 = 5;
 
 /// A short description of a request error that can't contain the URL.
 fn error_kind(e: &ureq::Error) -> &'static str {

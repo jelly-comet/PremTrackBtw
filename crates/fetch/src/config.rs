@@ -35,6 +35,9 @@ account_name = ""
 # FACEIT Data API key, for `cs2a faceit` (skill levels of players in FACEIT demos).
 # Create a server-side key at https://developers.faceit.com (App Studio -> API Keys).
 # faceit_api_key = ""
+
+# Leetify public API key, for `cs2a leetify sync` (https://leetify.com/app/developer).
+# leetify_api_key = ""
 "#;
 
 #[derive(Debug, Deserialize)]
@@ -82,6 +85,27 @@ impl Config {
 #[derive(Deserialize)]
 struct FaceitOnly {
     faceit_api_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LeetifyOnly {
+    leetify_api_key: Option<String>,
+}
+
+/// The Leetify API key: `LEETIFY_API_KEY` if set, else `leetify_api_key`
+/// in the config file.
+pub fn leetify_api_key(config_path: &Path) -> Result<Option<String>> {
+    if let Some(key) = std::env::var("LEETIFY_API_KEY").ok().filter(|k| !k.trim().is_empty()) {
+        return Ok(Some(key.trim().to_string()));
+    }
+    let text = match fs::read_to_string(config_path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", config_path.display())),
+    };
+    let config: LeetifyOnly =
+        toml::from_str(&text).with_context(|| format!("reading {}", config_path.display()))?;
+    Ok(config.leetify_api_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()))
 }
 
 /// The FACEIT Data API key: `FACEIT_API_KEY` if set, else `faceit_api_key`

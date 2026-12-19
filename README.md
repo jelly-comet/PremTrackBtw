@@ -20,6 +20,9 @@ cs2a fetch                             # download your new matchmaking demos and
 cs2a import                            # save every demo in your replays folder (or pass files/folders)
 cs2a history                           # your saved matches, newest first
 cs2a trends --last 10                  # last 10 matches vs the 10 before, plus per-map results
+cs2a fetch --recent                    # your last 8 matches from CS2's "Your Matches" list
+cs2a fetch --from CSGO-xxxxx-…         # every match since an older share code (demos last ~4 weeks)
+cs2a leetify sync                      # attach Leetify's stats to your saved matches
 cs2a faceit matches <nickname>         # a FACEIT player's recent match rooms, to download demos from
 cs2a faceit import                     # import FACEIT demos from ~/Downloads with every player's level
 cs2a compare [--level 10]              # your recent matches vs FACEIT players by skill level
@@ -89,6 +92,35 @@ month, so fetch at least that often.
   FACEIT matches aren't included.
 - Login data (`steam-login.json`, `steam-guard.json`) is kept in
   `~/.local/share/cs2-demo/`, readable only by you. Your password is never stored.
+
+## Older matches
+
+`cs2a fetch` only walks forward from the last match it knows. To pick up
+earlier ones while Valve still keeps their demos (about four weeks):
+
+- `cs2a fetch --recent` asks the Game Coordinator for the matches in CS2's
+  "Your Matches" list (your last 8).
+- `cs2a fetch --from <share code>` walks forward from an older match. Share
+  codes are under "Open in CS2" on a Leetify match page, or in CS2's match
+  history. Matches you already have are skipped, and expired demos aren't retried.
+
+## Leetify
+
+With `leetify_api_key = "…"` in `~/.config/cs2-demo/fetch.toml` (or
+`LEETIFY_API_KEY`), `cs2a leetify sync` fetches Leetify's stats for your last
+100 matches and stores them with the matching saved matches (same map, score
+and time), for every player in them. It also tries the imported FACEIT demos.
+`cs2a fetch` runs it after importing.
+
+The synced numbers appear as extra metrics in `trends`, `compare` and the
+dashboard, marked "(Leetify)": Leetify rating, preaim, reaction time, accuracy
+when an enemy is spotted, counter-strafing, trade success and flashes leading
+to kills. The dashboard also shows your overall Leetify ratings. Leetify's
+definitions differ from this tool's (their preaim is not our crosshair angle),
+so the two sets are kept apart rather than merged.
+
+Leetify's developer guidelines ask apps not to store their data beyond an
+8-hour cache; this is a personal tool that does, so the key could be revoked.
 
 ## Dashboard
 

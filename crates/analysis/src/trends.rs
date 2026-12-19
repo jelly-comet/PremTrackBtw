@@ -59,6 +59,16 @@ fn one(_: &PlayerReport) -> f64 {
     1.0
 }
 
+/// A raw Leetify field, or 0 when the match isn't synced.
+fn lf(r: &PlayerReport, key: &str) -> f64 {
+    r.leetify.as_ref().and_then(|l| l.get(key)).copied().unwrap_or(0.0)
+}
+
+/// Rounds, for matches with Leetify data only.
+fn leetify_rounds(r: &PlayerReport) -> f64 {
+    if r.leetify.is_some() { rounds(r) } else { 0.0 }
+}
+
 macro_rules! metric {
     ($key:literal, $label:literal, $area:ident, $unit:ident, $better:ident, |$r:ident| $num:expr, $den:expr) => {
         Metric {
@@ -132,6 +142,23 @@ pub static METRICS: &[Metric] = &[
         |r| r.stats.utility_damage, rounds),
     metric!("unused_utility", "Unused utility per death", Utility, Money, Lower,
         |r| r.metrics.utility.unused_utility_value, |r| r.metrics.deaths.deaths as f64),
+    // ── From Leetify (`cs2a leetify sync`); their definitions, not ours ──
+    metric!("leetify_rating", "Leetify rating", Impact, Number, Higher,
+        |r| 100.0 * lf(r, "leetify_rating") * rounds(r), leetify_rounds),
+    metric!("leetify_preaim", "Preaim (Leetify)", Aim, Degrees, Lower,
+        |r| lf(r, "preaim") * rounds(r), leetify_rounds),
+    metric!("leetify_reaction", "Reaction time (Leetify)", Aim, Millis, Lower,
+        |r| 1000.0 * lf(r, "reaction_time") * rounds(r), leetify_rounds),
+    metric!("leetify_spotted_accuracy", "Accuracy, enemy spotted (Leetify)", Aim, Percent, Higher,
+        |r| lf(r, "shots_hit_enemy_spotted"), |r| lf(r, "shots_fired_enemy_spotted")),
+    metric!("leetify_counter_strafing", "Counter-strafing (Leetify)", Movement, Percent, Higher,
+        |r| lf(r, "counter_strafing_shots_good"), |r| lf(r, "counter_strafing_shots_all")),
+    metric!("leetify_trade_kills", "Trade kill success (Leetify)", Positioning, Percent, Higher,
+        |r| lf(r, "trade_kills_succeed"), |r| lf(r, "trade_kill_attempts")),
+    metric!("leetify_traded_deaths", "Traded death success (Leetify)", Positioning, Percent, Higher,
+        |r| lf(r, "traded_deaths_succeed"), |r| lf(r, "traded_death_attempts")),
+    metric!("leetify_flash_kills", "Flashes leading to a kill (Leetify)", Utility, Percent, Higher,
+        |r| lf(r, "flashbang_leading_to_kill"), |r| lf(r, "flashbang_thrown")),
 ];
 
 #[cfg(test)]
@@ -152,6 +179,7 @@ mod tests {
             stats: PlayerStats::default(),
             metrics,
             insights: vec![],
+            leetify: None,
         }
     }
 

@@ -65,6 +65,10 @@ pub struct PlayerReport {
     pub stats: PlayerStats,
     pub metrics: PlayerMetrics,
     pub insights: Vec<Insight>,
+    /// Leetify's numbers for this player in this match, when synced
+    /// (`cs2a leetify sync`): raw fields from their API, fractions as 0–1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leetify: Option<std::collections::BTreeMap<String, f64>>,
 }
 
 impl MatchReport {
@@ -182,6 +186,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
                 stats,
                 metrics,
                 insights,
+                leetify: None,
             }
         })
         .collect();

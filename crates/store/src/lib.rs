@@ -53,6 +53,8 @@ const MIGRATIONS: &[&str] = &[r#"
         WHERE faceit_level IS NOT NULL;
 "#, r#"
     ALTER TABLE player_matches ADD COLUMN faceit_elo INTEGER;
+"#, r#"
+    ALTER TABLE matches ADD COLUMN leetify_id TEXT;
 "#];
 
 pub struct Store {
@@ -115,6 +117,7 @@ pub struct StoredMatch {
     pub duration_s: f64,
     pub source: String,
     pub faceit_match_id: Option<String>,
+    pub leetify_id: Option<String>,
     pub players: Vec<StoredPlayer>,
 }
 
@@ -131,6 +134,19 @@ pub struct KnownPlayer {
     pub steamid: u64,
     pub name: String,
     pub matches: i64,
+}
+
+/// What identifies a stored match when lining it up with another source.
+#[derive(Debug, Clone)]
+pub struct MatchKey {
+    pub id: i64,
+    pub map: String,
+    pub played_at: i64,
+    pub duration_s: f64,
+    /// Final score, highest first.
+    pub scores: (i32, i32),
+    pub faceit_match_id: Option<String>,
+    pub leetify_id: Option<String>,
 }
 
 /// What [`Store::save`] did.
@@ -300,7 +316,7 @@ impl Store {
         let Some(mut m) = self
             .conn
             .query_row(
-                "SELECT map, rounds, played_at, duration_s, source, faceit_match_id
+                "SELECT map, rounds, played_at, duration_s, source, faceit_match_id, leetify_id
                  FROM matches WHERE id = ?1",
                 [id],
                 |r| {
@@ -312,6 +328,7 @@ impl Store {
                         duration_s: r.get(3)?,
                         source: r.get(4)?,
                         faceit_match_id: r.get(5)?,
+                        leetify_id: r.get(6)?,
                         players: Vec::new(),
                     })
                 },
@@ -407,6 +424,68 @@ impl Store {
         Ok(GroupReports { reports, matches: matches.len() as i64 })
     }
 
+    /// Every stored match's identifying details.
+    pub fn match_keys(&self) -> Result<Vec<MatchKey>> {
+        let mut stmt = self.conn.prepare(
+            // The score as seen by the player who was there longest.
+            "SELECT m.id, m.map, m.played_at, m.duration_s, m.faceit_match_id, m.leetify_id,
+                    (SELECT rounds_won FROM player_matches WHERE match_id = m.id
+                     ORDER BY rounds_won + rounds_lost DESC LIMIT 1),
+                    (SELECT rounds_lost FROM player_matches WHERE match_id = m.id
+                     ORDER BY rounds_won + rounds_lost DESC LIMIT 1)
+             FROM matches m",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let (a, b): (i32, i32) = (r.get(6)?, r.get(7)?);
+            Ok(MatchKey {
+                id: r.get(0)?,
+                map: r.get(1)?,
+                played_at: r.get(2)?,
+                duration_s: r.get(3)?,
+                faceit_match_id: r.get(4)?,
+                leetify_id: r.get(5)?,
+                scores: (a.max(b), a.min(b)),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Attach Leetify's per-player stats to a stored match. Players Leetify
+    /// doesn't list are left as they are.
+    pub fn set_leetify(
+        &mut self,
+        match_id: i64,
+        leetify_id: &str,
+        players: &HashMap<u64, std::collections::BTreeMap<String, f64>>,
+    ) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        tx.execute("UPDATE matches SET leetify_id = ?1 WHERE id = ?2", params![leetify_id, match_id])?;
+        let mut updated = 0;
+        {
+            let mut read = tx.prepare("SELECT steamid, report FROM player_matches WHERE match_id = ?1")?;
+            let rows: Vec<(i64, String)> = read
+                .query_map([match_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            let mut write = tx.prepare("UPDATE player_matches SET report = ?1 WHERE match_id = ?2 AND steamid = ?3")?;
+            for (steamid, json) in rows {
+                let Some(stats) = players.get(&(steamid as u64)) else { continue };
+                let mut report: PlayerReport = serde_json::from_str(&json)?;
+                report.leetify = Some(stats.clone());
+                write.execute(params![serde_json::to_string(&report)?, match_id, steamid])?;
+                updated += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(updated)
+    }
+
+    /// Valve match IDs of stored matchmaking matches.
+    pub fn valve_match_ids(&self) -> Result<std::collections::HashSet<u64>> {
+        let mut stmt = self.conn.prepare("SELECT valve_match_id FROM matches WHERE valve_match_id IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+        rows.map(|id| Ok(id? as u64)).collect()
+    }
+
     /// How many stored matches a player played in.
     pub fn player_match_count(&self, steamid: u64) -> Result<i64> {
         Ok(self.conn.query_row(
@@ -444,6 +523,7 @@ mod tests {
             stats: PlayerStats { kills, ..Default::default() },
             metrics: PlayerMetrics::default(),
             insights: vec![],
+            leetify: None,
         }
     }
 
@@ -518,6 +598,20 @@ mod tests {
         assert_eq!(store.player_match_count(2)?, 2);
         assert_eq!(store.player_match_count(me)?, 1);
         assert_eq!(store.player_match_count(999)?, 0);
+        assert!(store.valve_match_ids()?.contains(&3842710995680100754));
+
+        let keys = store.match_keys()?;
+        let k = keys.iter().find(|k| k.faceit_match_id.as_deref() == Some("1-abc")).unwrap();
+        let id = k.id;
+        assert_eq!((k.scores, k.leetify_id.as_deref()), ((13, 7), None));
+        let stats: HashMap<u64, std::collections::BTreeMap<String, f64>> =
+            [(2, [("preaim".to_string(), 9.5)].into())].into();
+        assert_eq!(store.set_leetify(id, "lf-1", &stats)?, 1);
+        let m = store.stored_match(id)?.unwrap();
+        let bob = m.players.iter().find(|p| p.report.steamid == 2).unwrap();
+        assert_eq!(bob.report.leetify.as_ref().unwrap()["preaim"], 9.5);
+        assert!(m.players.iter().find(|p| p.report.steamid == me).unwrap().report.leetify.is_none());
+        assert_eq!(store.match_keys()?.iter().find(|k| k.id == id).unwrap().leetify_id.as_deref(), Some("lf-1"));
         assert!(!store.faceit_match_imported("1-zzz")?);
         Ok(())
     }
@@ -546,6 +640,18 @@ mod tests {
         let all = store.players("", 10)?;
         assert_eq!(all[0], KnownPlayer { steamid: 1, name: "alice2".into(), matches: 2 });
         assert_eq!(store.players("bo", 10)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn match_keys_use_one_sides_score() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let mut loser = player(2, "b", 3);
+        (loser.rounds_won, loser.rounds_lost) = (7, 13);
+        let mut late_joiner = player(3, "c", 1);
+        (late_joiner.rounds_won, late_joiner.rounds_lost) = (2, 3);
+        store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "a", 9), loser, late_joiner]), &MatchMeta::default())?;
+        assert_eq!(store.match_keys()?[0].scores, (13, 7));
         Ok(())
     }
 

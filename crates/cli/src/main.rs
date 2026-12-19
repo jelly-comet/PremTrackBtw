@@ -1,6 +1,7 @@
 mod compare;
 mod faceit;
 mod history;
+mod leetify;
 mod local;
 mod maps;
 mod report;
@@ -77,6 +78,15 @@ enum Command {
         /// Download only; don't analyze and save the demos.
         #[arg(long)]
         no_import: bool,
+        /// Instead of new share codes, get every match in CS2's "Your Matches"
+        /// list (your last 8) whose demo Valve still keeps.
+        #[arg(long, conflicts_with = "from")]
+        recent: bool,
+        /// Walk forward from this older share code (CSGO-…) to also get the
+        /// matches after it that you don't have yet. Valve keeps demos for
+        /// about a month.
+        #[arg(long, value_name = "SHARE_CODE")]
+        from: Option<String>,
     },
     /// Compare your recent matches with FACEIT players by skill level
     /// (built from demos imported with `cs2a faceit import`).
@@ -96,6 +106,11 @@ enum Command {
         /// Compare with one player's stored matches (SteamID64 or part of a name), e.g. donk.
         #[arg(long)]
         vs: Option<String>,
+    },
+    /// Leetify: attach their per-player stats to your saved matches.
+    Leetify {
+        #[command(subcommand)]
+        action: LeetifyAction,
     },
     /// Open a local web dashboard with your matches, trends and comparisons.
     Serve {
@@ -118,6 +133,20 @@ enum Command {
     Maps {
         #[command(subcommand)]
         action: MapsAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum LeetifyAction {
+    /// Fetch Leetify's stats for your recent matches (their last 100) and
+    /// imported FACEIT demos, and store them with the matching saved matches.
+    Sync {
+        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        /// Sync matches that already have Leetify data again.
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -243,13 +272,17 @@ fn main() -> Result<()> {
             };
             history::print_trends(&latest.report.name, &matches, last);
         }
-        Command::Fetch { no_import } => {
+        Command::Fetch { no_import, recent, from } => {
             let paths = local::fetch_paths()?;
             let me = local::local_steamid().and_then(|id| id.parse().ok());
-            let outcome = cs2_fetch::run(&paths, me, || {
-                Ok(rpassword::prompt_password("Steam password: ")?)
-            })?;
-            if !outcome.failed.is_empty() {
+            let ask = || Ok(rpassword::prompt_password("Steam password: ")?);
+            let known = open_store()?.valve_match_ids()?;
+            let outcome = if recent {
+                cs2_fetch::run_recent(&paths, me, &known, ask)?
+            } else {
+                cs2_fetch::run(&paths, me, from.as_deref(), &known, ask)?
+            };
+            if !outcome.failed.is_empty() && !recent {
                 println!(
                     "{} match(es) couldn't be fetched; they are retried next time (up to {} tries).",
                     outcome.failed.len(),
@@ -257,7 +290,14 @@ fn main() -> Result<()> {
                 );
             }
             if !no_import && !outcome.downloaded.is_empty() {
-                import(&mut open_store()?, &outcome.downloaded, &maps_dir, false)?;
+                let mut store = open_store()?;
+                import(&mut store, &outcome.downloaded, &maps_dir, false)?;
+                // Best effort: Leetify may not have processed the newest matches yet.
+                if let (Ok(Some(client)), Some(id)) = (leetify::client(), me)
+                    && let Err(e) = leetify::sync(&mut store, &client, id, false)
+                {
+                    eprintln!("Leetify sync skipped: {e:#}");
+                }
             }
         }
         Command::Compare { player, last, level, elo, vs } => {
@@ -277,6 +317,11 @@ fn main() -> Result<()> {
             };
             let b = compare::baselines(&store, steamid, mode)?;
             history::print_compare(&latest.report.name, &mine, &b.title, &b.groups, b.min_players);
+        }
+        Command::Leetify { action: LeetifyAction::Sync { player, force } } => {
+            let mut store = open_store()?;
+            let steamid = resolve_player(&store, player)?;
+            leetify::sync(&mut store, &leetify::require_client()?, steamid, force)?;
         }
         Command::Serve { port, player, open } => {
             let store = open_store()?;

@@ -58,7 +58,7 @@ pub fn print_trends(name: &str, matches: &[PlayerMatch], last: usize) {
         );
     }
     println!(
-        "  {:<30} {:>9} {:>9} {:>9}   Change",
+        "  {:<36} {:>9} {:>9} {:>9}   Change",
         "", format!("Last {}", recent.len()), "Before", "All"
     );
 
@@ -82,7 +82,7 @@ pub fn print_trends(name: &str, matches: &[PlayerMatch], last: usize) {
             _ => String::new(),
         };
         println!(
-            "  {:<30} {:>9} {:>9} {:>9}   {change}",
+            "  {:<36} {:>9} {:>9} {:>9}   {change}",
             metric.label,
             now.map_or("–".into(), |v| fmt(metric, v)),
             before.map_or("–".into(), |v| fmt(metric, v)),
@@ -131,7 +131,7 @@ pub fn print_compare(name: &str, mine: &[PlayerMatch], title: &str, baselines: &
 
     let single = shown.len() == 1;
     let width = shown.iter().map(|b| b.label.chars().count()).max().unwrap_or(0).max(8) + 1;
-    let mut header = format!("  {:<30} {:>9}", "", "You");
+    let mut header = format!("  {:<36} {:>9}", "", "You");
     for b in &shown {
         header += &format!(" {:>width$}", b.label);
     }
@@ -147,7 +147,7 @@ pub fn print_compare(name: &str, mine: &[PlayerMatch], title: &str, baselines: &
         let mine = metric.aggregate(you.iter().copied());
         let values: Vec<(&str, Option<f64>)> =
             shown.iter().map(|b| (b.label.as_str(), metric.aggregate(b.reports.iter()))).collect();
-        let mut line = format!("  {:<30} {:>9}", metric.label, mine.map_or("–".into(), |v| fmt(metric, v)));
+        let mut line = format!("  {:<36} {:>9}", metric.label, mine.map_or("–".into(), |v| fmt(metric, v)));
         for (_, v) in &values {
             line += &format!(" {:>width$}", v.map_or("–".into(), |v| fmt(metric, v)));
         }

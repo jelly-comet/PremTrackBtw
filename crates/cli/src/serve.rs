@@ -4,8 +4,10 @@
 //! It listens on 127.0.0.1 only and answers only requests addressed to
 //! localhost, so other machines and other websites can't read your stats.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use cs2_analysis::trends::{Better, METRICS, Metric, Unit};
@@ -26,7 +28,8 @@ pub fn run(db_path: &Path, port: u16, default_player: Option<u64>, open: bool) -
     if open {
         let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
     }
-    let app = App { store, default_player };
+    let leetify = crate::leetify::client().unwrap_or(None);
+    let app = App { store, default_player, leetify, leetify_cache: RefCell::new(HashMap::new()) };
     for request in server.incoming_requests() {
         let response = app.handle(&request);
         let _ = request.respond(response);
@@ -37,7 +40,12 @@ pub fn run(db_path: &Path, port: u16, default_player: Option<u64>, open: bool) -
 struct App {
     store: Store,
     default_player: Option<u64>,
+    leetify: Option<cs2_fetch::leetify::Leetify>,
+    /// Leetify profiles by SteamID64, kept for an hour.
+    leetify_cache: RefCell<HashMap<u64, (Instant, Value)>>,
 }
+
+const LEETIFY_CACHE: Duration = Duration::from_secs(3600);
 
 type Reply = Response<std::io::Cursor<Vec<u8>>>;
 
@@ -60,6 +68,7 @@ impl App {
             "/api/match" => self.match_details(&query),
             "/api/compare" => self.compare(&query),
             "/api/players" => self.players(&query),
+            "/api/leetify" => self.leetify_profile(&query),
             _ => return text(404, "not found"),
         };
         match result {
@@ -158,6 +167,7 @@ impl App {
             "duration_s": m.duration_s,
             "source": m.source,
             "faceit_match_id": m.faceit_match_id,
+            "leetify_id": m.leetify_id,
             "players": players,
         }))
     }
@@ -204,6 +214,29 @@ impl App {
             "groups": groups,
             "metrics": metric_definitions(),
         }))
+    }
+
+    /// Leetify's overall ratings for the player, or `{"available": false}`
+    /// without an API key.
+    fn leetify_profile(&self, query: &HashMap<String, String>) -> Result<Value> {
+        let Some(leetify) = &self.leetify else { return Ok(json!({ "available": false })) };
+        let steamid = self.player(query)?;
+        if let Some((at, value)) = self.leetify_cache.borrow().get(&steamid)
+            && at.elapsed() < LEETIFY_CACHE
+        {
+            return Ok(value.clone());
+        }
+        let p = leetify.profile(steamid)?;
+        let value = json!({
+            "available": true,
+            "steamid": steamid.to_string(),
+            "rating": p.rating,
+            "ranks": p.ranks,
+            "stats": p.stats,
+            "total_matches": p.total_matches,
+        });
+        self.leetify_cache.borrow_mut().insert(steamid, (Instant::now(), value.clone()));
+        Ok(value)
     }
 
     fn players(&self, query: &HashMap<String, String>) -> Result<Value> {

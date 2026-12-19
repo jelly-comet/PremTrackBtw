@@ -18,7 +18,7 @@ use steam_vent_proto::csgo::GCHandshake;
 use steam_vent_proto::csgo::gcsdk_gcmessages::CMsgClientHello;
 use steam_vent_proto::csgo::cstrike15_gcmessages::{
     CDataGCCStrike15_v2_MatchInfo, CMsgGCCStrike15_v2_MatchList,
-    CMsgGCCStrike15_v2_MatchListRequestFullGameInfo,
+    CMsgGCCStrike15_v2_MatchListRequestFullGameInfo, CMsgGCCStrike15_v2_MatchListRequestRecentUserGames,
 };
 
 use crate::config::write_private;
@@ -132,6 +132,35 @@ impl GcClient {
         tokio::time::timeout(REQUEST_TIMEOUT, wait)
             .await
             .context("no answer from the Game Coordinator; the match may be too old")?
+    }
+}
+
+impl GcClient {
+    /// The account's recent matches, as listed in CS2's "Your Matches" tab,
+    /// with replay URLs for those whose demos Valve still keeps.
+    pub async fn recent_matches(&self, steam_id: u64) -> Result<Vec<CDataGCCStrike15_v2_MatchInfo>> {
+        // The Game Coordinator identifies accounts by the low 32 bits.
+        let account_id = (steam_id & 0xffff_ffff) as u32;
+        let mut replies = pin!(self.gc.on::<CMsgGCCStrike15_v2_MatchList>());
+        self.gc
+            .send(CMsgGCCStrike15_v2_MatchListRequestRecentUserGames {
+                accountid: Some(account_id),
+                ..Default::default()
+            })
+            .await
+            .context("asking the Game Coordinator for your recent matches")?;
+        let wait = async {
+            while let Some(reply) = replies.next().await {
+                let list = reply.context("reading the Game Coordinator's answer")?;
+                if list.accountid.is_none_or(|id| id == account_id) {
+                    return Ok(list.matches);
+                }
+            }
+            bail!("the Game Coordinator closed the connection")
+        };
+        tokio::time::timeout(REQUEST_TIMEOUT, wait)
+            .await
+            .context("the Game Coordinator didn't send your recent matches")?
     }
 }
 
