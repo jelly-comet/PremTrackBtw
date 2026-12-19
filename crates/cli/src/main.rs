@@ -174,7 +174,8 @@ enum Command {
         #[command(subcommand)]
         action: FaceitAction,
     },
-    /// Map collision meshes, needed for crosshair placement and time-to-damage.
+    /// Map data: collision meshes for crosshair placement and time-to-damage,
+    /// radar images for the app's 2D replays.
     Maps {
         #[command(subcommand)]
         action: MapsAction,
@@ -236,7 +237,7 @@ enum FaceitAction {
 
 #[derive(Subcommand)]
 enum MapsAction {
-    /// Download the latest meshes from awpy's data releases on GitHub (~50 MB).
+    /// Download the latest meshes and radars from awpy's data releases on GitHub (~50 MB).
     Update {
         /// Download even if the installed release is current.
         #[arg(long)]

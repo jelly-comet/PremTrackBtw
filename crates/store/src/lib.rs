@@ -555,6 +555,14 @@ impl Store {
         Ok(updated)
     }
 
+    /// Where the match's demo was when it was saved.
+    pub fn demo_path(&self, match_id: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT demo_path FROM matches WHERE id = ?1", [match_id], |r| r.get(0))
+            .optional()?)
+    }
+
     /// A match's rounds and deaths: `None` if it was analyzed before they
     /// were recorded (analyze the demo again to get them).
     pub fn timeline(&self, match_id: i64) -> Result<Option<Timeline>> {

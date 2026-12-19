@@ -2,6 +2,7 @@
 
 pub mod claude;
 pub mod compare;
+pub mod cs2;
 pub mod deaths;
 pub mod faceit;
 pub mod history;

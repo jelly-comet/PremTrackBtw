@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 pub mod engagements;
 pub mod insights;
 pub mod metrics;
+pub mod replay;
 pub mod stats;
 pub mod timeline;
 pub mod trends;

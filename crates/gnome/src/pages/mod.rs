@@ -5,6 +5,7 @@ pub mod compare;
 pub mod match_detail;
 pub mod matches;
 pub mod overview;
+mod replay;
 pub mod skills;
 pub mod trends;
 

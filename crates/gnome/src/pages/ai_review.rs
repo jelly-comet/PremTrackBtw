@@ -13,6 +13,7 @@ use cs2_cli::review::{Engine, Written, model_title};
 use gtk::glib;
 
 use crate::{App, background};
+use crate::pages::replay;
 use crate::data::{self, ReviewState};
 use crate::ui;
 
@@ -262,8 +263,18 @@ fn show(t: &Target, written: &Written) {
             let row = adw::ActionRow::builder()
                 .title(escape(&format!("Round {} at {}", r.round, r.time)).as_str())
                 .subtitle(escape(&r.why).as_str())
+                .activatable(true)
+                .tooltip_text("Watch the round on the map")
                 .build();
             row.add_prefix(&gtk::Image::from_icon_name("media-playback-start-symbolic"));
+            row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+            let (app, match_id, steamid) = (t.app.clone(), t.match_id, t.steamid);
+            let (round, time, why) = (r.round, r.time.clone(), r.why.clone());
+            row.connect_activated(move |row| {
+                let Some(app) = app.upgrade() else { return };
+                let moment = replay::Moment { match_id, steamid, round, time: time.clone(), why: why.clone() };
+                replay::open(&app, row, moment);
+            });
             list.append(&row);
         }
         content.append(&list);
