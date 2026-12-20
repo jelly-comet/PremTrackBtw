@@ -35,6 +35,18 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    /// Room for a review of `depth`. A full one gets every round and death,
+    /// which with its instructions comes to about 10,000 tokens, and a much
+    /// longer answer. Gemma 4 12B (4-bit) then takes about 8 GB of video memory.
+    pub fn for_depth(depth: crate::Depth) -> Self {
+        match depth {
+            crate::Depth::Brief => Options::default(),
+            crate::Depth::Full => Options { context: 16384, max_tokens: 4000, ..Options::default() },
+        }
+    }
+}
+
 /// A loaded model, holding several GB of memory until it is dropped.
 /// llama.cpp allows one backend per process, so there is only ever one
 /// `Coach`: loading a second waits until the first is dropped.
@@ -130,9 +142,15 @@ impl Coach {
             );
         }
 
+        // Models with sliding-window attention (Gemma) look back only a short
+        // window in most layers. llama.cpp still caches the whole context for
+        // those layers unless told not to, which only pays when a cached prompt
+        // is reused, and we never reuse one. For Gemma 4 12B at 16k tokens
+        // that's gigabytes of video memory.
         let params = LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(o.context))
-            .with_n_batch(o.context);
+            .with_n_batch(o.context)
+            .with_swa_full(false);
         let mut ctx = self.model.new_context(&self.backend, params).context("couldn't create a context")?;
 
         let grammar = json_schema_to_grammar(&schema.to_string()).context("bad JSON schema")?;
