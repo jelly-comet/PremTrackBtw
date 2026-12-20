@@ -9,7 +9,7 @@ use cs2_analysis::trends::METRICS;
 use cs2_cli::compare::Mode;
 
 use crate::chart;
-use crate::ui::{self, AREAS, fmt};
+use crate::ui::{self, AREAS};
 use crate::{App, LocalFuture, background, data};
 
 const MODES: [(&str, &str); 2] = [("lobbies", "Players in your matches"), ("player", "One player")];
@@ -122,10 +122,10 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
                 let name = ui::label(metric.label);
                 name.set_wrap(false);
                 grid.attach(&name, 0, row, 1, 1);
-                let you = ui::styled(&fmt(metric.unit, mine), &["metric-value"]);
+                let you = ui::metric_label(metric, mine, &["metric-value"]);
                 you.set_xalign(1.0);
                 grid.attach(&you, 1, row, 1, 1);
-                let l = ui::styled(&fmt(metric.unit, theirs), &["numeric"]);
+                let l = ui::metric_label(metric, theirs, &["numeric"]);
                 l.set_xalign(1.0);
                 l.set_wrap(false);
                 grid.attach(&l, 2, row, 1, 1);

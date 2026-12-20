@@ -31,31 +31,46 @@ pub fn fmt(unit: Unit, v: Option<f64>) -> String {
 /// A Premier rating as the game shows it: the number without a thousands
 /// separator, on a badge in the colour of its tier.
 pub fn premier_badge(rating: i32) -> gtk::Label {
-    let l = gtk::Label::new(Some(&rating.to_string()));
-    l.add_css_class("premier");
+    let l = premier_blank();
+    l.set_label(&rating.to_string());
     l.add_css_class(&format!("premier-{}", premier_tier(rating)));
+    l
+}
+
+/// Nothing, as wide as a Premier badge: keeps a row without a rating in line
+/// with the others. Every badge is five digits wide for the same reason.
+pub fn premier_blank() -> gtk::Label {
+    let l = gtk::Label::new(None);
+    l.add_css_class("premier");
+    l.set_width_chars(5);
     l.set_valign(gtk::Align::Center);
     l
 }
 
 /// How good a rating is (1.00 is an average match): 0 for 2.00 and up, then
-/// down through the good and bad steps to 5; `None` near average.
+/// down through the good and bad steps to 5; `None` near average, and for
+/// what isn't a number. Goes by the rating as it is shown, in hundredths:
+/// two that read "0.90" are the same step.
 fn rating_step(rating: f64) -> Option<usize> {
-    Some(match rating {
-        r if r >= 2.0 => 0,
-        r if r >= 1.4 => 1,
-        r if r >= 1.1 => 2,
-        r if r >= 0.9 => return None,
-        r if r >= 0.75 => 3,
-        r if r >= 0.6 => 4,
+    if !rating.is_finite() {
+        return None;
+    }
+    Some(match (rating * 100.0).round() as i64 {
+        r if r >= 200 => 0,
+        r if r >= 140 => 1,
+        r if r >= 110 => 2,
+        r if r >= 90 => return None,
+        r if r >= 75 => 3,
+        r if r >= 60 => 4,
         _ => 5,
     })
 }
 
 /// `text` in the colour of `rating`'s step: gold, green, light green, then
 /// light red, red, dark red; plain without a rating. As Pango markup, so it
-/// also colours row subtitles and group titles; the shades suit the light or
-/// dark style the page was drawn in.
+/// also colours row subtitles and group titles. The shades suit the style of
+/// the moment, light or dark: set the markup through [`on_style`] to have it
+/// follow a change.
 pub fn rating_markup(rating: Option<f64>, text: &str) -> String {
     const DARK: [&str; 6] = ["#f6d32d", "#33d17a", "#8ff0a4", "#ff9f9f", "#f66151", "#c01c28"];
     const LIGHT: [&str; 6] = ["#b98900", "#1b8a4c", "#3fae6b", "#e06c6c", "#c01c28", "#7d0e14"];
@@ -69,10 +84,31 @@ pub fn rating_markup(rating: Option<f64>, text: &str) -> String {
     }
 }
 
+/// Calls `update` with `widget` now, and again whenever the app goes from the
+/// light to the dark style or back, for as long as the widget lives: for
+/// what is coloured by markup, which a stylesheet can't reach.
+pub fn on_style<W: IsA<gtk::Widget>>(widget: &W, update: impl Fn(&W) + 'static) {
+    update(widget);
+    let weak = widget.downgrade();
+    let manager = adw::StyleManager::default();
+    let handler = manager.connect_dark_notify(move |_| {
+        if let Some(widget) = weak.upgrade() {
+            update(&widget);
+        }
+    });
+    let handler = std::cell::Cell::new(Some(handler));
+    widget.connect_destroy(move |_| {
+        if let Some(handler) = handler.take() {
+            manager.disconnect(handler);
+        }
+    });
+}
+
 /// A label showing `text` in the colour of `rating`.
 pub fn rating_label(rating: Option<f64>, text: &str, classes: &[&str]) -> gtk::Label {
     let l = styled("", classes);
-    l.set_markup(&rating_markup(rating, text));
+    let text = text.to_string();
+    on_style(&l, move |l| l.set_markup(&rating_markup(rating, &text)));
     l
 }
 
@@ -82,10 +118,11 @@ pub fn metric_markup(m: &Metric, v: Option<f64>) -> String {
 }
 
 /// A label showing a metric's value, coloured when it is the rating.
-pub fn metric_label(m: &Metric, v: Option<f64>, classes: &[&str]) -> gtk::Label {
-    let l = styled("", classes);
-    l.set_markup(&metric_markup(m, v));
-    l
+pub fn metric_label(m: &'static Metric, v: Option<f64>, classes: &[&str]) -> gtk::Label {
+    if m.key != "rating" {
+        return styled(&fmt(m.unit, v), classes);
+    }
+    rating_label(v, &fmt(m.unit, v), classes)
 }
 
 /// A dim caption, then a Premier rating's badge.
@@ -381,6 +418,51 @@ mod tests {
         assert_eq!(rating_step(0.8), Some(3));
         assert_eq!(rating_step(0.65), Some(4));
         assert_eq!(rating_step(0.3), Some(5));
+    }
+
+    #[test]
+    fn ratings_that_read_the_same_are_the_same_step() {
+        // Both show as "0.90": near average, like 0.9 itself.
+        assert_eq!(rating_step(0.896), None);
+        assert_eq!(rating_step(f64::from(0.9_f32)), None);
+        assert_eq!(rating_step(0.894), Some(3));
+        // "1.40" from a part rating, which is an f32.
+        assert_eq!(rating_step(f64::from(1.4_f32)), Some(1));
+        assert_eq!(rating_step(1.996), Some(0));
+        // "–" has no colour.
+        assert_eq!(rating_step(f64::NAN), None);
+        assert_eq!(rating_step(f64::INFINITY), None);
+    }
+
+    /// Needs a display:
+    ///         cargo test -p cs2-gnome ratings_follow_the_style -- --ignored
+    #[test]
+    #[ignore]
+    fn ratings_follow_the_style() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        adw::init().expect("a display");
+        let manager = adw::StyleManager::default();
+        manager.set_color_scheme(adw::ColorScheme::ForceLight);
+        let poor = rating_label(Some(0.5), "0.50", &[]);
+        let average = rating_label(Some(1.0), "1.00", &[]);
+        assert!(poor.label().contains("#7d0e14"), "{}", poor.label());
+        manager.set_color_scheme(adw::ColorScheme::ForceDark);
+        assert!(poor.label().contains("#c01c28"), "{}", poor.label());
+        assert_eq!(average.label(), "1.00");
+
+        // A widget that is gone lets go of the style manager.
+        let calls = Rc::new(Cell::new(0));
+        let widget = gtk::Label::new(None);
+        on_style(&widget, {
+            let calls = calls.clone();
+            move |_| calls.set(calls.get() + 1)
+        });
+        manager.set_color_scheme(adw::ColorScheme::ForceLight);
+        assert_eq!((calls.get(), Rc::strong_count(&calls)), (2, 2));
+        drop(widget);
+        manager.set_color_scheme(adw::ColorScheme::ForceDark);
+        assert_eq!((calls.get(), Rc::strong_count(&calls)), (2, 1));
     }
 
     #[test]
