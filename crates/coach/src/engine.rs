@@ -37,12 +37,14 @@ impl Default for Options {
 
 impl Options {
     /// Room for a review of `depth`. A full one gets every round and death,
-    /// which with its instructions comes to about 10,000 tokens, and a much
-    /// longer answer. Gemma 4 12B (4-bit) then takes about 8 GB of video memory.
+    /// which with its instructions comes to 7,000 tokens for a short match and
+    /// 12,700 for a 30-round one with 24 deaths (about 300 more a round), and
+    /// a much longer answer. 32k leaves room for overtime and long matches;
+    /// Gemma 4 12B (4-bit) then takes about 8 GB of video memory.
     pub fn for_depth(depth: crate::Depth) -> Self {
         match depth {
             crate::Depth::Brief => Options::default(),
-            crate::Depth::Full => Options { context: 16384, max_tokens: 4000, ..Options::default() },
+            crate::Depth::Full => Options { context: 32768, max_tokens: 4000, ..Options::default() },
         }
     }
 }
