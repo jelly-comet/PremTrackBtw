@@ -12,6 +12,7 @@ mod imp {
     use std::cell::Cell;
 
     use super::*;
+    use crate::layout::children;
 
     #[derive(Default)]
     pub struct Masonry {
@@ -37,8 +38,9 @@ mod imp {
             let kids = children(widget);
             let min = self.column_min(&kids);
             if orientation == gtk::Orientation::Horizontal {
+                // One column narrower than `min_width` still fits a narrow window.
                 let n = self.max_columns.get() as i32;
-                return (min, n * min + SPACING * (n - 1), -1, -1);
+                return (widest(&kids), n * min + SPACING * (n - 1), -1, -1);
             }
             let total = self.place(&kids, if for_size < 0 { min } else { for_size }, min).2;
             (total, total, -1, -1)
@@ -57,15 +59,21 @@ mod imp {
         }
     }
 
+    /// The widest child's minimum: every column can hold every group.
+    fn widest(kids: &[gtk::Widget]) -> i32 {
+        kids.iter().map(|c| c.measure(gtk::Orientation::Horizontal, -1).0).max().unwrap_or(0)
+    }
+
     impl Masonry {
-        /// The widest child's minimum: every column can hold every group.
+        /// How narrow a column can be when there are several: `min_width`,
+        /// or wider if a group needs it.
         fn column_min(&self, kids: &[gtk::Widget]) -> i32 {
-            let widest = kids.iter().map(|c| c.measure(gtk::Orientation::Horizontal, -1).0).max().unwrap_or(0);
-            widest.max(self.min_width.get())
+            widest(kids).max(self.min_width.get())
         }
 
-        /// For `width`, with columns at least `column_min` wide: the columns'
-        /// width, each child's column, top and height, and the height of it all.
+        /// For `width`, with columns at least `column_min` wide unless there
+        /// is only one: the columns' width, each child's column, top and
+        /// height, and the height of it all.
         fn place(&self, kids: &[gtk::Widget], width: i32, column_min: i32) -> (i32, Vec<(usize, i32, i32)>, i32) {
             let fit = (width + SPACING) / (column_min + SPACING);
             let n = (fit.max(1) as usize).min(self.max_columns.get());
@@ -85,25 +93,17 @@ mod imp {
             (column_width, spots, total.max(0))
         }
     }
-
-    fn children(widget: &gtk::Widget) -> Vec<gtk::Widget> {
-        std::iter::successors(widget.first_child(), |c| c.next_sibling()).filter(|c| c.should_layout()).collect()
-    }
 }
 
 glib::wrapper! {
     pub struct Masonry(ObjectSubclass<imp::Masonry>) @extends gtk::LayoutManager;
 }
 
-/// `groups` in columns at least `min_width` wide, at most `max_columns` of them.
+/// `groups` in columns at least `min_width` wide, at most `max_columns` of
+/// them; in one column as narrow as the groups can be, below that.
 pub fn new(groups: &[gtk::Widget], max_columns: usize, min_width: i32) -> gtk::Widget {
     let layout: Masonry = glib::Object::new();
     layout.imp().max_columns.set(max_columns.max(1));
     layout.imp().min_width.set(min_width);
-    let container = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    for g in groups {
-        container.append(g);
-    }
-    container.set_layout_manager(Some(layout));
-    container.upcast()
+    crate::layout::container(&groups.iter().collect::<Vec<_>>(), layout).upcast()
 }

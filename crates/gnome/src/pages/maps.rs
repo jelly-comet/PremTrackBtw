@@ -140,18 +140,9 @@ fn hex((r, g, b): (f64, f64, f64)) -> String {
 fn map_row(m: &MapStats) -> gtk::ListBoxRow {
     let title = ui::vbox(2);
     title.set_valign(gtk::Align::Center);
-    for (text, classes) in [
-        (map_name(&m.map), &[][..]),
-        (
-            format!("{} · {} · last played {}", plural(m.matches, "match", "matches"), record(m), date(m.last_played)),
-            &["row-subtitle", "dim-label"][..],
-        ),
-    ] {
-        let label = ui::styled(&text, classes);
-        label.set_xalign(0.0);
-        label.set_wrap(true);
-        title.append(&label);
-    }
+    title.append(&ui::label(&map_name(&m.map)));
+    let played = format!("{} · {} · last played {}", plural(m.matches, "match", "matches"), record(m), date(m.last_played));
+    title.append(&ui::styled(&played, &["caption", "dim-label"]));
     let column = &["metric-value"];
     let mut columns = Vec::new();
     for (label, number) in [
@@ -170,11 +161,10 @@ fn map_row(m: &MapStats) -> gtk::ListBoxRow {
             l.set_wrap(false);
             column.append(&l);
         }
-        columns.push(column.upcast());
+        columns.push(column);
     }
-    let content = crate::layout::columns(&title.upcast(), &columns, &[&[1, 2], &[4, 5]], 150, 6);
-    content.add_css_class("map-row");
-    gtk::ListBoxRow::builder().child(&content).build()
+    // By index in the columns above: CT and T rounds, then K/D and ADR.
+    ui::number_row(&title, &columns, &[&[1, 2], &[4, 5]], 150)
 }
 
 /// The picked map: its numbers, then the heatmap.

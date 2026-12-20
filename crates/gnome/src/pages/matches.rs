@@ -31,7 +31,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         head.append(&filter);
         content.append(&head);
 
-        let list = super::match_list(&app, &s.matches);
+        let list = super::match_list(&s.matches);
         content.append(&list);
         let names: Vec<String> = s.matches.iter().map(|m| map_name(&m.m.map)).collect();
         filter.connect_selected_notify(move |d| {
