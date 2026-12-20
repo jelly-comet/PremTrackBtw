@@ -20,7 +20,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use anyhow::{Result, anyhow};
 use cs2_cli::sync::{Step, Synced};
-use cs2_store::KnownPlayer;
+use cs2_store::{KnownPlayer, Store};
 use gtk::{gio, glib};
 
 use crate::data::Summary;
@@ -33,6 +33,9 @@ const APP_ID: &str = "io.github.cs2a.Dashboard";
 /// sync's progress: up to 766 with four-digit counts, measured with GTK 4.24
 /// and libadwaita 1.10. The player button can shrink, so a name adds nothing.
 const NARROW: i32 = 800;
+/// How often the app checks whether something else, such as `cs2a fetch`,
+/// wrote to the database.
+const WATCH_EVERY: Duration = Duration::from_secs(1);
 
 type LocalFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 type Render = fn(Rc<App>) -> LocalFuture<Result<gtk::Widget>>;
@@ -55,7 +58,6 @@ fn main() -> glib::ExitCode {
             Err(e) => eprintln!("cs2a: {e:#}"),
         }
     });
-    app.set_accels_for_action("win.reload", &["<Control>r", "F5"]);
     app.set_accels_for_action("win.sync", &["<Control>s"]);
     app.set_accels_for_action("win.pick-player", &["<Control>p"]);
     app.set_accels_for_action("window.close", &["<Control>w"]);
@@ -154,7 +156,6 @@ impl App {
 
         let menu = gio::Menu::new();
         menu.append(Some("_Sync"), Some("win.sync"));
-        menu.append(Some("_Reload"), Some("win.reload"));
         menu.append(Some("_About cs2a"), Some("win.about"));
         let menu_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
@@ -277,6 +278,7 @@ impl App {
 
         app.load_players();
         app.render_visible();
+        app.watch_database();
         // Once: FACEIT matches are gone from the history, their demos aren't.
         if !app.settings.borrow().told_about_faceit_demos
             && let Some(dir) = cs2_cli::local::leftover_faceit_demos()
@@ -290,15 +292,6 @@ impl App {
     }
 
     fn add_actions(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        let reload = gio::ActionEntry::builder("reload")
-            .activate(move |_: &adw::ApplicationWindow, _, _| {
-                if let Some(app) = weak.upgrade() {
-                    app.reload();
-                    app.toast("Reloaded the match history");
-                }
-            })
-            .build();
         let weak = Rc::downgrade(self);
         let pick = gio::ActionEntry::builder("pick-player")
             .activate(move |_: &adw::ApplicationWindow, _, _| {
@@ -336,7 +329,7 @@ impl App {
                 }
             })
             .build();
-        self.window.add_action_entries([reload, pick, about, open_match, sync]);
+        self.window.add_action_entries([pick, about, open_match, sync]);
     }
 
     pub fn player(&self) -> Option<u64> {
@@ -411,6 +404,59 @@ impl App {
                     }
                 }
                 Err(e) => app.toast(&format!("Couldn't sync: {e:#}")),
+            }
+        });
+    }
+
+    /// Reload whenever something else writes to the database: `cs2a fetch`,
+    /// `cs2a import`, another window. A batch of writes reloads once, when it
+    /// has been quiet for a check. A sync reloads by itself, so its writes
+    /// are left out.
+    fn watch_database(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let db = self.db.clone();
+        glib::spawn_future_local(async move {
+            // One connection for as long as the window is open: the version only
+            // tells it apart from other connections. It goes back and forth to
+            // a worker thread, so a busy database never holds up the window.
+            let mut store: Option<Store> = None;
+            let (mut seen, mut changed) = (None, false);
+            loop {
+                glib::timeout_future(WATCH_EVERY).await;
+                let db = db.clone();
+                let checked = background(move || {
+                    let store = match store {
+                        Some(s) => s,
+                        None => Store::open(&db)?,
+                    };
+                    let version = store.data_version();
+                    Ok((store, version))
+                })
+                .await;
+                let Some(app) = weak.upgrade() else { return };
+                let version = match checked {
+                    Ok((s, Ok(version))) => {
+                        store = Some(s);
+                        version
+                    }
+                    // Try again with a new connection next time.
+                    _ => {
+                        store = None;
+                        continue;
+                    }
+                };
+                if app.syncing.get() {
+                    // Start counting again once the sync is done.
+                    (seen, changed) = (None, false);
+                    continue;
+                }
+                if seen.is_some_and(|s| s != version) {
+                    changed = true;
+                } else if changed {
+                    changed = false;
+                    app.reload();
+                }
+                seen = Some(version);
             }
         });
     }
