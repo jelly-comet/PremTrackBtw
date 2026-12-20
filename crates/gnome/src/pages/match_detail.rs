@@ -7,7 +7,7 @@ use cs2_analysis::trends::METRICS;
 use cs2_store::{StoredMatch, StoredPlayer};
 use gtk::glib;
 
-use crate::data::{self, Summary, Values, metric};
+use crate::data::{self, Summary, Teams, Values, metric};
 use crate::ui::{self, AREAS, date, fmt, map_name};
 use crate::{App, background};
 
@@ -30,8 +30,8 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
             Ok::<_, anyhow::Error>((s, m))
         };
         match loaded.await {
-            Ok((s, m)) => {
-                let score = teams(&m).iter().map(|t| t.0.to_string()).collect::<Vec<_>>().join(" : ");
+            Ok((s, (m, sides))) => {
+                let score = teams(&m, &sides).iter().map(|t| t.0.to_string()).collect::<Vec<_>>().join(" : ");
                 let name = format!("{} · {score}", map_name(&m.map));
                 title.set_title(&name);
                 p.set_title(&name);
@@ -49,7 +49,7 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
                         }
                     });
                 }
-                bin.set_child(Some(&content(m, s, &app)));
+                bin.set_child(Some(&content(m, &sides, s, &app)));
             }
             Err(e) => bin.set_child(Some(&ui::error_page(&e))),
         }
@@ -57,23 +57,33 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
     page
 }
 
-/// Players by team (same rounds won and lost), the winners first.
-fn teams(m: &StoredMatch) -> Vec<(i32, i32, Vec<&StoredPlayer>)> {
-    let mut teams: Vec<(i32, i32, Vec<&StoredPlayer>)> = Vec::new();
+/// Players by team with the team's rounds won and lost, the winners first.
+/// `sides` says who played together; a player it doesn't know (a match
+/// analyzed before rounds were recorded) is grouped by their score, which
+/// can't tell the teams of a tie apart.
+fn teams<'a>(m: &'a StoredMatch, sides: &Teams) -> Vec<(i32, i32, Vec<&'a StoredPlayer>)> {
+    let mut teams: Vec<(Option<u8>, i32, i32, Vec<&StoredPlayer>)> = Vec::new();
     for p in &m.players {
         let (w, l) = (p.report.rounds_won, p.report.rounds_lost);
-        match teams.iter_mut().find(|t| t.0 == w && t.1 == l) {
-            Some(t) => t.2.push(p),
-            None => teams.push((w, l, vec![p])),
+        let side = sides.get(&p.report.steamid).copied();
+        match teams.iter_mut().find(|t| if side.is_some() { t.0 == side } else { t.0.is_none() && t.1 == w && t.2 == l }) {
+            Some(t) => {
+                // The score of whoever was there longest: late joiners saw fewer rounds.
+                if w + l > t.1 + t.2 {
+                    (t.1, t.2) = (w, l);
+                }
+                t.3.push(p);
+            }
+            None => teams.push((side, w, l, vec![p])),
         }
     }
-    teams.sort_by_key(|t| std::cmp::Reverse(t.0));
-    teams
+    teams.sort_by_key(|t| std::cmp::Reverse(t.1));
+    teams.into_iter().map(|(_, w, l, players)| (w, l, players)).collect()
 }
 
 const COLUMNS: [&str; 8] = ["K", "D", "A", "ADR", "KAST", "Xhair", "TTD", "LR"];
 
-fn content(m: StoredMatch, s: Option<Rc<Summary>>, app: &Rc<App>) -> gtk::Widget {
+fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>) -> gtk::Widget {
     let me = s.as_ref().map(|s| s.steamid);
     let leetify = m.leetify_id.is_some();
     let columns = if leetify { &COLUMNS[..] } else { &COLUMNS[..7] };
@@ -85,7 +95,7 @@ fn content(m: StoredMatch, s: Option<Rc<Summary>>, app: &Rc<App>) -> gtk::Widget
 
     let boards = ui::flow();
     boards.set_max_children_per_line(2);
-    for (won, lost, players) in teams(&m) {
+    for (won, lost, players) in teams(&m, sides) {
         let (word, class) = match won.cmp(&lost) {
             std::cmp::Ordering::Greater => ("Won", "result-win"),
             std::cmp::Ordering::Less => ("Lost", "result-loss"),

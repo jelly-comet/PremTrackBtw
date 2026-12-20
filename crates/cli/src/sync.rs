@@ -2,7 +2,7 @@
 //! button does: download your new matchmaking demos (like `cs2a fetch`),
 //! analyze them, then attach any Leetify stats that are ready.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use cs2_analysis::MatchReport;
@@ -38,6 +38,25 @@ pub fn save(store: &mut Store, demo: &Path, report: &MatchReport) -> Result<Save
     store.save(&hash, &demo.canonicalize()?, report, &MatchMeta::default())
 }
 
+/// The demos to analyze: the ones just downloaded, and any downloaded
+/// earlier that never made it into the database (the app was closed, or
+/// analysis failed that time).
+fn unsaved_demos(store: &Store, downloaded: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
+    let dir = local::fetched_demos_dir()?;
+    let mut demos = downloaded;
+    if dir.is_dir() {
+        let saved = store.demo_paths()?;
+        for demo in local::find_demos(std::slice::from_ref(&dir))? {
+            let is_saved = demo.canonicalize().is_ok_and(|p| saved.contains(p.to_string_lossy().as_ref()));
+            // The same demo may be saved from another folder: its contents decide.
+            if !is_saved && !demos.contains(&demo) && store.analysis_version(&cs2_store::demo_hash(&demo)?)?.is_none() {
+                demos.push(demo);
+            }
+        }
+    }
+    Ok(demos)
+}
+
 /// Download, analyze and save new matches, then sync Leetify. Never asks for
 /// a password: when Steam wants one, the error says to log in from a terminal.
 ///
@@ -64,8 +83,9 @@ pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced
         failed: fetched.failed.iter().map(|(code, reason)| format!("{code}: {reason}")).collect(),
         ..Default::default()
     };
-    let total = fetched.downloaded.len();
-    for (done, demo) in fetched.downloaded.iter().enumerate() {
+    let demos = unsaved_demos(&store, fetched.downloaded)?;
+    let total = demos.len();
+    for (done, demo) in demos.iter().enumerate() {
         progress(Step::Analyzing { done, total });
         let saved = cs2_analysis::analyze(demo, Some(maps_dir)).and_then(|report| save(&mut store, demo, &report));
         match saved {

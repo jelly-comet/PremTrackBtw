@@ -281,11 +281,20 @@ fn main() -> Result<()> {
                 );
             }
             if !no_save {
-                let saved = sync::save(&mut open_store()?, &demo, &report)?;
-                eprintln!("{} match history ({})", match saved {
-                    Saved::Inserted(_) => "Saved to",
-                    Saved::Replaced(_) => "Updated in",
-                }, db_path.display());
+                let mut store = open_store()?;
+                // Saving it from here would drop the players' FACEIT levels.
+                if store.faceit_match_id(&cs2_store::demo_hash(&demo)?)?.flatten().is_some() {
+                    eprintln!(
+                        "note: this FACEIT match stays in your history as it is; \
+                         `cs2a faceit import --force` analyzes it again"
+                    );
+                } else {
+                    let saved = sync::save(&mut store, &demo, &report)?;
+                    eprintln!("{} match history ({})", match saved {
+                        Saved::Inserted(_) => "Saved to",
+                        Saved::Replaced(_) => "Updated in",
+                    }, db_path.display());
+                }
             }
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);

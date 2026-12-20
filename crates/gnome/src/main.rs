@@ -435,8 +435,14 @@ impl App {
         } else {
             let pending = pending.clone();
             let bin = bin.clone();
+            let weak = Rc::downgrade(self);
             glib::timeout_add_local_once(Duration::from_millis(250), move || {
-                if pending.get() {
+                // Only for the render the page is waiting for: a newer one may
+                // already have shown its result, which must stay.
+                let current = weak
+                    .upgrade()
+                    .and_then(|app| app.pages.iter().find(|p| p.name == name).map(|p| p.generation.get()));
+                if pending.get() && current == Some(generation) {
                     bin.set_child(Some(&ui::spinner_page()));
                 }
             });

@@ -84,8 +84,29 @@ pub fn summary(db: &Path, steamid: u64) -> Result<Summary> {
     })
 }
 
-pub fn stored_match(db: &Path, id: i64) -> Result<StoredMatch> {
-    Store::open(db)?.stored_match(id)?.with_context(|| format!("no match {id}"))
+/// A stored match, and which of its two teams (0 or 1) each player was on
+/// (empty for matches analyzed before rounds were recorded).
+pub fn stored_match(db: &Path, id: i64) -> Result<(StoredMatch, Teams)> {
+    let store = Store::open(db)?;
+    let m = store.stored_match(id)?.with_context(|| format!("no match {id}"))?;
+    let teams = store.timeline(id)?.map(|t| teams(&t)).unwrap_or_default();
+    Ok((m, teams))
+}
+
+pub type Teams = std::collections::HashMap<u64, u8>;
+
+/// Teams swap sides at half time, so follow the players: whoever shares a
+/// side with a player already placed is on that player's team.
+fn teams(timeline: &cs2_analysis::timeline::Timeline) -> Teams {
+    let mut teams = Teams::new();
+    for round in &timeline.rounds {
+        let anchor = round.players.iter().find_map(|p| Some((p.side.as_str(), *teams.get(&p.steamid)?)));
+        let (side, team) = anchor.unwrap_or(("T", 0));
+        for p in &round.players {
+            teams.entry(p.steamid).or_insert(if p.side == side { team } else { 1 - team });
+        }
+    }
+    teams
 }
 
 pub fn players(db: &Path) -> Result<Vec<KnownPlayer>> {

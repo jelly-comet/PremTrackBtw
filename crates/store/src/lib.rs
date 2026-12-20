@@ -599,6 +599,13 @@ impl Store {
         Ok(())
     }
 
+    /// Where every stored match's demo was when it was saved.
+    pub fn demo_paths(&self) -> Result<std::collections::HashSet<String>> {
+        let mut stmt = self.conn.prepare("SELECT demo_path FROM matches")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Valve match IDs of stored matchmaking matches.
     pub fn valve_match_ids(&self) -> Result<std::collections::HashSet<u64>> {
         let mut stmt = self.conn.prepare("SELECT valve_match_id FROM matches WHERE valve_match_id IS NOT NULL")?;
@@ -718,6 +725,7 @@ mod tests {
         assert!(matches!(store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]), &MatchMeta::default())?, Saved::Inserted(_)));
         assert!(matches!(store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 4)]), &MatchMeta::default())?, Saved::Replaced(_)));
         assert_eq!(store.match_count()?, 1);
+        assert_eq!(store.demo_paths()?, ["a.dem".to_string()].into());
         assert_eq!(store.player_matches(1, None)?[0].report.stats.kills, 4);
         assert_eq!(store.analysis_version("a")?, Some(cs2_analysis::ANALYSIS_VERSION));
         assert_eq!(store.analysis_version("missing")?, None);

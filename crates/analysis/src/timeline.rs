@@ -205,14 +205,16 @@ pub fn build(inp: &Inputs) -> Timeline {
         inp.places.get(pawn.place as usize).filter(|p| !p.is_empty()).cloned()
     };
     let fight = (FIGHT_SECONDS * inp.tickrate).round() as i32;
-    // When `observer` last got `target` in view in the fight that ended at `tick`.
+    // When `observer` last got `target` in view in the fight that ended at
+    // `tick`. A sighting that began before the fight and lasted into it
+    // counts from the fight's start: they had them in view all along.
     let saw = |observer: u64, target: u64, tick: i32| {
         inp.sightings
             .iter()
-            .filter(|s| s.observer == observer && s.target == target && s.tick <= tick && s.tick >= tick - fight)
+            .filter(|s| s.observer == observer && s.target == target && s.tick <= tick && s.until >= tick - fight)
             .map(|s| s.tick)
             .max()
-            .map(|t| seconds(tick - t))
+            .map(|t| seconds(tick - t.max(tick - fight)))
     };
 
     let mut kills: Vec<&Kill> = inp.kills.iter().collect();
@@ -443,7 +445,7 @@ mod tests {
         ]
         .into();
         // 3 had 1 in view a second before the kill; 1 only saw 3 half a second before.
-        let sight = |tick, observer, target| Sighting { tick, observer, target, angle: 0.0, pitch_below: 0.0, yaw_off: 0.0, distance: 0.0 };
+        let sight = |tick, observer, target| Sighting { tick, until: tick, observer, target, angle: 0.0, pitch_below: 0.0, yaw_off: 0.0, distance: 0.0 };
         let sightings = vec![sight(356, 3, 1), sight(388, 1, 3)];
         let rounds = [&round];
         let t = build(&Inputs {
@@ -468,6 +470,20 @@ mod tests {
         assert_eq!((d.damage_to_killer, d.killer_health), (30, Some(70)));
         assert_eq!(d.nearest_teammate, Some(300.0));
         assert_eq!((d.victim_saw_seconds, d.killer_saw_seconds), (Some(0.5), Some(1.0)));
+        // 1 watched 3 from long before the fight until the end: in view for all of it.
+        let held = vec![Sighting { until: 420, ..sight(20, 1, 3) }, sight(388, 3, 1)];
+        let t = build(&Inputs {
+            tickrate: 64.0,
+            rounds: &rounds,
+            kills: &kills,
+            damages: &damages,
+            bomb: &bomb,
+            snapshots: &snapshots,
+            sightings: &held,
+            frames: &[],
+            places: &[],
+        });
+        assert_eq!((t.deaths[0].victim_saw_seconds, t.deaths[0].killer_saw_seconds), (Some(5.0), Some(0.5)));
         assert_eq!(d.grenades.flash, 2);
         assert_eq!(d.place, None, "no positions without the map mesh");
 

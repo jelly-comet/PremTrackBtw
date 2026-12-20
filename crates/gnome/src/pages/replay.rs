@@ -231,8 +231,14 @@ impl Viewer {
         note.set_margin_bottom(8);
         content.append(&note);
 
-        let v = self.clone();
-        self.area.set_draw_func(move |area, cr, w, h| v.draw(&area.pango_context(), cr, f64::from(w), f64::from(h)));
+        // Weak in every handler on a widget the viewer owns: a strong one
+        // would keep the viewer, its frames and its radar images alive for good.
+        let v = Rc::downgrade(self);
+        self.area.set_draw_func(move |area, cr, w, h| {
+            if let Some(v) = v.upgrade() {
+                v.draw(&area.pango_context(), cr, f64::from(w), f64::from(h));
+            }
+        });
         self.area.set_accessible_role(gtk::AccessibleRole::Img);
         self.area.update_property(&[gtk::accessible::Property::Label("Top-down replay of the round")]);
         self.gestures();
@@ -252,15 +258,20 @@ impl Viewer {
         self.play.add_css_class("circular");
         self.play.set_tooltip_text(Some("Play (Space)"));
         self.play.set_valign(gtk::Align::Center);
-        let v = self.clone();
-        self.play.connect_clicked(move |_| v.toggle());
+        let v = Rc::downgrade(self);
+        self.play.connect_clicked(move |_| {
+            if let Some(v) = v.upgrade() {
+                v.toggle();
+            }
+        });
         bar.append(&self.play);
         self.time.set_width_chars(7);
         self.time.set_tooltip_text(Some("Round clock, as in the game"));
         self.time.set_valign(gtk::Align::Center);
         bar.append(&self.time);
-        let v = self.clone();
+        let v = Rc::downgrade(self);
         self.scale.connect_value_changed(move |s| {
+            let Some(v) = v.upgrade() else { return };
             if !v.syncing.get() {
                 v.seek(f64::from(v.replay.live_tick) + s.value() * f64::from(v.replay.tickrate));
             }
@@ -270,8 +281,12 @@ impl Viewer {
         speeds.set_selected(2);
         speeds.set_valign(gtk::Align::Center);
         speeds.set_tooltip_text(Some("Playback speed"));
-        let v = self.clone();
-        speeds.connect_selected_notify(move |d| v.speed.set(SPEEDS[d.selected() as usize].1));
+        let v = Rc::downgrade(self);
+        speeds.connect_selected_notify(move |d| {
+            if let Some(v) = v.upgrade() {
+                v.speed.set(SPEEDS[d.selected() as usize].1);
+            }
+        });
         bar.append(&speeds);
         content.append(&bar);
         content.upcast()
@@ -298,12 +313,14 @@ impl Viewer {
     /// Drag to pan, scroll to zoom at the pointer, double-click to see the whole map.
     fn gestures(self: &Rc<Self>) {
         let drag = gtk::GestureDrag::new();
-        let v = self.clone();
+        let v = Rc::downgrade(self);
         drag.connect_drag_begin(move |_, _, _| {
+            let Some(v) = v.upgrade() else { return };
             *v.drag_start.borrow_mut() = v.center.get();
         });
-        let v = self.clone();
+        let v = Rc::downgrade(self);
         drag.connect_drag_update(move |_, dx, dy| {
+            let Some(v) = v.upgrade() else { return };
             let (cx, cy) = *v.drag_start.borrow();
             let k = v.pixels_per_image_pixel(f64::from(v.area.width()), f64::from(v.area.height()));
             v.center.set((cx - dx / k, cy - dy / k));
@@ -312,13 +329,18 @@ impl Viewer {
         self.area.add_controller(drag);
 
         let motion = gtk::EventControllerMotion::new();
-        let v = self.clone();
-        motion.connect_motion(move |_, x, y| v.pointer.set((x, y)));
+        let v = Rc::downgrade(self);
+        motion.connect_motion(move |_, x, y| {
+            if let Some(v) = v.upgrade() {
+                v.pointer.set((x, y));
+            }
+        });
         self.area.add_controller(motion);
 
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
-        let v = self.clone();
+        let v = Rc::downgrade(self);
         scroll.connect_scroll(move |_, _, dy| {
+            let Some(v) = v.upgrade() else { return glib::Propagation::Proceed };
             let before = v.to_image_from_screen(v.pointer.get());
             v.zoom.set((v.zoom.get() * 1.2_f64.powf(-dy)).clamp(1.0, MAX_ZOOM));
             let after = v.to_image_from_screen(v.pointer.get());
@@ -330,8 +352,9 @@ impl Viewer {
         self.area.add_controller(scroll);
 
         let click = gtk::GestureClick::new();
-        let v = self.clone();
+        let v = Rc::downgrade(self);
         click.connect_pressed(move |_, n, _, _| {
+            let Some(v) = v.upgrade() else { return };
             v.area.grab_focus();
             if n == 2 {
                 let size = f64::from(v.level.image.width());
