@@ -233,6 +233,14 @@ pub fn flow() -> gtk::FlowBox {
         .build()
 }
 
+/// Like [`flow`], for groups of different heights: each row of the grid is
+/// only as tall as its own tallest group, not the tallest of them all.
+pub fn columns() -> gtk::FlowBox {
+    let f = flow();
+    f.set_homogeneous(false);
+    f
+}
+
 pub fn flow_add(flow: &gtk::FlowBox, child: &impl IsA<gtk::Widget>, min_width: i32) {
     child.set_size_request(min_width, -1);
     child.set_valign(gtk::Align::Start);

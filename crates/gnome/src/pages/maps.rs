@@ -141,17 +141,19 @@ fn map_row(m: &MapStats) -> adw::ActionRow {
         .title(glib::markup_escape_text(&map_name(&m.map)).as_str())
         .subtitle(format!("{} · {} · last played {}", plural(m.matches, "match", "matches"), record(m), date(m.last_played)))
         .build();
-    for (label, text) in [
-        ("Win rate", value(m, "win_rate")),
-        ("CT rounds", percent(m.ct.win_rate())),
-        ("T rounds", percent(m.t.win_rate())),
-        ("K/D", value(m, "kd")),
-        ("ADR", value(m, "adr")),
+    let rating = metric("rating").expect("known metric");
+    for (label, number) in [
+        ("Win rate", ui::styled(&value(m, "win_rate"), &["metric-value"])),
+        ("CT rounds", ui::styled(&percent(m.ct.win_rate()), &["metric-value"])),
+        ("T rounds", ui::styled(&percent(m.t.win_rate()), &["metric-value"])),
+        ("Rating", ui::metric_label(rating, m.values.key("rating"), &["metric-value"])),
+        ("K/D", ui::styled(&value(m, "kd"), &["metric-value"])),
+        ("ADR", ui::styled(&value(m, "adr"), &["metric-value"])),
     ] {
         let column = ui::vbox(0);
         column.set_valign(gtk::Align::Center);
         column.set_size_request(64, -1);
-        for l in [ui::styled(&text, &["metric-value"]), ui::styled(label, &["caption", "dim-label"])] {
+        for l in [number, ui::styled(label, &["caption", "dim-label"])] {
             l.set_xalign(1.0);
             l.set_wrap(false);
             column.append(&l);
@@ -173,6 +175,11 @@ fn map_detail(maps: &Rc<Maps>, index: usize) -> gtk::Widget {
     for (title, side) in [("CT rounds won", m.ct), ("T rounds won", m.t)] {
         let rounds = note(&format!("{} of {} rounds", side.won, side.played));
         ui::flow_add(&tiles, &ui::tile(title, &percent(side.win_rate()), &rounds), 150);
+    }
+    let rating = metric("rating").expect("known metric");
+    if m.values.get(rating).is_some() {
+        let v = ui::metric_label(rating, m.values.get(rating), &["value", "numeric"]);
+        ui::flow_add(&tiles, &ui::tile_with("Rating", &v, &note("average, all matches here")), 150);
     }
     for key in TILES {
         let metric = metric(key).expect("known metric");

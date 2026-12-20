@@ -3,6 +3,7 @@
 
 mod chart;
 mod data;
+mod masonry;
 mod pages;
 mod settings;
 mod ui;

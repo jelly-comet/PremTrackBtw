@@ -29,7 +29,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 9;
+pub const ANALYSIS_VERSION: i32 = 10;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -239,7 +239,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     let impact = impact::compute(&timeline_inputs);
     let ratings = rating::compute(&timeline, &players.iter().map(|p| (p.steamid, &p.stats)).collect(), &impact);
     for p in &mut players {
-        p.metrics.impact = impact.get(&p.steamid).copied().unwrap_or_default();
+        p.metrics.impact = impact.get(&p.steamid).cloned().unwrap_or_default();
         p.metrics.rating = ratings.get(&p.steamid).copied().unwrap_or_default();
     }
 

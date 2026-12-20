@@ -76,7 +76,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
 
         let insights = &latest.m.report.insights;
         let pick = |v| insights.iter().filter(|i| i.verdict == v).collect::<Vec<_>>();
-        let columns = ui::flow();
+        let columns = ui::columns();
         columns.set_max_children_per_line(2);
         columns.set_margin_top(12);
         for (title, verdict, empty) in [

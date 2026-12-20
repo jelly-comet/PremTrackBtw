@@ -8,6 +8,7 @@ pub mod matches;
 pub mod overview;
 mod replay;
 pub mod skills;
+mod swing;
 pub mod trends;
 
 use std::rc::Rc;
