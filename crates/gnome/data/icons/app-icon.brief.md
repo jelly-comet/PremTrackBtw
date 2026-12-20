@@ -15,8 +15,8 @@ Style:       the JellyComet mark, unanimated, on a GNOME app-icon base: a dark
              rounded square with a darker bottom edge and a few stars
 Palette:     the JellyComet site's: base #101a2a → #0a0e15 (edge #03060b),
              bell #07101f outlined #5fd0ff with an inner ring #3d9bff,
-             tentacles #5fd0ff / #3d9bff, stars #8a95a9; crosshair #ffff00
-             (donk's colour, 255 255 0)
+             tentacles #5fd0ff / #3d9bff, stars #8a95a9; crosshair #f5dc3a
+             (donk's 255 255 0, toned down a little)
 Background:  transparent around the base
 Output:      SVG, 128×128 canvas; the mark is logo-mark.svg's paths at 1.8×
 Variants:    first round (no JellyComet elements): a crosshair jelly on navy
