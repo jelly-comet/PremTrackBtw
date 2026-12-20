@@ -151,7 +151,7 @@ impl App {
         let sidebar_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
         sidebar_list.add_css_class("navigation-sidebar");
         for (_, title, icon, _) in TABS {
-            sidebar_list.append(&sidebar_row(title, icon));
+            sidebar_list.append(&sidebar_row(title, icon, 16));
         }
         let sidebar_title = adw::WindowTitle::new("PremTrackBtw", "");
         let sidebar_header = adw::HeaderBar::builder().title_widget(&sidebar_title).build();
@@ -165,11 +165,13 @@ impl App {
         // Preferences and About at the bottom of the sidebar, as rows like the tabs.
         let extras_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
         extras_list.add_css_class("navigation-sidebar");
-        for (title, icon, action) in [
-            ("Preferences", "emblem-system-symbolic", "app.preferences"),
-            ("About PremTrackBtw", APP_ICON_SYMBOLIC, "win.about"),
+        // The app's own icon is drawn a little larger: at 16px its crosshair
+        // is hard to make out.
+        for (title, icon, size, action) in [
+            ("Preferences", "emblem-system-symbolic", 16, "app.preferences"),
+            ("About", APP_ICON_SYMBOLIC, 20, "win.about"),
         ] {
-            let row = sidebar_row(title, icon);
+            let row = sidebar_row(title, icon, size);
             row.set_action_name(Some(action));
             extras_list.append(&row);
         }
@@ -773,9 +775,11 @@ impl App {
 }
 
 /// A row of the sidebar: an icon and a title.
-fn sidebar_row(title: &str, icon: &str) -> gtk::ListBoxRow {
-    let content = ui::hbox(12);
-    content.append(&gtk::Image::from_icon_name(icon));
+/// A sidebar row with an icon of `size` pixels. The labels line up whatever
+/// the size: the gap before them shrinks as the icon grows past 16.
+fn sidebar_row(title: &str, icon: &str, size: i32) -> gtk::ListBoxRow {
+    let content = ui::hbox(28 - size);
+    content.append(&gtk::Image::builder().icon_name(icon).pixel_size(size).build());
     content.append(&gtk::Label::builder().label(title).xalign(0.0).build());
     gtk::ListBoxRow::builder().child(&content).build()
 }
