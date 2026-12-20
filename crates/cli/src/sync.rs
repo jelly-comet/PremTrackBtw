@@ -1,23 +1,25 @@
 //! Bring the match history up to date in one go, as the desktop app's Sync
 //! button does: download your new matchmaking demos (like `cs2a fetch`),
-//! analyze them, then attach any Leetify stats that are ready.
+//! and analyze them.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use cs2_analysis::MatchReport;
-use cs2_store::{MatchMeta, Saved, Store};
+use cs2_store::{Saved, Store};
 
-use crate::{leetify, local};
+use crate::local;
 
 /// Where a sync is, for showing progress.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     /// Asking Steam for new matches and downloading their demos.
     Steam,
-    /// Analyzing downloaded demo `done + 1` of `total`.
+    /// Analyzing downloaded demos: `done` of `total` so far.
     Analyzing { done: usize, total: usize },
-    Leetify,
+    /// Analyzing saved matches again after an update changed the analysis:
+    /// `done` of `total` so far.
+    Updating { done: usize, total: usize },
 }
 
 #[derive(Debug, Default)]
@@ -26,16 +28,34 @@ pub struct Synced {
     pub cs2_running: bool,
     /// New matches saved.
     pub added: usize,
+    /// Saved matches analyzed again with a newer analysis.
+    pub updated: usize,
     /// Demos that couldn't be downloaded (retried next time) or analyzed.
     pub failed: Vec<String>,
-    /// `None` without a Leetify API key.
-    pub leetify: Option<Result<leetify::Synced>>,
+    /// Why Steam couldn't be asked for new matches. The rest of the sync
+    /// still ran: demos already downloaded and saved matches were analyzed.
+    pub fetch_error: Option<String>,
+}
+
+/// A demo that wasn't saved.
+struct Failed<'a> {
+    demo: &'a Path,
+    reason: String,
+    /// The analysis couldn't read the demo, which trying again won't change.
+    /// Otherwise saving it failed.
+    unreadable: bool,
+}
+
+impl std::fmt::Display for Failed<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}: {}", self.demo.display(), self.reason)
+    }
 }
 
 /// Save an analyzed demo, keyed by a hash of its contents.
 pub fn save(store: &mut Store, demo: &Path, report: &MatchReport) -> Result<Saved> {
     let hash = cs2_store::demo_hash(demo)?;
-    store.save(&hash, &demo.canonicalize()?, report, &MatchMeta::default())
+    store.save(&hash, &demo.canonicalize()?, report)
 }
 
 /// The demos to analyze: the ones just downloaded, and any downloaded
@@ -57,47 +77,110 @@ fn unsaved_demos(store: &Store, downloaded: Vec<PathBuf>) -> Result<Vec<PathBuf>
     Ok(demos)
 }
 
-/// Download, analyze and save new matches, then sync Leetify. Never asks for
-/// a password: when Steam wants one, the error says to log in from a terminal.
+/// Analyze again every saved match that an older version of the analysis
+/// wrote and whose demo is still there. A match keeps its ID and reviews.
+/// Returns how many were updated, and what failed.
+pub fn update(store: &mut Store, maps_dir: &Path, progress: impl Fn(usize, usize)) -> Result<(usize, Vec<String>)> {
+    let demos: Vec<PathBuf> =
+        store.outdated()?.into_iter().map(PathBuf::from).filter(|demo| demo.exists()).collect();
+    let (updated, failed) = analyze_all(store, &demos, maps_dir, progress)?;
+    // A match that is still outdated now would be read again at every sync
+    // and end the same way: its demo can't be analyzed, or the file has
+    // become another match's demo. Only a failed save is worth another try.
+    let unsaved = |demo: &Path| failed.iter().any(|f| f.demo == demo && !f.unreadable);
+    for demo in demos.iter().filter(|demo| !unsaved(demo)) {
+        store.mark_unreadable(&demo.to_string_lossy())?;
+    }
+    Ok((updated, failed.iter().map(Failed::to_string).collect()))
+}
+
+/// Analyze demos a few at a time and save them. Returns how many were saved,
+/// and what failed.
+fn analyze_all<'a>(
+    store: &mut Store,
+    demos: &'a [PathBuf],
+    maps_dir: &Path,
+    progress: impl Fn(usize, usize),
+) -> Result<(usize, Vec<Failed<'a>>)> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let total = demos.len();
+    let (mut saved, mut failed) = (0, Vec::new());
+    if total == 0 {
+        return Ok((saved, failed));
+    }
+    progress(0, total);
+    // Analysis already uses a few threads per demo and holds the map's mesh.
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 3);
+    let next = AtomicUsize::new(0);
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| -> Result<()> {
+        for _ in 0..workers {
+            let (send, next) = (send.clone(), &next);
+            scope.spawn(move || {
+                while let Some(demo) = demos.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if send.send((demo, cs2_analysis::analyze(demo, Some(maps_dir)))).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(send);
+        // The database is written from this thread only.
+        for (done, (demo, report)) in receive.into_iter().enumerate() {
+            let unreadable = report.is_err();
+            match report.and_then(|report| save(store, demo, &report)) {
+                Ok(_) => saved += 1,
+                Err(e) => failed.push(Failed { demo, reason: format!("{e:#}"), unreadable }),
+            }
+            progress(done + 1, total);
+        }
+        Ok(())
+    })?;
+    Ok((saved, failed))
+}
+
+/// Download, analyze and save new matches, then bring saved matches up to
+/// date with the analysis. Never asks for a password: when Steam wants one,
+/// the error says to log in from a terminal.
 ///
 /// Fetching logs the account into CS2 for a moment, which can disconnect a
-/// running game from its match, so while CS2 runs only Leetify is synced.
+/// running game from its match, so while CS2 runs nothing is fetched. When
+/// fetching fails (no `fetch.toml`, no network, an expired login), the rest
+/// still runs and [`Synced::fetch_error`] says why.
 pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced> {
     let me = local::local_steamid().and_then(|id| id.parse::<u64>().ok());
     let cs2_running = local::cs2_running();
-    let fetched = if cs2_running {
-        Default::default()
+    let (fetched, fetch_error) = if cs2_running {
+        (cs2_fetch::Outcome::default(), None)
     } else {
-        let paths = local::fetch_paths()?;
         let known = Store::open(db)?.valve_match_ids()?;
         progress(Step::Steam);
-        let no_password = || -> Result<String> {
-            bail!("Steam wants you to log in again: run `cs2a fetch` in a terminal once")
+        let fetch = || {
+            let no_password = || -> Result<String> {
+                bail!("Steam wants you to log in again: run `cs2a fetch` in a terminal once")
+            };
+            cs2_fetch::run(&local::fetch_paths()?, me, None, &known, no_password)
         };
-        cs2_fetch::run(&paths, me, None, &known, no_password)?
+        match fetch() {
+            Ok(fetched) => (fetched, None),
+            Err(e) => (cs2_fetch::Outcome::default(), Some(format!("{e:#}"))),
+        }
     };
 
     let mut store = Store::open(db)?;
     let mut synced = Synced {
         cs2_running,
         failed: fetched.failed.iter().map(|(code, reason)| format!("{code}: {reason}")).collect(),
+        fetch_error,
         ..Default::default()
     };
     let demos = unsaved_demos(&store, fetched.downloaded)?;
-    let total = demos.len();
-    for (done, demo) in demos.iter().enumerate() {
-        progress(Step::Analyzing { done, total });
-        let saved = cs2_analysis::analyze(demo, Some(maps_dir)).and_then(|report| save(&mut store, demo, &report));
-        match saved {
-            Ok(_) => synced.added += 1,
-            Err(e) => synced.failed.push(format!("{}: {e:#}", demo.display())),
-        }
-    }
+    let (added, failed) = analyze_all(&mut store, &demos, maps_dir, |done, total| progress(Step::Analyzing { done, total }))?;
+    synced.added = added;
+    synced.failed.extend(failed.iter().map(Failed::to_string));
 
-    // Every time, not only after new matches: Leetify takes a while to process a match.
-    if let (Some(client), Some(me)) = (leetify::client()?, me) {
-        progress(Step::Leetify);
-        synced.leetify = Some(leetify::sync(&mut store, &client, me, false));
-    }
+    let (updated, failed) = update(&mut store, maps_dir, |done, total| progress(Step::Updating { done, total }))?;
+    synced.updated = updated;
+    synced.failed.extend(failed);
     Ok(synced)
 }

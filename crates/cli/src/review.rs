@@ -17,7 +17,7 @@ use cs2_store::{PlayerMatch, Store};
 use serde_json::{Value, json};
 
 use crate::history::{area_name, date, fmt};
-use crate::skills::{self, GroupChoice, Score};
+use crate::skills::{self, Score};
 use crate::deaths::Lesson;
 use crate::knowledge::{self, MapGuide};
 use crate::{claude, deaths, models};
@@ -49,13 +49,13 @@ pub enum Which {
 }
 
 /// Facts for one of a player's matches, compared with the `last` matches
-/// before it and ranked against `group`. A full review also gets every round
+/// before it and ranked against the other players in their matches. A full
+/// review also gets every round
 /// and death.
 pub fn facts(
     store: &Store,
     steamid: u64,
     which: Which,
-    group: &GroupChoice,
     last: usize,
     depth: Depth,
 ) -> Result<Facts> {
@@ -69,7 +69,7 @@ pub fn facts(
     };
     let played = mine.get(index).with_context(|| format!("you only have {} saved matches", mine.len()))?;
     let earlier: Vec<&PlayerReport> = mine[index + 1..].iter().take(last).map(|m| &m.report).collect();
-    let others = store.group_reports(group.group, Some(steamid))?;
+    let others = store.lobby_reports(steamid)?;
     let scores = skills::scores(&[&played.report], &earlier, &others.reports);
 
     let (r, s, m) = (&played.report, &played.report.stats, &played.report.metrics);
@@ -103,11 +103,11 @@ pub fn facts(
         },
         "compared_with": {
             "your_average": format!("your {} matches before this one", earlier.len()),
-            "rank": format!("{} ({} matches)", group.label, others.matches),
+            "rank": format!("{} ({} matches)", skills::GROUP, others.matches),
         },
         "skills": scores.iter()
             .filter(|s| s.metric.volume([&played.report]) >= MIN_EVENTS)
-            .filter_map(|s| skill(s, &group.label))
+            .filter_map(|s| skill(s, skills::GROUP))
             .collect::<Vec<_>>(),
         "problems_found": notes(r, Verdict::Improve),
         "strengths_found": notes(r, Verdict::Strength),
@@ -116,8 +116,7 @@ pub fn facts(
     let timeline = store.timeline(played.match_id)?;
     match (depth, timeline) {
         (Depth::Full, None) => bail!(
-            "this match was analyzed before rounds and deaths were recorded; run `cs2a import` \
-             (or `cs2a faceit import` for FACEIT demos) to analyze your demos again"
+            "this match was analyzed before rounds and deaths were recorded; run `cs2a import` to analyze your demos again"
         ),
         (Depth::Full, Some(timeline)) => {
             let (rounds, deaths) = timeline_facts(&timeline, steamid, guide.as_ref());
@@ -136,7 +135,7 @@ pub fn facts(
         }
         (Depth::Brief, None) => {}
     }
-    Ok(Facts { player: r.name.clone(), compared: format!("{}/{last}", group.id), played: played.clone(), json })
+    Ok(Facts { player: r.name.clone(), compared: format!("lobbies/{last}"), played: played.clone(), json })
 }
 
 /// "Mirage" for `de_mirage`: the model repeats the name as it is given.

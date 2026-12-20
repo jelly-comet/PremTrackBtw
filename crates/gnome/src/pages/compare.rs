@@ -1,5 +1,5 @@
-//! Compare: your recent matches next to players in your lobbies, FACEIT
-//! levels, level-10 Elo bands, or one player.
+//! Compare: your recent matches next to the players in your lobbies, or
+//! one player.
 
 use std::rc::Rc;
 
@@ -12,12 +12,7 @@ use crate::chart;
 use crate::ui::{self, AREAS, fmt};
 use crate::{App, LocalFuture, background, data};
 
-const MODES: [(&str, &str); 4] = [
-    ("lobbies", "Players in your matches"),
-    ("levels", "FACEIT levels"),
-    ("elo", "Level-10 Elo bands"),
-    ("player", "One player"),
-];
+const MODES: [(&str, &str); 2] = [("lobbies", "Players in your matches"), ("player", "One player")];
 const LAST: [usize; 4] = [5, 10, 20, 50];
 
 pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
@@ -56,8 +51,6 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         }));
 
         let mode = match MODES[mode_index].0 {
-            "levels" => Mode::Levels(None),
-            "elo" => Mode::Elo,
             "player" => match vs {
                 Some(id) => Mode::Player(id),
                 None => {
@@ -65,7 +58,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
                     content.append(&ui::status(
                         "system-search-symbolic",
                         "Pick a player",
-                        "Type a name, e.g. a pro whose FACEIT demos you imported.",
+                        "Type the name of anyone from your saved matches.",
                     ));
                     return Ok(ui::page(&content, 1200).upcast());
                 }
@@ -87,41 +80,27 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         );
         content.append(&controls);
 
-        let shown: Vec<&data::Group> = c.groups.iter().filter(|g| g.enough).collect();
-        let hidden: Vec<&data::Group> = c.groups.iter().filter(|g| !g.enough).collect();
+        let g = &c.group;
         let notes = ui::vbox(2);
         notes.set_margin_top(12);
-        if !shown.is_empty() {
-            let parts: Vec<String> = shown
-                .iter()
-                .map(|g| {
-                    if c.single_player {
-                        format!("{} in {} matches", g.label, g.matches)
-                    } else {
-                        format!("{} {} players / {} matches", g.label, g.players, g.matches)
-                    }
-                })
-                .collect();
-            notes.append(&ui::styled(&format!("Baselines: {}", parts.join(" · ")), &["dim-label", "caption"]));
-        }
-        if !hidden.is_empty() {
-            let parts: Vec<String> = hidden.iter().map(|g| format!("{} ({})", g.label, g.players)).collect();
-            notes.append(&ui::styled(
-                &format!("Not enough data yet (under {} player-matches): {}", c.min_players, parts.join(", ")),
-                &["dim-label", "caption"],
-            ));
-        }
+        let note = if !g.enough {
+            format!("Not enough data yet (under {} player-matches): {} ({})", c.min_players, g.label, g.players)
+        } else if c.single_player {
+            format!("Baselines: {} in {} matches", g.label, g.matches)
+        } else {
+            format!("Baselines: {} {} players / {} matches", g.label, g.players, g.matches)
+        };
+        notes.append(&ui::styled(&note, &["dim-label", "caption"]));
         content.append(&notes);
-        if shown.is_empty() {
+        if !g.enough {
             content.append(&ui::status(
                 "cs2a-compare-symbolic",
                 "No baselines yet",
-                "Import FACEIT demos with <tt>cs2a faceit import</tt> to build them.",
+                "There aren't enough matches to compare with yet.",
             ));
             return Ok(ui::page(&content, 1200).upcast());
         }
 
-        let single = shown.len() == 1;
         let grid = gtk::Grid::builder().column_spacing(18).row_spacing(6).build();
         let header = |text: &str, col: i32, xalign: f32| {
             let l = ui::styled(text, &["col-header"]);
@@ -131,59 +110,36 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         };
         header("Metric", 0, 0.0);
         header("You", 1, 1.0);
-        for (i, g) in shown.iter().enumerate() {
-            header(&g.label, 2 + i as i32, 1.0);
-        }
-        let strip_col = 2 + shown.len() as i32;
-        header(if single { "Difference" } else { "Closest" }, strip_col + 1, 0.0);
+        header(&g.label, 2, 1.0);
+        header("Difference", 4, 0.0);
         let mut row = 1;
         for area in AREAS {
             let l = ui::styled(ui::area_name(area), &["section-label"]);
-            grid.attach(&l, 0, row, strip_col + 2, 1);
+            grid.attach(&l, 0, row, 5, 1);
             row += 1;
             for metric in METRICS.iter().filter(|m| m.area == area) {
-                let mine = c.you.get(metric);
-                let theirs: Vec<Option<f64>> = shown.iter().map(|g| g.values.get(metric)).collect();
+                let (mine, theirs) = (c.you.get(metric), g.values.get(metric));
                 let name = ui::label(metric.label);
                 name.set_wrap(false);
                 grid.attach(&name, 0, row, 1, 1);
                 let you = ui::styled(&fmt(metric.unit, mine), &["metric-value"]);
                 you.set_xalign(1.0);
                 grid.attach(&you, 1, row, 1, 1);
-                for (i, v) in theirs.iter().enumerate() {
-                    let l = ui::styled(&fmt(metric.unit, *v), &["numeric"]);
-                    l.set_xalign(1.0);
-                    l.set_wrap(false);
-                    grid.attach(&l, 2 + i as i32, row, 1, 1);
-                }
-                let groups = shown.iter().zip(&theirs).map(|(g, v)| (g.label.clone(), *v)).collect();
-                grid.attach(&chart::strip(metric, mine, groups), strip_col, row, 1, 1);
-                let note: gtk::Widget = if single {
-                    ui::delta(metric, mine, theirs[0]).upcast()
-                } else {
-                    let closest = mine.and_then(|m| {
-                        shown
-                            .iter()
-                            .zip(&theirs)
-                            .filter_map(|(g, v)| Some((g, (v.as_ref()? - m).abs())))
-                            .min_by(|a, b| a.1.total_cmp(&b.1))
-                            .map(|(g, _)| g.label.clone())
-                    });
-                    ui::styled(&closest.map_or(String::new(), |l| format!("≈ {l}")), &["dim-label", "caption"]).upcast()
-                };
+                let l = ui::styled(&fmt(metric.unit, theirs), &["numeric"]);
+                l.set_xalign(1.0);
+                l.set_wrap(false);
+                grid.attach(&l, 2, row, 1, 1);
+                grid.attach(&chart::strip(metric, mine, vec![(g.label.clone(), theirs)]), 3, row, 1, 1);
+                let note = ui::delta(metric, mine, theirs);
                 note.set_valign(gtk::Align::Center);
-                grid.attach(&note, strip_col + 1, row, 1, 1);
+                grid.attach(&note, 4, row, 1, 1);
                 row += 1;
             }
         }
         let card = ui::card();
         card.set_margin_top(12);
         let legend = ui::styled(
-            if single {
-                "The strip runs from 0 to the row's largest value: the filled dot is you. The last column says which way is better."
-            } else {
-                "The strip runs from 0 to the row's largest value: the filled dot is you, hollow dots are baselines (hover for names)."
-            },
+            "The strip runs from 0 to the row's largest value: the filled dot is you. The last column says which way is better.",
             &["caption", "dim-label"],
         );
         legend.set_margin_bottom(6);

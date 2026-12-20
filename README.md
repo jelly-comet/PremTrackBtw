@@ -23,15 +23,10 @@ cs2a history                           # your saved matches, newest first
 cs2a trends --last 10                  # last 10 matches vs the 10 before, plus per-map results
 cs2a fetch --recent                    # your last 8 matches from CS2's "Your Matches" list
 cs2a fetch --from CSGO-xxxxx-…         # every match since an older share code (demos last ~4 weeks)
-cs2a leetify sync                      # attach Leetify's stats to your saved matches
-cs2a faceit matches <nickname>         # a FACEIT player's recent match rooms, to download demos from
-cs2a faceit import                     # import FACEIT demos from ~/Downloads with every player's level
-cs2a skills [--group lobbies|L10|2.5k] # percentile per skill and your focus areas
-cs2a compare --lobbies                 # vs the other players in your own matches
+cs2a skills                            # percentile per skill and your focus areas
+cs2a compare                           # vs the other players in your own matches
 cs2a deaths                            # how you died in your newest match, death by death
 cs2a review                            # an AI coach's review of your newest match (see "AI review")
-cs2a compare [--level 10]              # your recent matches vs FACEIT players by skill level
-cs2a compare --elo                     # vs level-10 Elo bands: 2.0k, 2.5k, 2.8k, 3.2k+
 cs2a compare --vs donk                 # vs one player's stored matches
 
 ```
@@ -46,7 +41,9 @@ with `--db` or `CS2A_DB`). Every player in the demo is saved, not just you, so
 lobby comparisons are possible later. Demos are identified by a hash of their
 contents, so importing the same file twice does nothing. Bump
 `ANALYSIS_VERSION` in `crates/analysis/src/lib.rs` when metrics change, and
-`cs2a import` will re-analyze any stored demo it comes across again.
+`cs2a import` will re-analyze any stored demo it comes across again; the
+app's Sync does it for every saved match whose demo is still there. A match
+analyzed again keeps its reviews.
 
 Valve demos come with a `.dem.info` file. When it's present, the real match
 time and Valve match ID are read from it. Otherwise the demo file's date is used.
@@ -100,16 +97,15 @@ month, so fetch at least that often.
 
 ## Skills and focus areas
 
-`cs2a skills` ranks your last 10 matches (`--last`) against a group of players.
+`cs2a skills` ranks your last 10 matches (`--last`) against the players in your matches.
 For every metric it shows your value, the group's average, and "better than
-X%": the share of the group's single matches you beat, with Leetify-style
+X%": the share of the group's single matches you beat, with
 words (Poor, Subpar, Average, Good, Great) and the change from your 10 matches
 before. Single matches spread wider than a 10-match average, so percentiles
 lean towards the middle; 80% is a real strength.
 
-The default group is **players in your matches**: everyone else in your saved
-matchmaking games, so roughly your own rank. `--group L10` or an Elo band
-(`--group 2.5k`) ranks you against imported FACEIT players instead.
+The group is everyone else in your saved matchmaking games, so roughly your
+own rank.
 
 Metrics are grouped into skill areas (crosshair placement, reaction, headshots,
 first-bullet accuracy, spray control, counter-strafing, opening duels, trading,
@@ -138,8 +134,7 @@ damage) and every player's deaths.
 
 Place names and who-saw-whom need the map's mesh (`cs2a maps update`).
 Matches saved before this existed have no deaths until their demos are
-analyzed again: `cs2a import` does that for every demo it finds, and keeps
-their Leetify stats.
+analyzed again: `cs2a import` does that for every demo it finds.
 
 ## AI review
 
@@ -148,7 +143,7 @@ third-newest). By default that is **Claude**, through the
 [Claude Code](https://claude.com/claude-code) command and the account it is
 signed in with (`claude auth login`), so reviews count against that account's
 usage. Claude gets the match's stats, every skill against your earlier matches
-(`--last`) and its rank in a group (`--group`, as in `cs2a skills`), every
+(`--last`) and its rank among the players in your matches (as in `cs2a skills`), every
 round, and every one of your deaths as `cs2a deaths` shows them. It writes:
 
 - a summary of how the match went;
@@ -211,8 +206,7 @@ against its checksum. The model is loaded for the one review and unloaded
 again, so it doesn't hold video memory while you play.
 
 Reviews are saved in the match database per model and comparison, so asking
-again shows the saved one at once. They are dropped when the match is analyzed
-again or gets new Leetify stats.
+again shows the saved one at once.
 
 The desktop app shows the same on a match's page, in an **AI review** group
 for the player picked: the saved review, or a button to write one. A dropdown
@@ -233,42 +227,30 @@ earlier ones while Valve still keeps their demos (about four weeks):
   codes are under "Open in CS2" on a Leetify match page, or in CS2's match
   history. Matches you already have are skipped, and expired demos aren't retried.
 
-## Leetify
-
-With `leetify_api_key = "…"` in `~/.config/cs2-demo/fetch.toml` (or
-`LEETIFY_API_KEY`), `cs2a leetify sync` fetches Leetify's stats for your last
-100 matches and stores them with the matching saved matches (same map, score
-and time), for every player in them. It also tries the imported FACEIT demos.
-`cs2a fetch` runs it after importing.
-
-The synced numbers appear as extra metrics in `trends`, `compare` and the
-desktop app, marked "(Leetify)": Leetify rating, preaim, reaction time, accuracy
-when an enemy is spotted, counter-strafing, trade success and flashes leading
-to kills. The app's Overview also shows your overall Leetify ratings. Leetify's
-definitions differ from this tool's (their preaim is not our crosshair angle),
-so the two sets are kept apart rather than merged.
-
-Leetify's developer guidelines ask apps not to store their data beyond an
-8-hour cache; this is a personal tool that does, so the key could be revoked.
-
 ## Desktop app
 
 `cs2a-gnome` is a native GNOME app (GTK 4 and libadwaita) over the same match
 database. It follows the system's dark mode and accent colour, and switches to
-a bottom tab bar in narrow windows. Its five tabs:
+a bottom tab bar in narrow windows. Its six tabs:
 
 - **Overview:** your last 10 matches against the 10 before them, focus areas,
-  your Leetify ratings, what your latest match flagged, and recent matches.
+  your Premier rating, what your latest match flagged, and recent matches.
 - **Matches:** every saved match, filterable by map. Open one for both
   scoreboards and any player's full breakdown, compared with your own average.
-- **Skills:** a percentile for every skill against players in your matches,
-  a FACEIT level or an Elo band, with your focus areas and practice advice.
+  The scoreboards show each player's Premier rating going into the match, with the average per team and for the match.
+- **Maps:** your record, CT and T round win rates, K/D and ADR on every map.
+  Pick a map for a heatmap of where you got your kills and where you died,
+  filterable by side (and by level on Nuke, Train and Vertigo), with the
+  places you die and kill in most. Matches saved before positions were
+  recorded get them at the next sync.
+- **Skills:** a percentile for every skill against the players in your
+  matches, with your focus areas and practice advice.
 - **Trends:** a chart per metric: the line is the average of the last 5
   matches at each point, dots are single matches (win rate has a win/loss
-  strip). Hover for a match's values. An optional reference line shows a
-  group's average.
-- **Compare:** the same comparisons as `cs2a compare` (lobbies, levels, Elo
-  bands, one player), with a dot per baseline on each row.
+  strip). Hover for a match's values. The dashed line is the average of the
+  other players in your matches.
+- **Compare:** your recent matches next to the players in your matches, or
+  one player, with a dot per baseline on each row.
 
 On a match page, each round an AI review says to rewatch opens a **2D replay**
 of that round on the map's radar, starting at the review's time. It shows
@@ -283,12 +265,13 @@ Radar images come from awpy-data (`images.zip`, ~3 MB) and are downloaded the
 first time you open a replay, or with `cs2a maps update`.
 
 The **Sync** button in the header (Ctrl+S) does what `cs2a fetch` does from the
-app: it downloads your new matchmaking demos, analyzes them, then attaches any
-Leetify stats that are ready (it checks Leetify every time, since Leetify takes
-a while to process a match). It never asks for your Steam password: if the
+app: it downloads your new matchmaking demos, analyzes them, analyzes saved
+matches again if an update changed the analysis. It never asks for your Steam password: if the
 saved login has expired, run `cs2a fetch` in a terminal once. While CS2 is
-running it only checks Leetify, because fetching logs your account in and
-could drop you from a match.
+running it fetches nothing, because fetching logs your account in and
+could drop you from a match. When fetching fails (no `fetch.toml`, no
+network), saved matches are still brought up to date. A demo the new analysis
+can't read is left alone until the analysis changes again.
 
 The player button at the top left (Ctrl+P) switches to anyone in your
 database; Ctrl+R reloads after a `cs2a fetch`. It reads `CS2A_DB` like the CLI
@@ -304,48 +287,6 @@ It runs `cargo install` for both crates and writes the launcher with the full
 path to `cs2a-gnome`, because GNOME's session PATH usually doesn't include
 `~/.cargo/bin`. In Claude Code, `/install` does the same and checks the
 prerequisites (GTK 4.18+ and libadwaita 1.7+ development packages) first.
-
-## Comparing with FACEIT levels
-
-`cs2a compare` puts your recent averages next to FACEIT players at each skill
-level (1–10). With `--level N` it shows how far you are from that level. The
-baselines come from FACEIT demos you import: every player in them counts
-towards their own level, and your own games are left out. A level needs at
-least 10 player-matches before it is shown. `--elo` splits level 10 into Elo
-bands (2001–2299, 2300–2649, 2650–2999, 3000+), and `--vs <name>` compares you
-with one player's imported matches, such as a pro's FACEIT games.
-
-**Setup (once):** create a server-side API key at https://developers.faceit.com
-(App Studio → API Keys) and add it to `~/.config/cs2-demo/fetch.toml`:
-
-```toml
-faceit_api_key = "…"
-```
-
-`FACEIT_API_KEY` in the environment works too.
-
-**Collecting demos:**
-
-1. `cs2a faceit matches <nickname>` lists a player's recent match rooms. Use
-   players around the levels you want to compare with, e.g. level-10 players
-   from the FACEIT rankings. Matches already imported are marked ✓.
-2. Open a room and click **Watch demo** to download the `.dem.zst`.
-3. `cs2a faceit import` imports every FACEIT demo in `~/Downloads`, or pass
-   files or folders. It unpacks them to `~/.local/share/cs2-demo/faceit` and
-   asks FACEIT's Data API for each player's level. The file name must still
-   contain the match ID (`1-xxxxxxxx-…`).
-
-Levels and Elo can also come from `~/.local/share/cs2-demo/faceit/matches.json`
-instead of the API (Elo is only available this way), keyed by match ID:
-
-```json
-{"1-…": {"started_at": 1766000000,
-         "players": [{"steamid": "7656…", "level": 10, "elo": 2510}]}}
-```
-
-Demos have to be downloaded by hand because FACEIT's Downloads API, the only
-way to fetch them automatically, isn't accepting new applications. The Data API
-used for levels and match lists is free.
 
 ## Line of sight
 
@@ -373,8 +314,8 @@ placement and reaction look far better than it is.
 |---|---|
 | `crates/analysis` | `analyze(path, maps_dir) -> MatchReport`: awpy stats plus the metrics in `metrics.rs`, line of sight in `engagements.rs` and the coaching rules in `insights.rs` |
 | `crates/store` | SQLite match history: save reports, read a player's matches |
-| `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download, FACEIT Data API, unpacking `.zst`/`.gz`/`.bz2` |
-| `crates/cli` | `cs2a` binary: analyze, fetch, import, history, trends, compare, faceit, maps; its modules double as a library for the app |
+| `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download and unpacking |
+| `crates/cli` | `cs2a` binary: analyze, fetch, import, history, trends, compare, maps; its modules double as a library for the app |
 | `crates/gnome` | `cs2a-gnome`: the GTK 4 / libadwaita desktop app (pages in `src/pages`, charts in `src/chart.rs`) |
 
 Examples in `crates/analysis/examples` help when adding or checking a metric:
@@ -384,11 +325,15 @@ bullet). Run one with `cargo run --release -p cs2-analysis --example <name> -- �
 
 ## Metrics
 
-- **Aim:** accuracy, first-bullet accuracy (first shot after a 0.5 s pause), spray accuracy (bullets 4+ of a full-auto spray), headshot share of hits, kill distance, kills by weapon
+- **Aim:** accuracy, accuracy with an enemy in view, first-bullet accuracy (first shot after a 0.5 s pause), spray accuracy (bullets 4+ of a full-auto spray), headshot share of hits, kill distance, kills by weapon
 - **When an enemy appears:** crosshair distance from their head (median, share within 5°, and whether it sits low), reaction time to your first shot, time to damage
 - **Movement:** shots fired above 34% of the weapon's max speed (missed counter-strafe), mid-air and crouched shots, speed at shot
-- **Utility:** grenades thrown, enemies and teammates flashed, blind seconds, flash assists, HE and fire damage, grenade value still held at death
+- **Utility:** grenades thrown, enemies and teammates flashed, blind seconds, flash assists, flashes that blinded an enemy your team killed while blind, HE and fire damage, grenade value still held at death
 - **Deaths:** traded share, died while blind or reloading
+- **Trading:** teammates' deaths you traded, and your deaths that were traded, counting only those with a teammate within 800 units (about 15 m)
+- **Rating:** one number per match in the style of HLTV's Rating 3.0, whose formula isn't public, so this is the tool's own. Six sub-ratings, each 1.00 for an average match: kills per round (25%) and survival (12%), both weighted by the equipment gap in each fight, damage (15%), KAST (10%), multi-kills (8%) and round swing (30%), which is the impact rating below. The averages come from 500 player-matches around 15,000 Premier rating, where nine in ten matches rate between 0.66 and 1.34. It will not match HLTV's number for the same match
+- **Impact rating:** win probability added per round, in percentage points. Each kill moves the chance of winning the round (from who is alive and whether the bomb is down); the victim loses that change and the enemies who damaged them share it by damage, and planting the bomb earns its change too. The odds are a fit to 8,240 round states from 50 matches around 15,000 Premier rating. Over 459 player-matches it correlated 0.92 with Leetify's rating, which works on the same idea
+- **Premier rating:** read from the demo for every player: the rating going into the match, and the one the game predicted for its result. The app's Overview shows where you stand and Trends charts it match by match
 - **From awpy:** K/D/A, ADR, KAST, HS%, opening duels, multi-kills, clutches
 
 The coaching thresholds in `insights.rs` are rules of thumb until real baselines exist.
@@ -399,5 +344,5 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 2. ~~More metrics: time to damage, crosshair placement, reaction time, spray control~~
 3. ~~Store matches and show trends over time~~
 4. ~~Fetch new matchmaking demos automatically~~ (run by hand; a timer can come later)
-5. ~~Import FACEIT demos to build baselines per skill level~~ (demos downloaded by hand)
+5. ~~Import FACEIT demos to build baselines per skill level~~ (removed again: comparisons use the players in your own matches)
 6. ~~Dashboard~~ (now the `cs2a-gnome` desktop app)

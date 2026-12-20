@@ -3,6 +3,7 @@
 mod ai_review;
 pub mod compare;
 pub mod match_detail;
+pub mod maps;
 pub mod matches;
 pub mod overview;
 mod replay;
@@ -23,11 +24,12 @@ pub fn match_row(app: &Rc<App>, row: &MatchRow) -> adw::ActionRow {
     let r = &m.report;
     let metric = |key| crate::data::metric(key).expect("known metric");
     let subtitle = format!(
-        "{} · {}-{}-{} · ADR {} · HS {} · Xhair {}",
+        "{} · {}-{}-{} · Rating {} · ADR {} · HS {} · Xhair {}",
         date(m.played_at),
         r.stats.kills,
         r.stats.deaths,
         r.stats.assists,
+        fmt(metric("rating").unit, row.values.key("rating")),
         fmt(metric("adr").unit, row.values.key("adr")),
         fmt(metric("head_hits").unit, row.values.key("head_hits")),
         fmt(metric("crosshair").unit, row.values.key("crosshair")),

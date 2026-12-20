@@ -93,7 +93,7 @@ pub fn print_trends(name: &str, matches: &[PlayerMatch], last: usize) {
     print_maps(matches);
 }
 
-/// Stored reports of a group of FACEIT players (a level, an Elo band, or one player).
+/// Stored reports to compare with: the players in your matches, or one player.
 pub struct Baseline {
     pub label: String,
     pub matches: i64,
@@ -104,39 +104,24 @@ pub struct Baseline {
 /// except a single player's own matches.
 pub const MIN_BASELINE_PLAYERS: usize = 10;
 
-/// Your recent matches next to each baseline. With one baseline, also how
-/// far you are from it; with several, which one you're closest to.
-pub fn print_compare(name: &str, mine: &[PlayerMatch], title: &str, baselines: &[Baseline], min_players: usize) {
+/// Your recent matches next to the baseline, and how far you are from it.
+pub fn print_compare(name: &str, mine: &[PlayerMatch], title: &str, base: &Baseline, min_players: usize) {
     let you: Vec<&PlayerReport> = mine.iter().map(|m| &m.report).collect();
-    let (shown, hidden): (Vec<&Baseline>, Vec<&Baseline>) =
-        baselines.iter().partition(|b| !b.reports.is_empty() && b.reports.len() >= min_players);
     println!("{name} · your last {} matches vs {title}", you.len());
-    if !hidden.is_empty() {
-        let hidden: Vec<String> = hidden.iter().map(|b| format!("{} ({})", b.label, b.reports.len())).collect();
-        println!("Not enough data yet (under {min_players} player-matches): {}", hidden.join(", "));
-    }
-    if shown.is_empty() {
-        println!("Import FACEIT demos with `cs2a faceit import` to build baselines.\n");
+    if base.reports.is_empty() || base.reports.len() < min_players {
+        println!("Not enough data yet (under {min_players} player-matches): {} ({})", base.label, base.reports.len());
+        println!("Play or import more matches to build a baseline.\n");
         return;
     }
-    let samples: Vec<String> = shown
-        .iter()
-        .map(|b| match min_players {
-            // A single player: every report is one of their matches.
-            1 => format!("{} in {} matches", b.label, b.matches),
-            _ => format!("{} {} players/{} matches", b.label, b.reports.len(), b.matches),
-        })
-        .collect();
-    println!("Baselines: {}\n", samples.join(" · "));
+    let sample = match min_players {
+        // A single player: every report is one of their matches.
+        1 => format!("{} in {} matches", base.label, base.matches),
+        _ => format!("{} {} players/{} matches", base.label, base.reports.len(), base.matches),
+    };
+    println!("Baselines: {sample}\n");
 
-    let single = shown.len() == 1;
-    let width = shown.iter().map(|b| b.label.chars().count()).max().unwrap_or(0).max(8) + 1;
-    let mut header = format!("  {:<36} {:>9}", "", "You");
-    for b in &shown {
-        header += &format!(" {:>width$}", b.label);
-    }
-    header += if single { "   Difference" } else { "   Closest" };
-    println!("{header}");
+    let width = base.label.chars().count().max(8) + 1;
+    println!("  {:<36} {:>9} {:>width$}   Difference", "", "You", base.label);
 
     let mut area = None;
     for metric in METRICS {
@@ -145,31 +130,19 @@ pub fn print_compare(name: &str, mine: &[PlayerMatch], title: &str, baselines: &
             println!("{}", area_name(metric.area));
         }
         let mine = metric.aggregate(you.iter().copied());
-        let values: Vec<(&str, Option<f64>)> =
-            shown.iter().map(|b| (b.label.as_str(), metric.aggregate(b.reports.iter()))).collect();
-        let mut line = format!("  {:<36} {:>9}", metric.label, mine.map_or("–".into(), |v| fmt(metric, v)));
-        for (_, v) in &values {
-            line += &format!(" {:>width$}", v.map_or("–".into(), |v| fmt(metric, v)));
-        }
-        let note = match mine {
-            Some(m) if single => match values[0].1 {
-                Some(b) if (m - b).abs() >= 0.005 * b.abs().max(1.0) => format!(
-                    "{} {} ({})",
-                    if m > b { "▲" } else { "▼" },
-                    fmt(metric, (m - b).abs()),
-                    if metric.improved(b, m) { "better" } else { "worse" }
-                ),
-                Some(_) => "≈ same".into(),
-                None => String::new(),
-            },
-            Some(m) => values
-                .iter()
-                .filter_map(|&(l, v)| Some((l, (v? - m).abs())))
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map_or(String::new(), |(l, _)| format!("≈ {l}")),
-            None => String::new(),
+        let theirs = metric.aggregate(base.reports.iter());
+        let cell = |v: Option<f64>| v.map_or("–".into(), |v| fmt(metric, v));
+        let note = match (mine, theirs) {
+            (Some(m), Some(b)) if (m - b).abs() >= 0.005 * b.abs().max(1.0) => format!(
+                "{} {} ({})",
+                if m > b { "▲" } else { "▼" },
+                fmt(metric, (m - b).abs()),
+                if metric.improved(b, m) { "better" } else { "worse" }
+            ),
+            (Some(_), Some(_)) => "≈ same".into(),
+            _ => String::new(),
         };
-        println!("{line}   {note}");
+        println!("  {:<36} {:>9} {:>width$}   {note}", metric.label, cell(mine), cell(theirs));
     }
     println!();
 }
@@ -237,10 +210,10 @@ pub fn print_skills(r: &crate::skills::Report) {
     use crate::skills::{MIN_GROUP_SAMPLES, verdict};
     println!(
         "Your last {} matches vs {} ({} player-matches in {} matches)",
-        r.recent, r.group.label, r.group_players, r.group_matches
+        r.recent, crate::skills::GROUP, r.group_players, r.group_matches
     );
     if r.group_players < MIN_GROUP_SAMPLES {
-        println!("Not enough data in this group yet (under {MIN_GROUP_SAMPLES} player-matches).");
+        println!("Not enough matches yet (under {MIN_GROUP_SAMPLES} player-matches).");
         return;
     }
     println!("Percentile = the share of the group's single matches you beat.\n");

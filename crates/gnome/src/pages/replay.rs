@@ -128,10 +128,41 @@ fn clock(seconds: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-struct Level {
-    image: cairo::ImageSurface,
-    /// The lower level: players below this height are drawn on it.
+/// A map's radar images: one, or two for maps with two levels (Nuke,
+/// Train, Vertigo).
+pub(super) struct Level {
+    pub(super) image: cairo::ImageSurface,
+    /// The lower level: anything below this height is drawn on it.
     lower: Option<(cairo::ImageSurface, f32)>,
+}
+
+impl Level {
+    pub(super) fn load(radar: &Radar) -> Result<Level> {
+        Ok(Level {
+            image: surface(&radar.image)?,
+            lower: match &radar.lower {
+                Some((path, split)) => Some((surface(path)?, *split)),
+                None => None,
+            },
+        })
+    }
+
+    pub(super) fn has_lower(&self) -> bool {
+        self.lower.is_some()
+    }
+
+    /// Whether height `z` is on the level shown.
+    pub(super) fn shows(&self, z: f32, lower: bool) -> bool {
+        self.lower.as_ref().is_none_or(|(_, split)| (z < *split) == lower)
+    }
+
+    /// The image of the level shown.
+    pub(super) fn image(&self, lower: bool) -> &cairo::ImageSurface {
+        match &self.lower {
+            Some((surface, _)) if lower => surface,
+            _ => &self.image,
+        }
+    }
 }
 
 struct Viewer {
@@ -176,13 +207,7 @@ fn surface(path: &Path) -> Result<cairo::ImageSurface> {
 impl Viewer {
     fn new(data: ReplayData, moment: &Moment) -> Result<Rc<Self>> {
         let ReplayData { replay, radar, demo } = data;
-        let level = Level {
-            image: surface(&radar.image)?,
-            lower: match &radar.lower {
-                Some((path, split)) => Some((surface(path)?, *split)),
-                None => None,
-            },
-        };
+        let level = Level::load(&radar)?;
         let start = f64::from(replay.tick_at(parse_clock(&moment.time).unwrap_or(0.0)));
         let length = replay.seconds_at(f64::from(replay.last_tick));
         let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, length.max(1.0), 0.1);
@@ -444,18 +469,12 @@ impl Viewer {
         let units = |u: f64| u / f64::from(self.radar.scale) * k;
         let lower = self.lower.get();
         // Things on the other level are drawn faint.
-        let here = |z: f32| match &self.level.lower {
-            Some((_, split)) => (z < *split) == lower,
-            None => true,
-        };
+        let here = |z: f32| self.level.shows(z, lower);
         let faint = |z: f32| if here(z) { 1.0 } else { 0.3 };
 
         cr.set_source_rgb(0.08, 0.08, 0.09);
         let _ = cr.paint();
-        let image = match (&self.level.lower, lower) {
-            (Some((surface, _)), true) => surface,
-            _ => &self.level.image,
-        };
+        let image = self.level.image(lower);
         let _ = cr.save();
         cr.translate(w / 2.0 - cx * k, h / 2.0 - cy * k);
         cr.scale(k, k);
@@ -615,7 +634,7 @@ impl Viewer {
         let r = &self.replay;
         let alive = |side: Side| states.iter().filter(|s| r.players[usize::from(s.player)].side == side).count();
         let mut header = format!("{} · {} T vs {} CT", round_clock(r, now), alive(Side::T), alive(Side::Ct));
-        if self.level.lower.is_some() {
+        if self.level.has_lower() {
             header.push_str(if self.lower.get() { " · lower level" } else { " · upper level" });
         }
         badge(fonts, cr, &header, 12.0, 12.0, 0.0);
@@ -658,7 +677,7 @@ fn grenade_color(kind: GrenadeKind) -> (f64, f64, f64) {
 }
 
 /// "m4a1_silencer" → "M4A1-S", others as the game's short name.
-fn weapon_name(weapon: &str) -> String {
+pub(super) fn weapon_name(weapon: &str) -> String {
     match weapon {
         "m4a1_silencer" => "M4A1-S".into(),
         "usp_silencer" => "USP-S".into(),

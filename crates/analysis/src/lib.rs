@@ -13,10 +13,13 @@ use awpy::{EventDatasetSelection, Parser, Round};
 use serde::{Deserialize, Serialize};
 
 pub mod engagements;
+pub mod impact;
 pub mod insights;
 pub mod metrics;
 pub mod replay;
 pub mod stats;
+pub mod rank;
+pub mod rating;
 pub mod timeline;
 pub mod trends;
 pub mod weapons;
@@ -26,7 +29,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 4;
+pub const ANALYSIS_VERSION: i32 = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -58,6 +61,17 @@ pub enum MatchResult {
     Tie,
 }
 
+impl MatchResult {
+    /// The result of winning `won` rounds and losing `lost`.
+    pub fn of(won: i32, lost: i32) -> MatchResult {
+        match won.cmp(&lost) {
+            std::cmp::Ordering::Greater => MatchResult::Win,
+            std::cmp::Ordering::Less => MatchResult::Loss,
+            std::cmp::Ordering::Equal => MatchResult::Tie,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerReport {
     pub steamid: u64,
@@ -70,10 +84,9 @@ pub struct PlayerReport {
     pub stats: PlayerStats,
     pub metrics: PlayerMetrics,
     pub insights: Vec<Insight>,
-    /// Leetify's numbers for this player in this match, when synced
-    /// (`cs2a leetify sync`): raw fields from their API, fractions as 0–1.
+    /// Matchmaking rank, for demos of ranked modes (analysis version 5 on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub leetify: Option<std::collections::BTreeMap<String, f64>>,
+    pub rank: Option<rank::Rank>,
 }
 
 impl MatchReport {
@@ -114,7 +127,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         .unwrap_or_default();
 
     // Independent passes over the demo, run side by side.
-    let (inputs, (frames, places), smokes, mesh) = std::thread::scope(|scope| {
+    let (inputs, (frames, places), smokes, mesh, ranks) = std::thread::scope(|scope| {
         let mesh = scope.spawn(|| match maps_dir {
             Some(dir) => engagements::load_mesh(dir, &map),
             None => Ok(None),
@@ -122,6 +135,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         let mesh = mesh.join().map_err(|_| anyhow::anyhow!("mesh loading panicked"))??;
         let frames = mesh.is_some().then(|| scope.spawn(|| engagements::frames(&parser)));
         let smokes = mesh.is_some().then(|| scope.spawn(|| parser.smokes()));
+        let ranks = scope.spawn(|| rank::read(&parser));
         // One decode pass for rounds, roster, and fully enriched event rows.
         let inputs = parser
             .player_stats_inputs_selected(None, EventDatasetSelection::ALL)
@@ -135,7 +149,9 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
             Some(h) => h.join().map_err(|_| join("smoke"))?.context("reading smokes")?,
             None => Vec::new(),
         };
-        anyhow::Ok((inputs, (frames, places), smokes, mesh))
+        // Ranks are an extra: a demo whose ranks can't be read is analyzed without them.
+        let ranks = ranks.join().map_err(|_| join("rank"))?.unwrap_or_default();
+        anyhow::Ok((inputs, (frames, places), smokes, mesh, ranks))
     })?;
     let events = inputs.event_datasets();
     let rounds: Vec<&Round> = inputs.rounds().iter().filter(|r| !r.is_knife_round).collect();
@@ -170,6 +186,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         live_windows: &live_windows,
         snapshots: &snapshots,
     };
+    let team_results = team_results(&rounds, &snapshots);
     let mut players: Vec<PlayerReport> = stats
         .iter()
         .filter(|s| s.steamid != 0)
@@ -178,20 +195,19 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
             let metrics = metrics::compute(&metric_inputs, s.steamid, s.rounds_played);
             let insights = insights::evaluate(&stats, &metrics);
             let (rounds_won, rounds_lost) = round_record(&rounds, &snapshots, s.steamid);
+            let result = MatchResult::of(rounds_won, rounds_lost);
+            // The game moves a rating by the team's result, whichever rounds the player was there for.
+            let rated_as = team_results.get(&s.steamid).copied().unwrap_or(result);
             PlayerReport {
                 steamid: s.steamid,
                 name: s.name.clone(),
                 rounds_won,
                 rounds_lost,
-                result: match rounds_won.cmp(&rounds_lost) {
-                    std::cmp::Ordering::Greater => MatchResult::Win,
-                    std::cmp::Ordering::Less => MatchResult::Loss,
-                    std::cmp::Ordering::Equal => MatchResult::Tie,
-                },
+                result,
                 stats,
                 metrics,
                 insights,
-                leetify: None,
+                rank: ranks.get(&s.steamid).map(|r| r.rank(rated_as)),
             }
         })
         .collect();
@@ -202,7 +218,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
             .then(b.stats.adr.total_cmp(&a.stats.adr))
     });
 
-    let timeline = timeline::build(&timeline::Inputs {
+    let timeline_inputs = timeline::Inputs {
         tickrate,
         rounds: &rounds,
         kills: &events.kills,
@@ -212,7 +228,14 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         sightings: &sightings,
         frames: &frames,
         places: &places,
-    });
+    };
+    let timeline = timeline::build(&timeline_inputs);
+    let impact = impact::compute(&timeline_inputs);
+    let ratings = rating::compute(&timeline, &players.iter().map(|p| (p.steamid, &p.stats)).collect(), &impact);
+    for p in &mut players {
+        p.metrics.impact = impact.get(&p.steamid).copied().unwrap_or_default();
+        p.metrics.rating = ratings.get(&p.steamid).copied().unwrap_or_default();
+    }
 
     Ok(MatchReport {
         timeline,
@@ -250,6 +273,41 @@ fn round_record(
     (won, lost)
 }
 
+/// How the match ended for each player's team. A player's own record
+/// ([`round_record`]) only has the rounds they were connected for, so it can
+/// say they won a match their team lost.
+fn team_results(
+    rounds: &[&Round],
+    snapshots: &HashMap<(i32, u64), awpy::PlayerState>,
+) -> HashMap<u64, MatchResult> {
+    // Teams swap sides at half time, so follow the players: whoever shares a
+    // side with a player already placed is on that player's team.
+    let mut teams: HashMap<u64, usize> = HashMap::new();
+    let mut won = [0; 2];
+    for r in rounds {
+        let live = timeline::live_tick(r);
+        let mut present: Vec<(u64, &str)> = snapshots
+            .iter()
+            .filter(|((tick, _), s)| *tick == live && !timeline::side(s.side).is_empty())
+            .map(|((_, steamid), s)| (*steamid, timeline::side(s.side)))
+            .collect();
+        if present.is_empty() {
+            continue;
+        }
+        present.sort_unstable();
+        let placed = present.iter().find_map(|(id, side)| Some((*side, *teams.get(id)?)));
+        let (side, team) = placed.unwrap_or(("T", 0));
+        for (id, theirs) in &present {
+            teams.entry(*id).or_insert(if *theirs == side { team } else { 1 - team });
+        }
+        match timeline::side(Some(r.winner_side.as_str())) {
+            "" => {}
+            winner => won[if winner == side { team } else { 1 - team }] += 1,
+        }
+    }
+    teams.into_iter().map(|(id, team)| (id, MatchResult::of(won[team], won[1 - team]))).collect()
+}
+
 /// Valve match demos come with a `<demo>.dem.info` protobuf holding the match
 /// time, match ID and scores.
 fn read_match_info(demo: &Path) -> Option<awpy_proto::proto::CDataGccStrike15V2MatchInfo> {
@@ -263,4 +321,50 @@ fn read_match_info(demo: &Path) -> Option<awpy_proto::proto::CDataGccStrike15V2M
 fn file_mtime(path: &Path) -> Option<i64> {
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
     Some(modified.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use awpy::PlayerState;
+
+    const T: &str = "terrorist";
+    const CT: &str = "counter-terrorist";
+
+    #[test]
+    fn a_team_result_counts_the_rounds_a_player_missed() {
+        // Players 1 and 2 against 8, swapping sides after round 2. Player 2
+        // is gone for rounds 2 to 4, which their team loses.
+        let round = |n: i32, winner: &str| Round {
+            round_num: n,
+            start_tick: Some(n * 1000),
+            freeze_end_tick: Some(n * 1000 + 100),
+            end_tick: n * 1000 + 900,
+            winner_side: winner.into(),
+            ..Default::default()
+        };
+        let rounds = [round(1, T), round(2, CT), round(3, T), round(4, T), round(5, CT)];
+        let rounds: Vec<&Round> = rounds.iter().collect();
+        let mut snapshots = HashMap::new();
+        for r in &rounds {
+            let (ours, theirs) = if r.round_num <= 2 { (T, CT) } else { (CT, T) };
+            let tick = timeline::live_tick(r);
+            let mut add = |steamid: u64, side: &'static str| {
+                let state = PlayerState { tick, steamid: Some(steamid), side: Some(side), health: 100, ..Default::default() };
+                snapshots.insert((tick, steamid), state);
+            };
+            add(1, ours);
+            add(8, theirs);
+            if !(2..=4).contains(&r.round_num) {
+                add(2, ours);
+            }
+        }
+
+        assert_eq!(round_record(&rounds, &snapshots, 1), (2, 3));
+        assert_eq!(round_record(&rounds, &snapshots, 2), (2, 0), "only the rounds they were there for");
+        let results = team_results(&rounds, &snapshots);
+        assert_eq!(results[&1], MatchResult::Loss);
+        assert_eq!(results[&2], MatchResult::Loss, "their team lost 2-3");
+        assert_eq!(results[&8], MatchResult::Win);
+    }
 }

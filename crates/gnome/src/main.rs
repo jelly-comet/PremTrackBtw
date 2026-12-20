@@ -8,14 +8,13 @@ mod settings;
 mod ui;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use adw::prelude::*;
 use anyhow::{Result, anyhow};
@@ -25,14 +24,12 @@ use gtk::{gio, glib};
 
 use crate::data::Summary;
 use crate::settings::Settings;
+use crate::ui::plural;
 
 const APP_ID: &str = "io.github.cs2a.Dashboard";
-const LEETIFY_CACHE: Duration = Duration::from_secs(3600);
 
 type LocalFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 type Render = fn(Rc<App>) -> LocalFuture<Result<gtk::Widget>>;
-/// Leetify profiles by SteamID64 (`None`: no API key), kept for an hour.
-type LeetifyCache = HashMap<u64, (Instant, Rc<Option<cs2_fetch::leetify::Profile>>)>;
 
 fn main() -> glib::ExitCode {
     gio::resources_register_include!("cs2a.gresource").expect("bundled resources");
@@ -85,7 +82,6 @@ pub struct App {
     pages: Vec<Page>,
     summary: RefCell<Option<(u64, Rc<Summary>)>>,
     players: RefCell<Rc<Vec<KnownPlayer>>>,
-    leetify: RefCell<LeetifyCache>,
 }
 
 impl App {
@@ -100,9 +96,10 @@ impl App {
         }
 
         let stack = adw::ViewStack::builder().vexpand(true).build();
-        let tabs: [(&str, &str, &str, Render); 5] = [
+        let tabs: [(&str, &str, &str, Render); 6] = [
             ("overview", "Overview", "go-home-symbolic", pages::overview::render),
             ("matches", "Matches", "view-list-symbolic", pages::matches::render),
+            ("maps", "Maps", "mark-location-symbolic", pages::maps::render),
             ("skills", "Skills", "cs2a-skills-symbolic", pages::skills::render),
             ("trends", "Trends", "cs2a-trends-symbolic", pages::trends::render),
             ("compare", "Compare", "cs2a-compare-symbolic", pages::compare::render),
@@ -195,7 +192,6 @@ impl App {
             pages,
             summary: RefCell::new(None),
             players: RefCell::new(Rc::new(Vec::new())),
-            leetify: RefCell::new(HashMap::new()),
             sync_button,
             syncing: Cell::new(false),
         });
@@ -332,7 +328,7 @@ impl App {
         self.reload();
     }
 
-    /// Download new matches from Steam and Leetify's stats, showing how far
+    /// Download new matches from Steam, showing how far
     /// it is on the Sync button, then reload if anything changed.
     pub fn sync(self: &Rc<Self>) {
         if self.syncing.replace(true) {
@@ -381,8 +377,7 @@ impl App {
             app.sync_button.set_tooltip_text(Some(SYNC_TOOLTIP));
             match result {
                 Ok(synced) => {
-                    let leetify_updated = matches!(&synced.leetify, Some(Ok(l)) if l.synced + l.faceit > 0);
-                    if synced.added > 0 || leetify_updated {
+                    if synced.added + synced.updated > 0 {
                         app.reload();
                     }
                     for line in sync_report(&synced) {
@@ -397,7 +392,6 @@ impl App {
     /// Forget everything read from the database and render the visible tab again.
     pub fn reload(self: &Rc<Self>) {
         self.summary.replace(None);
-        self.leetify.borrow_mut().clear();
         self.load_players();
         self.invalidate();
     }
@@ -490,17 +484,6 @@ impl App {
         Ok(s)
     }
 
-    pub async fn leetify(&self, steamid: u64) -> Result<Rc<Option<cs2_fetch::leetify::Profile>>> {
-        if let Some((at, p)) = self.leetify.borrow().get(&steamid)
-            && at.elapsed() < LEETIFY_CACHE
-        {
-            return Ok(p.clone());
-        }
-        let p = Rc::new(background(move || data::leetify(steamid)).await?);
-        self.leetify.borrow_mut().insert(steamid, (Instant::now(), p.clone()));
-        Ok(p)
-    }
-
     pub fn players(&self) -> Rc<Vec<KnownPlayer>> {
         self.players.borrow().clone()
     }
@@ -539,38 +522,40 @@ impl App {
         let page = pages::match_detail::page(self.clone(), id);
         self.nav.push(&page);
     }
-
-    pub fn open_uri(&self, uri: &str) {
-        gtk::UriLauncher::new(uri).launch(Some(&self.window), gio::Cancellable::NONE, |_| {});
-    }
 }
 
 /// Run `f` on a worker thread, so the window stays responsive.
 const SYNC_ICON: &str = "emblem-synchronizing-symbolic";
-const SYNC_TOOLTIP: &str = "Sync: new matches from Steam, stats from Leetify (Ctrl+S)";
+const SYNC_TOOLTIP: &str = "Sync: new matches from Steam (Ctrl+S)";
 
 fn sync_step(step: Step) -> String {
     match step {
         Step::Steam => "Checking Steam…".into(),
-        Step::Analyzing { done, total } => format!("Analyzing {} of {total}…", done + 1),
-        Step::Leetify => "Checking Leetify…".into(),
+        Step::Analyzing { done, total } => format!("Analyzing new matches, {done} of {total}…"),
+        Step::Updating { done, total } => format!("Updating saved matches, {done} of {total}…"),
     }
 }
 
 /// What a sync did, a toast per line.
 fn sync_report(synced: &Synced) -> Vec<String> {
-    let mut lines = vec![match synced.added {
-        _ if synced.cs2_running => "Close CS2 to fetch new matches: fetching logs your account in and could drop you from a match".to_string(),
-        0 => "No new matches".to_string(),
-        1 => "1 new match".to_string(),
-        n => format!("{n} new matches"),
-    }];
-    match &synced.leetify {
-        Some(Ok(l)) if l.synced + l.faceit > 0 => {
-            lines[0].push_str(&format!(" · Leetify stats for {}", plural(l.synced + l.faceit, "match", "matches")));
-        }
-        Some(Ok(_)) | None => {}
-        Some(Err(e)) => lines.push(format!("Leetify: {e:#}")),
+    let mut lines = Vec::new();
+    // Why nothing was fetched, if so: the rest of the sync still ran.
+    if synced.cs2_running {
+        lines.push("Close CS2 to fetch new matches: fetching logs your account in and could drop you from a match".to_string());
+    } else if let Some(error) = &synced.fetch_error {
+        lines.push(format!("Couldn't fetch new matches: {error}"));
+    }
+    let mut done = Vec::new();
+    if synced.added > 0 {
+        done.push(plural(synced.added, "new match", "new matches"));
+    }
+    if synced.updated > 0 {
+        done.push(format!("{} updated", plural(synced.updated, "saved match", "saved matches")));
+    }
+    if !done.is_empty() {
+        lines.push(done.join(" · "));
+    } else if lines.is_empty() {
+        lines.push("No new matches".to_string());
     }
     if !synced.failed.is_empty() {
         lines.push(format!(
@@ -581,10 +566,24 @@ fn sync_report(synced: &Synced) -> Vec<String> {
     lines
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
-
 pub async fn background<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     gio::spawn_blocking(f).await.map_err(|_| anyhow!("the database read crashed"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sync_says_why_nothing_was_fetched_and_what_it_still_did() {
+        let report = |synced: Synced| sync_report(&synced);
+        assert_eq!(report(Synced::default()), ["No new matches"]);
+        assert_eq!(report(Synced { added: 1, updated: 2, ..Default::default() }), ["1 new match · 2 saved matches updated"]);
+        let offline = Synced { fetch_error: Some("no network".into()), updated: 1, ..Default::default() };
+        assert_eq!(report(offline), ["Couldn't fetch new matches: no network", "1 saved match updated"]);
+        let failed = Synced { fetch_error: Some("no network".into()), failed: vec!["a.dem: broken".into()], ..Default::default() };
+        assert_eq!(report(failed).len(), 2, "no \"No new matches\" when Steam wasn't asked");
+        let playing = Synced { cs2_running: true, ..Default::default() };
+        assert!(report(playing)[0].starts_with("Close CS2"));
+    }
 }

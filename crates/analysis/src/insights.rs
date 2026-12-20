@@ -1,7 +1,6 @@
 //! Turn a player's numbers into "what to work on" and "what went well".
 //!
-//! The thresholds are rough rules of thumb for now. Once FACEIT demos are
-//! imported, they should come from real baselines per skill level instead.
+//! The thresholds are rough rules of thumb.
 
 use crate::stats::PlayerStats;
 use serde::{Deserialize, Serialize};

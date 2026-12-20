@@ -1,4 +1,4 @@
-//! Overview: headline numbers for your last 10 matches, focus areas, Leetify
+//! Overview: headline numbers for your last 10 matches, focus areas,
 //! ratings, what your latest match flagged, and your recent matches.
 
 use std::rc::Rc;
@@ -12,16 +12,17 @@ use crate::data::{self, metric};
 use crate::ui::{self, date, fmt, map_name};
 use crate::{App, LocalFuture, background};
 
-const TILES: [&str; 10] = [
+const TILES: [&str; 11] = [
+    "rating",
     "win_rate",
     "kd",
     "adr",
-    "leetify_rating",
+    "impact",
     "head_hits",
     "crosshair",
     "ttd",
-    "leetify_counter_strafing",
     "moving_first_shots",
+    "trade_kills",
     "utility_damage",
 ];
 
@@ -51,6 +52,9 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         let before = s.matches.len().saturating_sub(10).min(10);
         content.append(&ui::section_title(&format!("Your last {recent} matches")));
         let tiles = ui::flow();
+        if let Some(tile) = premier_tile(&s) {
+            ui::flow_add(&tiles, &tile, 170);
+        }
         for key in TILES {
             let m = metric(key).expect("known metric");
             if s.all.get(m).is_none() {
@@ -71,9 +75,6 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         let focus = adw::Bin::new();
         content.append(&focus);
         load_focus(&app, &focus, s.steamid);
-        let leetify = adw::Bin::new();
-        content.append(&leetify);
-        load_leetify(&app, &leetify, s.steamid);
 
         let insights = &latest.m.report.insights;
         let pick = |v| insights.iter().filter(|i| i.verdict == v).collect::<Vec<_>>();
@@ -103,13 +104,37 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
     })
 }
 
-/// The three weakest skill areas, against the group picked on Skills.
+/// The Premier rating after the latest Premier match, and how it moved over
+/// the last 10 of them.
+fn premier_tile(s: &data::Summary) -> Option<gtk::Box> {
+    let ratings: Vec<i32> =
+        s.matches.iter().filter_map(|m| m.m.report.rank.as_ref()?.premier()).take(11).collect();
+    let now = *ratings.first()?;
+    let note = match ratings.last().filter(|_| ratings.len() > 1) {
+        Some(&then) => {
+            let (diff, played) = (now - then, ratings.len() - 1);
+            let (arrow, class) = match diff {
+                0 => ("≈", "dim-label"),
+                d if d > 0 => ("▲", "success"),
+                _ => ("▼", "error"),
+            };
+            let b = ui::hbox(4);
+            b.append(&ui::styled(&format!("{arrow} {}", ui::grouped(diff.abs())), &[class, "caption"]));
+            b.append(&ui::styled(&format!("over {played} matches"), &["caption", "dim-label"]));
+            b.upcast::<gtk::Widget>()
+        }
+        None => ui::styled("after your latest Premier match", &["caption", "dim-label"]).upcast(),
+    };
+    Some(ui::tile("Premier rating", &ui::grouped(now), &note))
+}
+
+/// The three weakest skill areas.
 fn load_focus(app: &Rc<App>, bin: &adw::Bin, steamid: u64) {
-    let (db, group) = (app.db.clone(), app.settings.borrow().skills_group.clone());
+    let db = app.db.clone();
     let (bin, weak) = (bin.clone(), Rc::downgrade(app));
     glib::spawn_future_local(async move {
-        let Ok(k) = background(move || data::skills(&db, steamid, &group, 10)).await else { return };
-        if k.report.families.is_empty() {
+        let Ok(report) = background(move || data::skills(&db, steamid, 10)).await else { return };
+        if report.families.is_empty() {
             return;
         }
         let b = ui::vbox(6);
@@ -119,61 +144,14 @@ fn load_focus(app: &Rc<App>, bin: &adw::Bin, steamid: u64) {
             }
         }));
         b.append(&ui::styled(
-            &format!("Your last {} matches vs {}", k.report.recent, k.report.group.label),
+            &format!("Your last {} matches vs {}", report.recent, cs2_cli::skills::GROUP),
             &["dim-label"],
         ));
         let cards = ui::flow();
-        for f in k.report.families.iter().take(3) {
+        for f in report.families.iter().take(3) {
             ui::flow_add(&cards, &super::skills::focus_card(f), 300);
         }
         b.append(&cards);
-        bin.set_child(Some(&b));
-    });
-}
-
-/// Leetify's overall ratings, when there's an API key.
-fn load_leetify(app: &Rc<App>, bin: &adw::Bin, steamid: u64) {
-    let (bin, app) = (bin.clone(), app.clone());
-    glib::spawn_future_local(async move {
-        let profile = match app.leetify(steamid).await {
-            Ok(p) => p,
-            Err(e) => {
-                let l = ui::styled(&format!("Leetify: {e:#}"), &["dim-label", "caption"]);
-                l.set_margin_top(12);
-                bin.set_child(Some(&l));
-                return;
-            }
-        };
-        let Some(p) = profile.as_ref() else { return };
-        let b = ui::vbox(6);
-        let weak = Rc::downgrade(&app);
-        b.append(&ui::section_header("Leetify", "Profile", move || {
-            if let Some(app) = weak.upgrade() {
-                app.open_uri(&format!("https://leetify.com/app/profile/{steamid}"));
-            }
-        }));
-        let rating = |k: &str| p.rating.get(k).copied().flatten();
-        let rank = |k: &str| p.ranks.get(k).and_then(|v| v.as_f64());
-        let score = |v: Option<f64>| v.map_or("–".into(), |v| format!("{v:.0}"));
-        let pct = |v: Option<f64>| ui::signed(v.map(|v| v * 100.0));
-        let note = |t: &str| ui::styled(t, &["caption", "dim-label"]).upcast::<gtk::Widget>();
-        let tiles = ui::flow();
-        let mut items = vec![
-            ("Leetify rating", ui::signed(rank("leetify")), "average per match"),
-            ("Aim", score(rating("aim")), "rating, 0–100"),
-            ("Positioning", score(rating("positioning")), "rating, 0–100"),
-            ("Utility", score(rating("utility")), "rating, 0–100"),
-            ("Clutching", pct(rating("clutch")), "rating"),
-            ("Opening duels", pct(rating("opening")), "rating"),
-        ];
-        if let Some(premier) = rank("premier").filter(|&p| p > 0.0) {
-            items.push(("Premier", format!("{premier:.0}"), "current rating"));
-        }
-        for (title, value, hint) in items {
-            ui::flow_add(&tiles, &ui::tile(title, &value, &note(hint)), 170);
-        }
-        b.append(&tiles);
-        b.append(&ui::styled("Data provided by Leetify.", &["caption", "dim-label"]));
         bin.set_child(Some(&b));
     });
 }

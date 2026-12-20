@@ -54,12 +54,11 @@ pub fn load(store: &Store, steamid: u64, which: Which) -> Result<MatchDeaths> {
     .with_context(|| format!("no such match; you have {} saved", mine.len()))?
     .clone();
     let timeline = store.timeline(played.match_id)?.with_context(|| {
-        "this match was analyzed before deaths were recorded; run `cs2a import` \
-         (or `cs2a faceit import` for FACEIT demos) to analyze your demos again"
+        "this match was analyzed before deaths were recorded; run `cs2a import` to analyze your demos again"
     })?;
     let names = store
         .stored_match(played.match_id)?
-        .map(|m| m.players.into_iter().map(|p| (p.report.steamid, p.report.name)).collect())
+        .map(|m| m.players.into_iter().map(|p| (p.steamid, p.name)).collect())
         .unwrap_or_default();
     Ok(MatchDeaths { played, timeline, names })
 }

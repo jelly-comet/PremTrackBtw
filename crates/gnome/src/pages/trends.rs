@@ -22,36 +22,19 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
             ));
         }
         let (db, steamid) = (app.db.clone(), s.steamid);
-        let refs = background(move || data::references(&db, steamid)).await?;
-        let chosen = app.settings.borrow().trend_reference.clone();
-        let reference = refs.iter().find(|g| Some(&g.label) == chosen.as_ref());
+        let reference = background(move || data::reference(&db, steamid)).await?;
+        let reference = reference.as_ref();
 
         let content = ui::vbox(6);
         content.append(&ui::styled("Trends", &["title-1"]));
-        content.append(&ui::styled(
-            &format!("{} matches, oldest to newest. Lines are the average of 5 matches; dots are single matches.", s.matches.len()),
-            &["dim-label"],
-        ));
-        let controls = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).margin_top(12).build();
-        controls.add_css_class("boxed-list");
-        let mut names = vec!["None".to_string()];
-        names.extend(refs.iter().map(|g| g.label.clone()));
-        let selected = reference.and_then(|r| refs.iter().position(|g| g.label == r.label)).map_or(0, |i| i + 1);
-        let weak = Rc::downgrade(&app);
-        let labels = names.clone();
-        let row = ui::combo_row("Reference line", &names, selected, move |i| {
-            if let Some(app) = weak.upgrade() {
-                app.settings.borrow_mut().trend_reference = (i > 0).then(|| labels[i].clone());
-                app.settings.borrow().save();
-                app.refresh("trends");
-            }
-        });
-        if refs.is_empty() {
-            row.set_subtitle("Import FACEIT demos to add level baselines");
-            row.set_sensitive(false);
+        let mut about = format!(
+            "{} matches, oldest to newest. Lines are the average of 5 matches; dots are single matches.",
+            s.matches.len()
+        );
+        if reference.is_some() {
+            about.push_str(" The dashed line is the average of the other players in your matches.");
         }
-        controls.append(&row);
-        content.append(&controls);
+        content.append(&ui::styled(&about, &["dim-label"]));
 
         // Oldest first.
         let series: Vec<&data::MatchRow> = s.matches.iter().rev().collect();
@@ -64,7 +47,12 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
                 let t = ui::styled(metric.label, &["heading"]);
                 t.set_hexpand(true);
                 head.append(&t);
-                head.append(&ui::styled(&fmt(metric.unit, s.last5.get(metric)), &["metric-value"]));
+                let headline = if metric.is_standing() {
+                    s.matches.iter().find_map(|m| m.values.get(metric))
+                } else {
+                    s.last5.get(metric)
+                };
+                head.append(&ui::styled(&fmt(metric.unit, headline), &["metric-value"]));
                 card.append(&head);
                 card.append(&ui::styled(
                     if metric.better == cs2_analysis::trends::Better::Higher { "Higher is better" } else { "Lower is better" },
@@ -74,7 +62,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
                     .iter()
                     .map(|m| Point {
                         value: m.values.get(metric),
-                        average: m.rolling.get(metric),
+                        average: if metric.is_standing() { m.values.get(metric) } else { m.rolling.get(metric) },
                         result: m.m.report.result,
                         label: format!("{} · {}", date(m.m.played_at), map_name(&m.m.map)),
                     })

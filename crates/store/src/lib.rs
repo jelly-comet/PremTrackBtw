@@ -5,7 +5,6 @@
 //! JSON. Demos are identified by a hash of their contents, so importing the
 //! same file twice (even renamed) is a no-op.
 
-use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
 
@@ -57,8 +56,7 @@ const MIGRATIONS: &[&str] = &[r#"
 "#, r#"
     ALTER TABLE matches ADD COLUMN leetify_id TEXT;
 "#, r#"
-    -- AI reviews, kept so a match is only reviewed once per model. Re-analyzing
-    -- a match deletes its row in `matches`, and its reviews with it.
+    -- AI reviews, kept so a match is only reviewed once per model.
     CREATE TABLE reviews (
         match_id   INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
         steamid    INTEGER NOT NULL,
@@ -73,6 +71,23 @@ const MIGRATIONS: &[&str] = &[r#"
 "#, r#"
     -- Rounds and deaths as JSON; NULL for matches analyzed before they existed.
     ALTER TABLE matches ADD COLUMN timeline TEXT;
+"#, r#"
+    -- FACEIT demos and what FACEIT said about their players are no longer kept.
+    DELETE FROM reviews WHERE match_id IN (SELECT id FROM matches WHERE faceit_match_id IS NOT NULL);
+    DELETE FROM player_matches WHERE match_id IN (SELECT id FROM matches WHERE faceit_match_id IS NOT NULL);
+    DELETE FROM matches WHERE faceit_match_id IS NOT NULL;
+    DROP INDEX player_matches_faceit_level;
+    ALTER TABLE player_matches DROP COLUMN faceit_level;
+    ALTER TABLE player_matches DROP COLUMN faceit_elo;
+    ALTER TABLE matches DROP COLUMN faceit_match_id;
+    ALTER TABLE matches DROP COLUMN source;
+"#, r#"
+    -- Leetify links are no longer kept either.
+    ALTER TABLE matches DROP COLUMN leetify_id;
+"#, r#"
+    -- The analysis version that couldn't read the match's demo again, so it
+    -- isn't tried at every sync; NULL when none failed.
+    ALTER TABLE matches ADD COLUMN failed_version INTEGER;
 "#];
 
 pub struct Store {
@@ -90,41 +105,11 @@ pub struct PlayerMatch {
     pub report: PlayerReport,
 }
 
-/// Where a match came from, beyond what the demo itself says.
-#[derive(Debug, Clone, Default)]
-pub struct MatchMeta {
-    /// FACEIT match ID, for FACEIT demos.
-    pub faceit_match_id: Option<String>,
-    /// FACEIT skill level (1–10) per SteamID64, for FACEIT demos.
-    pub faceit_levels: HashMap<u64, u8>,
-    /// FACEIT Elo per SteamID64, where known.
-    pub faceit_elos: HashMap<u64, u32>,
-}
-
-/// A set of FACEIT players to compare with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Group {
-    Level(u8),
-    /// Elo from `min` up to and including `max`.
-    Elo { min: u32, max: Option<u32> },
-    /// Everyone else in this player's own (non-FACEIT) matches: teammates and
-    /// opponents at their skill level.
-    Lobbies(u64),
-}
-
-/// Stored reports of one [`Group`].
+/// Stored reports of a group of players.
 #[derive(Debug, Clone)]
 pub struct GroupReports {
     pub reports: Vec<PlayerReport>,
-    pub matches: i64,
-}
-
-/// How much baseline data there is for one FACEIT level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LevelSample {
-    pub level: u8,
-    /// Player-matches at this level.
-    pub players: i64,
+    /// Matches the reports come from.
     pub matches: i64,
 }
 
@@ -159,17 +144,8 @@ pub struct StoredMatch {
     pub rounds: i32,
     pub played_at: i64,
     pub duration_s: f64,
-    pub source: String,
-    pub faceit_match_id: Option<String>,
-    pub leetify_id: Option<String>,
-    pub players: Vec<StoredPlayer>,
-}
-
-#[derive(Debug, Clone)]
-pub struct StoredPlayer {
-    pub report: PlayerReport,
-    pub faceit_level: Option<u8>,
-    pub faceit_elo: Option<u32>,
+    /// Most kills first.
+    pub players: Vec<PlayerReport>,
 }
 
 /// A player in the database and how many matches they have.
@@ -178,19 +154,6 @@ pub struct KnownPlayer {
     pub steamid: u64,
     pub name: String,
     pub matches: i64,
-}
-
-/// What identifies a stored match when lining it up with another source.
-#[derive(Debug, Clone)]
-pub struct MatchKey {
-    pub id: i64,
-    pub map: String,
-    pub played_at: i64,
-    pub duration_s: f64,
-    /// Final score, highest first.
-    pub scores: (i32, i32),
-    pub faceit_match_id: Option<String>,
-    pub leetify_id: Option<String>,
 }
 
 /// What [`Store::save`] did.
@@ -216,13 +179,23 @@ impl Store {
         Self::init(Connection::open_in_memory()?)
     }
 
-    fn init(conn: Connection) -> Result<Self> {
+    fn init(mut conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "foreign_keys", true)?;
-        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
-            conn.execute_batch(sql)
-                .with_context(|| format!("running database migration {}", i + 1))?;
-            conn.pragma_update(None, "user_version", i as i64 + 1)?;
+        let version = |conn: &Connection| conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0));
+        // The write lock is only taken when there is something to migrate.
+        while (version(&conn)? as usize) < MIGRATIONS.len() {
+            // A migration and its version number are one transaction: it is
+            // never left half done, and of two connections opened at once
+            // (the app reads on several threads) only one runs it. The other
+            // waits for the lock, then finds the version already moved on.
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let current = version(&tx)?;
+            if let Some(sql) = MIGRATIONS.get(current as usize) {
+                tx.execute_batch(sql)
+                    .with_context(|| format!("running database migration {}", current + 1))?;
+                tx.pragma_update(None, "user_version", current + 1)?;
+            }
+            tx.commit()?;
         }
         Ok(Self { conn })
     }
@@ -239,81 +212,59 @@ impl Store {
             .optional()?)
     }
 
-    /// The FACEIT match ID a stored demo was saved with: `None` if the demo
-    /// isn't stored, `Some(None)` if it's stored without one.
-    pub fn faceit_match_id(&self, demo_hash: &str) -> Result<Option<Option<String>>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT faceit_match_id FROM matches WHERE demo_hash = ?1",
-                [demo_hash],
-                |r| r.get(0),
-            )
-            .optional()?)
-    }
-
-    /// Store a match, replacing an earlier analysis of the same demo.
+    /// Store a match. An earlier analysis of the same demo is replaced in
+    /// place: the match keeps its ID and its reviews.
     pub fn save(
         &mut self,
         demo_hash: &str,
         demo_path: &Path,
         report: &MatchReport,
-        meta: &MatchMeta,
     ) -> Result<Saved> {
         let tx = self.conn.transaction()?;
-        // Leetify's stats come from their API, not the demo: keep them when
-        // the demo is analyzed again.
-        let leetify_id: Option<String> = tx
-            .query_row("SELECT leetify_id FROM matches WHERE demo_hash = ?1", [demo_hash], |r| r.get(0))
-            .optional()?
-            .flatten();
-        let mut leetify: HashMap<u64, std::collections::BTreeMap<String, f64>> = HashMap::new();
-        if leetify_id.is_some() {
-            let mut read = tx.prepare(
-                "SELECT p.report FROM player_matches p JOIN matches m ON m.id = p.match_id WHERE m.demo_hash = ?1",
-            )?;
-            for json in read.query_map([demo_hash], |r| r.get::<_, String>(0))? {
-                let old: PlayerReport = serde_json::from_str(&json?)?;
-                if let Some(stats) = old.leetify {
-                    leetify.insert(old.steamid, stats);
-                }
+        let existing: Option<i64> =
+            tx.query_row("SELECT id FROM matches WHERE demo_hash = ?1", [demo_hash], |r| r.get(0)).optional()?;
+        let values = params![
+            demo_hash,
+            demo_path.to_string_lossy(),
+            report.valve_match_id.map(|id| id as i64),
+            report.map,
+            report.rounds,
+            report.tickrate,
+            report.duration_seconds,
+            report.played_at,
+            cs2_analysis::ANALYSIS_VERSION,
+            serde_json::to_string(&report.timeline)?,
+        ];
+        let match_id = match existing {
+            Some(id) => {
+                tx.execute(
+                    "UPDATE matches SET demo_path = ?2, valve_match_id = ?3, map = ?4, rounds = ?5,
+                         tickrate = ?6, duration_s = ?7, played_at = ?8, analyzed_at = unixepoch(),
+                         analysis_version = ?9, timeline = ?10, failed_version = NULL
+                     WHERE demo_hash = ?1",
+                    values,
+                )?;
+                tx.execute("DELETE FROM player_matches WHERE match_id = ?1", [id])?;
+                id
             }
-        }
-        let replaced = tx.execute("DELETE FROM matches WHERE demo_hash = ?1", [demo_hash])? > 0;
-        tx.execute(
-            "INSERT INTO matches (demo_hash, demo_path, source, valve_match_id, faceit_match_id,
-                 map, rounds, tickrate, duration_s, played_at, analyzed_at, analysis_version,
-                 leetify_id, timeline)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, unixepoch(), ?11, ?12, ?13)",
-            params![
-                demo_hash,
-                demo_path.to_string_lossy(),
-                if meta.faceit_match_id.is_some() { "faceit" } else { "local" },
-                report.valve_match_id.map(|id| id as i64),
-                meta.faceit_match_id,
-                report.map,
-                report.rounds,
-                report.tickrate,
-                report.duration_seconds,
-                report.played_at,
-                cs2_analysis::ANALYSIS_VERSION,
-                leetify_id,
-                serde_json::to_string(&report.timeline)?,
-            ],
-        )?;
-        let match_id = tx.last_insert_rowid();
+            None => {
+                tx.execute(
+                    "INSERT INTO matches (demo_hash, demo_path, valve_match_id, map, rounds, tickrate,
+                         duration_s, played_at, analyzed_at, analysis_version, timeline)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9, ?10)",
+                    values,
+                )?;
+                tx.last_insert_rowid()
+            }
+        };
+        let replaced = existing.is_some();
         {
             let mut insert = tx.prepare(
                 "INSERT INTO player_matches (match_id, steamid, name, result, rounds_won,
-                     rounds_lost, kills, deaths, assists, adr, kast, report, faceit_level,
-                     faceit_elo)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                     rounds_lost, kills, deaths, assists, adr, kast, report)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             )?;
             for p in &report.players {
-                let mut p = p.clone();
-                if p.leetify.is_none() {
-                    p.leetify = leetify.remove(&p.steamid);
-                }
                 insert.execute(params![
                     match_id,
                     p.steamid as i64,
@@ -327,8 +278,6 @@ impl Store {
                     p.stats.adr,
                     p.stats.kast,
                     serde_json::to_string(&p)?,
-                    meta.faceit_levels.get(&p.steamid),
-                    meta.faceit_elos.get(&p.steamid),
                 ])?;
             }
         }
@@ -385,8 +334,7 @@ impl Store {
         let Some(mut m) = self
             .conn
             .query_row(
-                "SELECT map, rounds, played_at, duration_s, source, faceit_match_id, leetify_id
-                 FROM matches WHERE id = ?1",
+                "SELECT map, rounds, played_at, duration_s FROM matches WHERE id = ?1",
                 [id],
                 |r| {
                     Ok(StoredMatch {
@@ -395,9 +343,6 @@ impl Store {
                         rounds: r.get(1)?,
                         played_at: r.get(2)?,
                         duration_s: r.get(3)?,
-                        source: r.get(4)?,
-                        faceit_match_id: r.get(5)?,
-                        leetify_id: r.get(6)?,
                         players: Vec::new(),
                     })
                 },
@@ -406,18 +351,12 @@ impl Store {
         else {
             return Ok(None);
         };
-        let mut stmt = self.conn.prepare(
-            "SELECT report, faceit_level, faceit_elo FROM player_matches
-             WHERE match_id = ?1 ORDER BY kills DESC",
-        )?;
-        let rows = stmt.query_map([id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<u8>>(1)?, r.get::<_, Option<u32>>(2)?))
-        })?;
-        for row in rows {
-            let (json, faceit_level, faceit_elo) = row?;
-            let report = serde_json::from_str(&json)
-                .with_context(|| format!("reading stored report for match {id}"))?;
-            m.players.push(StoredPlayer { report, faceit_level, faceit_elo });
+        let mut stmt =
+            self.conn.prepare("SELECT report FROM player_matches WHERE match_id = ?1 ORDER BY kills DESC")?;
+        for json in stmt.query_map([id], |r| r.get::<_, String>(0))? {
+            m.players.push(
+                serde_json::from_str(&json?).with_context(|| format!("reading stored report for match {id}"))?,
+            );
         }
         Ok(Some(m))
     }
@@ -442,53 +381,14 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Whether a FACEIT match is already stored.
-    pub fn faceit_match_imported(&self, faceit_match_id: &str) -> Result<bool> {
-        Ok(self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM matches WHERE faceit_match_id = ?1)",
-            [faceit_match_id],
-            |r| r.get(0),
-        )?)
-    }
-
-    /// How many players and matches each FACEIT level has, lowest level first.
-    pub fn level_samples(&self) -> Result<Vec<LevelSample>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT faceit_level, count(*), count(DISTINCT match_id) FROM player_matches
-             WHERE faceit_level IS NOT NULL GROUP BY faceit_level ORDER BY faceit_level",
+    /// The reports of everyone else in `steamid`'s matches: teammates and
+    /// opponents at their skill level.
+    pub fn lobby_reports(&self, steamid: u64) -> Result<GroupReports> {
+        let rows = self.rows(
+            "SELECT match_id, report FROM player_matches
+             WHERE steamid != ?1 AND match_id IN (SELECT match_id FROM player_matches WHERE steamid = ?1)",
+            params![steamid as i64],
         )?;
-        let rows = stmt.query_map([], |r| {
-            Ok(LevelSample { level: r.get(0)?, players: r.get(1)?, matches: r.get(2)? })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
-    /// Every stored report of a player at a FACEIT level, except `exclude`'s.
-    pub fn level_reports(&self, level: u8, exclude: Option<u64>) -> Result<Vec<PlayerReport>> {
-        Ok(self.group_reports(Group::Level(level), exclude)?.reports)
-    }
-
-    /// Every stored report of a player in `group`, except `exclude`'s.
-    pub fn group_reports(&self, group: Group, exclude: Option<u64>) -> Result<GroupReports> {
-        let exclude = exclude.map_or(-1, |id| id as i64);
-        let rows: Vec<(i64, String)> = match group {
-            Group::Level(l) => self.rows(
-                "SELECT match_id, report FROM player_matches
-                 WHERE faceit_level = ?1 AND steamid != ?2",
-                params![l, exclude],
-            )?,
-            Group::Elo { min, max } => self.rows(
-                "SELECT match_id, report FROM player_matches
-                 WHERE faceit_elo BETWEEN ?1 AND ?2 AND steamid != ?3",
-                params![min, max.map_or(i64::MAX, i64::from), exclude],
-            )?,
-            Group::Lobbies(steamid) => self.rows(
-                "SELECT p.match_id, p.report FROM player_matches p JOIN matches m ON m.id = p.match_id
-                 WHERE m.source = 'local' AND p.steamid != ?1 AND p.steamid != ?2
-                   AND p.match_id IN (SELECT match_id FROM player_matches WHERE steamid = ?1)",
-                params![steamid as i64, exclude],
-            )?,
-        };
         let mut reports = Vec::new();
         let mut matches = std::collections::HashSet::new();
         for (match_id, json) in rows {
@@ -498,61 +398,28 @@ impl Store {
         Ok(GroupReports { reports, matches: matches.len() as i64 })
     }
 
-    /// Every stored match's identifying details.
-    pub fn match_keys(&self) -> Result<Vec<MatchKey>> {
+    /// Where the demos of matches analyzed by an older version of the
+    /// analysis were when they were saved, leaving out those this version
+    /// already failed to read again ([`Store::mark_unreadable`]).
+    pub fn outdated(&self) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
-            // The score as seen by the player who was there longest.
-            "SELECT m.id, m.map, m.played_at, m.duration_s, m.faceit_match_id, m.leetify_id,
-                    (SELECT rounds_won FROM player_matches WHERE match_id = m.id
-                     ORDER BY rounds_won + rounds_lost DESC LIMIT 1),
-                    (SELECT rounds_lost FROM player_matches WHERE match_id = m.id
-                     ORDER BY rounds_won + rounds_lost DESC LIMIT 1)
-             FROM matches m",
+            "SELECT demo_path FROM matches
+             WHERE analysis_version < ?1 AND (failed_version IS NULL OR failed_version < ?1)
+             ORDER BY played_at DESC",
         )?;
-        let rows = stmt.query_map([], |r| {
-            let (a, b): (i32, i32) = (r.get(6)?, r.get(7)?);
-            Ok(MatchKey {
-                id: r.get(0)?,
-                map: r.get(1)?,
-                played_at: r.get(2)?,
-                duration_s: r.get(3)?,
-                faceit_match_id: r.get(4)?,
-                leetify_id: r.get(5)?,
-                scores: (a.max(b), a.min(b)),
-            })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let rows = stmt.query_map([cs2_analysis::ANALYSIS_VERSION], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Attach Leetify's per-player stats to a stored match. Players Leetify
-    /// doesn't list are left as they are.
-    pub fn set_leetify(
-        &mut self,
-        match_id: i64,
-        leetify_id: &str,
-        players: &HashMap<u64, std::collections::BTreeMap<String, f64>>,
-    ) -> Result<usize> {
-        let tx = self.conn.transaction()?;
-        tx.execute("UPDATE matches SET leetify_id = ?1 WHERE id = ?2", params![leetify_id, match_id])?;
-        // New stats change what a review would say.
-        tx.execute("DELETE FROM reviews WHERE match_id = ?1", [match_id])?;
-        let mut updated = 0;
-        {
-            let mut read = tx.prepare("SELECT steamid, report FROM player_matches WHERE match_id = ?1")?;
-            let rows: Vec<(i64, String)> = read
-                .query_map([match_id], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<Result<_, _>>()?;
-            let mut write = tx.prepare("UPDATE player_matches SET report = ?1 WHERE match_id = ?2 AND steamid = ?3")?;
-            for (steamid, json) in rows {
-                let Some(stats) = players.get(&(steamid as u64)) else { continue };
-                let mut report: PlayerReport = serde_json::from_str(&json)?;
-                report.leetify = Some(stats.clone());
-                write.execute(params![serde_json::to_string(&report)?, match_id, steamid])?;
-                updated += 1;
-            }
-        }
-        tx.commit()?;
-        Ok(updated)
+    /// Remember that this version of the analysis couldn't read the demo at
+    /// `demo_path` again: its outdated matches stay as they are until the
+    /// analysis changes.
+    pub fn mark_unreadable(&self, demo_path: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE matches SET failed_version = ?1 WHERE demo_path = ?2 AND analysis_version < ?1",
+            params![cs2_analysis::ANALYSIS_VERSION, demo_path],
+        )?;
+        Ok(())
     }
 
     /// Where the match's demo was when it was saved.
@@ -657,7 +524,7 @@ mod tests {
             stats: PlayerStats { kills, ..Default::default() },
             metrics: PlayerMetrics::default(),
             insights: vec![],
-            leetify: None,
+            rank: None,
         }
     }
 
@@ -676,29 +543,25 @@ mod tests {
     }
 
     #[test]
-    fn analyzing_again_keeps_leetify_stats_and_stores_the_timeline() -> Result<()> {
+    fn analyzing_again_stores_the_new_report_and_timeline() -> Result<()> {
         use cs2_analysis::timeline::Death;
 
         let mut store = Store::open_in_memory()?;
         let Saved::Inserted(id) =
-            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3), player(2, "q", 1)]), &MatchMeta::default())?
+            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3), player(2, "q", 1)]))?
         else {
             panic!("expected an insert")
         };
         assert_eq!(store.timeline(id)?, Some(Timeline::default()));
-        store.set_leetify(id, "leetify-1", &[(1, [("leetify_rating".to_string(), 0.05)].into())].into())?;
 
         let mut again = report(1, vec![player(1, "p", 4), player(2, "q", 1)]);
         again.timeline.deaths.push(Death { round: 3, victim: 2, killer: Some(1), ..Default::default() });
-        let Saved::Replaced(new_id) = store.save("a", Path::new("a.dem"), &again, &MatchMeta::default())? else {
+        let Saved::Replaced(new_id) = store.save("a", Path::new("a.dem"), &again)? else {
             panic!("expected a replacement")
         };
         let stored = store.stored_match(new_id)?.expect("stored");
-        assert_eq!(stored.leetify_id.as_deref(), Some("leetify-1"));
-        let p = stored.players.iter().find(|p| p.report.steamid == 1).expect("player 1");
-        assert_eq!(p.report.stats.kills, 4, "the new analysis");
-        assert_eq!(p.report.leetify.as_ref().and_then(|l| l.get("leetify_rating")), Some(&0.05));
-        assert!(stored.players.iter().find(|p| p.report.steamid == 2).expect("player 2").report.leetify.is_none());
+        let p = stored.players.iter().find(|p| p.steamid == 1).expect("player 1");
+        assert_eq!(p.stats.kills, 4, "the new analysis");
         assert_eq!(store.timeline(new_id)?.expect("timeline").deaths[0].round, 3);
         assert_eq!(store.timeline(999)?, None);
         Ok(())
@@ -708,8 +571,8 @@ mod tests {
     fn saves_and_reads_back_newest_first() -> Result<()> {
         let mut store = Store::open_in_memory()?;
         let me = 76561198000000001;
-        store.save("a", Path::new("a.dem"), &report(100, vec![player(me, "me", 10)]), &MatchMeta::default())?;
-        store.save("b", Path::new("b.dem"), &report(200, vec![player(me, "me", 20), player(2, "x", 5)]), &MatchMeta::default())?;
+        store.save("a", Path::new("a.dem"), &report(100, vec![player(me, "me", 10)]))?;
+        store.save("b", Path::new("b.dem"), &report(200, vec![player(me, "me", 20), player(2, "x", 5)]))?;
 
         let matches = store.player_matches(me, None)?;
         assert_eq!(matches.iter().map(|m| m.report.stats.kills).collect::<Vec<_>>(), [20, 10]);
@@ -722,8 +585,8 @@ mod tests {
     #[test]
     fn saving_the_same_demo_replaces_it() -> Result<()> {
         let mut store = Store::open_in_memory()?;
-        assert!(matches!(store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]), &MatchMeta::default())?, Saved::Inserted(_)));
-        assert!(matches!(store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 4)]), &MatchMeta::default())?, Saved::Replaced(_)));
+        assert!(matches!(store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]))?, Saved::Inserted(_)));
+        assert!(matches!(store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 4)]))?, Saved::Replaced(_)));
         assert_eq!(store.match_count()?, 1);
         assert_eq!(store.demo_paths()?, ["a.dem".to_string()].into());
         assert_eq!(store.player_matches(1, None)?[0].report.stats.kills, 4);
@@ -733,75 +596,30 @@ mod tests {
     }
 
     #[test]
-    fn faceit_levels_feed_baselines() -> Result<()> {
+    fn counts_matches_and_knows_valve_ids() -> Result<()> {
         let mut store = Store::open_in_memory()?;
         let me = 76561198000000001;
-        let meta = MatchMeta {
-            faceit_match_id: Some("1-abc".into()),
-            faceit_levels: [(me, 5), (2, 10), (3, 10)].into(),
-            faceit_elos: [(2, 2100), (3, 2900)].into(),
-        };
-        let players = vec![player(me, "me", 1), player(2, "a", 20), player(3, "b", 30), player(4, "nolevel", 0)];
-        store.save("f", Path::new("f.dem"), &report(1, players), &meta)?;
-        store.save("v", Path::new("v.dem"), &report(2, vec![player(2, "a", 9)]), &MatchMeta::default())?;
-
-        assert_eq!(
-            store.level_samples()?,
-            [LevelSample { level: 5, players: 1, matches: 1 }, LevelSample { level: 10, players: 2, matches: 1 }]
-        );
-        let mut tens: Vec<i32> = store.level_reports(10, Some(me))?.iter().map(|r| r.stats.kills).collect();
-        tens.sort();
-        assert_eq!(tens, [20, 30]);
-        assert!(store.level_reports(5, Some(me))?.is_empty(), "you are left out of your own baseline");
-        let band = store.group_reports(Group::Elo { min: 2500, max: None }, None)?;
-        assert_eq!((band.reports.len(), band.reports[0].stats.kills, band.matches), (1, 30, 1));
-        assert_eq!(store.group_reports(Group::Elo { min: 2000, max: Some(2100) }, None)?.reports.len(), 1);
-        // Player 2 played the FACEIT match and a local one with nobody else.
-        assert!(store.group_reports(Group::Lobbies(2), None)?.reports.is_empty(), "FACEIT matches aren't lobbies");
-        assert_eq!(store.faceit_match_id("f")?, Some(Some("1-abc".into())));
-        assert_eq!(store.faceit_match_id("v")?, Some(None));
-        assert_eq!(store.faceit_match_id("none")?, None);
-        assert!(store.faceit_match_imported("1-abc")?);
+        store.save("f", Path::new("f.dem"), &report(1, vec![player(me, "me", 1), player(2, "a", 20)]))?;
+        store.save("v", Path::new("v.dem"), &report(2, vec![player(2, "a", 9)]))?;
         assert_eq!(store.player_match_count(2)?, 2);
         assert_eq!(store.player_match_count(me)?, 1);
         assert_eq!(store.player_match_count(999)?, 0);
         assert!(store.valve_match_ids()?.contains(&3842710995680100754));
-
-        let keys = store.match_keys()?;
-        let k = keys.iter().find(|k| k.faceit_match_id.as_deref() == Some("1-abc")).unwrap();
-        let id = k.id;
-        assert_eq!((k.scores, k.leetify_id.as_deref()), ((13, 7), None));
-        let stats: HashMap<u64, std::collections::BTreeMap<String, f64>> =
-            [(2, [("preaim".to_string(), 9.5)].into())].into();
-        assert_eq!(store.set_leetify(id, "lf-1", &stats)?, 1);
-        let m = store.stored_match(id)?.unwrap();
-        let bob = m.players.iter().find(|p| p.report.steamid == 2).unwrap();
-        assert_eq!(bob.report.leetify.as_ref().unwrap()["preaim"], 9.5);
-        assert!(m.players.iter().find(|p| p.report.steamid == me).unwrap().report.leetify.is_none());
-        assert_eq!(store.match_keys()?.iter().find(|k| k.id == id).unwrap().leetify_id.as_deref(), Some("lf-1"));
-        assert!(!store.faceit_match_imported("1-zzz")?);
         Ok(())
     }
 
     #[test]
     fn reads_whole_matches_and_lists_players() -> Result<()> {
         let mut store = Store::open_in_memory()?;
-        let meta = MatchMeta {
-            faceit_match_id: Some("1-x".into()),
-            faceit_levels: [(2, 9)].into(),
-            faceit_elos: [(2, 1900)].into(),
-        };
         let Saved::Inserted(id) =
-            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "alice", 5), player(2, "bob", 9)]), &meta)?
+            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "alice", 5), player(2, "bob", 9)]))?
         else {
             panic!("expected an insert")
         };
-        store.save("b", Path::new("b.dem"), &report(2, vec![player(1, "alice2", 3)]), &MatchMeta::default())?;
+        store.save("b", Path::new("b.dem"), &report(2, vec![player(1, "alice2", 3)]))?;
 
         let m = store.stored_match(id)?.expect("stored");
-        assert_eq!((m.source.as_str(), m.faceit_match_id.as_deref()), ("faceit", Some("1-x")));
-        assert_eq!(m.players[0].report.name, "bob", "sorted by kills");
-        assert_eq!((m.players[0].faceit_level, m.players[0].faceit_elo), (Some(9), Some(1900)));
+        assert_eq!(m.players[0].name, "bob", "sorted by kills");
         assert!(store.stored_match(999)?.is_none());
 
         let all = store.players("", 10)?;
@@ -814,7 +632,7 @@ mod tests {
     fn reviews_are_kept_per_model_and_version() -> Result<()> {
         let mut store = Store::open_in_memory()?;
         let Saved::Inserted(id) =
-            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]), &MatchMeta::default())?
+            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]))?
         else {
             panic!("expected an insert")
         };
@@ -827,31 +645,123 @@ mod tests {
         assert_eq!(store.review(ReviewKey { compared: "L10/10", ..key })?, None);
         assert_eq!(store.review(ReviewKey { version: "2.1", ..key })?, None, "written for an older prompt");
 
-        // New Leetify stats or a new analysis make the review out of date.
-        store.set_leetify(id, "leetify-1", &HashMap::new())?;
-        assert_eq!(store.review(key)?, None);
+        // Reading the demo again keeps it: the match is still the same match,
+        // and a review takes long to write.
         store.save_review(key, "{}", "{}")?;
-        let Saved::Replaced(new_id) =
-            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 4)]), &MatchMeta::default())?
+        let Saved::Replaced(same_id) =
+            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 4)]))?
         else {
             panic!("expected a replacement")
         };
-        assert_eq!(store.review(ReviewKey { match_id: new_id, ..key })?, None);
-        let left: i64 = store.conn.query_row("SELECT count(*) FROM reviews", [], |r| r.get(0))?;
-        assert_eq!(left, 0);
+        assert_eq!(same_id, id);
+        assert!(store.review(key)?.is_some());
         Ok(())
     }
 
     #[test]
-    fn match_keys_use_one_sides_score() -> Result<()> {
+    fn older_analyses_are_outdated_until_saved_again() -> Result<()> {
         let mut store = Store::open_in_memory()?;
-        let mut loser = player(2, "b", 3);
-        (loser.rounds_won, loser.rounds_lost) = (7, 13);
-        let mut late_joiner = player(3, "c", 1);
-        (late_joiner.rounds_won, late_joiner.rounds_lost) = (2, 3);
-        store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "a", 9), loser, late_joiner]), &MatchMeta::default())?;
-        assert_eq!(store.match_keys()?[0].scores, (13, 7));
-        let lobby = store.group_reports(Group::Lobbies(1), None)?;
+        let Saved::Inserted(id) = store.save("a", Path::new("a.dem"), &report(500, vec![player(1, "p", 3)]))? else {
+            panic!("expected an insert")
+        };
+        store.conn.execute("UPDATE matches SET analysis_version = 1", [])?;
+        assert_eq!(store.outdated()?, ["a.dem".to_string()]);
+        store.save("a", Path::new("a.dem"), &report(900, vec![player(1, "p", 5)]))?;
+        assert!(store.outdated()?.is_empty());
+        let stored = store.stored_match(id)?.expect("stored");
+        assert_eq!((stored.played_at, stored.players[0].stats.kills), (900, 5));
+        Ok(())
+    }
+
+    #[test]
+    fn a_demo_that_cannot_be_read_again_is_not_outdated_until_the_analysis_changes() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]))?;
+        store.save("b", Path::new("b.dem"), &report(2, vec![player(1, "p", 3)]))?;
+        store.conn.execute("UPDATE matches SET analysis_version = 1", [])?;
+        store.mark_unreadable("a.dem")?;
+        assert_eq!(store.outdated()?, ["b.dem".to_string()]);
+        // As if an older version had failed: this one tries again.
+        store.conn.execute("UPDATE matches SET failed_version = ?1", [cs2_analysis::ANALYSIS_VERSION - 1])?;
+        assert_eq!(store.outdated()?, ["b.dem".to_string(), "a.dem".to_string()]);
+        // Saved after all: nothing is left of the failure.
+        store.mark_unreadable("a.dem")?;
+        store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 4)]))?;
+        let failed: Option<i32> =
+            store.conn.query_row("SELECT failed_version FROM matches WHERE demo_hash = 'a'", [], |r| r.get(0))?;
+        assert_eq!(failed, None);
+        Ok(())
+    }
+
+    /// Where the migration that removes FACEIT is in [`MIGRATIONS`].
+    fn faceit_migration() -> usize {
+        MIGRATIONS.iter().position(|sql| sql.contains("DROP COLUMN faceit_level")).expect("the FACEIT migration")
+    }
+
+    #[test]
+    fn connections_opened_at_once_migrate_only_once() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("cs2-store-migrate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("m.db");
+        {
+            // A database from before the migrations that can't run twice.
+            let conn = Connection::open(&path)?;
+            conn.pragma_update(None, "journal_mode", "WAL")?;
+            let before = faceit_migration();
+            for sql in &MIGRATIONS[..before] {
+                conn.execute_batch(sql)?;
+            }
+            conn.pragma_update(None, "user_version", before as i64)?;
+        }
+        let opened: Vec<Result<i64>> = std::thread::scope(|scope| {
+            let threads: Vec<_> =
+                (0..8).map(|_| scope.spawn(|| Store::open(&path).and_then(|store| store.match_count()))).collect();
+            threads.into_iter().map(|t| t.join().expect("no panic")).collect()
+        });
+        for result in opened {
+            assert_eq!(result?, 0);
+        }
+        let store = Store::open(&path)?;
+        let version: i64 = store.conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        assert_eq!(version as usize, MIGRATIONS.len());
+        drop(store);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_faceit_migration_removes_only_faceit_matches() -> Result<()> {
+        // A database as it was before FACEIT was removed.
+        let conn = Connection::open_in_memory()?;
+        let before = faceit_migration();
+        for sql in &MIGRATIONS[..before] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", before as i64)?;
+        conn.execute_batch(
+            "INSERT INTO matches (id, demo_hash, demo_path, source, faceit_match_id, map, rounds, tickrate,
+                 duration_s, played_at, analyzed_at, analysis_version)
+             VALUES (1, 'a', 'a.dem', 'local', NULL, 'de_mirage', 20, 64, 1800, 1, 1, 1),
+                    (2, 'f', 'f.dem', 'faceit', '1-abc', 'de_nuke', 20, 64, 1800, 2, 2, 1);
+             INSERT INTO player_matches (match_id, steamid, name, result, rounds_won, rounds_lost, kills,
+                 deaths, assists, adr, kast, report, faceit_level, faceit_elo)
+             VALUES (1, 7, 'me', 'win', 13, 7, 9, 9, 9, 80, 70, '{}', NULL, NULL),
+                    (2, 8, 'pro', 'win', 13, 7, 9, 9, 9, 80, 70, '{}', 10, 3000);
+             INSERT INTO reviews VALUES (1, 7, 'm', 'c', 'v', '{}', '{}', 1), (2, 8, 'm', 'c', 'v', '{}', '{}', 1);",
+        )?;
+        let store = Store::init(conn)?;
+        let count = |table: &str| store.conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0));
+        assert_eq!((count("matches")?, count("player_matches")?, count("reviews")?), (1, 1, 1));
+        assert_eq!(store.match_count()?, 1);
+        assert_eq!(store.demo_path(1)?.as_deref(), Some("a.dem"));
+        Ok(())
+    }
+
+    #[test]
+    fn lobbies_leave_the_player_out() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "a", 9), player(2, "b", 3), player(3, "c", 1)]))?;
+        let lobby = store.lobby_reports(1)?;
         assert_eq!((lobby.reports.len(), lobby.matches), (2, 1));
         Ok(())
     }
@@ -862,7 +772,7 @@ mod tests {
         let path = dir.join("m.db");
         {
             let mut store = Store::open(&path)?;
-            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]), &MatchMeta::default())?;
+            store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]))?;
         }
         let store = Store::open(&path)?;
         assert_eq!(store.match_count()?, 1);

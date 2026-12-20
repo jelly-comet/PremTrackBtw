@@ -17,7 +17,7 @@ use awpy::{Entity, Parser, Smoke, cell_to_world};
 use serde::{Deserialize, Serialize};
 
 const PAWN: &str = "CCSPlayerPawn";
-const CONTROLLER: &str = "CCSPlayerController";
+pub(crate) const CONTROLLER: &str = "CCSPlayerController";
 const ORIGIN: &str = "CBodyComponent.m_skeletonInstance.m_vecOrigin";
 /// Eye height above the origin, standing and crouched.
 const EYE_STANDING: f32 = 64.0;

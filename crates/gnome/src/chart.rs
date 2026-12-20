@@ -212,12 +212,14 @@ pub fn trend(metric: &'static Metric, points: Vec<Point>, reference: Option<(Str
         let Some(i) = d.nearest(x as f64, area.width() as f64) else { return false };
         let p = &d.points[i];
         let single = if d.win_rate() { crate::ui::result_word(p.result).to_string() } else { fmt(d.metric.unit, p.value) };
-        tooltip.set_markup(Some(&format!(
-            "{}\nThis match: <b>{}</b>\n5-match average: <b>{}</b>",
-            gtk::glib::markup_escape_text(&p.label),
-            gtk::glib::markup_escape_text(&single),
-            gtk::glib::markup_escape_text(&fmt(d.metric.unit, p.average)),
-        )));
+        let label = gtk::glib::markup_escape_text(&p.label);
+        let single = gtk::glib::markup_escape_text(&single);
+        tooltip.set_markup(Some(&if d.metric.is_standing() {
+            format!("{label}\nAfter this match: <b>{single}</b>")
+        } else {
+            let average = fmt(d.metric.unit, p.average);
+            format!("{label}\nThis match: <b>{single}</b>\n5-match average: <b>{}</b>", gtk::glib::markup_escape_text(&average))
+        }));
         true
     });
     area
