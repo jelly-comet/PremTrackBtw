@@ -99,6 +99,11 @@ pub struct App {
     sync_button: gtk::Button,
     /// The sidebar's title, whose subtitle shows a sync's progress.
     sidebar_title: adw::WindowTitle,
+    /// Over the page: shows a sync's progress while the sidebar is out of sight.
+    sync_banner: adw::Banner,
+    split: adw::NavigationSplitView,
+    /// How far a sync is, while one runs.
+    sync_step: Cell<Option<Step>>,
     syncing: Cell<bool>,
     player_list: gtk::ListBox,
     pages: Vec<Page>,
@@ -177,6 +182,7 @@ impl App {
 
         // Shows the title of the page it is on, the tab's.
         let header = adw::HeaderBar::new();
+        let sync_banner = adw::Banner::new("");
 
         let player_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
         player_list.add_css_class("navigation-sidebar");
@@ -209,6 +215,7 @@ impl App {
 
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
+        toolbar.add_top_bar(&sync_banner);
         toolbar.set_content(Some(&stack));
         let content_page = adw::NavigationPage::builder().title("cs2a").tag("content").child(&toolbar).build();
         let split = adw::NavigationSplitView::builder()
@@ -253,6 +260,9 @@ impl App {
             players: RefCell::new(Rc::new(Vec::new())),
             sync_button,
             sidebar_title,
+            sync_banner,
+            split,
+            sync_step: Cell::new(None),
             syncing: Cell::new(false),
             downloads: RefCell::default(),
             gpu: Default::default(),
@@ -290,8 +300,8 @@ impl App {
         sidebar_list.connect_row_activated(glib::clone!(
             #[weak(rename_to = stack)]
             app.stack,
-            #[weak]
-            split,
+            #[weak(rename_to = split)]
+            app.split,
             move |_, row| {
                 if let Some((name, ..)) = TABS.get(row.index() as usize) {
                     stack.set_visible_child_name(name);
@@ -337,6 +347,14 @@ impl App {
                     app.player_button.popdown();
                     app.set_player(id);
                 }
+            }
+        });
+
+        // Progress moves between the sidebar and the banner over the page with it.
+        let weak = Rc::downgrade(&app);
+        app.split.connect_collapsed_notify(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.show_sync_step();
             }
         });
 
@@ -444,29 +462,43 @@ impl App {
         self.reload();
     }
 
-    /// Download new matches from Steam, with a spinner on the Sync button
-    /// and how far it is under the sidebar's title, then reload if anything
-    /// changed.
+    /// Show how far a sync is: under the sidebar's title, and while the
+    /// sidebar is collapsed out of sight, in a banner over the page too.
+    fn show_sync_step(&self) {
+        let step = self.sync_step.get();
+        self.sidebar_title.set_subtitle(&step.map(sync_step).unwrap_or_default());
+        let tooltip = step.map_or_else(|| SYNC_TOOLTIP.to_string(), sync_tooltip);
+        self.sync_button.set_tooltip_text(Some(&tooltip));
+        if step.is_some() {
+            self.sync_banner.set_title(&tooltip);
+        }
+        self.sync_banner.set_revealed(step.is_some() && self.split.is_collapsed());
+    }
+
+    /// Download new matches from Steam, showing how far it is (see
+    /// [`Self::show_sync_step`]) and a spinner on the Sync button, then
+    /// reload if anything changed.
     pub fn sync(self: &Rc<Self>) {
         if self.syncing.replace(true) {
             return;
         }
         self.sync_button.set_child(Some(&adw::Spinner::new()));
-        self.sidebar_title.set_subtitle(&sync_step(Step::Steam));
-        self.sync_button.set_tooltip_text(Some(&sync_tooltip(Step::Steam)));
+        self.sync_step.set(Some(Step::Steam));
+        self.show_sync_step();
 
-        // The worker reports its step; the sidebar's title shows it.
+        // The worker reports its step; the window shows it.
         let step = Arc::new(Mutex::new(Step::Steam));
         let done = Arc::new(AtomicBool::new(false));
-        let (shown, finished) = (step.clone(), done.clone());
-        let (title, button) = (self.sidebar_title.clone(), self.sync_button.clone());
+        let (shown, finished, weak) = (step.clone(), done.clone(), Rc::downgrade(self));
         glib::timeout_add_local(Duration::from_millis(150), move || {
-            if finished.load(Ordering::Relaxed) {
+            let Some(app) = weak.upgrade().filter(|_| !finished.load(Ordering::Relaxed)) else {
                 return glib::ControlFlow::Break;
-            }
-            if let Ok(step) = shown.lock() {
-                title.set_subtitle(&sync_step(*step));
-                button.set_tooltip_text(Some(&sync_tooltip(*step)));
+            };
+            if let Ok(step) = shown.lock()
+                && app.sync_step.get() != Some(*step)
+            {
+                app.sync_step.set(Some(*step));
+                app.show_sync_step();
             }
             glib::ControlFlow::Continue
         });
@@ -490,8 +522,8 @@ impl App {
             let Some(app) = weak.upgrade() else { return };
             app.syncing.set(false);
             app.sync_button.set_icon_name(SYNC_ICON);
-            app.sidebar_title.set_subtitle("");
-            app.sync_button.set_tooltip_text(Some(SYNC_TOOLTIP));
+            app.sync_step.set(None);
+            app.show_sync_step();
             match result {
                 Ok(synced) => {
                     if synced.added + synced.updated > 0 {
