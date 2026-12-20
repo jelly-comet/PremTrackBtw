@@ -56,18 +56,19 @@ missing=0
 need() { # need <what> <ok?> <hint>
   if [ "$2" = 1 ]; then echo "ok    $1"; else echo "MISSING $1: $3"; missing=1; fi
 }
-has() { command -v "$1" >/dev/null 2>&1 && echo 1 || echo 0; }
+ok() { "$@" >/dev/null 2>&1 && echo 1 || echo 0; } # 1 if the command succeeds
+has() { ok command -v "$1"; }
 
 need cargo "$(has cargo)" "install Rust from https://rustup.rs"
 if [ "$mode" != cli ]; then
   need pkg-config "$(has pkg-config)" "install pkg-config (Arch: pkgconf)"
   need glib-compile-resources "$(has glib-compile-resources)" "install glib2 development files"
   if command -v pkg-config >/dev/null; then
-    gtk_ok=$(pkg-config --atleast-version=4.18 gtk4 && echo 1 || echo 0)
-    adw_ok=$(pkg-config --atleast-version=1.7 libadwaita-1 && echo 1 || echo 0)
-    need "GTK 4.18+ ($(pkg-config --modversion gtk4 2>/dev/null || echo none))" "$gtk_ok" \
+    need "GTK 4.18+ ($(pkg-config --modversion gtk4 2>/dev/null || echo none))" \
+      "$(ok pkg-config --atleast-version=4.18 gtk4)" \
       "Arch: pacman -S gtk4 · Fedora: dnf install gtk4-devel · Debian/Ubuntu: apt install libgtk-4-dev"
-    need "libadwaita 1.7+ ($(pkg-config --modversion libadwaita-1 2>/dev/null || echo none))" "$adw_ok" \
+    need "libadwaita 1.7+ ($(pkg-config --modversion libadwaita-1 2>/dev/null || echo none))" \
+      "$(ok pkg-config --atleast-version=1.7 libadwaita-1)" \
       "Arch: pacman -S libadwaita · Fedora: dnf install libadwaita-devel · Debian/Ubuntu: apt install libadwaita-1-dev"
   fi
 fi
@@ -78,16 +79,13 @@ fi
 if [ "$features" = vulkan ]; then
   # What llama.cpp's Vulkan backend needs to build: without the headers its
   # CMake step fails a few minutes in.
-  vk_ok=$([ -f /usr/include/vulkan/vulkan.h ] && echo 1 || echo 0)
-  need "Vulkan headers" "$vk_ok" \
+  need "Vulkan headers" "$(ok test -f /usr/include/vulkan/vulkan.h)" \
     "Arch: pacman -S vulkan-headers · Fedora: dnf install vulkan-headers · Debian/Ubuntu: apt install libvulkan-dev"
-  spirv_ok=$([ -d /usr/include/spirv ] && echo 1 || echo 0)
-  need "SPIR-V headers" "$spirv_ok" \
+  need "SPIR-V headers" "$(ok test -d /usr/include/spirv)" \
     "Arch: pacman -S spirv-headers · Fedora: dnf install spirv-headers-devel · Debian/Ubuntu: apt install spirv-headers"
   need "glslc (shader compiler)" "$(has glslc)" \
     "Arch: pacman -S shaderc · Fedora: dnf install glslc · Debian/Ubuntu: apt install glslc"
-  loader_ok=$(pkg-config --exists vulkan 2>/dev/null && echo 1 || echo 0)
-  need "Vulkan loader" "$loader_ok" \
+  need "Vulkan loader" "$(ok pkg-config --exists vulkan)" \
     "Arch: pacman -S vulkan-icd-loader · Fedora: dnf install vulkan-loader-devel · Debian/Ubuntu: apt install libvulkan-dev"
 fi
 if [ "$missing" = 1 ]; then
