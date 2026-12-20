@@ -27,6 +27,11 @@ use crate::settings::Settings;
 use crate::ui::plural;
 
 const APP_ID: &str = "io.github.cs2a.Dashboard";
+/// Up to this window width the tabs are in a bar at the bottom. Above it the
+/// header has to fit all six tabs next to the Sync button while it shows a
+/// sync's progress: up to 766 with four-digit counts, measured with GTK 4.24
+/// and libadwaita 1.10. The player button can shrink, so a name adds nothing.
+const NARROW: i32 = 800;
 
 type LocalFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 type Render = fn(Rc<App>) -> LocalFuture<Result<gtk::Widget>>;
@@ -131,10 +136,18 @@ impl App {
         popover_box.append(&scroller);
         popover_box.set_size_request(280, -1);
         let popover = gtk::Popover::builder().child(&popover_box).build();
+        // A long player name is cut short rather than pushing the header wider than the window.
         let player_button = gtk::MenuButton::builder()
             .popover(&popover)
             .tooltip_text("Player (Ctrl+P)")
-            .child(&adw::ButtonContent::builder().icon_name("avatar-default-symbolic").label("Player").build())
+            .can_shrink(true)
+            .child(
+                &adw::ButtonContent::builder()
+                    .icon_name("avatar-default-symbolic")
+                    .label("Player")
+                    .can_shrink(true)
+                    .build(),
+            )
             .build();
         header.pack_start(&player_button);
 
@@ -175,7 +188,9 @@ impl App {
             .height_request(400)
             .content(&toasts)
             .build();
-        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 720sp").expect("valid condition"));
+        let narrow = adw::Breakpoint::new(
+            adw::BreakpointCondition::parse(&format!("max-width: {NARROW}sp")).expect("valid condition"),
+        );
         narrow.add_setter(&switcher_bar, "reveal", Some(&true.to_value()));
         narrow.add_setter(&header, "title-widget", Some(&None::<gtk::Widget>.to_value()));
         window.add_breakpoint(narrow);
@@ -261,6 +276,15 @@ impl App {
 
         app.load_players();
         app.render_visible();
+        // Once: FACEIT matches are gone from the history, their demos aren't.
+        if !app.settings.borrow().told_about_faceit_demos
+            && let Some(dir) = cs2_cli::local::leftover_faceit_demos()
+        {
+            app.toast(&format!("FACEIT demos are no longer used: you can delete {}", dir.display()));
+            let mut settings = app.settings.borrow_mut();
+            settings.told_about_faceit_demos = true;
+            settings.save();
+        }
         Ok(app)
     }
 
@@ -339,18 +363,19 @@ impl App {
         content.append(&adw::Spinner::new());
         content.append(&label);
         self.sync_button.set_child(Some(&content));
-        self.sync_button.set_tooltip_text(Some("Syncing…"));
+        self.sync_button.set_tooltip_text(Some(&sync_tooltip(Step::Steam)));
 
         // The worker reports its step; the button shows it.
         let step = Arc::new(Mutex::new(Step::Steam));
         let done = Arc::new(AtomicBool::new(false));
-        let (shown, finished) = (step.clone(), done.clone());
+        let (shown, finished, button) = (step.clone(), done.clone(), self.sync_button.clone());
         glib::timeout_add_local(Duration::from_millis(150), move || {
             if finished.load(Ordering::Relaxed) {
                 return glib::ControlFlow::Break;
             }
             if let Ok(step) = shown.lock() {
                 label.set_label(&sync_step(*step));
+                button.set_tooltip_text(Some(&sync_tooltip(*step)));
             }
             glib::ControlFlow::Continue
         });
@@ -528,11 +553,24 @@ impl App {
 const SYNC_ICON: &str = "emblem-synchronizing-symbolic";
 const SYNC_TOOLTIP: &str = "Sync: new matches from Steam (Ctrl+S)";
 
+/// A sync's step on the Sync button: short, because the header has to fit it
+/// next to the tabs (see [`NARROW`]).
 fn sync_step(step: Step) -> String {
     match step {
         Step::Steam => "Checking Steam…".into(),
-        Step::Analyzing { done, total } => format!("Analyzing new matches, {done} of {total}…"),
-        Step::Updating { done, total } => format!("Updating saved matches, {done} of {total}…"),
+        Step::Analyzing { done, total } => format!("Analyzing {done} of {total}…"),
+        Step::Updating { done, total } => format!("Updating {done} of {total}…"),
+    }
+}
+
+/// The same in full, for the button's tooltip.
+fn sync_tooltip(step: Step) -> String {
+    match step {
+        Step::Steam => "Syncing: checking Steam for new matches".into(),
+        Step::Analyzing { done, total } => format!("Syncing: analyzing new matches, {done} of {total} done"),
+        Step::Updating { done, total } => {
+            format!("Syncing: analyzing saved matches again after an update, {done} of {total} done")
+        }
     }
 }
 
@@ -542,6 +580,15 @@ fn sync_report(synced: &Synced) -> Vec<String> {
     // Why nothing was fetched, if so: the rest of the sync still ran.
     if synced.cs2_running {
         lines.push("Close CS2 to fetch new matches: fetching logs your account in and could drop you from a match".to_string());
+        if synced.waiting > 0 {
+            lines.push(format!(
+                "{} updated once CS2 is closed: sync again then",
+                match synced.waiting {
+                    1 => "1 saved match is".to_string(),
+                    n => format!("{n} saved matches are"),
+                }
+            ));
+        }
     } else if let Some(error) = &synced.fetch_error {
         lines.push(format!("Couldn't fetch new matches: {error}"));
     }
@@ -583,7 +630,9 @@ mod tests {
         assert_eq!(report(offline), ["Couldn't fetch new matches: no network", "1 saved match updated"]);
         let failed = Synced { fetch_error: Some("no network".into()), failed: vec!["a.dem: broken".into()], ..Default::default() };
         assert_eq!(report(failed).len(), 2, "no \"No new matches\" when Steam wasn't asked");
-        let playing = Synced { cs2_running: true, ..Default::default() };
-        assert!(report(playing)[0].starts_with("Close CS2"));
+        let playing = Synced { cs2_running: true, waiting: 3, ..Default::default() };
+        let lines = report(playing);
+        assert!(lines[0].starts_with("Close CS2"));
+        assert_eq!(lines[1], "3 saved matches are updated once CS2 is closed: sync again then");
     }
 }

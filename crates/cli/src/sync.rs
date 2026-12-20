@@ -30,6 +30,9 @@ pub struct Synced {
     pub added: usize,
     /// Saved matches analyzed again with a newer analysis.
     pub updated: usize,
+    /// Saved matches left for the next sync: analyzing them all again is
+    /// heavy work, which waits while CS2 is running.
+    pub waiting: usize,
     /// Demos that couldn't be downloaded (retried next time) or analyzed.
     pub failed: Vec<String>,
     /// Why Steam couldn't be asked for new matches. The rest of the sync
@@ -77,12 +80,17 @@ fn unsaved_demos(store: &Store, downloaded: Vec<PathBuf>) -> Result<Vec<PathBuf>
     Ok(demos)
 }
 
+/// The demos of saved matches that an older version of the analysis wrote,
+/// where they are still there.
+fn outdated_demos(store: &Store) -> Result<Vec<PathBuf>> {
+    Ok(store.outdated()?.into_iter().map(PathBuf::from).filter(|demo| demo.exists()).collect())
+}
+
 /// Analyze again every saved match that an older version of the analysis
 /// wrote and whose demo is still there. A match keeps its ID and reviews.
 /// Returns how many were updated, and what failed.
 pub fn update(store: &mut Store, maps_dir: &Path, progress: impl Fn(usize, usize)) -> Result<(usize, Vec<String>)> {
-    let demos: Vec<PathBuf> =
-        store.outdated()?.into_iter().map(PathBuf::from).filter(|demo| demo.exists()).collect();
+    let demos = outdated_demos(store)?;
     let (updated, failed) = analyze_all(store, &demos, maps_dir, progress)?;
     // A match that is still outdated now would be read again at every sync
     // and end the same way: its demo can't be analyzed, or the file has
@@ -144,7 +152,9 @@ fn analyze_all<'a>(
 /// the error says to log in from a terminal.
 ///
 /// Fetching logs the account into CS2 for a moment, which can disconnect a
-/// running game from its match, so while CS2 runs nothing is fetched. When
+/// running game from its match, so while CS2 runs nothing is fetched. Saved
+/// matches aren't analyzed again then either: that takes every core for
+/// minutes, and [`Synced::waiting`] says how many are left. When
 /// fetching fails (no `fetch.toml`, no network, an expired login), the rest
 /// still runs and [`Synced::fetch_error`] says why.
 pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced> {
@@ -179,8 +189,12 @@ pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced
     synced.added = added;
     synced.failed.extend(failed.iter().map(Failed::to_string));
 
-    let (updated, failed) = update(&mut store, maps_dir, |done, total| progress(Step::Updating { done, total }))?;
-    synced.updated = updated;
-    synced.failed.extend(failed);
+    if cs2_running {
+        synced.waiting = outdated_demos(&store)?.len();
+    } else {
+        let (updated, failed) = update(&mut store, maps_dir, |done, total| progress(Step::Updating { done, total }))?;
+        synced.updated = updated;
+        synced.failed.extend(failed);
+    }
     Ok(synced)
 }

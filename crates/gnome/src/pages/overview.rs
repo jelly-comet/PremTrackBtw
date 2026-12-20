@@ -120,7 +120,7 @@ fn premier_tile(s: &data::Summary) -> Option<gtk::Box> {
             };
             let b = ui::hbox(4);
             b.append(&ui::styled(&format!("{arrow} {}", ui::grouped(diff.abs())), &[class, "caption"]));
-            b.append(&ui::styled(&format!("over {played} matches"), &["caption", "dim-label"]));
+            b.append(&ui::styled(&format!("over {}", ui::plural(played, "match", "matches")), &["caption", "dim-label"]));
             b.upcast::<gtk::Widget>()
         }
         None => ui::styled("after your latest Premier match", &["caption", "dim-label"]).upcast(),

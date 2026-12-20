@@ -269,7 +269,8 @@ app: it downloads your new matchmaking demos, analyzes them, analyzes saved
 matches again if an update changed the analysis. It never asks for your Steam password: if the
 saved login has expired, run `cs2a fetch` in a terminal once. While CS2 is
 running it fetches nothing, because fetching logs your account in and
-could drop you from a match. When fetching fails (no `fetch.toml`, no
+could drop you from a match, and it leaves saved matches for the next sync,
+because analyzing them all again takes every core for minutes. When fetching fails (no `fetch.toml`, no
 network), saved matches are still brought up to date. A demo the new analysis
 can't read is left alone until the analysis changes again.
 
@@ -344,5 +345,5 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 2. ~~More metrics: time to damage, crosshair placement, reaction time, spray control~~
 3. ~~Store matches and show trends over time~~
 4. ~~Fetch new matchmaking demos automatically~~ (run by hand; a timer can come later)
-5. ~~Import FACEIT demos to build baselines per skill level~~ (removed again: comparisons use the players in your own matches)
+5. ~~Import FACEIT demos to build baselines per skill level~~ (removed again: comparisons use the players in your own matches; demos unpacked to `~/.local/share/cs2-demo/faceit` can be deleted)
 6. ~~Dashboard~~ (now the `cs2a-gnome` desktop app)

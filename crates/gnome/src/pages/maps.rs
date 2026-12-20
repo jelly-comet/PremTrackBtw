@@ -49,6 +49,17 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         if maps.unplaced > 0 {
             content.append(&unplaced_row(&app, maps.unplaced));
         }
+        if maps.lost > 0 {
+            let lost = ui::styled(
+                &format!(
+                    "{} without kill and death positions: saved before positions were recorded, and the demo is gone or can't be read again.",
+                    plural(maps.lost, "match is", "matches are")
+                ),
+                &["caption", "dim-label"],
+            );
+            lost.set_max_width_chars(-1);
+            content.append(&lost);
+        }
 
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).margin_top(12).build();
         list.add_css_class("boxed-list");
@@ -83,11 +94,12 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
     })
 }
 
-/// Matches saved before positions were recorded: a sync analyzes them again.
+/// Matches saved before positions were recorded whose demos are still
+/// there: a sync analyzes them again.
 fn unplaced_row(app: &Rc<App>, matches: usize) -> gtk::ListBox {
     let row = adw::ActionRow::builder()
         .title(format!("{} without kill and death positions", plural(matches, "match", "matches")))
-        .subtitle("They were saved before positions were recorded. A sync reads their demos again, where the demo is still there.")
+        .subtitle("They were saved before positions were recorded. A sync reads their demos again.")
         .build();
     row.add_prefix(&gtk::Image::from_icon_name("dialog-information-symbolic"));
     let button = gtk::Button::builder().label("Sync").valign(gtk::Align::Center).build();
