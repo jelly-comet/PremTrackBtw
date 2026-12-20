@@ -163,8 +163,11 @@ pub struct StoredMatch {
     /// Most kills first.
     pub players: Vec<PlayerReport>,
     /// What moved each player's win probability, or `None` when the match
-    /// was analyzed before these were kept (version 11).
+    /// was analyzed before these were kept (version 12).
     pub swing: Option<Vec<cs2_analysis::impact::SwingEvent>>,
+    /// A sync would analyze the match again if it is outdated: its demo is
+    /// still there, and this version of the analysis hasn't failed to read it.
+    pub can_reanalyze: bool,
 }
 
 /// A player in the database and how many matches they have.
@@ -412,8 +415,10 @@ impl Store {
         let Some(m) = self
             .conn
             .query_row(
-                "SELECT map, rounds, played_at, duration_s, swing FROM matches WHERE id = ?1",
-                [id],
+                "SELECT map, rounds, played_at, duration_s, swing, demo_path,
+                        failed_version IS NULL OR failed_version < ?2
+                 FROM matches WHERE id = ?1",
+                params![id, cs2_analysis::ANALYSIS_VERSION],
                 |r| {
                     let m = StoredMatch {
                         id,
@@ -423,6 +428,7 @@ impl Store {
                         duration_s: r.get(3)?,
                         players: Vec::new(),
                         swing: None,
+                        can_reanalyze: r.get::<_, bool>(6)? && Path::new(&r.get::<_, String>(5)?).exists(),
                     };
                     Ok((m, r.get::<_, Option<String>>(4)?))
                 },
@@ -432,10 +438,10 @@ impl Store {
             return Ok(None);
         };
         let (mut m, swing) = m;
-        m.swing = swing
-            .map(|json| serde_json::from_str(&json))
-            .transpose()
-            .with_context(|| format!("reading the swing events of match {id}"))?;
+        // Unreadable events count as missing: the rest of the match still shows.
+        m.swing = swing.and_then(|json| {
+            serde_json::from_str(&json).inspect_err(|e| eprintln!("cs2a: the swing events of match {id}: {e}")).ok()
+        });
         let mut stmt =
             self.conn.prepare("SELECT report FROM player_matches WHERE match_id = ?1 ORDER BY kills DESC")?;
         for json in stmt.query_map([id], |r| r.get::<_, String>(0))? {
@@ -853,6 +859,21 @@ mod tests {
         assert_eq!(store.stored_match(with_swing)?.expect("stored").swing, Some(vec![plant]));
         store.conn.execute("UPDATE matches SET swing = NULL WHERE id = ?1", [with_swing])?;
         assert_eq!(store.stored_match(with_swing)?.expect("stored").swing, None);
+        store.conn.execute("UPDATE matches SET swing = '[{\"round\": \"one\"}]' WHERE id = ?1", [with_swing])?;
+        assert_eq!(store.stored_match(with_swing)?.expect("stored").swing, None, "unreadable counts as missing");
+
+        // Sync analyzes a match again only if its demo is there and was readable.
+        assert!(!store.stored_match(with_swing)?.expect("stored").can_reanalyze, "no c.dem");
+        let dir = std::env::temp_dir().join(format!("cs2a-reanalyze-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let demo = dir.join("c.dem");
+        std::fs::write(&demo, b"demo")?;
+        store.conn.execute("UPDATE matches SET demo_path = ?1 WHERE id = ?2", params![demo.to_string_lossy(), with_swing])?;
+        assert!(store.stored_match(with_swing)?.expect("stored").can_reanalyze);
+        store.conn.execute("UPDATE matches SET analysis_version = 1 WHERE id = ?1", [with_swing])?;
+        store.mark_unreadable(&demo.to_string_lossy())?;
+        assert!(!store.stored_match(with_swing)?.expect("stored").can_reanalyze, "failed this version");
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 

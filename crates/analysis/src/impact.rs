@@ -59,6 +59,9 @@ pub struct SwingEvent {
     pub planted: bool,
     /// Their share of a kill by damage dealt; 1 for the rest.
     pub share: f32,
+    /// For a kill: they landed it, not only damaged the victim (who may
+    /// have died to a teammate, the bomb or a fall).
+    pub killed: bool,
     /// Win probability it added to the player, from −1 to 1: the change to
     /// their side's chance, times `share`.
     pub change: f32,
@@ -66,7 +69,7 @@ pub struct SwingEvent {
 
 impl Default for SwingEvent {
     fn default() -> Self {
-        Self { player: 0, round: 0, seconds: 0.0, kind: SwingKind::Kill, other: None, alive: (0, 0), planted: false, share: 1.0, change: 0.0 }
+        Self { player: 0, round: 0, seconds: 0.0, kind: SwingKind::Kill, other: None, alive: (0, 0), planted: false, share: 1.0, killed: false, change: 0.0 }
     }
 }
 
@@ -174,10 +177,11 @@ pub fn compute(inp: &Inputs) -> (HashMap<u64, ImpactStats>, Vec<SwingEvent>) {
             if total > 0 {
                 for (attacker, dealt) in damage {
                     let share = f64::from(dealt) / f64::from(total);
-                    add(attacker, lost * share, SwingEvent { other: Some(*victim), share: share as f32, ..enemies });
+                    let killed = killer == Some(attacker);
+                    add(attacker, lost * share, SwingEvent { other: Some(*victim), share: share as f32, killed, ..enemies });
                 }
             } else if let Some(killer) = enemy(killer) {
-                add(killer, lost, SwingEvent { other: Some(*victim), ..enemies });
+                add(killer, lost, SwingEvent { other: Some(*victim), killed: true, ..enemies });
             }
         }
         if let Some(b) = plant.filter(|_| !planted)
@@ -271,7 +275,8 @@ mod tests {
         assert_eq!(kinds(8), [(SwingKind::Death, Some(1), (2, 2), false)]);
         assert!(kinds(9).is_empty(), "the kill after the round was decided");
         let assist = of(2).next().expect("player 2's share of the kill");
-        assert_eq!((assist.round, assist.share, assist.seconds), (1, 0.75, 200.0 / 64.0));
+        assert_eq!((assist.round, assist.share, assist.seconds, assist.killed), (1, 0.75, 200.0 / 64.0, false));
+        assert!(of(1).next().expect("player 1's kill").killed, "player 1 landed it");
         assert!((f64::from(impact[&8].rating) + 100.0 * kill_value).abs() < 1e-3);
     }
 }

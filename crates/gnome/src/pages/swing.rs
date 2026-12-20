@@ -9,6 +9,7 @@ use cs2_analysis::PlayerReport;
 use cs2_analysis::impact::{ImpactStats, SwingEvent, SwingKind};
 use cs2_analysis::rating::{AVERAGE_IMPACT, IMPACT_PER_POINT, RatingStats};
 use cs2_cli::deaths::clock;
+use cs2_store::StoredMatch;
 
 use crate::ui;
 
@@ -20,34 +21,32 @@ struct Breakdown {
     weight: f32,
     /// The player's events, `None` when the match predates them.
     events: Option<Vec<SwingEvent>>,
+    /// A sync would analyze the match again, and so list them.
+    can_reanalyze: bool,
     /// Who the events name.
     names: HashMap<u64, String>,
 }
 
-/// The round swing tile, opening the breakdown when clicked. `swing` holds
-/// the match's events, `players` everyone in it.
-pub fn tile(r: &PlayerReport, weight: f32, swing: Option<&[SwingEvent]>, players: &[PlayerReport]) -> gtk::Widget {
+/// The round swing tile of `r`, one of `m`'s players, opening the breakdown
+/// when clicked.
+pub fn tile(r: &PlayerReport, weight: f32, m: &StoredMatch) -> gtk::Widget {
     let rating = r.metrics.rating;
     let value = ui::rating_label(Some(f64::from(rating.swing)), &format!("{:.2}", rating.swing), &["value", "numeric"]);
     let note = ui::styled(&format!("{:.0}% of the rating · click for what's in it", weight * 100.0), &["caption", "dim-label"]);
     let button = ui::tile_button("Round swing", &value, &note.upcast());
     button.set_tooltip_text(Some("Show the kills, deaths and plants behind it"));
 
-    let events: Option<Vec<SwingEvent>> = swing.map(|all| all.iter().filter(|e| e.player == r.steamid).copied().collect());
+    let events: Option<Vec<SwingEvent>> =
+        m.swing.as_ref().map(|all| all.iter().filter(|e| e.player == r.steamid).copied().collect());
     let named: Vec<u64> = events.iter().flatten().filter_map(|e| e.other).collect();
-    let names = players.iter().filter(|p| named.contains(&p.steamid)).map(|p| (p.steamid, p.name.clone())).collect();
-    let data = Breakdown { impact: r.metrics.impact, rating, weight, events, names };
+    let names = m.players.iter().filter(|p| named.contains(&p.steamid)).map(|p| (p.steamid, p.name.clone())).collect();
+    let data = Breakdown { impact: r.metrics.impact, rating, weight, events, can_reanalyze: m.can_reanalyze, names };
 
-    // Filled when first opened: a long match has a few hundred rows.
-    let popover = gtk::Popover::new();
-    popover.set_parent(&button);
-    let p = popover.clone();
-    button.connect_destroy(move |_| p.unparent());
-    button.connect_clicked(move |_| {
-        if popover.child().is_none() {
-            popover.set_child(Some(&breakdown(&data)));
+    // Built when first opened: a long match has a few hundred rows.
+    button.set_create_popup_func(move |button| {
+        if button.popover().is_none() {
+            button.set_popover(Some(&gtk::Popover::builder().child(&breakdown(&data)).build()));
         }
-        popover.popup();
     });
     button.upcast()
 }
@@ -135,10 +134,17 @@ fn breakdown(d: &Breakdown) -> gtk::Widget {
 
     b.append(&ui::styled("Round by round", &["section-label"]));
     match &d.events {
-        None => b.append(&ui::styled(
-            "This match was analyzed before the single kills, deaths and plants were kept. Sync to analyze it again and list them here.",
-            &["dim-label"],
-        )),
+        None => {
+            let then = if d.can_reanalyze {
+                "Sync to analyze it again and list them here."
+            } else {
+                "Its demo is gone or can't be read again, so they can't be listed."
+            };
+            b.append(&ui::styled(
+                &format!("This match was analyzed before the single kills, deaths and plants were kept. {then}"),
+                &["dim-label"],
+            ));
+        }
         Some(events) if events.is_empty() => {
             b.append(&ui::styled("Nothing moved this player's win probability.", &["dim-label"]));
         }
@@ -185,8 +191,10 @@ fn rounds(events: &[SwingEvent], names: &HashMap<u64, String>) -> gtk::Widget {
 fn event_row(e: &SwingEvent, names: &HashMap<u64, String>) -> gtk::Box {
     let name = || e.other.and_then(|id| names.get(&id)).map_or("someone", String::as_str);
     let what = match e.kind {
-        SwingKind::Kill if e.share >= 0.995 => format!("Killed {}", name()),
-        SwingKind::Kill => format!("{:.0}% of the damage on {}", 100.0 * e.share, name()),
+        SwingKind::Kill if e.killed && e.share >= 0.995 => format!("Killed {}", name()),
+        SwingKind::Kill if e.killed => format!("Killed {}, {:.0}% of the damage", name(), 100.0 * e.share),
+        SwingKind::Kill if e.share >= 0.995 => format!("All the damage on {}, who died", name()),
+        SwingKind::Kill => format!("{:.0}% of the damage on {}, who died", 100.0 * e.share, name()),
         SwingKind::Death if e.other.is_some() => format!("Died to {}", name()),
         SwingKind::Death => "Died".to_string(),
         SwingKind::TeamKill => format!("Killed teammate {}", name()),
