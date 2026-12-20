@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::timeline::{self, Inputs};
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ImpactStats {
     /// Rounds the player was alive in when they went live.
@@ -23,10 +23,6 @@ pub struct ImpactStats {
     pub win_prob_added: f32,
     /// Percentage points of win probability added per round.
     pub rating: f32,
-    /// Every change that adds up to `win_prob_added`, in the order they
-    /// happened: empty for matches analyzed before they were kept (version 10).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub events: Vec<SwingEvent>,
 }
 
 /// What moved a player's win probability.
@@ -44,9 +40,12 @@ pub enum SwingKind {
     Plant,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// One change to one player's win probability: the match's events add up
+/// to each player's `win_prob_added`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SwingEvent {
+    pub player: u64,
     /// From 1, as in the timeline.
     pub round: i32,
     /// Seconds into the round, from freeze time ending.
@@ -63,6 +62,12 @@ pub struct SwingEvent {
     /// Win probability it added to the player, from −1 to 1: the change to
     /// their side's chance, times `share`.
     pub change: f32,
+}
+
+impl Default for SwingEvent {
+    fn default() -> Self {
+        Self { player: 0, round: 0, seconds: 0.0, kind: SwingKind::Kill, other: None, alive: (0, 0), planted: false, share: 1.0, change: 0.0 }
+    }
 }
 
 /// The chance that the T side wins a round with `t` and `ct` players alive.
@@ -88,9 +93,11 @@ fn plant_value(t: u32, ct: u32) -> f64 {
     t_win_probability(t, ct, true) - t_win_probability(t, ct, false)
 }
 
-/// Every player's impact over the match.
-pub fn compute(inp: &Inputs) -> HashMap<u64, ImpactStats> {
+/// Every player's impact over the match, and the events it adds up from,
+/// in the order they happened.
+pub fn compute(inp: &Inputs) -> (HashMap<u64, ImpactStats>, Vec<SwingEvent>) {
     let mut out: HashMap<u64, ImpactStats> = HashMap::new();
+    let mut events = Vec::new();
     let deaths = timeline::deaths_of(inp.rounds, inp.kills);
     let roster: HashSet<u64> = inp.snapshots.keys().map(|(_, id)| *id).collect();
     for (i, round) in inp.rounds.iter().enumerate() {
@@ -119,13 +126,16 @@ pub fn compute(inp: &Inputs) -> HashMap<u64, ImpactStats> {
         let mut planted = false;
         let number = i as i32 + 1;
         let seconds = |tick: i32| (tick - live) as f32 / inp.tickrate;
-        let mut add = |id: u64, change: f64, event: SwingEvent| {
-            let stats = out.entry(id).or_default();
-            stats.win_prob_added += change as f32;
-            stats.events.push(SwingEvent { round: number, change: change as f32, ..event });
+        let mut add = |player: u64, change: f64, event: SwingEvent| {
+            out.entry(player).or_default().win_prob_added += change as f32;
+            events.push(SwingEvent { player, round: number, change: change as f32, ..event });
         };
-        // The players alive on `id`'s side and the other.
-        let alive_for = |t: u32, ct: u32, id_is_t: bool| if id_is_t { (t, ct) } else { (ct, t) };
+        let plant_event = |tick: i32, t: u32, ct: u32| SwingEvent {
+            seconds: seconds(tick),
+            kind: SwingKind::Plant,
+            alive: (t, ct),
+            ..Default::default()
+        };
         // For the T side if `for_t`, else for the CT side.
         let signed = |change: f64, for_t: bool| if for_t { change } else { -change };
 
@@ -134,20 +144,14 @@ pub fn compute(inp: &Inputs) -> HashMap<u64, ImpactStats> {
             if let Some(b) = plant.filter(|b| !planted && b.tick <= k.tick) {
                 planted = true;
                 if let Some(planter) = b.steamid {
-                    let event = SwingEvent { seconds: seconds(b.tick), kind: SwingKind::Plant, alive: (t, ct), share: 1.0, ..Default::default() };
-                    add(planter, plant_value(t, ct), event);
+                    add(planter, plant_value(t, ct), plant_event(b.tick, t, ct));
                 }
             }
             let Some(victim_is_t) = alive.remove(victim) else { continue };
             // The situation before the kill, from the victim's side and their enemies'.
-            let event = SwingEvent {
-                seconds: seconds(k.tick),
-                alive: alive_for(t, ct, victim_is_t),
-                planted,
-                share: 1.0,
-                ..Default::default()
-            };
-            let enemies = SwingEvent { alive: (event.alive.1, event.alive.0), ..event };
+            let (theirs, enemies) = if victim_is_t { ((t, ct), (ct, t)) } else { ((ct, t), (t, ct)) };
+            let event = SwingEvent { seconds: seconds(k.tick), alive: theirs, planted, ..Default::default() };
+            let enemies = SwingEvent { alive: enemies, ..event };
             let before = t_win_probability(t, ct, planted);
             if victim_is_t { t -= 1 } else { ct -= 1 }
             // What the victim's side lost.
@@ -179,14 +183,13 @@ pub fn compute(inp: &Inputs) -> HashMap<u64, ImpactStats> {
         if let Some(b) = plant.filter(|_| !planted)
             && let Some(planter) = b.steamid
         {
-            let event = SwingEvent { seconds: seconds(b.tick), kind: SwingKind::Plant, alive: (t, ct), share: 1.0, ..Default::default() };
-            add(planter, plant_value(t, ct), event);
+            add(planter, plant_value(t, ct), plant_event(b.tick, t, ct));
         }
     }
     for stats in out.values_mut() {
         stats.rating = if stats.rounds == 0 { 0.0 } else { 100.0 * stats.win_prob_added / stats.rounds as f32 };
     }
-    out
+    (out, events)
 }
 
 #[cfg(test)]
@@ -235,7 +238,7 @@ mod tests {
         let kills = vec![kill(300, 1, 8), kill(1100, 9, 2)];
         let damages = vec![hit(200, 2, 8, 75), hit(300, 1, 8, 25)];
         let bomb = vec![BombEvent { tick: 500, event: "finish_plant".into(), steamid: Some(1), ..Default::default() }];
-        let impact = compute(&Inputs {
+        let (impact, events) = compute(&Inputs {
             tickrate: 64.0,
             rounds: &rounds,
             kills: &kills,
@@ -258,15 +261,16 @@ mod tests {
         near(9, 0.0);
         assert_eq!(impact[&2].rounds, 1);
         // The events add up to the total, and say what happened.
-        for stats in impact.values() {
-            let sum: f32 = stats.events.iter().map(|e| e.change).sum();
+        let of = |id: u64| events.iter().filter(move |e| e.player == id);
+        for (id, stats) in &impact {
+            let sum: f32 = of(*id).map(|e| e.change).sum();
             assert!((sum - stats.win_prob_added).abs() < 1e-6);
         }
-        let kinds = |id: u64| impact[&id].events.iter().map(|e| (e.kind, e.other, e.alive, e.planted)).collect::<Vec<_>>();
+        let kinds = |id: u64| of(id).map(|e| (e.kind, e.other, e.alive, e.planted)).collect::<Vec<_>>();
         assert_eq!(kinds(1), [(SwingKind::Kill, Some(8), (2, 2), false), (SwingKind::Plant, None, (2, 1), false)]);
         assert_eq!(kinds(8), [(SwingKind::Death, Some(1), (2, 2), false)]);
-        assert!(impact[&9].events.is_empty(), "the kill after the round was decided");
-        let assist = &impact[&2].events[0];
+        assert!(kinds(9).is_empty(), "the kill after the round was decided");
+        let assist = of(2).next().expect("player 2's share of the kill");
         assert_eq!((assist.round, assist.share, assist.seconds), (1, 0.75, 200.0 / 64.0));
         assert!((f64::from(impact[&8].rating) + 100.0 * kill_value).abs() < 1e-3);
     }

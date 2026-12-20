@@ -55,18 +55,48 @@ pub struct RatingStats {
     pub rating: f32,
 }
 
+/// One of the six sub-ratings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Swing,
+    Kills,
+    Damage,
+    Survival,
+    Kast,
+    MultiKills,
+}
+
+impl Part {
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::Swing => "Round swing",
+            Part::Kills => "Kills",
+            Part::Damage => "Damage",
+            Part::Survival => "Survival",
+            Part::Kast => "KAST",
+            Part::MultiKills => "Multi-kills",
+        }
+    }
+}
+
 impl RatingStats {
-    /// The sub-ratings with their names and share of the rating, largest share first.
-    pub fn parts(&self) -> [(&'static str, f32, f32); 6] {
+    /// The sub-ratings with their share of the rating, largest share first.
+    pub fn parts(&self) -> [(Part, f32, f32); 6] {
         [
-            ("Round swing", self.swing, WEIGHTS[5]),
-            ("Kills", self.kills, WEIGHTS[0]),
-            ("Damage", self.damage, WEIGHTS[1]),
-            ("Survival", self.survival, WEIGHTS[2]),
-            ("KAST", self.kast, WEIGHTS[3]),
-            ("Multi-kills", self.multi_kills, WEIGHTS[4]),
+            (Part::Swing, self.swing, WEIGHTS[5]),
+            (Part::Kills, self.kills, WEIGHTS[0]),
+            (Part::Damage, self.damage, WEIGHTS[1]),
+            (Part::Survival, self.survival, WEIGHTS[2]),
+            (Part::Kast, self.kast, WEIGHTS[3]),
+            (Part::MultiKills, self.multi_kills, WEIGHTS[4]),
         ]
     }
+}
+
+/// The round swing sub-rating for an impact rating: 1.00 for an average
+/// match's, [`IMPACT_PER_POINT`] points more or less for each 1 above or below.
+pub fn swing(impact: f32) -> f32 {
+    1.0 + (impact - AVERAGE_IMPACT) / IMPACT_PER_POINT
 }
 
 /// How much a kill counts for the killer, and the death for the victim,
@@ -112,7 +142,6 @@ pub fn compute(
             let stats = stats.get(&id)?;
             let per_round = |total: f32| total / played as f32;
             let died = per_round(deaths.get(&id).copied().unwrap_or(0.0)).min(1.0);
-            let impact = impact.get(&id).map_or(0.0, |i| i.rating);
             let mut r = RatingStats {
                 rounds: played,
                 kills: per_round(kills.get(&id).copied().unwrap_or(0.0)) / AVERAGE_KILLS,
@@ -120,7 +149,7 @@ pub fn compute(
                 survival: (1.0 - died) / AVERAGE_SURVIVAL,
                 kast: stats.kast / AVERAGE_KAST,
                 multi_kills: per_round(multi_kills.get(&id).copied().unwrap_or(0) as f32) / AVERAGE_MULTI_KILLS,
-                swing: 1.0 + (impact - AVERAGE_IMPACT) / IMPACT_PER_POINT,
+                swing: swing(impact.get(&id).map_or(0.0, |i| i.rating)),
                 rating: 0.0,
             };
             r.rating = r.parts().iter().map(|(_, part, w)| part * w).sum();
@@ -165,12 +194,12 @@ mod tests {
         let timeline = Timeline { rounds, deaths };
         let average = PlayerStats { adr: 79.0, kast: 70.6, ..Default::default() };
         let stats: HashMap<u64, &PlayerStats> = [(1, &average), (2, &average)].into();
-        let impact: HashMap<u64, ImpactStats> = [(1, ImpactStats { rounds: 100, win_prob_added: 0.44, rating: 0.44, ..Default::default() })].into();
+        let impact: HashMap<u64, ImpactStats> = [(1, ImpactStats { rounds: 100, win_prob_added: 0.44, rating: 0.44 })].into();
 
         let ratings = compute(&timeline, &stats, &impact);
         let r = ratings[&1];
-        for (name, part, _) in r.parts() {
-            assert!((part - 1.0).abs() < 0.01, "{name}: {part}");
+        for (part, value, _) in r.parts() {
+            assert!((value - 1.0).abs() < 0.01, "{}: {value}", part.name());
         }
         assert!((r.rating - 1.0).abs() < 0.01);
         assert_eq!(r.rounds, 100);

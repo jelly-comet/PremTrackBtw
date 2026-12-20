@@ -76,17 +76,19 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
 
         let insights = &latest.m.report.insights;
         let pick = |v| insights.iter().filter(|i| i.verdict == v).collect::<Vec<_>>();
-        let columns = ui::columns();
-        columns.set_max_children_per_line(2);
-        columns.set_margin_top(12);
-        for (title, verdict, empty) in [
+        let columns: Vec<gtk::Widget> = [
             ("To work on", Verdict::Improve, "Nothing flagged in your latest match."),
             ("Strengths", Verdict::Strength, "No standout strengths flagged."),
-        ] {
+        ]
+        .into_iter()
+        .map(|(title, verdict, empty)| {
             let g = ui::group(title, Some("Your latest match"));
             g.add(&ui::insights_list(&pick(verdict), empty));
-            ui::flow_add(&columns, &g, 340);
-        }
+            g.upcast()
+        })
+        .collect();
+        let columns = crate::masonry::new(&columns, 2, 340);
+        columns.set_margin_top(12);
         content.append(&columns);
 
         let weak = Rc::downgrade(&app);
@@ -147,11 +149,8 @@ fn load_focus(app: &Rc<App>, bin: &adw::Bin, steamid: u64) {
             &format!("Your last {} matches vs {}", report.recent, cs2_cli::skills::GROUP),
             &["dim-label"],
         ));
-        let cards = ui::flow();
-        for f in report.families.iter().take(3) {
-            ui::flow_add(&cards, &super::skills::focus_card(f), 300);
-        }
-        b.append(&cards);
+        let cards: Vec<gtk::Widget> = report.families.iter().take(3).map(|f| super::skills::focus_card(f).upcast()).collect();
+        b.append(&crate::masonry::new(&cards, 3, 300));
         bin.set_child(Some(&b));
     });
 }

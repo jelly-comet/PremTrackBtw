@@ -29,7 +29,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 10;
+pub const ANALYSIS_VERSION: i32 = 11;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -55,6 +55,11 @@ pub struct MatchReport {
     /// Every round and death (empty for matches analyzed before version 4).
     #[serde(default)]
     pub timeline: timeline::Timeline,
+    /// Every change to a player's win probability, which their impact and
+    /// round swing add up from (empty before analysis version 11). Kept
+    /// apart from the players: only a match's own page reads them.
+    #[serde(default)]
+    pub swing: Vec<impact::SwingEvent>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,10 +241,10 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         places: &places,
     };
     let timeline = timeline::build(&timeline_inputs);
-    let impact = impact::compute(&timeline_inputs);
+    let (impact, swing) = impact::compute(&timeline_inputs);
     let ratings = rating::compute(&timeline, &players.iter().map(|p| (p.steamid, &p.stats)).collect(), &impact);
     for p in &mut players {
-        p.metrics.impact = impact.get(&p.steamid).cloned().unwrap_or_default();
+        p.metrics.impact = impact.get(&p.steamid).copied().unwrap_or_default();
         p.metrics.rating = ratings.get(&p.steamid).copied().unwrap_or_default();
     }
 
@@ -254,6 +259,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         valve_match_id: info.and_then(|i| i.matchid),
         ranks_read,
         players,
+        swing,
     })
 }
 

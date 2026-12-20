@@ -50,11 +50,8 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         }
 
         content.append(&ui::section_title("Focus areas"));
-        let focus = ui::flow();
-        for f in r.families.iter().take(3) {
-            ui::flow_add(&focus, &focus_card(f), 300);
-        }
-        content.append(&focus);
+        let focus: Vec<gtk::Widget> = r.families.iter().take(3).map(|f| focus_card(f).upcast()).collect();
+        content.append(&crate::masonry::new(&focus, 3, 300));
         let strengths: Vec<String> = r
             .families
             .iter()

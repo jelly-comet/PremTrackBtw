@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use adw::prelude::*;
+use cs2_analysis::rating::Part;
 use cs2_analysis::trends::METRICS;
 use cs2_analysis::PlayerReport;
 use cs2_store::StoredMatch;
@@ -202,7 +203,7 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
             if let Some(p) = ids.get(row.index() as usize).and_then(|id| m.players.iter().find(|p| p.steamid == *id))
                 && let Some(app) = weak.upgrade()
             {
-                panel.set_child(Some(&player_panel(p, &m.players, s.as_deref(), &app, m.id)));
+                panel.set_child(Some(&player_panel(p, &m, s.as_deref(), &app)));
             }
         });
         b.append(&list);
@@ -212,14 +213,14 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
     root.append(&ui::styled("Pick a player to see their breakdown.", &["dim-label", "caption"]));
     let focus = m.players.iter().find(|p| Some(p.steamid) == me).or(m.players.first());
     if let Some(p) = focus {
-        panel.set_child(Some(&player_panel(p, &m.players, s.as_deref(), app, m.id)));
+        panel.set_child(Some(&player_panel(p, &m, s.as_deref(), app)));
     }
     root.append(&panel);
     ui::page(&root, 1200).upcast()
 }
 
-/// `players` are everyone in the match, for the names in the breakdowns.
-fn player_panel(r: &PlayerReport, players: &[PlayerReport], s: Option<&Summary>, app: &Rc<App>, match_id: i64) -> gtk::Widget {
+/// `r` is one of `m`'s players.
+fn player_panel(r: &PlayerReport, m: &StoredMatch, s: Option<&Summary>, app: &Rc<App>) -> gtk::Widget {
     let mine = s.filter(|s| s.steamid == r.steamid && s.matches.len() > 1);
     let values = Values::of([r]);
     let b = ui::vbox(12);
@@ -239,7 +240,7 @@ fn player_panel(r: &PlayerReport, players: &[PlayerReport], s: Option<&Summary>,
         head.append(&premier);
     }
     b.append(&head);
-    b.append(&super::ai_review::section(app, match_id, r.steamid));
+    b.append(&super::ai_review::section(app, m.id, r.steamid));
     let rating = r.metrics.rating;
     if rating.rounds > 0 {
         let g = adw::PreferencesGroup::builder()
@@ -251,14 +252,15 @@ fn player_panel(r: &PlayerReport, players: &[PlayerReport], s: Option<&Summary>,
             g.set_title(&format!("Rating {total}"));
         });
         let parts = ui::flow();
-        for (name, part, weight) in rating.parts() {
-            if name == "Round swing" {
-                ui::flow_add(&parts, &super::swing::tile(r, players, part, weight), 150);
-                continue;
-            }
-            let note = ui::styled(&format!("{:.0}% of the rating", weight * 100.0), &["caption", "dim-label"]);
-            let value = ui::rating_label(Some(f64::from(part)), &format!("{part:.2}"), &["value", "numeric"]);
-            ui::flow_add(&parts, &ui::tile_with(name, &value, &note.upcast()), 150);
+        for (part, value, weight) in rating.parts() {
+            let tile: gtk::Widget = if part == Part::Swing {
+                super::swing::tile(r, weight, m.swing.as_deref(), &m.players)
+            } else {
+                let note = ui::styled(&format!("{:.0}% of the rating", weight * 100.0), &["caption", "dim-label"]);
+                let value = ui::rating_label(Some(f64::from(value)), &format!("{value:.2}"), &["value", "numeric"]);
+                ui::tile_with(part.name(), &value, &note.upcast()).upcast()
+            };
+            ui::flow_add(&parts, &tile, 150);
         }
         g.add(&parts);
         b.append(&g);

@@ -98,6 +98,10 @@ const MIGRATIONS: &[&str] = &[r#"
     UPDATE matches SET rank_kind =
         (SELECT max(json_extract(report, '$.rank.kind')) FROM player_matches WHERE match_id = matches.id);
     UPDATE matches SET rank_kind = 0 WHERE rank_kind IS NULL AND analysis_version >= 5;
+"#, r#"
+    -- The match's swing events (JSON), apart from the reports since only the
+    -- match's page reads them. NULL when analyzed before they were kept.
+    ALTER TABLE matches ADD COLUMN swing TEXT;
 "#];
 
 pub struct Store {
@@ -158,6 +162,9 @@ pub struct StoredMatch {
     pub duration_s: f64,
     /// Most kills first.
     pub players: Vec<PlayerReport>,
+    /// What moved each player's win probability, or `None` when the match
+    /// was analyzed before these were kept (version 11).
+    pub swing: Option<Vec<cs2_analysis::impact::SwingEvent>>,
 }
 
 /// A player in the database and how many matches they have.
@@ -281,13 +288,15 @@ impl Store {
             cs2_analysis::ANALYSIS_VERSION,
             serde_json::to_string(&report.timeline)?,
             rank_kind(report),
+            serde_json::to_string(&report.swing)?,
         ];
         let match_id = match existing {
             Some(id) => {
                 tx.execute(
                     "UPDATE matches SET demo_path = ?2, valve_match_id = ?3, map = ?4, rounds = ?5,
                          tickrate = ?6, duration_s = ?7, played_at = ?8, analyzed_at = unixepoch(),
-                         analysis_version = ?9, timeline = ?10, failed_version = NULL, rank_kind = ?11
+                         analysis_version = ?9, timeline = ?10, failed_version = NULL, rank_kind = ?11,
+                         swing = ?12
                      WHERE demo_hash = ?1",
                     values,
                 )?;
@@ -297,8 +306,8 @@ impl Store {
             None => {
                 tx.execute(
                     "INSERT INTO matches (demo_hash, demo_path, valve_match_id, map, rounds, tickrate,
-                         duration_s, played_at, analyzed_at, analysis_version, timeline, rank_kind)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9, ?10, ?11)",
+                         duration_s, played_at, analyzed_at, analysis_version, timeline, rank_kind, swing)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9, ?10, ?11, ?12)",
                     values,
                 )?;
                 tx.last_insert_rowid()
@@ -400,26 +409,33 @@ impl Store {
 
     /// A stored match with all its players, if it exists.
     pub fn stored_match(&self, id: i64) -> Result<Option<StoredMatch>> {
-        let Some(mut m) = self
+        let Some(m) = self
             .conn
             .query_row(
-                "SELECT map, rounds, played_at, duration_s FROM matches WHERE id = ?1",
+                "SELECT map, rounds, played_at, duration_s, swing FROM matches WHERE id = ?1",
                 [id],
                 |r| {
-                    Ok(StoredMatch {
+                    let m = StoredMatch {
                         id,
                         map: r.get(0)?,
                         rounds: r.get(1)?,
                         played_at: r.get(2)?,
                         duration_s: r.get(3)?,
                         players: Vec::new(),
-                    })
+                        swing: None,
+                    };
+                    Ok((m, r.get::<_, Option<String>>(4)?))
                 },
             )
             .optional()?
         else {
             return Ok(None);
         };
+        let (mut m, swing) = m;
+        m.swing = swing
+            .map(|json| serde_json::from_str(&json))
+            .transpose()
+            .with_context(|| format!("reading the swing events of match {id}"))?;
         let mut stmt =
             self.conn.prepare("SELECT report FROM player_matches WHERE match_id = ?1 ORDER BY kills DESC")?;
         for json in stmt.query_map([id], |r| r.get::<_, String>(0))? {
@@ -603,6 +619,7 @@ pub fn demo_hash(path: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cs2_analysis::impact::{SwingEvent, SwingKind};
     use cs2_analysis::{MatchResult, PlayerMetrics, PlayerStats};
 
     fn player(steamid: u64, name: &str, kills: i32) -> PlayerReport {
@@ -631,6 +648,7 @@ mod tests {
             ranks_read: true,
             players,
             timeline: Timeline::default(),
+            swing: Vec::new(),
         }
     }
 
@@ -820,11 +838,21 @@ mod tests {
 
         let m = store.stored_match(id)?.expect("stored");
         assert_eq!(m.players[0].name, "bob", "sorted by kills");
+        assert_eq!(m.swing, Some(Vec::new()));
         assert!(store.stored_match(999)?.is_none());
 
         let all = store.players("", 10)?;
         assert_eq!(all[0], KnownPlayer { steamid: 1, name: "alice2".into(), matches: 2 });
         assert_eq!(store.players("bo", 10)?.len(), 1);
+
+        // The swing events come back; a match saved before they were kept has none.
+        let mut r = report(3, vec![player(1, "alice", 5)]);
+        let plant = SwingEvent { player: 1, round: 2, kind: SwingKind::Plant, change: 0.1, ..Default::default() };
+        r.swing = vec![plant];
+        let Saved::Inserted(with_swing) = store.save("c", Path::new("c.dem"), &r)? else { panic!("expected an insert") };
+        assert_eq!(store.stored_match(with_swing)?.expect("stored").swing, Some(vec![plant]));
+        store.conn.execute("UPDATE matches SET swing = NULL WHERE id = ?1", [with_swing])?;
+        assert_eq!(store.stored_match(with_swing)?.expect("stored").swing, None);
         Ok(())
     }
 
