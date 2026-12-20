@@ -32,7 +32,7 @@ pub static MODELS: &[Model] = &[
     Model {
         name: "gemma-12b",
         title: "Gemma 4 12B (4-bit)",
-        note: "Best reviews, as full as Claude's; about 8 GB of video memory, 20 s a review on an RTX 4080",
+        note: "Best reviews, as full as Claude's; about 8 GB of video memory, 25 s a review on an RTX 4080",
         file: "gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",
         url: "https://huggingface.co/unsloth/gemma-4-12B-it-qat-GGUF/resolve/\
               980b060c40a8539ac159e0501a3e0f66a6365af3/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",

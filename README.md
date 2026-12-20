@@ -191,11 +191,13 @@ map. It doesn't get the reference knowledge. A smaller model, or a model file
 of your own, writes a brief review: a summary, up to three things to work on
 and what went well, from the match's stats and a summary of where and how
 you died. It needs a build that compiles
-[llama.cpp](https://github.com/ggml-org/llama.cpp), which takes a few minutes:
+[llama.cpp](https://github.com/ggml-org/llama.cpp), which takes about two
+minutes the first time. It runs the model on any GPU through Vulkan, which
+needs the Vulkan and SPIR-V headers and the `glslc` shader compiler
+(`install.sh --features vulkan --check` says what's missing):
 
 ```bash
-cargo install --path crates/cli --features cuda     # NVIDIA, needs the CUDA toolkit
-cargo install --path crates/cli --features vulkan   # any GPU, needs the Vulkan SDK
+cargo install --path crates/cli --features vulkan   # GPU
 cargo install --path crates/cli --features ai       # CPU only (slow)
 
 cs2a model pull                # Gemma 4 12B, 6.7 GB; needs about 8 GB of video memory
@@ -218,7 +220,7 @@ in the group's header picks who writes it (Claude Sonnet, Opus, Fable or
 Haiku, or an installed local model); the app remembers the choice, and each
 model keeps its own review of a match. It takes
 the same build features for local models (`cargo install --path crates/gnome
---features cuda`).
+--features vulkan`).
 
 ## Older matches
 

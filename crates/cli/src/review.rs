@@ -541,7 +541,7 @@ fn local_review(
 fn local_review(_: &std::path::Path, _: Depth, _: &Facts, _: u32, _: impl FnMut(&str)) -> Result<Review> {
     bail!(
         "this cs2a was built without local models; use Claude (`--model sonnet`), or rebuild with \
-         `--features cuda` (NVIDIA), `--features vulkan` (any GPU) or `--features ai` (CPU only)"
+         `--features vulkan` (GPU) or `--features ai` (CPU only)"
     )
 }
 

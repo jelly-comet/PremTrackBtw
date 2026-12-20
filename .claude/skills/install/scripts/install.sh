@@ -5,8 +5,8 @@
 #   install.sh --cli      CLI only (no GTK needed)
 #   install.sh --check    only check prerequisites, install nothing
 #   install.sh --uninstall
-#   install.sh --features cuda   with the AI coach on an NVIDIA GPU (or: vulkan, ai);
-#                                goes with the default mode or --cli
+#   install.sh --features vulkan  with the AI coach on the GPU (any make), or
+#                                 ai for CPU only; goes with the default mode or --cli
 #
 # Run from anywhere; paths are resolved from the repo root.
 set -euo pipefail
@@ -25,15 +25,15 @@ while [ $# -gt 0 ]; do
     --check) mode="check" ;;
     --uninstall) mode="uninstall" ;;
     --features)
-      [ $# -ge 2 ] || { echo "--features needs a value: cuda, vulkan or ai" >&2; exit 2; }
+      [ $# -ge 2 ] || { echo "--features needs a value: vulkan or ai" >&2; exit 2; }
       features="$2"; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
 done
 case "$features" in
-  ""|cuda|vulkan|ai) ;;
-  *) echo "unknown feature: $features (use cuda, vulkan or ai)" >&2; exit 2 ;;
+  ""|vulkan|ai) ;;
+  *) echo "unknown feature: $features (use vulkan or ai)" >&2; exit 2 ;;
 esac
 # Both crates take the same feature; it compiles llama.cpp into them.
 feature_args=()
@@ -75,10 +75,20 @@ if [ -n "$features" ]; then
   need cmake "$(has cmake)" "install cmake (llama.cpp is built with it)"
   need "a C++ compiler" "$(has c++)" "Arch: pacman -S base-devel · Fedora: dnf install gcc-c++ · Debian/Ubuntu: apt install build-essential"
 fi
-if [ "$features" = cuda ]; then
-  nvcc_ok=0
-  { command -v nvcc >/dev/null 2>&1 || [ -x /opt/cuda/bin/nvcc ]; } && nvcc_ok=1
-  need "CUDA toolkit (nvcc)" "$nvcc_ok" "Arch: pacman -S cuda · others: https://developer.nvidia.com/cuda-downloads"
+if [ "$features" = vulkan ]; then
+  # What llama.cpp's Vulkan backend needs to build: without the headers its
+  # CMake step fails a few minutes in.
+  vk_ok=$([ -f /usr/include/vulkan/vulkan.h ] && echo 1 || echo 0)
+  need "Vulkan headers" "$vk_ok" \
+    "Arch: pacman -S vulkan-headers · Fedora: dnf install vulkan-headers · Debian/Ubuntu: apt install libvulkan-dev"
+  spirv_ok=$([ -d /usr/include/spirv ] && echo 1 || echo 0)
+  need "SPIR-V headers" "$spirv_ok" \
+    "Arch: pacman -S spirv-headers · Fedora: dnf install spirv-headers-devel · Debian/Ubuntu: apt install spirv-headers"
+  need "glslc (shader compiler)" "$(has glslc)" \
+    "Arch: pacman -S shaderc · Fedora: dnf install glslc · Debian/Ubuntu: apt install glslc"
+  loader_ok=$(pkg-config --exists vulkan 2>/dev/null && echo 1 || echo 0)
+  need "Vulkan loader" "$loader_ok" \
+    "Arch: pacman -S vulkan-icd-loader · Fedora: dnf install vulkan-loader-devel · Debian/Ubuntu: apt install libvulkan-dev"
 fi
 if [ "$missing" = 1 ]; then
   echo "Install the missing pieces above, then run this again." >&2
@@ -89,12 +99,17 @@ fi
 cd "$repo"
 # --force: the version number rarely changes, and without it cargo would
 # keep an older build of the same version.
-cargo install --locked --force --path crates/cli "${feature_args[@]}"
+# --target-dir: cargo install otherwise builds in a new temporary folder each
+# time, compiling everything (llama.cpp too, for minutes) from scratch, and
+# for each of the two programs. In the repo's own target/ both share one
+# build, and the next install only rebuilds what changed.
+install_args=(--locked --force --target-dir "$repo/target" "${feature_args[@]}")
+cargo install "${install_args[@]}" --path crates/cli
 if [ "$mode" = cli ]; then
   echo "Installed: $cargo_bin/cs2a"
   exit 0
 fi
-cargo install --locked --force --path crates/gnome "${feature_args[@]}"
+cargo install "${install_args[@]}" --path crates/gnome
 
 # The desktop session often has no ~/.cargo/bin on its PATH, so point the
 # launcher at the binary itself.
