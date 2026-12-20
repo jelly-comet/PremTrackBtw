@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use cs2_analysis::ANALYSIS_VERSION;
-use cs2_store::{MatchMeta, Saved, Store};
-use cs2_cli::{compare, deaths, faceit, history, leetify, local, maps, models, report, review, skills, sync};
+use cs2_store::{Saved, Store};
+use cs2_cli::{compare, deaths, history, local, maps, models, report, review, skills, sync};
 
 #[derive(Parser)]
 #[command(name = "cs2a", about = "CS2 demo analyzer", version)]
@@ -81,8 +81,8 @@ enum Command {
         #[arg(long, value_name = "SHARE_CODE")]
         from: Option<String>,
     },
-    /// Compare your recent matches with FACEIT players by skill level
-    /// (built from demos imported with `cs2a faceit import`).
+    /// Compare your recent matches with the other players in your matches,
+    /// or with one player.
     Compare {
         /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
         #[arg(short, long)]
@@ -90,21 +90,12 @@ enum Command {
         /// How many of your recent matches to use.
         #[arg(short, long, default_value_t = 10)]
         last: usize,
-        /// Compare with one FACEIT level only (1–10).
-        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=10), conflicts_with_all = ["elo", "vs"])]
-        level: Option<u8>,
-        /// Compare with level-10 Elo bands (2.0k, 2.5k, 2.8k, 3.2k+) instead of levels.
-        #[arg(long, conflicts_with = "vs")]
-        elo: bool,
-        /// Compare with the other players in your own matches.
-        #[arg(long, conflicts_with_all = ["vs", "elo", "level"])]
-        lobbies: bool,
-        /// Compare with one player's stored matches (SteamID64 or part of a name), e.g. donk.
+        /// Compare with one player's stored matches instead (SteamID64 or part of a name).
         #[arg(long)]
         vs: Option<String>,
     },
-    /// Percentiles for every skill against a group of players, and the
-    /// areas to work on first.
+    /// Percentiles for every skill against the other players in your
+    /// matches, and the areas to work on first.
     Skills {
         /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
         #[arg(short, long)]
@@ -112,9 +103,6 @@ enum Command {
         /// How many of your recent matches to rank (and compare with the same number before).
         #[arg(short, long, default_value_t = 10)]
         last: usize,
-        /// Who to rank against: lobbies (players in your matches), L1…L10, or an Elo band (2.0k, 2.5k, 2.8k, 3.2k+).
-        #[arg(short, long, default_value = "lobbies")]
-        group: String,
     },
     /// How you died in one match: where, to whom, and the situation around
     /// each death (traded or not, who saw whom first, grenades left unused).
@@ -141,9 +129,6 @@ enum Command {
         /// How many earlier matches make up "your average".
         #[arg(short, long, default_value_t = 10)]
         last: usize,
-        /// Who to rank against: lobbies (players in your matches), L1…L10, or an Elo band.
-        #[arg(short, long, default_value = "lobbies")]
-        group: String,
         /// Who writes it: a Claude model (sonnet, opus), a local model from
         /// `cs2a model list`, or a .gguf file. Defaults to Claude Sonnet if
         /// Claude Code is installed, else the best local model.
@@ -163,16 +148,6 @@ enum Command {
     Model {
         #[command(subcommand)]
         action: ModelAction,
-    },
-    /// Leetify: attach their per-player stats to your saved matches.
-    Leetify {
-        #[command(subcommand)]
-        action: LeetifyAction,
-    },
-    /// FACEIT demos: import them with players' skill levels, or list match rooms.
-    Faceit {
-        #[command(subcommand)]
-        action: FaceitAction,
     },
     /// Map data: collision meshes for crosshair placement and time-to-damage,
     /// radar images for the app's 2D replays.
@@ -197,41 +172,6 @@ enum ModelAction {
     Remove {
         /// Model name from `cs2a model list`.
         name: String,
-    },
-}
-
-#[derive(Subcommand)]
-enum LeetifyAction {
-    /// Fetch Leetify's stats for your recent matches (their last 100) and
-    /// imported FACEIT demos, and store them with the matching saved matches.
-    Sync {
-        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
-        #[arg(short, long)]
-        player: Option<String>,
-        /// Sync matches that already have Leetify data again.
-        #[arg(long)]
-        force: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum FaceitAction {
-    /// Import FACEIT demos (.dem.zst, .dem.gz or .dem) whose file names contain
-    /// the match ID, looking up every player's level. Defaults to ~/Downloads.
-    Import {
-        /// Demo files or folders.
-        paths: Vec<PathBuf>,
-        /// Re-analyze demos that are already saved.
-        #[arg(long)]
-        force: bool,
-    },
-    /// List a player's recent FACEIT match rooms, to download demos from.
-    Matches {
-        /// FACEIT nickname.
-        nickname: String,
-        /// How many matches to list.
-        #[arg(short = 'n', long, default_value_t = 20)]
-        limit: u32,
     },
 }
 
@@ -282,19 +222,11 @@ fn main() -> Result<()> {
             }
             if !no_save {
                 let mut store = open_store()?;
-                // Saving it from here would drop the players' FACEIT levels.
-                if store.faceit_match_id(&cs2_store::demo_hash(&demo)?)?.flatten().is_some() {
-                    eprintln!(
-                        "note: this FACEIT match stays in your history as it is; \
-                         `cs2a faceit import --force` analyzes it again"
-                    );
-                } else {
-                    let saved = sync::save(&mut store, &demo, &report)?;
-                    eprintln!("{} match history ({})", match saved {
-                        Saved::Inserted(_) => "Saved to",
-                        Saved::Replaced(_) => "Updated in",
-                    }, db_path.display());
-                }
+                let saved = sync::save(&mut store, &demo, &report)?;
+                eprintln!("{} match history ({})", match saved {
+                    Saved::Inserted(_) => "Saved to",
+                    Saved::Replaced(_) => "Updated in",
+                }, db_path.display());
             }
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
@@ -365,17 +297,9 @@ fn main() -> Result<()> {
             if !no_import && !outcome.downloaded.is_empty() {
                 let mut store = open_store()?;
                 import(&mut store, &outcome.downloaded, &maps_dir, false)?;
-                // Best effort: Leetify may not have processed the newest matches yet.
-                if let (Ok(Some(client)), Some(id)) = (leetify::client(), me)
-                {
-                    match leetify::sync(&mut store, &client, id, false) {
-                        Ok(synced) => println!("{synced}"),
-                        Err(e) => eprintln!("Leetify sync skipped: {e:#}"),
-                    }
-                }
             }
         }
-        Command::Compare { player, last, level, elo, vs, lobbies } => {
+        Command::Compare { player, last, vs } => {
             if last == 0 {
                 bail!("--last must be at least 1");
             }
@@ -385,23 +309,20 @@ fn main() -> Result<()> {
             let Some(latest) = mine.first() else {
                 bail!("no saved matches for {steamid}; run `cs2a fetch` or `cs2a import` first");
             };
-            let mode = match (vs, elo) {
-                (Some(query), _) => compare::Mode::Player(resolve_player(&store, Some(query))?),
-                (None, true) => compare::Mode::Elo,
-                (None, false) if lobbies => compare::Mode::Lobbies,
-                (None, false) => compare::Mode::Levels(level),
+            let mode = match vs {
+                Some(query) => compare::Mode::Player(resolve_player(&store, Some(query))?),
+                None => compare::Mode::Lobbies,
             };
             let b = compare::baselines(&store, steamid, mode)?;
-            history::print_compare(&latest.report.name, &mine, &b.title, &b.groups, b.min_players);
+            history::print_compare(&latest.report.name, &mine, &b.title, &b.baseline, b.min_players);
         }
-        Command::Skills { player, last, group } => {
+        Command::Skills { player, last } => {
             if last == 0 {
                 bail!("--last must be at least 1");
             }
             let store = open_store()?;
             let steamid = resolve_player(&store, player)?;
-            let choice = skills::group_choice(&group, steamid)?;
-            let report = skills::report(&store, steamid, choice, last)?;
+            let report = skills::report(&store, steamid, last)?;
             history::print_skills(&report);
         }
         Command::Deaths { nth, player, json } => {
@@ -414,12 +335,11 @@ fn main() -> Result<()> {
                 deaths::print(&m);
             }
         }
-        Command::Review { nth, player, last, group, model, fresh, facts, json } => {
+        Command::Review { nth, player, last, model, fresh, facts, json } => {
             let store = open_store()?;
             let steamid = resolve_player(&store, player)?;
-            let choice = skills::group_choice(&group, steamid)?;
             let engine = review::Engine::resolve(model.as_deref())?;
-            let f = review::facts(&store, steamid, review::Which::Nth(nth), &choice, last, engine.depth())?;
+            let f = review::facts(&store, steamid, review::Which::Nth(nth), last, engine.depth())?;
             if facts {
                 println!("{}", serde_json::to_string_pretty(&f.json)?);
                 return Ok(());
@@ -439,17 +359,6 @@ fn main() -> Result<()> {
                     }
                 }
             }
-        }
-        Command::Leetify { action: LeetifyAction::Sync { player, force } } => {
-            let mut store = open_store()?;
-            let steamid = resolve_player(&store, player)?;
-            println!("{}", leetify::sync(&mut store, &leetify::require_client()?, steamid, force)?);
-        }
-        Command::Faceit { action: FaceitAction::Import { paths, force } } => {
-            faceit::import(&mut open_store()?, &paths, &maps_dir, force)?;
-        }
-        Command::Faceit { action: FaceitAction::Matches { nickname, limit } } => {
-            faceit::matches(&open_store()?, &nickname, limit)?;
         }
         Command::Maps { action: MapsAction::Update { force } } => maps::update(&maps_dir, force)?,
         Command::Maps { action: MapsAction::Status } => {
@@ -630,9 +539,7 @@ fn import(store: &mut Store, paths: &[PathBuf], maps_dir: &Path, force: bool) ->
     for demo in &demos {
         let name = demo.file_name().unwrap_or_default().to_string_lossy();
         let hash = cs2_store::demo_hash(demo)?;
-        // FACEIT matches keep their skill levels: re-import them with `cs2a faceit import`.
-        let is_faceit = store.faceit_match_id(&hash)?.flatten().is_some();
-        if is_faceit || (!force && store.analysis_version(&hash)? == Some(ANALYSIS_VERSION)) {
+        if !force && store.analysis_version(&hash)? == Some(ANALYSIS_VERSION) {
             skipped += 1;
             continue;
         }
@@ -644,7 +551,7 @@ fn import(store: &mut Store, paths: &[PathBuf], maps_dir: &Path, force: bool) ->
                 continue;
             }
         };
-        store.save(&hash, &demo.canonicalize()?, &report, &MatchMeta::default())?;
+        store.save(&hash, &demo.canonicalize()?, &report)?;
         added += 1;
         let mine = me
             .and_then(|id| report.players.iter().find(|p| p.steamid == id))
@@ -657,7 +564,6 @@ fn import(store: &mut Store, paths: &[PathBuf], maps_dir: &Path, force: bool) ->
             .unwrap_or_default();
         println!("  + {}  {:<12}{mine}", history::date(report.played_at), report.map);
     }
-    // FACEIT demos live in the same database; count only your own matches.
     let history = match me {
         Some(id) => format!("{} of your matches in history", store.player_match_count(id)?),
         None => format!("{} matches saved", store.match_count()?),

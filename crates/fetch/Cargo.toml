@@ -7,10 +7,8 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 bzip2 = "0.6.1"
-flate2 = "1.1.11"
 futures-util = "0.3.34"
 num-bigint = "0.5.1"
-ruzstd = "0.9.1"
 serde.workspace = true
 serde_json.workspace = true
 steam-vent = "0.5"

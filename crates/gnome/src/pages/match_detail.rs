@@ -4,7 +4,8 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use cs2_analysis::trends::METRICS;
-use cs2_store::{StoredMatch, StoredPlayer};
+use cs2_analysis::PlayerReport;
+use cs2_store::StoredMatch;
 use gtk::glib;
 
 use crate::data::{self, Summary, Teams, Values, metric};
@@ -14,8 +15,6 @@ use crate::{App, background};
 pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
     let title = adw::WindowTitle::new("Match", "");
     let header = adw::HeaderBar::builder().title_widget(&title).build();
-    let leetify = gtk::Button::builder().label("Leetify").tooltip_text("View on Leetify").visible(false).build();
-    header.pack_end(&leetify);
     let bin = adw::Bin::builder().child(&ui::spinner_page()).build();
     let toolbar = adw::ToolbarView::builder().content(&bin).build();
     toolbar.add_top_bar(&header);
@@ -35,20 +34,12 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
                 let name = format!("{} · {score}", map_name(&m.map));
                 title.set_title(&name);
                 p.set_title(&name);
-                let mut sub = format!("{} · {} rounds · {} min", date(m.played_at), m.rounds, (m.duration_s / 60.0).round());
-                if m.source == "faceit" {
-                    sub.push_str(" · FACEIT");
-                }
-                title.set_subtitle(&sub);
-                if let Some(lid) = m.leetify_id.clone() {
-                    leetify.set_visible(true);
-                    let weak = Rc::downgrade(&app);
-                    leetify.connect_clicked(move |_| {
-                        if let Some(app) = weak.upgrade() {
-                            app.open_uri(&format!("https://leetify.com/app/match-details/{}", glib::Uri::escape_string(&lid, None, false)));
-                        }
-                    });
-                }
+                title.set_subtitle(&format!(
+                    "{} · {} rounds · {} min",
+                    date(m.played_at),
+                    m.rounds,
+                    (m.duration_s / 60.0).round()
+                ));
                 bin.set_child(Some(&content(m, &sides, s, &app)));
             }
             Err(e) => bin.set_child(Some(&ui::error_page(&e))),
@@ -61,11 +52,11 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
 /// `sides` says who played together; a player it doesn't know (a match
 /// analyzed before rounds were recorded) is grouped by their score, which
 /// can't tell the teams of a tie apart.
-fn teams<'a>(m: &'a StoredMatch, sides: &Teams) -> Vec<(i32, i32, Vec<&'a StoredPlayer>)> {
-    let mut teams: Vec<(Option<u8>, i32, i32, Vec<&StoredPlayer>)> = Vec::new();
+fn teams<'a>(m: &'a StoredMatch, sides: &Teams) -> Vec<(i32, i32, Vec<&'a PlayerReport>)> {
+    let mut teams: Vec<(Option<u8>, i32, i32, Vec<&PlayerReport>)> = Vec::new();
     for p in &m.players {
-        let (w, l) = (p.report.rounds_won, p.report.rounds_lost);
-        let side = sides.get(&p.report.steamid).copied();
+        let (w, l) = (p.rounds_won, p.rounds_lost);
+        let side = sides.get(&p.steamid).copied();
         match teams.iter_mut().find(|t| if side.is_some() { t.0 == side } else { t.0.is_none() && t.1 == w && t.2 == l }) {
             Some(t) => {
                 // The score of whoever was there longest: late joiners saw fewer rounds.
@@ -81,18 +72,40 @@ fn teams<'a>(m: &'a StoredMatch, sides: &Teams) -> Vec<(i32, i32, Vec<&'a Stored
     teams.into_iter().map(|(_, w, l, players)| (w, l, players)).collect()
 }
 
-const COLUMNS: [&str; 8] = ["K", "D", "A", "ADR", "KAST", "Xhair", "TTD", "LR"];
+const COLUMNS: [&str; 8] = ["K", "D", "A", "ADR", "KAST", "Xhair", "TTD", "Rating"];
+
+/// A player's Premier rating going into the match, when they had one.
+fn rating(p: &PlayerReport) -> Option<i32> {
+    p.rank.and_then(|r| r.premier_before())
+}
+
+/// The average rating of the players that have one.
+fn average_rating<'a>(players: impl IntoIterator<Item = &'a PlayerReport>) -> Option<i32> {
+    let ratings: Vec<i32> = players.into_iter().filter_map(rating).collect();
+    (!ratings.is_empty()).then(|| (ratings.iter().map(|r| f64::from(*r)).sum::<f64>() / ratings.len() as f64).round() as i32)
+}
 
 fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>) -> gtk::Widget {
     let me = s.as_ref().map(|s| s.steamid);
-    let leetify = m.leetify_id.is_some();
-    let columns = if leetify { &COLUMNS[..] } else { &COLUMNS[..7] };
+    let match_average = average_rating(&m.players);
+    let mut columns = COLUMNS.to_vec();
+    if match_average.is_some() {
+        columns.insert(0, "Premier");
+    }
     let sizes: Vec<gtk::SizeGroup> = columns.iter().map(|_| gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal)).collect();
     let names = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
     let root = ui::vbox(12);
     let panel = adw::Bin::new();
     let m = Rc::new(m);
 
+    if let Some(average) = match_average {
+        let line = ui::styled(
+            &format!("Average Premier rating in this match: {}, going into it.", ui::grouped(average)),
+            &["dim-label"],
+        );
+        line.set_max_width_chars(-1);
+        root.append(&line);
+    }
     let boards = ui::flow();
     boards.set_max_children_per_line(2);
     for (won, lost, players) in teams(&m, sides) {
@@ -102,7 +115,16 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
             std::cmp::Ordering::Equal => ("Tied", "result-tie"),
         };
         let b = ui::vbox(6);
-        b.append(&ui::styled(&format!("{word} {won}–{lost}"), &["heading", class]));
+        let top = ui::hbox(8);
+        let result = ui::styled(&format!("{word} {won}–{lost}"), &["heading", class]);
+        result.set_hexpand(true);
+        top.append(&result);
+        if let Some(average) = average_rating(players.iter().copied()) {
+            let l = ui::styled(&format!("Team average {}", ui::grouped(average)), &["dim-label", "numeric"]);
+            l.set_tooltip_text(Some("Average Premier rating of this team, going into the match"));
+            top.append(&l);
+        }
+        b.append(&top);
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
         list.add_css_class("boxed-list");
         let header = ui::hbox(8);
@@ -121,8 +143,7 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
             header.append(&l);
         }
         b.append(&header);
-        for p in &players {
-            let r = &p.report;
+        for &r in &players {
             let values = Values::of([r]);
             let line = ui::hbox(8);
             line.set_margin_start(12);
@@ -133,17 +154,9 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
             name.set_hexpand(true);
             let n = gtk::Label::builder().label(&r.name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
             name.append(&n);
-            if let Some(level) = p.faceit_level {
-                let badge = ui::styled(&level.to_string(), &["badge"]);
-                badge.set_tooltip_text(Some(&match p.faceit_elo {
-                    Some(elo) => format!("FACEIT level {level}, {elo} Elo"),
-                    None => format!("FACEIT level {level}"),
-                }));
-                name.append(&badge);
-            }
             names.add_widget(&name);
             line.append(&name);
-            let cells = [
+            let mut cells = vec![
                 r.stats.kills.to_string(),
                 r.stats.deaths.to_string(),
                 r.stats.assists.to_string(),
@@ -151,8 +164,11 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
                 format!("{:.0}%", r.stats.kast),
                 fmt(metric("crosshair").expect("metric").unit, values.key("crosshair")),
                 fmt(metric("ttd").expect("metric").unit, values.key("ttd")),
-                ui::signed(values.key("leetify_rating")),
+                fmt(metric("rating").expect("metric").unit, values.key("rating")),
             ];
+            if match_average.is_some() {
+                cells.insert(0, rating(r).map_or("–".into(), ui::grouped));
+            }
             for (cell, size) in cells.iter().zip(&sizes) {
                 let l = ui::styled(cell, &["numeric"]);
                 l.set_xalign(1.0);
@@ -168,9 +184,9 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
         }
         // Weak: the list lives in the window, which the app owns.
         let (panel, m, s, weak) = (panel.clone(), m.clone(), s.clone(), Rc::downgrade(app));
-        let ids: Vec<u64> = players.iter().map(|p| p.report.steamid).collect();
+        let ids: Vec<u64> = players.iter().map(|p| p.steamid).collect();
         list.connect_row_activated(move |_, row| {
-            if let Some(p) = ids.get(row.index() as usize).and_then(|id| m.players.iter().find(|p| p.report.steamid == *id))
+            if let Some(p) = ids.get(row.index() as usize).and_then(|id| m.players.iter().find(|p| p.steamid == *id))
                 && let Some(app) = weak.upgrade()
             {
                 panel.set_child(Some(&player_panel(p, s.as_deref(), &app, m.id)));
@@ -181,7 +197,7 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
     }
     root.append(&boards);
     root.append(&ui::styled("Pick a player to see their breakdown.", &["dim-label", "caption"]));
-    let focus = m.players.iter().find(|p| Some(p.report.steamid) == me).or(m.players.first());
+    let focus = m.players.iter().find(|p| Some(p.steamid) == me).or(m.players.first());
     if let Some(p) = focus {
         panel.set_child(Some(&player_panel(p, s.as_deref(), app, m.id)));
     }
@@ -189,25 +205,43 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
     ui::page(&root, 1200).upcast()
 }
 
-fn player_panel(p: &StoredPlayer, s: Option<&Summary>, app: &Rc<App>, match_id: i64) -> gtk::Widget {
-    let r = &p.report;
+fn player_panel(r: &PlayerReport, s: Option<&Summary>, app: &Rc<App>, match_id: i64) -> gtk::Widget {
     let mine = s.filter(|s| s.steamid == r.steamid && s.matches.len() > 1);
     let values = Values::of([r]);
     let b = ui::vbox(12);
     let head = ui::hbox(8);
     head.set_margin_top(12);
     head.append(&ui::styled(&r.name, &["title-2"]));
-    if let Some(level) = p.faceit_level {
-        let text = match p.faceit_elo {
-            Some(elo) => format!("L{level} · {elo}"),
-            None => format!("L{level}"),
+    if let Some(rank) = r.rank.filter(|rank| rank.premier_before().is_some()) {
+        let text = match (rank.after, rank.change()) {
+            (Some(after), Some(change)) => {
+                let sign = if change < 0 { "−" } else { "+" };
+                format!("Premier {} → {} ({sign}{})", ui::grouped(rank.before), ui::grouped(after), ui::grouped(change.abs()))
+            }
+            _ => format!("Premier {}", ui::grouped(rank.before)),
         };
-        let badge = ui::styled(&text, &["badge"]);
+        let badge = ui::styled(&text, &["badge", "numeric"]);
         badge.set_valign(gtk::Align::Center);
+        badge.set_max_width_chars(-1);
+        badge.set_tooltip_text(Some("Rating going into the match, and what the game predicted for its result"));
         head.append(&badge);
     }
     b.append(&head);
     b.append(&super::ai_review::section(app, match_id, r.steamid));
+    let rating = r.metrics.rating;
+    if rating.rounds > 0 {
+        let g = ui::group(
+            &format!("Rating {:.2}", rating.rating),
+            Some("1.00 is an average match. Six parts, each rated the same way, weighted by the share shown."),
+        );
+        let parts = ui::flow();
+        for (name, part, weight) in rating.parts() {
+            let note = ui::styled(&format!("{:.0}% of the rating", weight * 100.0), &["caption", "dim-label"]);
+            ui::flow_add(&parts, &ui::tile(name, &format!("{part:.2}"), &note.upcast()), 150);
+        }
+        g.add(&parts);
+        b.append(&g);
+    }
     let g = ui::group("Insights", None);
     g.add(&ui::insights_list(&r.insights.iter().collect::<Vec<_>>(), "No insights."));
     b.append(&g);
@@ -218,7 +252,9 @@ fn player_panel(p: &StoredPlayer, s: Option<&Summary>, app: &Rc<App>, match_id: 
         let g = ui::group(ui::area_name(area), None);
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
         list.add_css_class("boxed-list");
-        for metric in METRICS.iter().filter(|m| m.area == area) {
+        // One match has no win rate, and its Premier rating is in the header.
+        let per_match = |m: &&cs2_analysis::trends::Metric| m.key != "win_rate" && !m.is_standing();
+        for metric in METRICS.iter().filter(|m| m.area == area).filter(per_match) {
             let row = adw::ActionRow::builder().title(metric.label).build();
             if let Some(s) = mine {
                 let d = ui::delta(metric, values.get(metric), s.all.get(metric));

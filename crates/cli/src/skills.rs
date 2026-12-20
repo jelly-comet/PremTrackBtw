@@ -6,12 +6,10 @@
 //! wider than a 10-match average, so percentiles lean towards the middle:
 //! "better than 80%" is a real strength.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use cs2_analysis::PlayerReport;
 use cs2_analysis::trends::{Better, METRICS, Metric};
-use cs2_store::{Group, Store};
-
-use crate::compare::ELO_BANDS;
+use cs2_store::Store;
 
 /// Fewer group values than this and a percentile means little.
 pub const MIN_GROUP_SAMPLES: usize = 20;
@@ -31,7 +29,7 @@ pub static FAMILIES: &[Family] = &[
         key: "crosshair",
         title: "Crosshair placement",
         what: "How far your crosshair is from an enemy's head when they come into view.",
-        metrics: &["crosshair", "crosshair_good", "leetify_preaim"],
+        metrics: &["crosshair", "crosshair_good"],
         advice: &[
             "Clear angles with your crosshair at head height, aimed where an enemy would appear rather than at the wall in front of you.",
             "Play prefire maps for your main maps for 10 minutes before you queue.",
@@ -42,7 +40,7 @@ pub static FAMILIES: &[Family] = &[
         key: "reaction",
         title: "Reaction and time to damage",
         what: "How quickly you shoot and land damage after an enemy appears.",
-        metrics: &["reaction", "ttd", "leetify_reaction"],
+        metrics: &["reaction", "ttd"],
         advice: &[
             "Warm up for 10 minutes on fast first shots (Aim Botz or an aim trainer), not big flicks.",
             "Better crosshair placement cuts time to damage more than raw reflexes do.",
@@ -63,7 +61,7 @@ pub static FAMILIES: &[Family] = &[
         key: "first_bullet",
         title: "First-bullet accuracy",
         what: "How often your opening shots hit.",
-        metrics: &["first_shot_accuracy", "leetify_spotted_accuracy", "accuracy"],
+        metrics: &["first_shot_accuracy", "spotted_accuracy", "accuracy"],
         advice: &[
             "Stand completely still for the first bullet, and tap or burst at range instead of spraying.",
             "Practise one-taps at mid range in Aim Botz.",
@@ -83,7 +81,7 @@ pub static FAMILIES: &[Family] = &[
         key: "counter_strafing",
         title: "Counter-strafing",
         what: "Whether you've stopped moving when you shoot.",
-        metrics: &["moving_first_shots", "leetify_counter_strafing"],
+        metrics: &["moving_first_shots"],
         advice: &[
             "Tap the opposite movement key as you shoot, so you're standing still for the first bullet.",
             "Drill strafe, stop, shoot in Aim Botz or a counter-strafe map until it's automatic.",
@@ -103,7 +101,7 @@ pub static FAMILIES: &[Family] = &[
         key: "trading",
         title: "Trading",
         what: "Whether you and your teammates avenge each other's deaths.",
-        metrics: &["traded_deaths", "leetify_trade_kills", "leetify_traded_deaths"],
+        metrics: &["traded_deaths", "trade_kills", "close_deaths_traded"],
         advice: &[
             "Stay close enough to a teammate to swing their killer within a second or two.",
             "When a teammate takes a fight, pre-aim where their opponent will be.",
@@ -113,7 +111,7 @@ pub static FAMILIES: &[Family] = &[
         key: "flashes",
         title: "Flashbangs",
         what: "Whether your flashes blind enemies and set up kills, not teammates.",
-        metrics: &["flash_efficiency", "team_flashes", "leetify_flash_kills"],
+        metrics: &["flash_efficiency", "team_flashes", "flash_kills"],
         advice: &[
             "Learn two or three pop-flashes for each site on your main maps.",
             "Call your flashes, and throw them where teammates aren't looking.",
@@ -198,7 +196,7 @@ pub fn percentile(metric: &Metric, value: f64, group: &[f64]) -> Option<f64> {
     Some(100.0 * beaten / group.len() as f64)
 }
 
-/// Leetify-style words for a percentile.
+/// Words for a percentile.
 pub fn verdict(percentile: f64) -> &'static str {
     match percentile {
         p if p < 20.0 => "Poor",
@@ -225,49 +223,12 @@ pub fn families(scores: &[Score]) -> Vec<FamilyScore> {
     out
 }
 
-/// A group to rank against, as named on the command line and in the API:
-/// `lobbies`, `L1`…`L10`, or an Elo band label such as `2.5k`.
-pub struct GroupChoice {
-    pub id: String,
-    pub label: String,
-    pub group: Group,
-}
+/// Who everyone is ranked against: teammates and opponents in your own
+/// matches, who play at your level.
+pub const GROUP: &str = "players in your matches";
 
-pub fn group_choice(id: &str, steamid: u64) -> Result<GroupChoice> {
-    let choice = |label: String, group| Ok(GroupChoice { id: id.to_string(), label, group });
-    if id.eq_ignore_ascii_case("lobbies") {
-        return choice("players in your matches".into(), Group::Lobbies(steamid));
-    }
-    let level = id.strip_prefix(['L', 'l']).and_then(|l| l.parse::<u8>().ok());
-    if let Some(level) = level.filter(|l| (1..=10).contains(l)) {
-        return choice(format!("FACEIT level {level}"), Group::Level(level));
-    }
-    if let Some((label, min, max)) = ELO_BANDS.iter().find(|(label, ..)| label.eq_ignore_ascii_case(id)) {
-        return choice(format!("level-10 {label} Elo"), Group::Elo { min: *min, max: *max });
-    }
-    bail!("unknown group {id:?}: use lobbies, L1…L10, or an Elo band ({})",
-        ELO_BANDS.iter().map(|b| b.0).collect::<Vec<_>>().join(", "))
-}
-
-/// Groups with enough data to rank against, with how many player-matches each has.
-pub fn available_groups(store: &Store, steamid: u64) -> Result<Vec<(GroupChoice, usize)>> {
-    let mut ids = vec!["lobbies".to_string()];
-    ids.extend(store.level_samples()?.into_iter().map(|s| format!("L{}", s.level)));
-    ids.extend(ELO_BANDS.iter().map(|b| b.0.to_string()));
-    let mut out = Vec::new();
-    for id in ids {
-        let choice = group_choice(&id, steamid)?;
-        let n = store.group_reports(choice.group, Some(steamid))?.reports.len();
-        if n >= MIN_GROUP_SAMPLES {
-            out.push((choice, n));
-        }
-    }
-    Ok(out)
-}
-
-/// Your last `last` matches and the `last` before them, ranked against a group.
+/// Your last `last` matches and the `last` before them, ranked against [`GROUP`].
 pub struct Report {
-    pub group: GroupChoice,
     pub group_players: usize,
     pub group_matches: i64,
     pub recent: usize,
@@ -276,15 +237,14 @@ pub struct Report {
     pub families: Vec<FamilyScore>,
 }
 
-pub fn report(store: &Store, steamid: u64, group: GroupChoice, last: usize) -> Result<Report> {
+pub fn report(store: &Store, steamid: u64, last: usize) -> Result<Report> {
     let mine = store.player_matches(steamid, Some(last * 2))?;
     let reports: Vec<&PlayerReport> = mine.iter().map(|m| &m.report).collect();
     let (recent, previous) = reports.split_at(last.min(reports.len()));
-    let g = store.group_reports(group.group, Some(steamid))?;
+    let g = store.lobby_reports(steamid)?;
     let scores = scores(recent, previous, &g.reports);
     let families = families(&scores);
     Ok(Report {
-        group,
         group_players: g.reports.len(),
         group_matches: g.matches,
         recent: recent.len(),
@@ -313,17 +273,6 @@ mod tests {
         assert_eq!(percentile(acc, 10.0, &group[..5]), None, "too few samples");
         assert_eq!(verdict(10.0), "Poor");
         assert_eq!(verdict(85.0), "Great");
-    }
-
-    #[test]
-    fn groups_are_lobbies_levels_one_to_ten_and_elo_bands() {
-        let group = |id: &str| group_choice(id, 1).map(|c| c.group);
-        assert_eq!(group("Lobbies").ok(), Some(Group::Lobbies(1)));
-        assert_eq!(group("l10").ok(), Some(Group::Level(10)));
-        assert!(matches!(group("2.5k"), Ok(Group::Elo { .. })));
-        for bad in ["L0", "L11", "L25", "L", "pros"] {
-            assert!(group(bad).is_err(), "{bad}");
-        }
     }
 
     #[test]

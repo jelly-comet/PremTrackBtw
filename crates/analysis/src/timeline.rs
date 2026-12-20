@@ -75,6 +75,9 @@ pub struct Death {
     pub victim_side: String,
     /// The map's own name for where the victim stood (needs the map's mesh).
     pub place: Option<String>,
+    /// Where the victim stood, in game coordinates: `None` in timelines saved
+    /// before positions were recorded (analysis version 5).
+    pub position: Option<[f32; 3]>,
     /// Weapon in hand.
     pub held: Option<String>,
     /// Health going into the fight: before the first damage taken in the
@@ -91,6 +94,7 @@ pub struct Death {
     /// `None` for deaths without a killer: the bomb, a fall.
     pub killer: Option<u64>,
     pub killer_place: Option<String>,
+    pub killer_position: Option<[f32; 3]>,
     pub killer_health: Option<i32>,
     pub weapon: String,
     pub headshot: bool,
@@ -153,7 +157,7 @@ fn last_tick(r: &Round) -> i32 {
 }
 
 /// `T` or `CT` for the game's side names, empty for anything else.
-fn side(name: Option<&str>) -> &'static str {
+pub(crate) fn side(name: Option<&str>) -> &'static str {
     match name {
         Some("terrorist") => "T",
         Some("counter-terrorist") => "CT",
@@ -161,27 +165,45 @@ fn side(name: Option<&str>) -> &'static str {
     }
 }
 
-fn distance(a: [Option<f32>; 3], b: [Option<f32>; 3]) -> Option<f32> {
+pub(crate) fn distance(a: [Option<f32>; 3], b: [Option<f32>; 3]) -> Option<f32> {
     let d = |i: usize| Some((a[i]? - b[i]?).powi(2));
     Some((d(0)? + d(1)? + d(2)?).sqrt())
 }
 
-fn position(s: &PlayerState) -> [Option<f32>; 3] {
+pub(crate) fn position(s: &PlayerState) -> [Option<f32>; 3] {
     [s.x, s.y, s.z]
 }
 
+fn point(x: Option<f32>, y: Option<f32>, z: Option<f32>) -> Option<[f32; 3]> {
+    Some([x?, y?, z?])
+}
+
+/// The round a tick belongs to: the last one that had started by then.
+fn round_at(rounds: &[&Round], tick: i32) -> Option<usize> {
+    let i = rounds.partition_point(|r| first_tick(r) <= tick).checked_sub(1)?;
+    (tick <= last_tick(rounds[i])).then_some(i)
+}
+
+/// The kills that become a timeline's deaths, in its order, each with its
+/// victim and the index of its round.
+pub(crate) fn deaths_of<'a>(rounds: &[&Round], kills: &'a [Kill]) -> Vec<(&'a Kill, u64, usize)> {
+    let mut kills: Vec<&Kill> = kills.iter().collect();
+    kills.sort_by_key(|k| k.tick);
+    kills.into_iter().filter_map(|k| Some((k, k.victim_steamid?, round_at(rounds, k.tick)?))).collect()
+}
+
+/// The killer of a death: nobody for the bomb, a fall, or a suicide.
+pub(crate) fn killer_of(k: &Kill, victim: u64) -> Option<u64> {
+    k.attacker_steamid.filter(|a| *a != victim)
+}
+
 /// Damage as it counts for ADR: capped at the health that was left.
-fn dealt(d: &Damage) -> i32 {
-    d.dmg_health.min(d.health_pre)
+pub(crate) fn dealt(d: &Damage) -> i32 {
+    d.dmg_health.min(d.health_pre).max(0)
 }
 
 pub fn build(inp: &Inputs) -> Timeline {
     let seconds = |ticks: i32| ticks as f32 / inp.tickrate;
-    // The round a tick belongs to: the last one that had started by then.
-    let round_at = |tick: i32| {
-        let i = inp.rounds.partition_point(|r| first_tick(r) <= tick).checked_sub(1)?;
-        (tick <= last_tick(inp.rounds[i])).then_some(i)
-    };
     let planted: Vec<Option<i32>> = inp
         .rounds
         .iter()
@@ -217,21 +239,16 @@ pub fn build(inp: &Inputs) -> Timeline {
             .map(|t| seconds(tick - t.max(tick - fight)))
     };
 
-    let mut kills: Vec<&Kill> = inp.kills.iter().collect();
-    kills.sort_by_key(|k| k.tick);
     let mut deaths = Vec::new();
     let mut opened: Vec<bool> = vec![false; inp.rounds.len()];
-    for k in &kills {
-        let (Some(victim), Some(r)) = (k.victim_steamid, round_at(k.tick)) else {
-            continue;
-        };
+    for (k, victim, r) in deaths_of(inp.rounds, inp.kills) {
         let round = inp.rounds[r];
         let at = k.tick - 1;
         let states = before.get(&at).map(Vec::as_slice).unwrap_or_default();
         let state = |id: u64| states.iter().find(|s| s.steamid == Some(id)).copied();
         let me = state(victim);
         let my_side = me.and_then(|s| s.side);
-        let killer = k.attacker_steamid.filter(|a| *a != victim);
+        let killer = killer_of(k, victim);
         let alive = |same_side: bool| {
             states
                 .iter()
@@ -270,6 +287,7 @@ pub fn build(inp: &Inputs) -> Timeline {
             victim,
             victim_side: side(k.victim_side.as_deref().or(my_side)).into(),
             place: place(at, victim),
+            position: point(k.victim_x, k.victim_y, k.victim_z),
             held: me.and_then(|s| s.active_weapon).map(|w| crate::weapons::short_name(w).to_string()),
             health,
             speed: me.and_then(|s| s.velocity_x.zip(s.velocity_y)).map_or(0.0, |(x, y)| x.hypot(y)),
@@ -284,6 +302,7 @@ pub fn build(inp: &Inputs) -> Timeline {
             }),
             killer,
             killer_place: killer.and_then(|id| place(at, id)),
+            killer_position: killer.and(point(k.attacker_x, k.attacker_y, k.attacker_z)),
             killer_health: killer.and_then(state).map(|s| s.health),
             weapon: crate::weapons::short_name(&k.weapon).to_string(),
             headshot: k.headshot,
@@ -406,6 +425,34 @@ mod tests {
             weapon: "weapon_ak47".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn positions_are_recorded() {
+        let round = Round { round_num: 1, start_tick: Some(0), freeze_end_tick: Some(100), end_tick: 1000, ..Default::default() };
+        let rounds = [&round];
+        let mut first = kill(420, (3, CT), (1, T));
+        (first.victim_x, first.victim_y, first.victim_z) = (Some(1.0), Some(2.0), Some(3.0));
+        (first.attacker_x, first.attacker_y, first.attacker_z) = (Some(4.0), Some(5.0), Some(6.0));
+        // Out of order, and one outside any round: neither may shift the pairing.
+        let kills = vec![kill(500, (1, T), (1, T)), first, kill(5000, (3, CT), (2, T))];
+        let snapshots = HashMap::new();
+        let built = build(&Inputs {
+            tickrate: 64.0,
+            rounds: &rounds,
+            kills: &kills,
+            damages: &[],
+            bomb: &[],
+            snapshots: &snapshots,
+            sightings: &[],
+            frames: &[],
+            places: &[],
+        });
+        assert_eq!(built.deaths.len(), 2);
+        assert_eq!(built.deaths[0].position, Some([1.0, 2.0, 3.0]));
+        assert_eq!(built.deaths[0].killer_position, Some([4.0, 5.0, 6.0]));
+        assert_eq!(built.deaths[1].killer_position, None, "nobody killed them");
+
     }
 
     #[test]

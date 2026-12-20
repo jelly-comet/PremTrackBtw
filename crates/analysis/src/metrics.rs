@@ -7,6 +7,7 @@ use awpy::{Blind, Damage, Kill, PlayerState, Shot};
 use serde::{Deserialize, Serialize};
 
 use crate::engagements::Sighting;
+use crate::timeline;
 use crate::weapons::{self, Grenade, Kind};
 
 /// Shots further apart than this start a new burst; the first shot of a
@@ -28,6 +29,8 @@ const TTD_WINDOW_SECONDS: f32 = 3.0;
 pub const GOOD_PLACEMENT_DEGREES: f32 = 5.0;
 /// Flashes blinding an enemy for less than this are near-useless.
 pub const USEFUL_BLIND_SECONDS: f32 = 1.1;
+/// A teammate this close, in game units (about 15 m), can be expected to trade a death.
+pub const TRADE_DISTANCE: f32 = 800.0;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -51,6 +54,10 @@ pub struct AimStats {
     pub spray_accuracy_pct: f32,
     /// Sprays that reached the 4th bullet.
     pub sprays: u32,
+    /// Shots fired with an enemy in view (needs the map's mesh).
+    pub spotted_shots: u32,
+    pub spotted_hits: u32,
+    pub spotted_accuracy_pct: f32,
     /// Kills per weapon, most-used first.
     pub kills_by_weapon: Vec<(String, u32)>,
 }
@@ -116,6 +123,8 @@ pub struct UtilityStats {
     pub team_blind_seconds: f32,
     pub self_flashes: u32,
     pub flash_assists: u32,
+    /// Flashes that blinded an enemy who was killed by your team while blind.
+    pub flashes_leading_to_kill: u32,
     pub he_damage: i32,
     pub fire_damage: i32,
     /// Value of grenades still held at death, summed over all deaths.
@@ -136,10 +145,28 @@ pub struct DeathStats {
     pub headshot_deaths: u32,
 }
 
+/// Trading in live rounds, between players within [`TRADE_DISTANCE`] of
+/// each other.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TradeStats {
+    /// Teammates killed by an enemy close to you while you were alive.
+    pub chances: u32,
+    /// Of those, the ones whose killer you killed in time.
+    pub kills: u32,
+    /// Your deaths to an enemy with a living teammate close by.
+    pub tradeable_deaths: u32,
+    /// Of those, the ones a teammate traded.
+    pub tradeable_deaths_traded: u32,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlayerMetrics {
+    pub rating: crate::rating::RatingStats,
+    pub impact: crate::impact::ImpactStats,
     pub aim: AimStats,
+    pub trades: TradeStats,
     pub engagements: EngagementStats,
     pub movement: MovementStats,
     pub utility: UtilityStats,
@@ -160,6 +187,12 @@ pub struct Inputs<'a> {
     pub snapshots: &'a HashMap<(i32, u64), PlayerState>,
 }
 
+impl Inputs<'_> {
+    fn is_live(&self, tick: i32) -> bool {
+        self.live_windows.iter().any(|&(a, b)| tick >= a && tick <= b)
+    }
+}
+
 /// The ticks whose player snapshots [`compute`] needs: every gun shot, and
 /// the tick before every death (the inventory is dropped on the death tick).
 pub fn snapshot_ticks(shots: &[Shot], kills: &[Kill]) -> std::collections::HashSet<i32> {
@@ -177,7 +210,44 @@ pub fn compute(inp: &Inputs, steamid: u64, rounds_played: i32) -> PlayerMetrics 
     engagements(inp, steamid, &mut m.engagements);
     utility(inp, steamid, rounds_played, &mut m.utility);
     deaths(inp, steamid, &mut m.deaths, &mut m.utility);
+    trades(inp, steamid, &mut m.trades);
     m
+}
+
+fn trades(inp: &Inputs, steamid: u64, t: &mut TradeStats) {
+    let close = |a: &PlayerState, b: &PlayerState| {
+        timeline::distance(timeline::position(a), timeline::position(b)).is_some_and(|d| d <= TRADE_DISTANCE)
+    };
+    let roster: std::collections::HashSet<u64> = inp.snapshots.keys().map(|(_, id)| *id).collect();
+    // Deaths to an enemy, with everyone's state just before.
+    for k in inp.kills.iter().filter(|k| inp.is_live(k.tick) && k.attacker_side.is_some() && k.attacker_side != k.victim_side) {
+        let (Some(victim), Some(killer)) = (k.victim_steamid, k.attacker_steamid) else { continue };
+        let at = k.tick - 1;
+        let Some(dead) = inp.snapshots.get(&(at, victim)) else { continue };
+        if victim == steamid {
+            let teammate_close = roster.iter().filter(|id| **id != steamid).any(|id| {
+                inp.snapshots.get(&(at, *id)).is_some_and(|s| s.health > 0 && s.side == dead.side && close(s, dead))
+            });
+            if teammate_close {
+                t.tradeable_deaths += 1;
+                t.tradeable_deaths_traded += u32::from(k.victim_traded);
+            }
+        } else if let Some(me) = inp.snapshots.get(&(at, steamid))
+            && me.health > 0
+            && me.side == dead.side
+            && close(me, dead)
+        {
+            t.chances += 1;
+            // awpy pairs each death with at most one trading kill.
+            t.kills += u32::from(inp.kills.iter().any(|r| {
+                r.is_trade
+                    && r.attacker_steamid == Some(steamid)
+                    && r.victim_steamid == Some(killer)
+                    && r.traded_steamid == Some(victim)
+                    && r.traded_death_tick == Some(k.tick)
+            }));
+        }
+    }
 }
 
 fn pct(part: u32, total: u32) -> f32 {
@@ -201,7 +271,6 @@ fn engagements(inp: &Inputs, steamid: u64, e: &mut EngagementStats) {
     let ms_per_tick = 1000.0 / inp.tickrate;
     let reaction_window = (REACTION_WINDOW_SECONDS * inp.tickrate).round() as i32;
     let ttd_window = (TTD_WINDOW_SECONDS * inp.tickrate).round() as i32;
-    let live = |tick: i32| inp.live_windows.iter().any(|&(a, b)| tick >= a && tick <= b);
 
     let mut shot_ticks: Vec<i32> = inp
         .shots
@@ -228,7 +297,7 @@ fn engagements(inp: &Inputs, steamid: u64, e: &mut EngagementStats) {
     };
 
     let (mut angles, mut below, mut reactions, mut ttds) = (vec![], vec![], vec![], vec![]);
-    for s in inp.sightings.iter().filter(|s| s.observer == steamid && live(s.tick)) {
+    for s in inp.sightings.iter().filter(|s| s.observer == steamid && inp.is_live(s.tick)) {
         e.sightings += 1;
         angles.push(s.angle);
         below.push(s.pitch_below);
@@ -278,6 +347,10 @@ fn aim_and_movement(inp: &Inputs, steamid: u64, m: &mut PlayerMetrics) {
         }
     }
 
+    // When an enemy was in view, by the sightings that started and lasted.
+    let in_view: Vec<(i32, i32)> =
+        inp.sightings.iter().filter(|s| s.observer == steamid).map(|s| (s.tick, s.until.max(s.tick))).collect();
+
     let mut speed_sum = 0.0;
     let mut spray_bullet = 0;
     for (i, shot) in shots.iter().enumerate() {
@@ -293,6 +366,10 @@ fn aim_and_movement(inp: &Inputs, steamid: u64, m: &mut PlayerMetrics) {
         }
         aim.shots_fired += 1;
         aim.shots_hit += u32::from(hit[i]);
+        if in_view.iter().any(|&(from, until)| shot.tick >= from && shot.tick <= until) {
+            aim.spotted_shots += 1;
+            aim.spotted_hits += u32::from(hit[i]);
+        }
         if first {
             aim.first_shots += 1;
             aim.first_shots_hit += u32::from(hit[i]);
@@ -321,6 +398,7 @@ fn aim_and_movement(inp: &Inputs, steamid: u64, m: &mut PlayerMetrics) {
     aim.first_shot_accuracy_pct = pct(aim.first_shots_hit, aim.first_shots);
     aim.head_hit_pct = pct(aim.head_hits, aim.bullet_hits);
     aim.spray_accuracy_pct = pct(aim.spray_hits, aim.spray_shots);
+    aim.spotted_accuracy_pct = pct(aim.spotted_hits, aim.spotted_shots);
     mv.moving_shot_pct = pct(mv.moving_shots, mv.shots_checked);
     mv.moving_first_shot_pct = pct(mv.moving_first_shots, mv.first_shots_checked);
     mv.airborne_shot_pct = pct(mv.airborne_shots, mv.shots_checked);
@@ -377,13 +455,33 @@ fn utility(inp: &Inputs, steamid: u64, rounds_played: i32, u: &mut UtilityStats)
     }
     u.enemies_flashed_per_flash = ratio(u.enemies_flashed as f32, u.flashes_thrown as f32);
 
+    // One flash blinds everyone at the same tick.
+    let mut led_to_kill: Vec<i32> = inp
+        .blinds
+        .iter()
+        .filter(|b| b.attacker_steamid == Some(steamid) && b.victim_side.is_some() && b.victim_side != b.attacker_side)
+        .filter(|b| {
+            let until = b.tick + (b.duration * inp.tickrate).round() as i32;
+            inp.kills.iter().any(|k| {
+                k.victim_steamid == b.victim_steamid
+                    && k.tick >= b.tick
+                    && k.tick <= until
+                    && k.attacker_side.is_some()
+                    && k.attacker_side == b.attacker_side
+            })
+        })
+        .map(|b| b.tick)
+        .collect();
+    led_to_kill.sort_unstable();
+    led_to_kill.dedup();
+    u.flashes_leading_to_kill = led_to_kill.len() as u32;
+
     for d in inp.damages.iter().filter(|d| {
         d.attacker_steamid == Some(steamid)
             && d.victim_side.is_some()
             && d.victim_side != d.attacker_side
     }) {
-        // Capped at the victim's remaining health, like ADR.
-        let dealt = d.dmg_health.min(d.health_pre);
+        let dealt = timeline::dealt(d);
         match weapons::kind(&d.weapon) {
             Kind::Grenade(Grenade::He) => u.he_damage += dealt,
             Kind::Grenade(Grenade::Fire) => u.fire_damage += dealt,
@@ -417,4 +515,91 @@ fn deaths(inp: &Inputs, steamid: u64, d: &mut DeathStats, u: &mut UtilityStats) 
     }
     d.traded_pct = pct(d.traded, d.deaths);
     u.unused_utility_per_death = ratio(u.unused_utility_value as f32, d.deaths as f32);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const T: &str = "terrorist";
+    const CT: &str = "counter-terrorist";
+
+    fn kill(tick: i32, attacker: (u64, &str), victim: (u64, &str)) -> Kill {
+        Kill {
+            tick,
+            attacker_steamid: Some(attacker.0),
+            attacker_side: Some(attacker.1.into()),
+            victim_steamid: Some(victim.0),
+            victim_side: Some(victim.1.into()),
+            weapon: "weapon_ak47".into(),
+            ..Default::default()
+        }
+    }
+
+    fn state(tick: i32, steamid: u64, side: &'static str, x: f32) -> ((i32, u64), PlayerState) {
+        let s = PlayerState { tick, steamid: Some(steamid), side: Some(side), health: 100, x: Some(x), y: Some(0.0), z: Some(0.0), ..Default::default() };
+        ((tick, steamid), s)
+    }
+
+    fn inputs<'a>(
+        kills: &'a [Kill],
+        blinds: &'a [Blind],
+        shots: &'a [Shot],
+        damages: &'a [Damage],
+        sightings: &'a [Sighting],
+        snapshots: &'a HashMap<(i32, u64), PlayerState>,
+    ) -> Inputs<'a> {
+        Inputs { tickrate: 64.0, kills, damages, blinds, shots, sightings, live_windows: &[(0, 10_000)], snapshots }
+    }
+
+    #[test]
+    fn trades_count_only_when_a_teammate_is_close() {
+        // T players 1 (me), 2 and 3; CT players 8 and 9. 2 stands next to me, 3 far away.
+        // 8 kills 2 and I trade it; 9 kills 3 far from me; then 9 kills me next to nobody alive.
+        let mut first = kill(100, (8, CT), (2, T));
+        first.victim_traded = true;
+        let mut trade = kill(150, (1, T), (8, CT));
+        trade.is_trade = true;
+        trade.traded_steamid = Some(2);
+        trade.traded_death_tick = Some(100);
+        let kills = vec![first, trade, kill(300, (9, CT), (3, T)), kill(400, (9, CT), (1, T))];
+        let mut snapshots: HashMap<(i32, u64), PlayerState> = [
+            state(99, 1, T, 0.0), state(99, 2, T, 300.0), state(99, 3, T, 5000.0),
+            state(299, 1, T, 0.0), state(299, 3, T, 5000.0),
+            state(399, 1, T, 0.0), state(399, 2, T, 300.0),
+        ]
+        .into();
+        snapshots.get_mut(&(399, 2)).expect("state").health = 0;
+        let m = compute(&inputs(&kills, &[], &[], &[], &[], &snapshots), 1, 1);
+        assert_eq!((m.trades.chances, m.trades.kills), (1, 1), "3 died too far away to trade");
+        assert_eq!((m.trades.tradeable_deaths, m.trades.tradeable_deaths_traded), (0, 0), "nobody alive close by");
+        let teammate = compute(&inputs(&kills, &[], &[], &[], &[], &snapshots), 2, 1);
+        assert_eq!((teammate.trades.tradeable_deaths, teammate.trades.tradeable_deaths_traded), (1, 1));
+    }
+
+    #[test]
+    fn flashes_lead_to_kills_and_shots_know_when_an_enemy_is_in_view() {
+        let blind = |tick, victim: (u64, &str), duration| Blind {
+            tick,
+            attacker_steamid: Some(1),
+            attacker_side: Some(T.into()),
+            victim_steamid: Some(victim.0),
+            victim_side: Some(victim.1.into()),
+            duration,
+            ..Default::default()
+        };
+        // One flash at tick 100 blinds 8 and 9 for 2 s; 8 dies in it. Another
+        // at 1000 blinds 9, who dies only after it wore off; a third blinds a teammate.
+        let blinds = vec![blind(100, (8, CT), 2.0), blind(100, (9, CT), 2.0), blind(1000, (9, CT), 1.0), blind(2000, (2, T), 3.0)];
+        let kills = vec![kill(200, (2, T), (8, CT)), kill(1100, (2, T), (9, CT)), kill(2050, (8, CT), (2, T))];
+        let shot = |tick| Shot { tick, steamid: Some(1), weapon: "weapon_ak47".into(), ..Default::default() };
+        let shots = vec![shot(500), shot(520), shot(900)];
+        let damages = vec![Damage { tick: 500, attacker_steamid: Some(1), victim_steamid: Some(8), weapon: "weapon_ak47".into(), ..Default::default() }];
+        let sightings = vec![Sighting { tick: 490, until: 530, observer: 1, target: 8, angle: 0.0, pitch_below: 0.0, yaw_off: 0.0, distance: 0.0 }];
+        let snapshots = HashMap::new();
+        let m = compute(&inputs(&kills, &blinds, &shots, &damages, &sightings, &snapshots), 1, 1);
+        assert_eq!(m.utility.flashes_leading_to_kill, 1);
+        assert_eq!((m.aim.shots_fired, m.aim.spotted_shots, m.aim.spotted_hits), (3, 2, 1));
+        assert_eq!(m.aim.spotted_accuracy_pct, 50.0);
+    }
 }

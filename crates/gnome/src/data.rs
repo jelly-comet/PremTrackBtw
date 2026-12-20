@@ -138,7 +138,7 @@ pub struct Comparison {
     pub min_players: usize,
     pub you_matches: usize,
     pub you: Values,
-    pub groups: Vec<Group>,
+    pub group: Group,
 }
 
 pub fn comparison(db: &Path, steamid: u64, mode: Mode, last: usize) -> Result<Comparison> {
@@ -151,55 +151,24 @@ pub fn comparison(db: &Path, steamid: u64, mode: Mode, last: usize) -> Result<Co
         min_players: b.min_players,
         you_matches: mine.len(),
         you: Values::of(mine.iter().map(|m| &m.report)),
-        groups: b
-            .groups
-            .iter()
-            .map(|g| Group {
-                label: g.label.clone(),
-                players: g.reports.len(),
-                matches: g.matches,
-                enough: !g.reports.is_empty() && g.reports.len() >= b.min_players,
-                values: Values::of(&g.reports),
-            })
-            .collect(),
+        group: Group {
+            label: b.baseline.label,
+            players: b.baseline.reports.len(),
+            matches: b.baseline.matches,
+            enough: !b.baseline.reports.is_empty() && b.baseline.reports.len() >= b.min_players,
+            values: Values::of(&b.baseline.reports),
+        },
     })
 }
 
-/// Reference lines for the trend charts: your lobbies, FACEIT levels and
-/// level-10 Elo bands that have enough data.
-pub fn references(db: &Path, steamid: u64) -> Result<Vec<Group>> {
-    let mut out = Vec::new();
-    for (mode, prefix) in [(Mode::Lobbies, ""), (Mode::Levels(None), ""), (Mode::Elo, "L10 ")] {
-        for mut g in comparison(db, steamid, mode, 1)?.groups.into_iter().filter(|g| g.enough) {
-            g.label = format!("{prefix}{}", g.label);
-            out.push(g);
-        }
-    }
-    Ok(out)
+/// The reference line for the trend charts: the other players in your
+/// matches, once there are enough of them.
+pub fn reference(db: &Path, steamid: u64) -> Result<Option<Group>> {
+    Ok(Some(comparison(db, steamid, Mode::Lobbies, 1)?.group).filter(|g| g.enough))
 }
 
-pub struct Skills {
-    pub report: skills::Report,
-    /// Groups with enough data, and their player-matches.
-    pub groups: Vec<(String, String, usize)>,
-}
-
-pub fn skills(db: &Path, steamid: u64, group: &str, last: usize) -> Result<Skills> {
-    let store = Store::open(db)?;
-    let groups = skills::available_groups(&store, steamid)?
-        .into_iter()
-        .map(|(g, n)| (g.id, g.label, n))
-        .collect();
-    let choice = skills::group_choice(group, steamid).or_else(|_| skills::group_choice("lobbies", steamid))?;
-    Ok(Skills { report: skills::report(&store, steamid, choice, last)?, groups })
-}
-
-/// Leetify's overall ratings, or `None` without an API key.
-pub fn leetify(steamid: u64) -> Result<Option<cs2_fetch::leetify::Profile>> {
-    match cs2_cli::leetify::client()? {
-        Some(client) => Ok(Some(client.profile(steamid)?)),
-        None => Ok(None),
-    }
+pub fn skills(db: &Path, steamid: u64, last: usize) -> Result<skills::Report> {
+    skills::report(&Store::open(db)?, steamid, last)
 }
 
 /// What the match page's "AI review" group has to show.
@@ -220,7 +189,7 @@ fn review_facts(
     engine: &cs2_cli::review::Engine,
 ) -> Result<cs2_cli::review::Facts> {
     use cs2_cli::review::{Which, facts};
-    facts(store, steamid, Which::Id(match_id), &skills::group_choice("lobbies", steamid)?, 10, engine.depth())
+    facts(store, steamid, Which::Id(match_id), 10, engine.depth())
 }
 
 /// The engine for the model picked in the app, or the default when none is
@@ -284,4 +253,200 @@ pub fn replay(db: &Path, match_id: i64, round: i32) -> Result<ReplayData> {
     let radar = cs2_cli::maps::radar(&maps, &replay.map)
         .with_context(|| format!("there is no radar image for {}", replay.map))?;
     Ok(ReplayData { replay, radar, demo })
+}
+
+pub use cs2_analysis::replay::Side;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventKind {
+    Kill,
+    Death,
+}
+
+/// A kill or a death of the player's, and where they stood.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapEvent {
+    pub kind: EventKind,
+    /// The player's position, in game coordinates.
+    pub at: [f32; 3],
+    /// The side the player was on.
+    pub side: Side,
+    /// The map's name for where the player stood.
+    pub place: Option<String>,
+    pub weapon: String,
+    pub round: i32,
+    pub played_at: i64,
+}
+
+/// Rounds won and played on one side.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SideRounds {
+    pub won: u32,
+    pub played: u32,
+}
+
+impl SideRounds {
+    pub fn win_rate(self) -> Option<f64> {
+        (self.played > 0).then(|| 100.0 * f64::from(self.won) / f64::from(self.played))
+    }
+}
+
+impl std::ops::AddAssign for SideRounds {
+    fn add_assign(&mut self, other: SideRounds) {
+        self.won += other.won;
+        self.played += other.played;
+    }
+}
+
+/// Everything the player did on one map.
+pub struct MapStats {
+    pub map: String,
+    pub matches: usize,
+    pub wins: usize,
+    pub losses: usize,
+    pub ties: usize,
+    pub last_played: i64,
+    pub values: Values,
+    pub t: SideRounds,
+    pub ct: SideRounds,
+    pub events: Vec<MapEvent>,
+    pub radar: Option<cs2_cli::maps::Radar>,
+}
+
+pub struct Maps {
+    /// Most played first.
+    pub maps: Vec<MapStats>,
+    /// Matches saved before positions were recorded: a sync analyzes them
+    /// again, if their demos are still there.
+    pub unplaced: usize,
+    /// Why there are no radar images, if downloading them failed.
+    pub radar_error: Option<String>,
+}
+
+/// The player's side of a match: rounds per side, and kills and deaths that
+/// have a position.
+fn map_events(timeline: &cs2_analysis::timeline::Timeline, steamid: u64, played_at: i64) -> (SideRounds, SideRounds, Vec<MapEvent>) {
+    let (mut t, mut ct) = (SideRounds::default(), SideRounds::default());
+    for round in &timeline.rounds {
+        let Some(me) = round.players.iter().find(|p| p.steamid == steamid) else { continue };
+        let rounds = match Side::from_short(&me.side) {
+            Some(Side::T) => &mut t,
+            Some(Side::Ct) => &mut ct,
+            None => continue,
+        };
+        rounds.played += 1;
+        rounds.won += u32::from(round.winner == me.side);
+    }
+    let events = timeline
+        .deaths
+        .iter()
+        .filter_map(|d| {
+            let victim_side = Side::from_short(&d.victim_side)?;
+            let (kind, at, side, place) = if d.victim == steamid {
+                (EventKind::Death, d.position?, victim_side, &d.place)
+            } else if d.killer == Some(steamid) && !d.teamkill {
+                (EventKind::Kill, d.killer_position?, victim_side.other(), &d.killer_place)
+            } else {
+                return None;
+            };
+            Some(MapEvent { kind, at, side, place: place.clone(), weapon: d.weapon.clone(), round: d.round, played_at })
+        })
+        .collect();
+    (t, ct, events)
+}
+
+/// The player's matches grouped by map, with radar images for the heatmaps
+/// (downloaded the first time).
+pub fn maps(db: &Path, steamid: u64) -> Result<Maps> {
+    use cs2_analysis::MatchResult;
+    let store = Store::open(db)?;
+    let matches = store.player_matches(steamid, None)?;
+    let maps_dir = cs2_cli::maps::default_dir()?;
+    if matches.is_empty() {
+        return Ok(Maps { maps: Vec::new(), unplaced: 0, radar_error: None });
+    }
+    // Downloaded the first time, while the timelines load.
+    let radars = std::thread::spawn({
+        let maps_dir = maps_dir.clone();
+        move || cs2_cli::maps::ensure_radars(&maps_dir).err().map(|e| format!("{e:#}"))
+    });
+    let mut by_map: std::collections::HashMap<&str, Vec<&PlayerMatch>> = Default::default();
+    for m in &matches {
+        by_map.entry(&m.map).or_default().push(m);
+    }
+    let mut unplaced = 0;
+    let mut maps: Vec<MapStats> = Vec::new();
+    for (name, played) in by_map {
+        let count = |r: MatchResult| played.iter().filter(|m| m.report.result == r).count();
+        let mut stats = MapStats {
+            map: name.to_string(),
+            matches: played.len(),
+            wins: count(MatchResult::Win),
+            losses: count(MatchResult::Loss),
+            ties: count(MatchResult::Tie),
+            last_played: played.iter().map(|m| m.played_at).max().unwrap_or_default(),
+            values: Values::of(played.iter().map(|m| &m.report)),
+            t: SideRounds::default(),
+            ct: SideRounds::default(),
+            events: Vec::new(),
+            radar: None,
+        };
+        for m in played {
+            let Some(timeline) = store.timeline(m.match_id)? else { continue };
+            if !timeline.deaths.is_empty() && timeline.deaths.iter().all(|d| d.position.is_none()) {
+                unplaced += 1;
+            }
+            let (t, ct, events) = map_events(&timeline, steamid, m.played_at);
+            stats.t += t;
+            stats.ct += ct;
+            stats.events.extend(events);
+        }
+        maps.push(stats);
+    }
+    let radar_error = radars.join().map_err(|_| anyhow::anyhow!("downloading radar images crashed"))?;
+    for m in &mut maps {
+        m.radar = cs2_cli::maps::radar(&maps_dir, &m.map);
+    }
+    maps.sort_by(|a, b| b.matches.cmp(&a.matches).then(b.last_played.cmp(&a.last_played)));
+    Ok(Maps { maps, unplaced, radar_error })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cs2_analysis::timeline::{Death, RoundInfo, RoundPlayer, Timeline};
+
+    #[test]
+    fn map_events_follow_the_player_across_sides() {
+        let me = 7;
+        let round = |number, side: &str, winner: &str| RoundInfo {
+            number,
+            winner: winner.into(),
+            players: vec![RoundPlayer { steamid: me, side: side.into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let death = |victim, killer, victim_side: &str| Death {
+            victim,
+            killer: Some(killer),
+            victim_side: victim_side.into(),
+            position: Some([1.0, 0.0, 0.0]),
+            killer_position: Some([2.0, 0.0, 0.0]),
+            ..Default::default()
+        };
+        let timeline = Timeline {
+            rounds: vec![round(1, "T", "T"), round(2, "T", "CT"), round(3, "CT", "CT")],
+            deaths: vec![
+                death(1, me, "CT"),
+                death(me, 1, "T"),
+                death(2, 1, "T"),
+                Death { teamkill: true, ..death(3, me, "T") },
+                Death { killer_position: None, ..death(1, me, "CT") },
+            ],
+        };
+        let (t, ct, events) = map_events(&timeline, me, 0);
+        assert_eq!((t, ct), (SideRounds { won: 1, played: 2 }, SideRounds { won: 1, played: 1 }));
+        assert_eq!(t.win_rate(), Some(50.0));
+        let seen: Vec<_> = events.iter().map(|e| (e.kind, e.side, e.at[0])).collect();
+        assert_eq!(seen, [(EventKind::Kill, Side::T, 2.0), (EventKind::Death, Side::T, 1.0)]);
+    }
 }

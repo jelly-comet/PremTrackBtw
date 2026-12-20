@@ -12,3 +12,4 @@
 .result-tie { opacity: 0.6; font-weight: 700; }
 .focus-advice { margin-top: 2px; }
 flowbox > flowboxchild { background: none; padding: 0; }
+.heatmap { border-radius: 12px; }

@@ -23,6 +23,31 @@ pub enum Side {
     Ct,
 }
 
+impl Side {
+    /// From the short name the timeline uses: "T" or "CT".
+    pub fn from_short(side: &str) -> Option<Side> {
+        match side {
+            "T" => Some(Side::T),
+            "CT" => Some(Side::Ct),
+            _ => None,
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        match self {
+            Side::T => "T",
+            Side::Ct => "CT",
+        }
+    }
+
+    pub fn other(self) -> Side {
+        match self {
+            Side::T => Side::Ct,
+            Side::Ct => Side::T,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Player {
     pub steamid: u64,

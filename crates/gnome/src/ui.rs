@@ -28,6 +28,23 @@ pub fn fmt(unit: Unit, v: Option<f64>) -> String {
     }
 }
 
+/// 15974 as "15,974".
+pub fn grouped(n: i32) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::from(if n < 0 { "−" } else { "" });
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+pub fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 /// Axis labels: like [`fmt`], with fewer decimals.
 pub fn tick(unit: Unit, v: f64) -> String {
     match unit {
@@ -35,14 +52,6 @@ pub fn tick(unit: Unit, v: f64) -> String {
         Unit::Number if v.abs() >= 10.0 => format!("{v:.0}"),
         Unit::Number => format!("{v:.1}"),
         _ => fmt(unit, Some(v)),
-    }
-}
-
-/// A Leetify-style signed rating, e.g. +1.27.
-pub fn signed(v: Option<f64>) -> String {
-    match v {
-        Some(v) => format!("{}{:.2}", if v >= 0.0 { "+" } else { "−" }, v.abs()),
-        None => "–".into(),
     }
 }
 
@@ -278,4 +287,18 @@ pub fn combo_row(title: &str, items: &[String], selected: usize, changed: impl F
     let row = adw::ComboRow::builder().title(title).model(&model).selected(selected as u32).build();
     row.connect_selected_notify(move |r| changed(r.selected() as usize));
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_group_by_thousands() {
+        assert_eq!(grouped(15974), "15,974");
+        assert_eq!(grouped(987), "987");
+        assert_eq!(grouped(1000), "1,000");
+        assert_eq!(grouped(1234567), "1,234,567");
+        assert_eq!(grouped(-362), "−362");
+    }
 }
