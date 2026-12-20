@@ -238,7 +238,8 @@ pub fn group_choice(id: &str, steamid: u64) -> Result<GroupChoice> {
     if id.eq_ignore_ascii_case("lobbies") {
         return choice("players in your matches".into(), Group::Lobbies(steamid));
     }
-    if let Some(level) = id.strip_prefix(['L', 'l']).and_then(|l| l.parse::<u8>().ok()) {
+    let level = id.strip_prefix(['L', 'l']).and_then(|l| l.parse::<u8>().ok());
+    if let Some(level) = level.filter(|l| (1..=10).contains(l)) {
         return choice(format!("FACEIT level {level}"), Group::Level(level));
     }
     if let Some((label, min, max)) = ELO_BANDS.iter().find(|(label, ..)| label.eq_ignore_ascii_case(id)) {
@@ -312,6 +313,17 @@ mod tests {
         assert_eq!(percentile(acc, 10.0, &group[..5]), None, "too few samples");
         assert_eq!(verdict(10.0), "Poor");
         assert_eq!(verdict(85.0), "Great");
+    }
+
+    #[test]
+    fn groups_are_lobbies_levels_one_to_ten_and_elo_bands() {
+        let group = |id: &str| group_choice(id, 1).map(|c| c.group);
+        assert_eq!(group("Lobbies").ok(), Some(Group::Lobbies(1)));
+        assert_eq!(group("l10").ok(), Some(Group::Level(10)));
+        assert!(matches!(group("2.5k"), Ok(Group::Elo { .. })));
+        for bad in ["L0", "L11", "L25", "L", "pros"] {
+            assert!(group(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

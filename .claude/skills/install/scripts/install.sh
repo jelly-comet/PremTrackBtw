@@ -114,7 +114,10 @@ cargo install "${install_args[@]}" --path crates/gnome
 mkdir -p "$apps_dir"
 sed "s|^Exec=.*|Exec=$cargo_bin/cs2a-gnome|" "crates/gnome/data/$app_id.desktop" > "$desktop"
 chmod 644 "$desktop"
-command -v desktop-file-validate >/dev/null && desktop-file-validate "$desktop"
+# A complaint about the launcher is no reason to stop: everything is installed.
+if command -v desktop-file-validate >/dev/null && ! desktop-file-validate "$desktop"; then
+  echo "warning: desktop-file-validate complains about $desktop (see above)" >&2
+fi
 command -v update-desktop-database >/dev/null && update-desktop-database "$apps_dir" || true
 
 echo

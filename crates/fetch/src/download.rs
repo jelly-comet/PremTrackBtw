@@ -13,6 +13,15 @@ use crate::gc::MatchInfo;
 /// Demos are 100–300 MB unpacked; refuse anything absurdly large.
 const MAX_DEMO_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
+/// How the error for a demo Valve has deleted starts; see [`is_expired`].
+const EXPIRED: &str = "Valve no longer has this demo";
+
+/// Whether a failed [`download`] (its error, printed with `{:#}`) was for a
+/// demo Valve has deleted: trying again won't bring it back.
+pub fn is_expired(reason: &str) -> bool {
+    reason.contains(EXPIRED)
+}
+
 /// `match730_<replay file name>.dem`, the same naming CS2 uses for downloads.
 pub fn demo_file_name(url: &str) -> Result<String> {
     let name = url
@@ -42,7 +51,7 @@ pub fn download(url: &str, info: &MatchInfo, dir: &Path) -> Result<PathBuf> {
         .with_context(|| format!("downloading {url}"))?;
     match response.status().as_u16() {
         200 => {}
-        404 => bail!("Valve no longer has this demo (they are kept for about a month)"),
+        404 => bail!("{EXPIRED} (they are kept for about a month)"),
         status => bail!("downloading {url} failed with HTTP {status}"),
     }
     let reader = response.into_body().into_with_config().limit(MAX_DEMO_BYTES).reader();
@@ -82,6 +91,12 @@ mod tests {
         assert_eq!(demo_file_name("http://x/../../etc.dem.bz2").unwrap(), "match730_etc.dem");
         assert!(demo_file_name("http://x/730/...dem.bz2").is_err());
         assert!(demo_file_name("http://x/730/a.zip").is_err());
+    }
+
+    #[test]
+    fn knows_an_expired_demo_by_its_error() {
+        assert!(is_expired(&format!("{EXPIRED} (they are kept for about a month)")));
+        assert!(!is_expired("downloading http://x failed with HTTP 500"));
     }
 
     #[test]
