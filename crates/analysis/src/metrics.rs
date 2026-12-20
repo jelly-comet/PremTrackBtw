@@ -219,9 +219,23 @@ fn trades(inp: &Inputs, steamid: u64, t: &mut TradeStats) {
         timeline::distance(timeline::position(a), timeline::position(b)).is_some_and(|d| d <= TRADE_DISTANCE)
     };
     let roster: std::collections::HashSet<u64> = inp.snapshots.keys().map(|(_, id)| *id).collect();
+    let window = (awpy::datasets::TRADE_SECONDS * inp.tickrate).round() as i32;
+    // The kill that trades `death`, by `avenger` if given, else by anyone on
+    // the victim's side. awpy pairs a revenge kill with one death only, but
+    // killing an enemy who just killed two teammates trades them both.
+    let traded = |death: &Kill, avenger: Option<u64>| {
+        inp.kills.iter().any(|r| {
+            r.tick > death.tick
+                && r.tick - death.tick <= window
+                && r.victim_steamid == death.attacker_steamid
+                && r.attacker_side.is_some()
+                && r.attacker_side == death.victim_side
+                && avenger.is_none_or(|id| r.attacker_steamid == Some(id))
+        })
+    };
     // Deaths to an enemy, with everyone's state just before.
     for k in inp.kills.iter().filter(|k| inp.is_live(k.tick) && k.attacker_side.is_some() && k.attacker_side != k.victim_side) {
-        let (Some(victim), Some(killer)) = (k.victim_steamid, k.attacker_steamid) else { continue };
+        let (Some(victim), Some(_)) = (k.victim_steamid, k.attacker_steamid) else { continue };
         let at = k.tick - 1;
         let Some(dead) = inp.snapshots.get(&(at, victim)) else { continue };
         if victim == steamid {
@@ -230,7 +244,7 @@ fn trades(inp: &Inputs, steamid: u64, t: &mut TradeStats) {
             });
             if teammate_close {
                 t.tradeable_deaths += 1;
-                t.tradeable_deaths_traded += u32::from(k.victim_traded);
+                t.tradeable_deaths_traded += u32::from(traded(k, None));
             }
         } else if let Some(me) = inp.snapshots.get(&(at, steamid))
             && me.health > 0
@@ -238,14 +252,7 @@ fn trades(inp: &Inputs, steamid: u64, t: &mut TradeStats) {
             && close(me, dead)
         {
             t.chances += 1;
-            // awpy pairs each death with at most one trading kill.
-            t.kills += u32::from(inp.kills.iter().any(|r| {
-                r.is_trade
-                    && r.attacker_steamid == Some(steamid)
-                    && r.victim_steamid == Some(killer)
-                    && r.traded_steamid == Some(victim)
-                    && r.traded_death_tick == Some(k.tick)
-            }));
+            t.kills += u32::from(traded(k, Some(steamid)));
         }
     }
 }
@@ -556,13 +563,8 @@ mod tests {
     fn trades_count_only_when_a_teammate_is_close() {
         // T players 1 (me), 2 and 3; CT players 8 and 9. 2 stands next to me, 3 far away.
         // 8 kills 2 and I trade it; 9 kills 3 far from me; then 9 kills me next to nobody alive.
-        let mut first = kill(100, (8, CT), (2, T));
-        first.victim_traded = true;
-        let mut trade = kill(150, (1, T), (8, CT));
-        trade.is_trade = true;
-        trade.traded_steamid = Some(2);
-        trade.traded_death_tick = Some(100);
-        let kills = vec![first, trade, kill(300, (9, CT), (3, T)), kill(400, (9, CT), (1, T))];
+        let kills =
+            vec![kill(100, (8, CT), (2, T)), kill(150, (1, T), (8, CT)), kill(300, (9, CT), (3, T)), kill(400, (9, CT), (1, T))];
         let mut snapshots: HashMap<(i32, u64), PlayerState> = [
             state(99, 1, T, 0.0), state(99, 2, T, 300.0), state(99, 3, T, 5000.0),
             state(299, 1, T, 0.0), state(299, 3, T, 5000.0),
@@ -575,6 +577,32 @@ mod tests {
         assert_eq!((m.trades.tradeable_deaths, m.trades.tradeable_deaths_traded), (0, 0), "nobody alive close by");
         let teammate = compute(&inputs(&kills, &[], &[], &[], &[], &snapshots), 2, 1);
         assert_eq!((teammate.trades.tradeable_deaths, teammate.trades.tradeable_deaths_traded), (1, 1));
+    }
+
+    #[test]
+    fn one_kill_trades_every_teammate_its_victim_just_killed() {
+        // 8 kills 2 and 3, both next to me, and I kill 8: both are traded.
+        // 9 then kills 2's replacement 4 next to me, and I kill 9 too late.
+        let late = 130 + (awpy::datasets::TRADE_SECONDS * 64.0) as i32 + 500;
+        let kills = vec![
+            kill(100, (8, CT), (2, T)),
+            kill(130, (8, CT), (3, T)),
+            kill(150, (1, T), (8, CT)),
+            kill(1000, (9, CT), (4, T)),
+            kill(1000 + late, (1, T), (9, CT)),
+        ];
+        let snapshots: HashMap<(i32, u64), PlayerState> = [
+            state(99, 1, T, 0.0), state(99, 2, T, 300.0), state(99, 3, T, 400.0),
+            state(129, 1, T, 0.0), state(129, 3, T, 400.0),
+            state(999, 1, T, 0.0), state(999, 4, T, 300.0),
+        ]
+        .into();
+        let m = compute(&inputs(&kills, &[], &[], &[], &[], &snapshots), 1, 1);
+        assert_eq!((m.trades.chances, m.trades.kills), (3, 2), "the kill on 9 came too late");
+        for (id, traded) in [(2, 1), (3, 1), (4, 0)] {
+            let teammate = compute(&inputs(&kills, &[], &[], &[], &[], &snapshots), id, 1);
+            assert_eq!((teammate.trades.tradeable_deaths, teammate.trades.tradeable_deaths_traded), (1, traded), "player {id}");
+        }
     }
 
     #[test]

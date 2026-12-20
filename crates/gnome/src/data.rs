@@ -316,9 +316,12 @@ pub struct MapStats {
 pub struct Maps {
     /// Most played first.
     pub maps: Vec<MapStats>,
-    /// Matches saved before positions were recorded: a sync analyzes them
-    /// again, if their demos are still there.
+    /// Matches without kill and death positions that the next sync analyzes
+    /// again: saved by an older analysis, with their demos still there.
     pub unplaced: usize,
+    /// Matches without positions that stay that way: their demos are gone,
+    /// or can't be read again.
+    pub lost: usize,
     /// Why there are no radar images, if downloading them failed.
     pub radar_error: Option<String>,
 }
@@ -355,6 +358,12 @@ fn map_events(timeline: &cs2_analysis::timeline::Timeline, steamid: u64, played_
     (t, ct, events)
 }
 
+/// Whether a match's kills and deaths can be put on the map: not when it was
+/// saved before timelines existed, or before they recorded positions.
+fn has_positions(timeline: Option<&cs2_analysis::timeline::Timeline>) -> bool {
+    timeline.is_some_and(|t| t.deaths.is_empty() || t.deaths.iter().any(|d| d.position.is_some()))
+}
+
 /// The player's matches grouped by map, with radar images for the heatmaps
 /// (downloaded the first time).
 pub fn maps(db: &Path, steamid: u64) -> Result<Maps> {
@@ -363,7 +372,7 @@ pub fn maps(db: &Path, steamid: u64) -> Result<Maps> {
     let matches = store.player_matches(steamid, None)?;
     let maps_dir = cs2_cli::maps::default_dir()?;
     if matches.is_empty() {
-        return Ok(Maps { maps: Vec::new(), unplaced: 0, radar_error: None });
+        return Ok(Maps { maps: Vec::new(), unplaced: 0, lost: 0, radar_error: None });
     }
     // Downloaded the first time, while the timelines load.
     let radars = std::thread::spawn({
@@ -374,7 +383,9 @@ pub fn maps(db: &Path, steamid: u64) -> Result<Maps> {
     for m in &matches {
         by_map.entry(&m.map).or_default().push(m);
     }
-    let mut unplaced = 0;
+    // The demos a sync reads again.
+    let outdated: std::collections::HashSet<String> = store.outdated()?.into_iter().collect();
+    let (mut unplaced, mut lost) = (0, 0);
     let mut maps: Vec<MapStats> = Vec::new();
     for (name, played) in by_map {
         let count = |r: MatchResult| played.iter().filter(|m| m.report.result == r).count();
@@ -392,10 +403,15 @@ pub fn maps(db: &Path, steamid: u64) -> Result<Maps> {
             radar: None,
         };
         for m in played {
-            let Some(timeline) = store.timeline(m.match_id)? else { continue };
-            if !timeline.deaths.is_empty() && timeline.deaths.iter().all(|d| d.position.is_none()) {
-                unplaced += 1;
+            let timeline = store.timeline(m.match_id)?;
+            if !has_positions(timeline.as_ref()) {
+                if outdated.contains(&m.demo_path) && Path::new(&m.demo_path).exists() {
+                    unplaced += 1;
+                } else {
+                    lost += 1;
+                }
             }
+            let Some(timeline) = timeline else { continue };
             let (t, ct, events) = map_events(&timeline, steamid, m.played_at);
             stats.t += t;
             stats.ct += ct;
@@ -408,7 +424,7 @@ pub fn maps(db: &Path, steamid: u64) -> Result<Maps> {
         m.radar = cs2_cli::maps::radar(&maps_dir, &m.map);
     }
     maps.sort_by(|a, b| b.matches.cmp(&a.matches).then(b.last_played.cmp(&a.last_played)));
-    Ok(Maps { maps, unplaced, radar_error })
+    Ok(Maps { maps, unplaced, lost, radar_error })
 }
 
 #[cfg(test)]
@@ -448,5 +464,11 @@ mod tests {
         assert_eq!(t.win_rate(), Some(50.0));
         let seen: Vec<_> = events.iter().map(|e| (e.kind, e.side, e.at[0])).collect();
         assert_eq!(seen, [(EventKind::Kill, Side::T, 2.0), (EventKind::Death, Side::T, 1.0)]);
+
+        assert!(has_positions(Some(&timeline)));
+        assert!(has_positions(Some(&Timeline::default())), "nobody died: nothing to place");
+        let old = Timeline { deaths: vec![Death { position: None, killer_position: None, ..death(me, 1, "T") }], ..Default::default() };
+        assert!(!has_positions(Some(&old)), "saved before positions were recorded");
+        assert!(!has_positions(None), "saved before timelines were");
     }
 }

@@ -569,6 +569,9 @@ fn import(store: &mut Store, paths: &[PathBuf], maps_dir: &Path, force: bool) ->
         None => format!("{} matches saved", store.match_count()?),
     };
     println!("Imported {added}, skipped {skipped} already saved, {failed} failed · {history}");
+    if let Some(dir) = local::leftover_faceit_demos() {
+        println!("FACEIT demos are no longer used: you can delete {}", dir.display());
+    }
     Ok(())
 }
 

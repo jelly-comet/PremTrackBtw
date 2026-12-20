@@ -23,6 +23,8 @@ pub struct Settings {
     /// AI review: the model picked (as `cs2a review --model` takes it), or
     /// `None` for the default.
     pub review_model: Option<String>,
+    /// The note about leftover FACEIT demos has been shown.
+    pub told_about_faceit_demos: bool,
 }
 
 impl Default for Settings {
@@ -38,6 +40,7 @@ impl Default for Settings {
             compare_last: 10,
             maps_map: None,
             review_model: None,
+            told_about_faceit_demos: false,
         }
     }
 }

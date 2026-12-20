@@ -79,6 +79,12 @@ pub fn fetched_demos_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("demos"))
 }
 
+/// Where FACEIT demos were unpacked to while they could be imported, if the
+/// folder is still there: nothing uses it any more, and it can be large.
+pub fn leftover_faceit_demos() -> Option<PathBuf> {
+    data_dir().ok().map(|dir| dir.join("faceit")).filter(|dir| dir.is_dir())
+}
+
 /// Files `cs2a fetch` reads and writes.
 pub fn fetch_paths() -> Result<cs2_fetch::Paths> {
     let data = data_dir()?;
