@@ -416,6 +416,25 @@ pub fn insights_list(list: &[&Insight], empty: &str) -> gtk::ListBox {
     lb
 }
 
+pub fn escape(text: &str) -> gtk::glib::GString {
+    gtk::glib::markup_escape_text(text)
+}
+
+/// A boxed list holding one row.
+pub fn single(row: &impl IsA<gtk::Widget>) -> gtk::ListBox {
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+    list.add_css_class("boxed-list");
+    list.append(row);
+    list
+}
+
+/// A flat button showing only an icon, for the end of a row.
+pub fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
+    let button = gtk::Button::builder().icon_name(icon).tooltip_text(tooltip).valign(gtk::Align::Center).build();
+    button.add_css_class("flat");
+    button
+}
+
 /// A boxed list in a titled group.
 pub fn group(title: &str, description: Option<&str>) -> adw::PreferencesGroup {
     let g = adw::PreferencesGroup::builder().title(gtk::glib::markup_escape_text(title).as_str()).build();

@@ -34,7 +34,8 @@ account_name = ""
 
 "#;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct Config {
     pub steam_api_key: String,
     pub auth_code: String,
@@ -50,30 +51,67 @@ impl Config {
             write_private(path, TEMPLATE.as_bytes())?;
             bail!(
                 "created {}. Fill in your Steam Web API key, auth code, a recent share code and \
-                 your Steam login name, then run `cs2a fetch` again.",
+                 your Steam login name (or do it in the app's Preferences), then fetch again.",
                 path.display()
             );
         }
-        warn_if_readable_by_others(path);
-        let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let config: Config =
-            toml::from_str(&text).with_context(|| format!("reading {}", path.display()))?;
-        let missing: Vec<&str> = [
-            ("steam_api_key", &config.steam_api_key),
-            ("auth_code", &config.auth_code),
-            ("known_share_code", &config.known_share_code),
-            ("account_name", &config.account_name),
-        ]
-        .into_iter()
-        .filter(|(_, v)| v.trim().is_empty())
-        .map(|(k, _)| k)
-        .collect();
+        let config = Self::read(path)?;
+        let missing = config.missing();
         if !missing.is_empty() {
-            bail!("fill in {} in {}", missing.join(", "), path.display());
+            bail!("fill in {} in {} (or in the app's Preferences)", missing.join(", "), path.display());
         }
         ShareCode::parse(&config.known_share_code).context("known_share_code in fetch.toml")?;
         Ok(config)
     }
+
+    /// The config as it is, filled in or not; empty if there is no file yet.
+    pub fn read(path: &Path) -> Result<Config> {
+        if !path.exists() {
+            return Ok(Config::default());
+        }
+        warn_if_readable_by_others(path);
+        let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("reading {}", path.display()))
+    }
+
+    /// The text settings by their names in fetch.toml: the Web API's three,
+    /// then the login's.
+    fn fields(&self) -> [(&'static str, &String); 4] {
+        [
+            ("steam_api_key", &self.steam_api_key),
+            ("auth_code", &self.auth_code),
+            ("known_share_code", &self.known_share_code),
+            ("account_name", &self.account_name),
+        ]
+    }
+
+    /// The settings fetching needs that are still empty.
+    pub fn missing(&self) -> Vec<&'static str> {
+        empty(&self.fields())
+    }
+
+    /// The settings the Steam Web API needs that are still empty.
+    pub fn missing_for_web_api(&self) -> Vec<&'static str> {
+        empty(&self.fields()[..3])
+    }
+
+    /// Write the config to `path`, readable only by you, with the template's
+    /// explanations around the values.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let quote = |s: &str| toml::Value::String(s.trim().to_string()).to_string();
+        let mut text = TEMPLATE.to_string();
+        for (key, value) in self.fields() {
+            text = text.replace(&format!("{key} = \"\""), &format!("{key} = {}", quote(value)));
+        }
+        if let Some(id) = self.steam_id {
+            text = text.replace("# steam_id = 76561198000000000", &format!("steam_id = {id}"));
+        }
+        write_private(path, text.as_bytes())
+    }
+}
+
+fn empty(fields: &[(&'static str, &String)]) -> Vec<&'static str> {
+    fields.iter().filter(|(_, v)| v.trim().is_empty()).map(|(k, _)| *k).collect()
 }
 
 /// Progress between runs.
@@ -172,6 +210,30 @@ mod tests {
         // The untouched template names every empty field.
         let err = Config::load_or_create(&path).unwrap_err().to_string();
         assert!(err.contains("steam_api_key, auth_code, known_share_code, account_name"), "{err}");
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn saved_config_reads_back_and_keeps_the_explanations() {
+        let path = temp("saved.toml");
+        assert_eq!(Config::read(&path).unwrap(), Config::default(), "no file yet");
+        let config = Config {
+            steam_api_key: "k\"ey".into(),
+            auth_code: " ABCD-EFGHI-JKLM ".into(),
+            known_share_code: "CSGO-GADqf-jjyJ8-cSP2r-smZRo-TO2xK".into(),
+            account_name: "me".into(),
+            steam_id: Some(76561198000000001),
+        };
+        config.save(&path).unwrap();
+        let back = Config::load_or_create(&path).unwrap();
+        assert_eq!(back, Config { auth_code: "ABCD-EFGHI-JKLM".into(), ..config.clone() }, "trimmed");
+        assert!(fs::read_to_string(&path).unwrap().contains("steamcommunity.com/dev/apikey"));
+        #[cfg(unix)]
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+
+        Config { steam_id: None, account_name: String::new(), ..config }.save(&path).unwrap();
+        let back = Config::read(&path).unwrap();
+        assert_eq!((back.steam_id, back.missing()), (None, vec!["account_name"]));
         fs::remove_file(path).unwrap();
     }
 

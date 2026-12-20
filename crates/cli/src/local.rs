@@ -109,8 +109,8 @@ pub fn default_db_path() -> Result<PathBuf> {
         .join("cs2-demo/matches.db"))
 }
 
-/// Coaching knowledge (`.md` and `.txt` files) that Claude reads with every
-/// match it reviews.
+/// Coaching knowledge (`.md` and `.txt` files) the model reads with every
+/// match it reviews in full.
 pub fn knowledge_dir() -> Result<PathBuf> {
     Ok(dirs::data_dir().context("no data folder found")?.join("cs2-demo/knowledge"))
 }
@@ -118,6 +118,67 @@ pub fn knowledge_dir() -> Result<PathBuf> {
 /// Where models for `cs2a review` live.
 pub fn models_dir() -> Result<PathBuf> {
     Ok(dirs::data_dir().context("no data folder found; pass --model")?.join("cs2-demo/models"))
+}
+
+/// A graphics card and its video memory, in bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gpu {
+    pub name: String,
+    pub memory: u64,
+}
+
+impl Gpu {
+    /// Its video memory in GB (2^30 bytes).
+    pub fn gigabytes(&self) -> f64 {
+        self.memory as f64 / (1u64 << 30) as f64
+    }
+}
+
+/// The graphics card with the most video memory, if one can be found:
+/// NVIDIA cards through `nvidia-smi`, AMD ones through the kernel's sysfs.
+pub fn gpu() -> Option<Gpu> {
+    let mut found = Vec::new();
+    if let Ok(out) = std::process::Command::new("nvidia-smi")
+        .args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
+        .output()
+        && out.status.success()
+    {
+        found.extend(nvidia_gpus(&String::from_utf8_lossy(&out.stdout)));
+    }
+    if let Ok(cards) = std::fs::read_dir("/sys/class/drm") {
+        for card in cards.filter_map(|c| c.ok()) {
+            let device = card.path().join("device");
+            let Some(memory) = std::fs::read_to_string(device.join("mem_info_vram_total"))
+                .ok()
+                .and_then(|m| m.trim().parse::<u64>().ok())
+                .filter(|m| *m > 0)
+            else {
+                continue;
+            };
+            let name = std::fs::read_to_string(device.join("product_name"))
+                .ok()
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "AMD graphics card".into());
+            found.push(Gpu { name, memory });
+        }
+    }
+    found.into_iter().max_by_key(|g| g.memory)
+}
+
+/// `nvidia-smi`'s CSV of names and memory in MiB.
+fn nvidia_gpus(csv: &str) -> Vec<Gpu> {
+    csv.lines()
+        .filter_map(|line| {
+            let (name, mib) = line.rsplit_once(',')?;
+            Some(Gpu { name: name.trim().to_string(), memory: mib.trim().parse::<u64>().ok()? << 20 })
+        })
+        .collect()
+}
+
+/// Whether `text` looks like a SteamID64: 17 digits starting with 7656.
+pub fn is_steamid64(text: &str) -> bool {
+    text.len() == 17 && text.starts_with("7656") && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The SteamID64 logged in on this machine, if exactly one account is
@@ -131,7 +192,7 @@ fn steamids_in_vdf(text: &str) -> Result<String, ()> {
     let ids: Vec<&str> = text
         .lines()
         .map(|l| l.trim().trim_matches('"'))
-        .filter(|l| l.len() == 17 && l.starts_with("7656") && l.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|l| is_steamid64(l))
         .collect();
     match ids.as_slice() {
         [one] => Ok(one.to_string()),
@@ -147,6 +208,12 @@ mod tests {
     fn reads_single_steamid_from_vdf() {
         let vdf = "\"users\"\n{\n\t\"76561198000000001\"\n\t{\n\t\t\"AutoLogin\"\t\t\"1\"\n\t}\n}\n";
         assert_eq!(steamids_in_vdf(vdf), Ok("76561198000000001".into()));
+    }
+
+    #[test]
+    fn reads_nvidia_smi() {
+        let gpus = nvidia_gpus("NVIDIA GeForce RTX 4080, 16376\nbroken line\n");
+        assert_eq!(gpus, [Gpu { name: "NVIDIA GeForce RTX 4080".into(), memory: 16376 << 20 }]);
     }
 
     #[test]

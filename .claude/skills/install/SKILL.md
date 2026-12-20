@@ -16,12 +16,10 @@ This repo builds two programs: `cs2a` (the CLI, `crates/cli`) and `cs2a-gnome`
    - Both programs (the default, and what "update" or "reinstall" means):
      `.claude/skills/install/scripts/install.sh`
    - CLI only, e.g. on a machine without GTK: `… install.sh --cli`
-   - AI reviews by Claude need no feature, only the `claude` command. For
-     reviews by a local model as well, add `--features vulkan` to run it on the
-     GPU (NVIDIA, AMD or Intel), or `--features ai` for CPU only.
-     Check whether the installed build has it with
-     `cs2a review --model gemma-12b` (a build without it says so), and keep
-     the same one when updating: a plain install would silently drop it.
+   - AI reviews run a model with llama.cpp, which both programs build with
+     by default on the GPU through Vulkan (NVIDIA, AMD or Intel). Only if the
+     user asks: `--features ai` for CPU only, `--features none` for no AI
+     reviews (and no llama.cpp to compile). Keep the same choice when updating.
    - Removal: `… install.sh --uninstall`. It keeps the match database and
      settings; say so, and delete those only if the user asks in so many words,
      since they hold every analyzed match.
@@ -35,8 +33,8 @@ This repo builds two programs: `cs2a` (the CLI, `crates/cli`) and `cs2a-gnome`
 
 3. **Run the install** in the background or with a long timeout: a release
    build of both crates takes a few minutes from scratch and well under one
-   when only this repo's code changed. With `--features`, the first build also
-   compiles llama.cpp, which adds about 2 minutes. It builds in the repo's
+   when only this repo's code changed. The first build also compiles
+   llama.cpp, which adds about 2 minutes (not with `--features none`). It builds in the repo's
    `target/`, so later installs reuse that build.
 
 4. **Verify** and report what's installed:
@@ -54,8 +52,11 @@ This repo builds two programs: `cs2a` (the CLI, `crates/cli`) and `cs2a-gnome`
    - No `~/.local/share/cs2-demo/maps/*.mesh`: suggest `cs2a maps update`
      (needed for crosshair placement and time to damage).
    - No `~/.local/share/cs2-demo/matches.db`: the app will be empty until
-     `cs2a fetch` or `cs2a import` has run; the README's "Fetching your demos"
-     section covers setup.
+     its Sync, `cs2a fetch` or `cs2a import` has run. The Steam settings and
+     login for Sync are in the app's Preferences (Ctrl+,); the README's
+     "Fetching your demos" section covers them.
+   - No `.gguf` in `~/.local/share/cs2-demo/models`: AI reviews need a model,
+     downloaded under Preferences → AI Models or with `cs2a model pull`.
 
 ## Why the script does what it does
 

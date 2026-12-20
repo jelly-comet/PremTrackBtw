@@ -14,8 +14,7 @@ pub enum Depth {
     /// From the match's numbers alone: what a small local model can handle.
     Brief,
     /// Also from every round and death: patterns across the match, rounds
-    /// worth rewatching and a plan. Needs Claude or a local model of about
-    /// 12B parameters.
+    /// worth rewatching and a plan. Needs a model of about 12B parameters.
     Full,
 }
 
@@ -234,25 +233,86 @@ pub fn instructions(depth: Depth) -> &'static str {
     }
 }
 
-/// Instructions and facts as one prompt, for models without a separate
-/// system prompt.
-pub fn prompt(facts: &Value, depth: Depth) -> Result<String> {
-    Ok(format!("{}\n\nFacts:\n{}", instructions(depth), serde_json::to_string_pretty(facts)?))
+/// What goes before the reference knowledge, which comes ahead of the facts.
+const KNOWLEDGE_INTRO: &str = "Reference knowledge about the game. Use it to explain what you see and to \
+choose advice; it does not change the facts of this match.";
+/// Ends knowledge that was cut short to fit the model's context.
+#[cfg(any(feature = "local", test))]
+const KNOWLEDGE_CUT: &str = "\n\n(The rest of the reference knowledge was cut off for length.)";
+
+/// Instructions, reference knowledge (if any) and facts as one prompt.
+pub fn prompt(facts: &Value, depth: Depth, knowledge: Option<&str>) -> Result<String> {
+    let knowledge = knowledge
+        .filter(|k| !k.trim().is_empty())
+        .map(|k| format!("{KNOWLEDGE_INTRO}\n\n{}\n\n", k.trim()))
+        .unwrap_or_default();
+    Ok(format!("{}\n\n{knowledge}Facts:\n{}", instructions(depth), serde_json::to_string_pretty(facts)?))
+}
+
+/// The first `bytes` of `text`, at a character boundary, marked as cut.
+#[cfg(any(feature = "local", test))]
+fn cut(text: &str, bytes: usize) -> String {
+    format!("{}{KNOWLEDGE_CUT}", &text[..text.floor_char_boundary(bytes)])
 }
 
 #[cfg(feature = "local")]
 impl crate::Coach {
     /// A review of a match from `facts` (as built by `cs2a review --facts`
-    /// for the same `depth`). `on_text` gets the raw JSON answer as it is written.
-    pub fn review(&self, facts: &Value, depth: Depth, on_text: impl FnMut(&str)) -> Result<Review> {
+    /// for the same `depth`). A full review also gets `knowledge`, cut short
+    /// if the whole of it doesn't fit the context next to the facts. `on_text`
+    /// gets the raw JSON answer as it is written.
+    pub fn review(
+        &self,
+        facts: &Value,
+        depth: Depth,
+        knowledge: Option<&str>,
+        on_text: impl FnMut(&str),
+    ) -> Result<Review> {
         use anyhow::Context;
         // A full review is much longer: patterns, rounds to rewatch, a plan.
         let max_tokens = match depth {
             Depth::Brief => 900,
             Depth::Full => 4000,
         };
-        let answer = self.generate_json(&prompt(facts, depth)?, &schema(depth), max_tokens, on_text)?;
+        let knowledge = match (depth, knowledge) {
+            (Depth::Full, Some(k)) => self.fit_knowledge(facts, k, max_tokens)?,
+            _ => None,
+        };
+        let prompt = prompt(facts, depth, knowledge.as_deref())?;
+        let answer = self.generate_json(&prompt, &schema(depth), max_tokens, on_text)?;
         serde_json::from_str(&answer).context("the model's answer wasn't a valid review")
+    }
+
+    /// As much of `knowledge` as fits the context next to the facts and a
+    /// `max_tokens` answer: all of it, the start of it, or none.
+    fn fit_knowledge(&self, facts: &Value, knowledge: &str, max_tokens: u32) -> Result<Option<String>> {
+        // Room for the chat template's own tokens and the knowledge's heading.
+        const SLACK: usize = 300;
+        let without = self.count_tokens(&prompt(facts, Depth::Full, None)?);
+        let room = (self.context() as usize).saturating_sub(without + max_tokens as usize + SLACK);
+        // Tokens take about 4 bytes of text, so this many bytes a token is
+        // more than can fit: cut there before counting, rather than count a
+        // megabyte of notes.
+        const MAX_TOKEN_BYTES: usize = 16;
+        let knowledge = knowledge.trim();
+        let mut text = match knowledge.len() > room * MAX_TOKEN_BYTES {
+            true => cut(knowledge, room * MAX_TOKEN_BYTES),
+            false => knowledge.to_string(),
+        };
+        // Cut by the share of tokens that fit, a few times: tokens per byte
+        // differ through the text.
+        for _ in 0..4 {
+            let tokens = self.count_tokens(&text);
+            if tokens <= room {
+                return Ok((!text.is_empty()).then_some(text));
+            }
+            let bytes = (text.len() as f64 * room as f64 / tokens as f64 * 0.95) as usize;
+            if bytes < 200 {
+                return Ok(None);
+            }
+            text = cut(knowledge, bytes);
+        }
+        Ok(None)
     }
 }
 
@@ -326,6 +386,16 @@ mod tests {
         let mut inverted = review("31% accuracy");
         inverted.strengths.push("69% of your shots missed".into());
         assert_eq!(unsupported_numbers(&inverted, &facts), ["69"]);
+    }
+
+    #[test]
+    fn knowledge_goes_before_the_facts_and_is_cut_at_a_character() {
+        let facts = json!({ "match": { "map": "Mirage" } });
+        let with = prompt(&facts, Depth::Full, Some("Trade your teammates.\n")).expect("prompt");
+        assert!(with.find("Trade your teammates.").unwrap() < with.find("Facts:").unwrap());
+        assert_eq!(prompt(&facts, Depth::Full, Some("  ")).unwrap(), prompt(&facts, Depth::Full, None).unwrap());
+        assert_eq!(cut("äb", 1), KNOWLEDGE_CUT, "never inside a character");
+        assert!(cut("abc", 2).starts_with("ab") && cut("abc", 2).ends_with("for length.)"));
     }
 
     #[test]

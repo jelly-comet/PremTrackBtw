@@ -11,7 +11,7 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use steam_vent::auth::{
     AuthConfirmationHandler, ConsoleAuthConfirmationHandler, DeviceConfirmationHandler,
-    FileGuardDataStore,
+    FileGuardDataStore, UserProvidedAuthConfirmationHandler,
 };
 use steam_vent::{Connection, ConnectionTrait, GameCoordinator, ServerList};
 use steam_vent_proto::csgo::GCHandshake;
@@ -75,21 +75,8 @@ impl GcClient {
                     "Logging in as {account}. Approve it in the Steam mobile app, or type the \
                      Steam Guard code when asked."
                 );
-                let c = Connection::login(
-                    &servers,
-                    account,
-                    &password,
-                    FileGuardDataStore::new(files.guard.clone()),
-                    ConsoleAuthConfirmationHandler::default().or(DeviceConfirmationHandler),
-                )
-                .await
-                .context("logging in to Steam")?;
-                restrict_to_owner(&files.guard);
-                if let Some(token) = c.access_token() {
-                    let saved = SavedLogin { account_name: account.into(), token: token.into() };
-                    write_private(&files.token, &serde_json::to_vec(&saved)?)?;
-                }
-                c
+                let confirm = ConsoleAuthConfirmationHandler::default().or(DeviceConfirmationHandler);
+                log_in_with(&servers, account, &password, files, confirm).await?
             }
         };
         let handshake = GCHandshake {
@@ -164,6 +151,159 @@ impl GcClient {
     }
 }
 
+/// Log in with a password, confirm it as Steam asks, and save the login
+/// token for later runs.
+async fn log_in_with(
+    servers: &ServerList,
+    account: &str,
+    password: &str,
+    files: &LoginFiles,
+    confirm: impl AuthConfirmationHandler + Send + Sync,
+) -> Result<Connection> {
+    let connection =
+        Connection::login(servers, account, password, FileGuardDataStore::new(files.guard.clone()), confirm)
+            .await
+            .context("logging in to Steam")?;
+    restrict_to_owner(&files.guard);
+    if let Some(token) = connection.access_token() {
+        let saved = SavedLogin { account_name: account.into(), token: token.into() };
+        write_private(&files.token, &serde_json::to_vec(&saved)?)?;
+    }
+    Ok(connection)
+}
+
+/// How Steam wants a login confirmed with a code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeWanted {
+    /// The code from the Steam Guard mobile app (which can also approve the login itself).
+    App,
+    /// The code Steam emailed to the account.
+    Email,
+}
+
+/// Where a Steam Guard code typed into the app goes.
+#[derive(Clone)]
+pub struct CodeSender(tokio::sync::mpsc::UnboundedSender<String>);
+
+impl CodeSender {
+    /// Send the code. False if the login is no longer waiting for one.
+    pub fn send(&self, code: &str) -> bool {
+        self.0.send(code.trim().to_string()).is_ok()
+    }
+}
+
+/// The other end of a [`CodeSender`], for [`log_in`].
+pub struct CodeReceiver(tokio::sync::mpsc::UnboundedReceiver<String>);
+
+pub fn code_channel() -> (CodeSender, CodeReceiver) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    (CodeSender(tx), CodeReceiver(rx))
+}
+
+/// Codes from the channel as the lines steam-vent reads; the channel closing
+/// is the end of input, which cancels the login.
+struct CodeLines {
+    codes: CodeReceiver,
+    line: Vec<u8>,
+}
+
+impl tokio::io::AsyncRead for CodeLines {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        out: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        use std::task::Poll;
+        if self.line.is_empty() {
+            match self.codes.0.poll_recv(cx) {
+                Poll::Ready(Some(code)) => self.line = format!("{code}\n").into_bytes(),
+                Poll::Ready(None) => return Poll::Ready(Ok(())),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+        let n = out.remaining().min(self.line.len());
+        out.put_slice(&self.line[..n]);
+        self.line.drain(..n);
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// What steam-vent writes when it asks for a code ("device code: …",
+/// "email: …"), turned into a call to `wanted`.
+struct CodePrompt<F>(F);
+
+impl<F: Fn(CodeWanted) + Unpin> tokio::io::AsyncWrite for CodePrompt<F> {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        text: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let kind = if text.starts_with(b"email") { CodeWanted::Email } else { CodeWanted::App };
+        (self.0)(kind);
+        std::task::Poll::Ready(Ok(text.len()))
+    }
+
+    fn poll_flush(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// Log in to Steam as `account` and save the login token, so fetching works
+/// without the password for about 200 days. For the app: blocks until the
+/// login is done. Steam may want it confirmed: approved in the Steam Guard
+/// mobile app, or with a code, in which case `wanted` is called and the code
+/// is read from `codes`. Dropping the [`CodeSender`] cancels the login.
+pub fn log_in(
+    account: &str,
+    password: &str,
+    files: &LoginFiles,
+    codes: CodeReceiver,
+    wanted: impl Fn(CodeWanted) + Send + Sync + Unpin + 'static,
+) -> Result<()> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(async {
+        let servers = ServerList::discover().await.context("finding Steam servers")?;
+        let typed = UserProvidedAuthConfirmationHandler::new(CodeLines { codes, line: Vec::new() }, CodePrompt(wanted));
+        let confirm = typed.or(DeviceConfirmationHandler);
+        // Logged in and saved; the session itself isn't needed.
+        log_in_with(&servers, account, password, files, confirm).await.map(drop)
+    })
+}
+
+/// The login saved by the last password login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedLoginInfo {
+    pub account_name: String,
+    /// When the token stops working, in Unix seconds, if it says.
+    pub expires: Option<i64>,
+}
+
+pub fn saved_login(files: &LoginFiles) -> Option<SavedLoginInfo> {
+    let saved: SavedLogin = serde_json::from_slice(&std::fs::read(&files.token).ok()?).ok()?;
+    Some(SavedLoginInfo { expires: token_expiry(&saved.token), account_name: saved.account_name })
+}
+
+/// Forget the saved login: the next fetch needs the password again.
+pub fn log_out(files: &LoginFiles) -> Result<()> {
+    match std::fs::remove_file(&files.token) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("deleting {}", files.token.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The `exp` of a JSON web token, without checking its signature.
+fn token_expiry(token: &str) -> Option<i64> {
+    use base64::Engine;
+    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(token.split('.').nth(1)?).ok()?;
+    serde_json::from_slice::<serde_json::Value>(&payload).ok()?["exp"].as_i64()
+}
+
 /// steam-vent writes the Steam Guard file with default permissions; make it
 /// readable only by the current user.
 fn restrict_to_owner(path: &Path) {
@@ -189,4 +329,46 @@ pub fn replay_url(info: &CDataGCCStrike15_v2_MatchInfo) -> Option<String> {
         .iter()
         .rev()
         .find_map(|r| r.map.clone().filter(|m| m.starts_with("http")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_tokens_expiry() {
+        // {"alg":"none"} . {"sub":"1","exp":1798761600} . no signature
+        let token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIiwiZXhwIjoxNzk4NzYxNjAwfQ.";
+        assert_eq!(token_expiry(token), Some(1798761600));
+        assert_eq!(token_expiry("not a token"), None);
+    }
+
+    #[test]
+    fn saved_login_and_log_out() {
+        let dir = std::env::temp_dir().join(format!("cs2-login-{}", std::process::id()));
+        let files = LoginFiles { token: dir.join("steam-login.json"), guard: dir.join("steam-guard.json") };
+        assert_eq!(saved_login(&files), None);
+        let saved = SavedLogin { account_name: "me".into(), token: "x.eyJleHAiOjEwfQ.y".into() };
+        write_private(&files.token, &serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(saved_login(&files), Some(SavedLoginInfo { account_name: "me".into(), expires: Some(10) }));
+        log_out(&files).unwrap();
+        log_out(&files).unwrap();
+        assert_eq!(saved_login(&files), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn typed_codes_become_lines_and_closing_ends_them() {
+        use tokio::io::AsyncBufReadExt;
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let (tx, rx) = code_channel();
+        assert!(tx.send(" 12345 "));
+        drop(tx);
+        let mut lines = tokio::io::BufReader::new(CodeLines { codes: rx, line: Vec::new() });
+        let mut line = String::new();
+        runtime.block_on(lines.read_line(&mut line)).unwrap();
+        assert_eq!(line, "12345\n");
+        line.clear();
+        assert_eq!(runtime.block_on(lines.read_line(&mut line)).unwrap(), 0, "closed: end of input");
+    }
 }

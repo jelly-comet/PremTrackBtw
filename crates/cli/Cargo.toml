@@ -13,9 +13,10 @@ name = "cs2a"
 path = "src/main.rs"
 
 [features]
-# `cs2a review` with a local model instead of Claude. Building it compiles
-# llama.cpp, so it is off by default. `vulkan` runs the model on the GPU;
-# plain `ai` runs it on the CPU.
+# `cs2a review` runs a model with llama.cpp, compiled into the binary.
+# `vulkan` (the default) runs it on the GPU, any make; plain `ai` runs it on
+# the CPU. `--no-default-features` builds without llama.cpp and AI reviews.
+default = ["vulkan"]
 ai = ["cs2-coach/local"]
 vulkan = ["ai", "cs2-coach/vulkan"]
 

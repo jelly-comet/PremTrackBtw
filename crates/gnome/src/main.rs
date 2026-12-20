@@ -5,6 +5,7 @@ mod chart;
 mod data;
 mod masonry;
 mod pages;
+mod preferences;
 mod settings;
 mod ui;
 
@@ -60,6 +61,7 @@ fn main() -> glib::ExitCode {
     });
     app.set_accels_for_action("win.sync", &["<Control>s"]);
     app.set_accels_for_action("win.pick-player", &["<Control>p"]);
+    app.set_accels_for_action("app.preferences", &["<Control>comma"]);
     app.set_accels_for_action("window.close", &["<Control>w"]);
     app.set_accels_for_action("app.quit", &["<Control>q"]);
     let quit = gio::ActionEntry::builder("quit").activate(|app: &adw::Application, _, _| app.quit()).build();
@@ -90,6 +92,13 @@ pub struct App {
     pages: Vec<Page>,
     summary: RefCell<Option<(u64, Rc<Summary>)>>,
     players: RefCell<Rc<Vec<KnownPlayer>>>,
+    /// Model downloads running, by model name: they outlive the preferences.
+    downloads: RefCell<std::collections::HashMap<&'static str, Arc<preferences::Download>>>,
+    /// The graphics card, once the preferences have looked it up.
+    gpu: std::cell::OnceCell<Option<cs2_cli::local::Gpu>>,
+    /// Called when the installed models or the AI settings may have changed;
+    /// one that returns false is dropped.
+    models_changed: RefCell<Vec<Box<dyn Fn() -> bool>>>,
 }
 
 impl App {
@@ -156,6 +165,7 @@ impl App {
 
         let menu = gio::Menu::new();
         menu.append(Some("_Sync"), Some("win.sync"));
+        menu.append(Some("_Preferences"), Some("app.preferences"));
         menu.append(Some("_About cs2a"), Some("win.about"));
         let menu_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
@@ -211,6 +221,9 @@ impl App {
             players: RefCell::new(Rc::new(Vec::new())),
             sync_button,
             syncing: Cell::new(false),
+            downloads: RefCell::default(),
+            gpu: Default::default(),
+            models_changed: RefCell::default(),
         });
 
         let tab = app.settings.borrow().tab.clone();
@@ -330,6 +343,29 @@ impl App {
             })
             .build();
         self.window.add_action_entries([pick, about, open_match, sync]);
+
+        // On the application, as GNOME apps have it: `app.preferences`, and
+        // `app.preferences-page` with "steam" or "ai" for one page.
+        let weak = Rc::downgrade(self);
+        let preferences = gio::ActionEntry::builder("preferences")
+            .activate(move |_: &adw::Application, _, _| {
+                if let Some(app) = weak.upgrade() {
+                    preferences::open(&app, None);
+                }
+            })
+            .build();
+        let weak = Rc::downgrade(self);
+        let preferences_page = gio::ActionEntry::builder("preferences-page")
+            .parameter_type(Some(&String::static_variant_type()))
+            .activate(move |_: &adw::Application, _, page| {
+                if let (Some(app), Some(page)) = (weak.upgrade(), page.and_then(|p| p.get::<String>())) {
+                    preferences::open(&app, Some(&page));
+                }
+            })
+            .build();
+        if let Some(application) = self.window.application().and_downcast::<adw::Application>() {
+            application.add_action_entries([preferences, preferences_page]);
+        }
     }
 
     pub fn player(&self) -> Option<u64> {
@@ -590,6 +626,20 @@ impl App {
     }
 
     /// Show one match, with every player's numbers.
+    /// Call `handler` whenever the installed models or the AI settings may
+    /// have changed, for as long as it returns true.
+    pub fn on_models_changed(&self, handler: impl Fn() -> bool + 'static) {
+        self.models_changed.borrow_mut().push(Box::new(handler));
+    }
+
+    pub fn models_changed(&self) {
+        // Taken out while they run: a handler may add another.
+        let mut handlers = self.models_changed.take();
+        handlers.retain(|handler| handler());
+        handlers.append(&mut self.models_changed.borrow_mut());
+        self.models_changed.replace(handlers);
+    }
+
     pub fn open_match(self: &Rc<Self>, id: i64) {
         let page = pages::match_detail::page(self.clone(), id);
         self.nav.push(&page);

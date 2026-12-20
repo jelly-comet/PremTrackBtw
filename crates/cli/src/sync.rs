@@ -181,7 +181,7 @@ pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced
         progress(Step::Steam);
         let fetch = || {
             let no_password = || -> Result<String> {
-                bail!("Steam wants you to log in again: run `cs2a fetch` in a terminal once")
+                bail!("Steam wants you to log in again under Preferences → Steam (log out there first if it still shows a login)")
             };
             cs2_fetch::run(&local::fetch_paths()?, me, None, &known, no_password)
         };

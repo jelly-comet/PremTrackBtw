@@ -46,6 +46,23 @@ pub fn client_version(steam_inf: &std::path::Path) -> Option<u32> {
         .ok()
 }
 
+/// Ask the Steam Web API once with these settings, to show that the API key,
+/// auth code and share code work together. True if Steam knows of a match
+/// after the share code.
+pub fn check(config: &Config, default_steam_id: Option<u64>) -> Result<bool> {
+    let missing = config.missing_for_web_api();
+    if !missing.is_empty() {
+        anyhow::bail!("fill in {} first", missing.join(", "));
+    }
+    ShareCode::parse(&config.known_share_code).context("the share code isn't valid")?;
+    let steam_id = config
+        .steam_id
+        .or(default_steam_id)
+        .context("couldn't tell which Steam account is yours; fill in your SteamID64")?;
+    let creds = webapi::Credentials { api_key: &config.steam_api_key, steam_id, auth_code: &config.auth_code };
+    Ok(webapi::next_code(&creds, &config.known_share_code)?.is_some())
+}
+
 #[derive(Debug, Default)]
 pub struct Outcome {
     pub downloaded: Vec<PathBuf>,
