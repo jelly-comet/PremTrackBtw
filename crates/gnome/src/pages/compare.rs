@@ -123,10 +123,14 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         baseline.set_ellipsize(gtk::pango::EllipsizeMode::End);
         baseline.set_max_width_chars(10);
         baseline.set_tooltip_text(Some(&g.label));
+        // The strip's legend is its header, so it goes when the strip does.
+        // Which way is better needs none: each difference says so.
+        let scale = header("● you  ○ them · from 0 to the largest", 0.0);
+        scale.set_tooltip_text(Some("The strip runs from 0 to the row's largest value: the filled dot is you, the hollow one the baseline."));
         let table = ui::vbox(6);
         table.append(&line(
             &header("Metric", 0.0),
-            [header("You", 1.0).upcast(), baseline.upcast(), header("", 0.0).upcast(), header("Difference", 0.0).upcast()],
+            [header("You", 1.0).upcast(), baseline.upcast(), scale.upcast(), header("Difference", 0.0).upcast()],
         ));
         for area in AREAS {
             table.append(&ui::styled(ui::area_name(area), &["section-label"]));
@@ -146,12 +150,6 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         }
         let card = ui::card();
         card.set_margin_top(12);
-        let legend = ui::styled(
-            "The strip runs from 0 to the row's largest value: the filled dot is you. The last column says which way is better.",
-            &["caption", "dim-label"],
-        );
-        legend.set_margin_bottom(6);
-        card.append(&legend);
         card.append(&table);
         content.append(&card);
         Ok(ui::page(&content, 1200).upcast())
