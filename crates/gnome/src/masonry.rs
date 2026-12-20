@@ -47,8 +47,11 @@ mod imp {
         fn allocate(&self, widget: &gtk::Widget, width: i32, _: i32, _: i32) {
             let kids = children(widget);
             let (column_width, spots, _) = self.place(&kids, width, self.column_min(&kids));
+            // The first column on the side where text starts.
+            let rtl = widget.direction() == gtk::TextDirection::Rtl;
             for (child, (column, top, height)) in kids.iter().zip(spots) {
-                let x = column as i32 * (column_width + SPACING);
+                let from_start = column as i32 * (column_width + SPACING);
+                let x = if rtl { width - from_start - column_width } else { from_start };
                 child.size_allocate(&gtk::Allocation::new(x, top, column_width, height), -1);
             }
         }

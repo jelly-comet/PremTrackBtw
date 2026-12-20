@@ -254,7 +254,7 @@ fn player_panel(r: &PlayerReport, m: &StoredMatch, s: Option<&Summary>, app: &Rc
         let parts = ui::flow();
         for (part, value, weight) in rating.parts() {
             let tile: gtk::Widget = if part == Part::Swing {
-                super::swing::tile(r, weight, m.swing.as_deref(), &m.players)
+                super::swing::tile(r, weight, m)
             } else {
                 let note = ui::styled(&format!("{:.0}% of the rating", weight * 100.0), &["caption", "dim-label"]);
                 let value = ui::rating_label(Some(f64::from(value)), &format!("{value:.2}"), &["value", "numeric"]);

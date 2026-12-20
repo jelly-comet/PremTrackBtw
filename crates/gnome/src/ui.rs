@@ -358,15 +358,21 @@ pub fn tile_with(title: &str, value: &impl IsA<gtk::Widget>, note: &gtk::Widget)
     b
 }
 
-/// A stat tile that opens something when clicked, a chevron by its title.
-pub fn tile_button(title: &str, value: &impl IsA<gtk::Widget>, note: &gtk::Widget) -> gtk::Button {
+/// A stat tile that opens a popover when clicked, a chevron by its title.
+pub fn tile_button(title: &str, value: &impl IsA<gtk::Widget>, note: &gtk::Widget) -> gtk::MenuButton {
     let top = hbox(4);
     let t = styled(title, &["caption", "dim-label"]);
     t.set_hexpand(true);
     top.append(&t);
     top.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
-    let content = tile_content(&top, value, note);
-    gtk::Button::builder().child(&content).css_classes(["card", "tile"]).build()
+    let button = gtk::MenuButton::builder().child(&tile_content(&top, value, note)).build();
+    // On the button inside, where libadwaita styles a card that can be
+    // clicked (hover, pressed, open); the menu button itself is only a frame.
+    if let Some(inner) = button.first_child() {
+        inner.add_css_class("card");
+        inner.add_css_class("tile");
+    }
+    button
 }
 
 fn tile_content(title: &impl IsA<gtk::Widget>, value: &impl IsA<gtk::Widget>, note: &gtk::Widget) -> gtk::Box {

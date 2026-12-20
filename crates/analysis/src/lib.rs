@@ -29,7 +29,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 11;
+pub const ANALYSIS_VERSION: i32 = 12;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -56,7 +56,7 @@ pub struct MatchReport {
     #[serde(default)]
     pub timeline: timeline::Timeline,
     /// Every change to a player's win probability, which their impact and
-    /// round swing add up from (empty before analysis version 11). Kept
+    /// round swing add up from (empty before analysis version 12). Kept
     /// apart from the players: only a match's own page reads them.
     #[serde(default)]
     pub swing: Vec<impact::SwingEvent>,
