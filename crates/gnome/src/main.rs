@@ -41,6 +41,16 @@ const WATCH_EVERY: Duration = Duration::from_secs(1);
 type LocalFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 type Render = fn(Rc<App>) -> LocalFuture<Result<gtk::Widget>>;
 
+/// The tabs, in the sidebar's order: name, title, icon and what renders it.
+const TABS: [(&str, &str, &str, Render); 6] = [
+    ("overview", "Overview", "go-home-symbolic", pages::overview::render),
+    ("matches", "Matches", "view-list-symbolic", pages::matches::render),
+    ("maps", "Maps", "mark-location-symbolic", pages::maps::render),
+    ("skills", "Skills", "cs2a-skills-symbolic", pages::skills::render),
+    ("trends", "Trends", "cs2a-trends-symbolic", pages::trends::render),
+    ("compare", "Compare", "cs2a-compare-symbolic", pages::compare::render),
+];
+
 fn main() -> glib::ExitCode {
     gio::resources_register_include!("cs2a.gresource").expect("bundled resources");
     let app = adw::Application::builder().application_id(APP_ID).build();
@@ -87,8 +97,8 @@ pub struct App {
     stack: adw::ViewStack,
     player_button: gtk::MenuButton,
     sync_button: gtk::Button,
-    /// The sidebar's header, whose title makes room for a sync's progress.
-    sidebar_header: adw::HeaderBar,
+    /// The sidebar's title, whose subtitle shows a sync's progress.
+    sidebar_title: adw::WindowTitle,
     syncing: Cell<bool>,
     player_list: gtk::ListBox,
     pages: Vec<Page>,
@@ -115,20 +125,11 @@ impl App {
         }
 
         let stack = adw::ViewStack::builder().vexpand(true).build();
-        let tabs: [(&str, &str, &str, Render); 6] = [
-            ("overview", "Overview", "go-home-symbolic", pages::overview::render),
-            ("matches", "Matches", "view-list-symbolic", pages::matches::render),
-            ("maps", "Maps", "mark-location-symbolic", pages::maps::render),
-            ("skills", "Skills", "cs2a-skills-symbolic", pages::skills::render),
-            ("trends", "Trends", "cs2a-trends-symbolic", pages::trends::render),
-            ("compare", "Compare", "cs2a-compare-symbolic", pages::compare::render),
-        ];
-        let tabs_meta = tabs;
-        let pages = tabs
+        let pages = TABS
             .into_iter()
-            .map(|(name, title, icon, render)| {
+            .map(|(name, _, _, render)| {
                 let bin = adw::Bin::new();
-                stack.add_titled_with_icon(&bin, Some(name), title, icon);
+                stack.add_named(&bin, Some(name));
                 Page { name, bin, render, dirty: Cell::new(true), generation: Cell::new(0) }
             })
             .collect();
@@ -136,13 +137,11 @@ impl App {
         // The tabs in a sidebar, as GNOME Settings has them.
         let sidebar_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
         sidebar_list.add_css_class("navigation-sidebar");
-        for (_, title, icon, _) in &tabs_meta {
-            let row_box = ui::hbox(12);
-            row_box.append(&gtk::Image::from_icon_name(icon));
-            row_box.append(&gtk::Label::builder().label(*title).xalign(0.0).build());
-            sidebar_list.append(&gtk::ListBoxRow::builder().child(&row_box).build());
+        for (_, title, icon, _) in TABS {
+            sidebar_list.append(&sidebar_row(title, icon));
         }
-        let sidebar_header = adw::HeaderBar::builder().title_widget(&adw::WindowTitle::new("cs2a", "")).build();
+        let sidebar_title = adw::WindowTitle::new("cs2a", "");
+        let sidebar_header = adw::HeaderBar::builder().title_widget(&sidebar_title).build();
         let sync_button = gtk::Button::builder()
             .icon_name(SYNC_ICON)
             .action_name("win.sync")
@@ -157,10 +156,9 @@ impl App {
             ("Preferences", "emblem-system-symbolic", "app.preferences"),
             ("About cs2a", "help-about-symbolic", "win.about"),
         ] {
-            let row_box = ui::hbox(12);
-            row_box.append(&gtk::Image::from_icon_name(icon));
-            row_box.append(&gtk::Label::builder().label(title).xalign(0.0).build());
-            extras_list.append(&gtk::ListBoxRow::builder().child(&row_box).action_name(action).build());
+            let row = sidebar_row(title, icon);
+            row.set_action_name(Some(action));
+            extras_list.append(&row);
         }
         let extras = ui::vbox(0);
         extras.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -177,8 +175,8 @@ impl App {
         ));
         let sidebar_page = adw::NavigationPage::builder().title("cs2a").tag("sidebar").child(&sidebar_toolbar).build();
 
-        let page_title = adw::WindowTitle::new("", "");
-        let header = adw::HeaderBar::builder().title_widget(&page_title).build();
+        // Shows the title of the page it is on, the tab's.
+        let header = adw::HeaderBar::new();
 
         let player_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
         player_list.add_css_class("navigation-sidebar");
@@ -254,7 +252,7 @@ impl App {
             summary: RefCell::new(None),
             players: RefCell::new(Rc::new(Vec::new())),
             sync_button,
-            sidebar_header,
+            sidebar_title,
             syncing: Cell::new(false),
             downloads: RefCell::default(),
             gpu: Default::default(),
@@ -262,30 +260,26 @@ impl App {
         });
 
         // The sidebar and the page title follow the stack, however it changed.
-        let show_tab_title = {
-            let (stack, sidebar_list, content_page) = (app.stack.clone(), sidebar_list.clone(), content_page.clone());
-            move || {
-                let Some(child) = stack.visible_child() else { return };
-                let page = stack.page(&child);
-                let title = page.title().unwrap_or_default();
-                page_title.set_title(&title);
-                content_page.set_title(&title);
-                let index = page.name().and_then(|n| tabs_meta.iter().position(|t| t.0 == n.as_str()));
-                if let Some(row) = index.and_then(|i| sidebar_list.row_at_index(i as i32))
-                    && !row.is_selected()
-                {
-                    sidebar_list.select_row(Some(&row));
-                }
+        let show_tab = glib::clone!(
+            #[weak]
+            sidebar_list,
+            #[weak]
+            content_page,
+            move |stack: &adw::ViewStack| {
+                let name = stack.visible_child_name();
+                let Some(i) = TABS.iter().position(|t| Some(t.0) == name.as_deref()) else { return };
+                content_page.set_title(TABS[i].1);
+                sidebar_list.select_row(sidebar_list.row_at_index(i as i32).as_ref());
             }
-        };
+        );
         let tab = app.settings.borrow().tab.clone();
         if app.pages.iter().any(|p| p.name == tab) {
             app.stack.set_visible_child_name(&tab);
         }
-        show_tab_title();
+        show_tab(&app.stack);
         let weak = Rc::downgrade(&app);
         app.stack.connect_visible_child_name_notify(move |stack| {
-            show_tab_title();
+            show_tab(stack);
             if let (Some(app), Some(name)) = (weak.upgrade(), stack.visible_child_name()) {
                 app.settings.borrow_mut().tab = name.to_string();
                 app.render_visible();
@@ -293,13 +287,18 @@ impl App {
         });
         // Activated, not selected: a narrow window shows the page even when
         // its row was already selected.
-        let stack = app.stack.clone();
-        sidebar_list.connect_row_activated(move |_, row| {
-            if let Some(name) = tabs_meta.get(row.index() as usize).map(|t| t.0) {
-                stack.set_visible_child_name(name);
+        sidebar_list.connect_row_activated(glib::clone!(
+            #[weak(rename_to = stack)]
+            app.stack,
+            #[weak]
+            split,
+            move |_, row| {
+                if let Some((name, ..)) = TABS.get(row.index() as usize) {
+                    stack.set_visible_child_name(name);
+                }
+                split.set_show_content(true);
             }
-            split.set_show_content(true);
-        });
+        ));
 
         let weak = Rc::downgrade(&app);
         search.connect_search_changed(move |entry| {
@@ -445,30 +444,28 @@ impl App {
         self.reload();
     }
 
-    /// Download new matches from Steam, showing how far
-    /// it is on the Sync button, then reload if anything changed.
+    /// Download new matches from Steam, with a spinner on the Sync button
+    /// and how far it is under the sidebar's title, then reload if anything
+    /// changed.
     pub fn sync(self: &Rc<Self>) {
         if self.syncing.replace(true) {
             return;
         }
-        let label = gtk::Label::new(Some(&sync_step(Step::Steam)));
-        let content = ui::hbox(6);
-        content.append(&adw::Spinner::new());
-        content.append(&label);
-        self.sync_button.set_child(Some(&content));
-        self.sidebar_header.set_show_title(false);
+        self.sync_button.set_child(Some(&adw::Spinner::new()));
+        self.sidebar_title.set_subtitle(&sync_step(Step::Steam));
         self.sync_button.set_tooltip_text(Some(&sync_tooltip(Step::Steam)));
 
-        // The worker reports its step; the button shows it.
+        // The worker reports its step; the sidebar's title shows it.
         let step = Arc::new(Mutex::new(Step::Steam));
         let done = Arc::new(AtomicBool::new(false));
-        let (shown, finished, button) = (step.clone(), done.clone(), self.sync_button.clone());
+        let (shown, finished) = (step.clone(), done.clone());
+        let (title, button) = (self.sidebar_title.clone(), self.sync_button.clone());
         glib::timeout_add_local(Duration::from_millis(150), move || {
             if finished.load(Ordering::Relaxed) {
                 return glib::ControlFlow::Break;
             }
             if let Ok(step) = shown.lock() {
-                label.set_label(&sync_step(*step));
+                title.set_subtitle(&sync_step(*step));
                 button.set_tooltip_text(Some(&sync_tooltip(*step)));
             }
             glib::ControlFlow::Continue
@@ -493,7 +490,7 @@ impl App {
             let Some(app) = weak.upgrade() else { return };
             app.syncing.set(false);
             app.sync_button.set_icon_name(SYNC_ICON);
-            app.sidebar_header.set_show_title(true);
+            app.sidebar_title.set_subtitle("");
             app.sync_button.set_tooltip_text(Some(SYNC_TOOLTIP));
             match result {
                 Ok(synced) => {
@@ -711,12 +708,20 @@ impl App {
     }
 }
 
+/// A row of the sidebar: an icon and a title.
+fn sidebar_row(title: &str, icon: &str) -> gtk::ListBoxRow {
+    let content = ui::hbox(12);
+    content.append(&gtk::Image::from_icon_name(icon));
+    content.append(&gtk::Label::builder().label(title).xalign(0.0).build());
+    gtk::ListBoxRow::builder().child(&content).build()
+}
+
 /// Run `f` on a worker thread, so the window stays responsive.
 const SYNC_ICON: &str = "emblem-synchronizing-symbolic";
 const SYNC_TOOLTIP: &str = "Sync: new matches from Steam (Ctrl+S)";
 
-/// A sync's step on the Sync button: short, because the sidebar's header has
-/// to fit it (it hides its title meanwhile).
+/// A sync's step, under the sidebar's title: short, because the sidebar is
+/// narrow.
 fn sync_step(step: Step) -> String {
     match step {
         Step::Steam => "Checking Steam…".into(),

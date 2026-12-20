@@ -98,7 +98,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
             }
         }));
         let g = ui::group("", None);
-        g.add(&super::match_list(&app, &s.matches[..recent]));
+        g.add(&super::match_list(&s.matches[..recent]));
         content.append(&g);
         Ok(ui::page(&content, 1100).upcast())
     })

@@ -101,39 +101,42 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
             return Ok(ui::page(&content, 1200).upcast());
         }
 
-        let grid = gtk::Grid::builder().column_spacing(18).row_spacing(6).build();
-        let header = |text: &str, col: i32, xalign: f32| {
+        // One row per metric: you, the baseline, the strip and which way is
+        // better. A narrow page drops the strip, then the difference; size
+        // groups keep the columns in line.
+        const DROP: &[&[usize]] = &[&[2], &[3]];
+        let sizes: Vec<gtk::SizeGroup> = (0..4).map(|_| gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal)).collect();
+        let line = |title: &gtk::Label, cells: [gtk::Widget; 4]| {
+            for (cell, size) in cells.iter().zip(&sizes) {
+                size.add_widget(cell);
+            }
+            crate::layout::columns(title, &cells, DROP, 110, 18)
+        };
+        let header = |text: &str, xalign: f32| {
             let l = ui::styled(text, &["col-header"]);
             l.set_xalign(xalign);
             l.set_wrap(false);
-            grid.attach(&l, col, 0, 1, 1);
+            l
         };
-        header("Metric", 0, 0.0);
-        header("You", 1, 1.0);
-        header(&g.label, 2, 1.0);
-        header("Difference", 4, 0.0);
-        let mut row = 1;
+        let table = ui::vbox(6);
+        table.append(&line(
+            &header("Metric", 0.0),
+            [header("You", 1.0).upcast(), header(&g.label, 1.0).upcast(), header("", 0.0).upcast(), header("Difference", 0.0).upcast()],
+        ));
         for area in AREAS {
-            let l = ui::styled(ui::area_name(area), &["section-label"]);
-            grid.attach(&l, 0, row, 5, 1);
-            row += 1;
+            table.append(&ui::styled(ui::area_name(area), &["section-label"]));
             for metric in METRICS.iter().filter(|m| m.area == area) {
                 let (mine, theirs) = (c.you.get(metric), g.values.get(metric));
-                let name = ui::label(metric.label);
-                name.set_wrap(false);
-                grid.attach(&name, 0, row, 1, 1);
                 let you = ui::metric_label(metric, mine, &["metric-value"]);
                 you.set_xalign(1.0);
-                grid.attach(&you, 1, row, 1, 1);
+                you.set_wrap(false);
                 let l = ui::metric_label(metric, theirs, &["numeric"]);
                 l.set_xalign(1.0);
                 l.set_wrap(false);
-                grid.attach(&l, 2, row, 1, 1);
-                grid.attach(&chart::strip(metric, mine, vec![(g.label.clone(), theirs)]), 3, row, 1, 1);
                 let note = ui::delta(metric, mine, theirs);
                 note.set_valign(gtk::Align::Center);
-                grid.attach(&note, 4, row, 1, 1);
-                row += 1;
+                let strip = chart::strip(metric, mine, vec![(g.label.clone(), theirs)]);
+                table.append(&line(&ui::label(metric.label), [you.upcast(), l.upcast(), strip.upcast(), note.upcast()]));
             }
         }
         let card = ui::card();
@@ -144,12 +147,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         );
         legend.set_margin_bottom(6);
         card.append(&legend);
-        let scroller = gtk::ScrolledWindow::builder()
-            .vscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .child(&grid)
-            .build();
-        card.append(&scroller);
+        card.append(&table);
         content.append(&card);
         Ok(ui::page(&content, 1200).upcast())
     })

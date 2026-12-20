@@ -255,7 +255,10 @@ fn show(t: &Target, written: &Written) {
         let area = ui::styled(&format!("{}{rounds}", capitalize(&focus.area)), &["caption", "dim-label"]);
         area.set_valign(gtk::Align::Start);
         area.set_margin_top(12);
-        area.set_wrap(false);
+        // A long list of rounds wraps rather than widening the page.
+        area.set_max_width_chars(24);
+        area.set_xalign(1.0);
+        area.set_justify(gtk::Justification::Right);
         row.add_suffix(&area);
         list.append(&row);
     }

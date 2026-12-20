@@ -74,6 +74,11 @@ fn teams<'a>(m: &'a StoredMatch, sides: &Teams) -> Vec<(i32, i32, Vec<&'a Player
 }
 
 const COLUMNS: [&str; 8] = ["K", "D", "A", "ADR", "KAST", "Xhair", "TTD", "Rating"];
+/// The columns a narrow scoreboard drops, by index in [`COLUMNS`]: A and
+/// KAST, then Xhair and TTD, then ADR.
+const DROP: &[&[usize]] = &[&[2, 4], &[5, 6], &[3]];
+/// The same with the Premier column first.
+const DROP_WITH_PREMIER: &[&[usize]] = &[&[3, 5], &[6, 7], &[4]];
 
 /// A player's Premier rating going into the match, when they had one.
 fn rating(p: &PlayerReport) -> Option<i32> {
@@ -94,7 +99,7 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
         columns.insert(0, "Premier");
     }
     let sizes: Vec<gtk::SizeGroup> = columns.iter().map(|_| gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal)).collect();
-    let names = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+    let drop = if match_average.is_some() { DROP_WITH_PREMIER } else { DROP };
     let root = ui::vbox(12);
     let panel = adw::Bin::new();
     let m = Rc::new(m);
@@ -106,8 +111,7 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
             average,
         ));
     }
-    let boards = ui::flow();
-    boards.set_max_children_per_line(2);
+    let mut boards = Vec::new();
     for (won, lost, players) in teams(&m, sides) {
         let (word, class) = match won.cmp(&lost) {
             std::cmp::Ordering::Greater => ("Won", "result-win"),
@@ -127,35 +131,28 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
         b.append(&top);
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
         list.add_css_class("boxed-list");
-        let header = ui::hbox(8);
+        // The header and every line drop the same columns: they are as wide,
+        // and the size groups make their columns as wide too.
+        let headers: Vec<gtk::Label> = columns
+            .iter()
+            .zip(&sizes)
+            .map(|(c, size)| {
+                let l = ui::styled(c, &["col-header"]);
+                l.set_xalign(1.0);
+                l.set_wrap(false);
+                size.add_widget(&l);
+                l
+            })
+            .collect();
+        let header = crate::layout::columns(&ui::styled("Player", &["col-header"]), &headers, drop, 80, 8);
         header.set_margin_start(12);
         header.set_margin_end(12);
         header.set_margin_top(8);
         header.set_margin_bottom(4);
-        let h = ui::styled("Player", &["col-header"]);
-        h.set_hexpand(true);
-        names.add_widget(&h);
-        header.append(&h);
-        for (c, size) in columns.iter().zip(&sizes) {
-            let l = ui::styled(c, &["col-header"]);
-            l.set_xalign(1.0);
-            size.add_widget(&l);
-            header.append(&l);
-        }
         b.append(&header);
         for &r in &players {
             let values = Values::of([r]);
-            let line = ui::hbox(8);
-            line.set_margin_start(12);
-            line.set_margin_end(12);
-            line.set_margin_top(9);
-            line.set_margin_bottom(9);
-            let name = ui::hbox(6);
-            name.set_hexpand(true);
-            let n = gtk::Label::builder().label(&r.name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-            name.append(&n);
-            names.add_widget(&name);
-            line.append(&name);
+            let name = gtk::Label::builder().label(&r.name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
             let right = |l: gtk::Label| {
                 l.set_xalign(1.0);
                 l.set_wrap(false);
@@ -188,8 +185,12 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
             }
             for (cell, size) in cells.iter().zip(&sizes) {
                 size.add_widget(cell);
-                line.append(cell);
             }
+            let line = crate::layout::columns(&name, &cells, drop, 80, 8);
+            line.set_margin_start(12);
+            line.set_margin_end(12);
+            line.set_margin_top(9);
+            line.set_margin_bottom(9);
             let row = gtk::ListBoxRow::builder().child(&line).activatable(true).build();
             if Some(r.steamid) == me {
                 row.add_css_class("me-row");
@@ -207,9 +208,10 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
             }
         });
         b.append(&list);
-        ui::flow_add(&boards, &b, 440);
+        boards.push(b.upcast());
     }
-    root.append(&boards);
+    // Side by side only when both have room for all their columns.
+    root.append(&crate::masonry::new(&boards, 2, 540));
     root.append(&ui::styled("Pick a player to see their breakdown.", &["dim-label", "caption"]));
     let focus = m.players.iter().find(|p| Some(p.steamid) == me).or(m.players.first());
     if let Some(p) = focus {
@@ -224,8 +226,8 @@ fn player_panel(r: &PlayerReport, m: &StoredMatch, s: Option<&Summary>, app: &Rc
     let mine = s.filter(|s| s.steamid == r.steamid && s.matches.len() > 1);
     let values = Values::of([r]);
     let b = ui::vbox(12);
-    let head = ui::hbox(8);
-    head.set_margin_top(12);
+    // The ratings go under the name when they don't fit next to it.
+    let head = adw::WrapBox::builder().child_spacing(8).line_spacing(4).margin_top(12).build();
     head.append(&ui::styled(&r.name, &["title-2"]));
     if let Some(rank) = r.rank.filter(|rank| rank.premier_before().is_some()) {
         let premier = ui::hbox(6);

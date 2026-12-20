@@ -240,6 +240,20 @@ pub fn flow_add(flow: &gtk::FlowBox, child: &impl IsA<gtk::Widget>, min_width: i
     flow.append(&c);
 }
 
+/// A list row of `title`, then number columns that a narrow list drops,
+/// group by group (see [`crate::layout::columns`]); padded like a
+/// libadwaita row.
+pub fn number_row(
+    title: &impl IsA<gtk::Widget>,
+    columns: &[impl IsA<gtk::Widget>],
+    drop: &'static [&'static [usize]],
+    title_min: i32,
+) -> gtk::ListBoxRow {
+    let content = crate::layout::columns(title, columns, drop, title_min, 6);
+    content.add_css_class("number-row");
+    gtk::ListBoxRow::builder().child(&content).build()
+}
+
 pub fn section_title(text: &str) -> gtk::Label {
     let l = styled(text, &["title-4"]);
     l.set_margin_top(18);

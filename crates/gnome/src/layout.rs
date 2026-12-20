@@ -8,7 +8,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 
 mod imp {
-    use std::cell::{Cell, RefCell};
+    use std::cell::Cell;
 
     use super::*;
 
@@ -18,7 +18,7 @@ mod imp {
         pub title_min: Cell<i32>,
         pub spacing: Cell<i32>,
         /// Groups of columns, by index among the columns, in the order they go.
-        pub drop: RefCell<Vec<Vec<usize>>>,
+        pub drop: Cell<&'static [&'static [usize]]>,
     }
 
     #[glib::object_subclass]
@@ -39,16 +39,16 @@ mod imp {
             let Some((title, columns)) = split(widget) else { return (0, 0, -1, -1) };
             let widths = widths(&columns);
             if orientation == gtk::Orientation::Horizontal {
-                let (title_min, title_nat) = size(&title, gtk::Orientation::Horizontal, -1);
                 let fewest = self.total(&widths, &self.shown(&widths, -1));
                 let all = self.total(&widths, &vec![true; widths.len()]);
-                return (self.title_min.get().max(title_min) + self.gap(fewest) + fewest, title_nat + self.gap(all) + all, -1, -1);
+                let title_nat = size(&title, orientation, -1).1;
+                return (self.reserved(&title) + fewest, title_nat + all, -1, -1);
             }
-            let width = if for_size < 0 { self.measure(widget, gtk::Orientation::Horizontal, -1).1 } else { for_size };
+            let width = if for_size < 0 { widget.measure(gtk::Orientation::Horizontal, -1).1 } else { for_size };
             let (title_width, shown) = self.place(&title, &widths, width);
-            let (mut min, mut nat) = size(&title, gtk::Orientation::Vertical, title_width);
+            let (mut min, mut nat) = size(&title, orientation, title_width);
             for (column, _) in columns.iter().zip(&shown).filter(|(_, s)| **s) {
-                let (m, n) = size(column, gtk::Orientation::Vertical, -1);
+                let (m, n) = size(column, orientation, -1);
                 (min, nat) = (min.max(m), nat.max(n));
             }
             (min, nat, -1, -1)
@@ -73,15 +73,20 @@ mod imp {
     }
 
     impl Columns {
+        /// The title's share that columns never take.
+        fn reserved(&self, title: &gtk::Widget) -> i32 {
+            self.title_min.get().max(size(title, gtk::Orientation::Horizontal, -1).0)
+        }
+
         /// Which columns show when they have `room`, dropping groups in
         /// turn; a negative `room` drops them all.
         fn shown(&self, widths: &[i32], room: i32) -> Vec<bool> {
             let mut shown = vec![true; widths.len()];
-            for group in self.drop.borrow().iter() {
+            for group in self.drop.get() {
                 if room >= 0 && self.total(widths, &shown) <= room {
                     break;
                 }
-                for &i in group {
+                for &i in *group {
                     if let Some(s) = shown.get_mut(i) {
                         *s = false;
                     }
@@ -90,21 +95,15 @@ mod imp {
             shown
         }
 
+        /// The width the shown columns take, each with the spacing before it.
         fn total(&self, widths: &[i32], shown: &[bool]) -> i32 {
-            let (sum, n) = widths.iter().zip(shown).filter(|(_, s)| **s).fold((0, 0), |(sum, n), (w, _)| (sum + w, n + 1));
-            sum + self.spacing.get() * (n - 1).max(0)
-        }
-
-        fn gap(&self, columns_width: i32) -> i32 {
-            if columns_width > 0 { self.spacing.get() } else { 0 }
+            widths.iter().zip(shown).filter(|(_, s)| **s).map(|(w, _)| w + self.spacing.get()).sum()
         }
 
         /// For `width`: the title's width, and which columns show.
         fn place(&self, title: &gtk::Widget, widths: &[i32], width: i32) -> (i32, Vec<bool>) {
-            let reserved = self.title_min.get().max(size(title, gtk::Orientation::Horizontal, -1).0);
-            let shown = self.shown(widths, (width - reserved - self.spacing.get()).max(0));
-            let used = self.total(widths, &shown);
-            (width - used - self.gap(used), shown)
+            let shown = self.shown(widths, (width - self.reserved(title)).max(0));
+            (width - self.total(widths, &shown), shown)
         }
     }
 
@@ -132,29 +131,27 @@ mod imp {
 
         fn measure(&self, widget: &gtk::Widget, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
             let Some((main, side)) = pair(widget) else { return (0, 0, -1, -1) };
-            let side_width = self.side_width(&side);
+            let (side_min, side_width) = self.side_width(&side);
             let spacing = self.spacing.get();
             if orientation == gtk::Orientation::Horizontal {
-                let (main_min, main_nat) = size(&main, gtk::Orientation::Horizontal, -1);
-                let side_min = size(&side, gtk::Orientation::Horizontal, -1).0;
+                let (main_min, main_nat) = size(&main, orientation, -1);
                 return (main_min.max(side_min), main_nat.max(self.main_min.get()) + spacing + side_width, -1, -1);
             }
-            let width = if for_size < 0 { self.measure(widget, gtk::Orientation::Horizontal, -1).1 } else { for_size };
-            let vertical = gtk::Orientation::Vertical;
+            let width = if for_size < 0 { widget.measure(gtk::Orientation::Horizontal, -1).1 } else { for_size };
             if self.side_by_side(width, side_width) {
-                let (main_min, main_nat) = size(&main, vertical, width - spacing - side_width);
-                let (side_min, side_nat) = size(&side, vertical, side_width);
+                let (main_min, main_nat) = size(&main, orientation, width - spacing - side_width);
+                let (side_min, side_nat) = size(&side, orientation, side_width);
                 (main_min.max(side_min), main_nat.max(side_nat), -1, -1)
             } else {
-                let (main_min, main_nat) = size(&main, vertical, width);
-                let (side_min, side_nat) = size(&side, vertical, width);
+                let (main_min, main_nat) = size(&main, orientation, width);
+                let (side_min, side_nat) = size(&side, orientation, width);
                 (main_min + spacing + side_min, main_nat + spacing + side_nat, -1, -1)
             }
         }
 
         fn allocate(&self, widget: &gtk::Widget, width: i32, height: i32, _: i32) {
             let Some((main, side)) = pair(widget) else { return };
-            let side_width = self.side_width(&side);
+            let side_width = self.side_width(&side).1;
             let spacing = self.spacing.get();
             if self.side_by_side(width, side_width) {
                 let main_width = width - spacing - side_width;
@@ -172,11 +169,12 @@ mod imp {
     }
 
     impl Beside {
-        /// The side column's natural width, up to `side_max` unless it
+        /// The side column's minimum width, and the width it gets next to
+        /// the main child: its natural width, up to `side_max` unless it
         /// can't be narrower.
-        fn side_width(&self, side: &gtk::Widget) -> i32 {
+        fn side_width(&self, side: &gtk::Widget) -> (i32, i32) {
             let (min, nat) = size(side, gtk::Orientation::Horizontal, -1);
-            nat.min(self.side_max.get()).max(min)
+            (min, nat.min(self.side_max.get()).max(min))
         }
 
         fn side_by_side(&self, width: i32, side_width: i32) -> bool {
@@ -205,12 +203,13 @@ mod imp {
             gtk::SizeRequestMode::HeightForWidth
         }
 
-        fn measure(&self, _: &gtk::Widget, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+        fn measure(&self, _: &gtk::Widget, _: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            // As wide as it is high, and the other way round.
             let (min, max) = (self.min.get(), self.max.get());
-            if orientation == gtk::Orientation::Horizontal {
+            if for_size < 0 {
                 return (min, max, -1, -1);
             }
-            let side = if for_size < 0 { max } else { for_size.clamp(min, max) };
+            let side = for_size.clamp(min, max);
             (side, side, -1, -1)
         }
 
@@ -227,22 +226,14 @@ mod imp {
         (min, nat)
     }
 
-    fn children(widget: &gtk::Widget) -> Vec<gtk::Widget> {
-        std::iter::successors(widget.first_child(), |c| c.next_sibling()).filter(|c| c.should_layout()).collect()
-    }
-
     fn widths(columns: &[gtk::Widget]) -> Vec<i32> {
         columns.iter().map(|c| size(c, gtk::Orientation::Horizontal, -1).1).collect()
     }
 
     /// The first child and the rest.
     fn split(widget: &gtk::Widget) -> Option<(gtk::Widget, Vec<gtk::Widget>)> {
-        let mut kids = children(widget);
-        if kids.is_empty() {
-            return None;
-        }
-        let first = kids.remove(0);
-        Some((first, kids))
+        let mut kids = children(widget).into_iter();
+        Some((kids.next()?, kids.collect()))
     }
 
     fn pair(widget: &gtk::Widget) -> Option<(gtk::Widget, gtk::Widget)> {
@@ -263,7 +254,13 @@ glib::wrapper! {
     pub struct Square(ObjectSubclass<imp::Square>) @extends gtk::LayoutManager;
 }
 
-fn container(children: &[&gtk::Widget], layout: impl IsA<gtk::LayoutManager>) -> gtk::Box {
+/// The children a layout places: the visible ones.
+pub fn children(widget: &gtk::Widget) -> Vec<gtk::Widget> {
+    std::iter::successors(widget.first_child(), |c| c.next_sibling()).filter(|c| c.should_layout()).collect()
+}
+
+/// A box of `children`, placed by `layout`.
+pub fn container(children: &[&gtk::Widget], layout: impl IsA<gtk::LayoutManager>) -> gtk::Box {
     let container = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     for c in children {
         container.append(*c);
@@ -276,12 +273,18 @@ fn container(children: &[&gtk::Widget], layout: impl IsA<gtk::LayoutManager>) ->
 /// title at least `title_min` wide, the groups in `drop` (indices into
 /// `columns`) go, in that order. What shows depends only on the width, so
 /// rows of the same width show the same columns.
-pub fn columns(title: &gtk::Widget, columns: &[gtk::Widget], drop: &[&[usize]], title_min: i32, spacing: i32) -> gtk::Box {
+pub fn columns(
+    title: &impl IsA<gtk::Widget>,
+    columns: &[impl IsA<gtk::Widget>],
+    drop: &'static [&'static [usize]],
+    title_min: i32,
+    spacing: i32,
+) -> gtk::Box {
     let layout: Columns = glib::Object::new();
     layout.imp().title_min.set(title_min);
     layout.imp().spacing.set(spacing);
-    layout.imp().drop.replace(drop.iter().map(|g| g.to_vec()).collect());
-    let children: Vec<&gtk::Widget> = std::iter::once(title).chain(columns).collect();
+    layout.imp().drop.set(drop);
+    let children: Vec<&gtk::Widget> = std::iter::once(title.upcast_ref()).chain(columns.iter().map(|c| c.upcast_ref())).collect();
     container(&children, layout)
 }
 
