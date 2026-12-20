@@ -25,7 +25,8 @@ Variants:    first round (no JellyComet elements): a crosshair jelly on navy
              Second round from the JellyComet mark: a green ring reticle,
              Premier tier-coloured tentacles, the mark without a base. Third
              round: donk's yellow cross as the eye (picked; the clearest at
-             32px), and inside the cyan eye ring.
+             32px), and inside the cyan eye ring. Later the cross was made about
+             1.35× bigger (gap 1.5, arms 4.5, thickness 2.5 in mark units).
 ```
 
 The symbolic icon (`symbolic/apps/…-symbolic.svg`, 16×16, one colour #222) is
