@@ -104,6 +104,9 @@ pub struct App {
     split: adw::NavigationSplitView,
     /// How far a sync is, while one runs.
     sync_step: Cell<Option<Step>>,
+    /// The banners over match pages, which cover the sidebar: they show a
+    /// sync's progress whatever the window's width.
+    match_banners: RefCell<Vec<glib::WeakRef<adw::Banner>>>,
     syncing: Cell<bool>,
     player_list: gtk::ListBox,
     pages: Vec<Page>,
@@ -263,6 +266,7 @@ impl App {
             sync_banner,
             split,
             sync_step: Cell::new(None),
+            match_banners: RefCell::default(),
             syncing: Cell::new(false),
             downloads: RefCell::default(),
             gpu: Default::default(),
@@ -463,16 +467,39 @@ impl App {
     }
 
     /// Show how far a sync is: under the sidebar's title, and while the
-    /// sidebar is collapsed out of sight, in a banner over the page too.
+    /// sidebar is out of sight, in a banner over the page too: a tab's while
+    /// the sidebar is collapsed, a match page's always.
     fn show_sync_step(&self) {
         let step = self.sync_step.get();
         self.sidebar_title.set_subtitle(&step.map(sync_step).unwrap_or_default());
         let tooltip = step.map_or_else(|| SYNC_TOOLTIP.to_string(), sync_tooltip);
         self.sync_button.set_tooltip_text(Some(&tooltip));
-        if step.is_some() {
-            self.sync_banner.set_title(&tooltip);
+        let show = |banner: &adw::Banner, revealed: bool| {
+            if step.is_some() {
+                banner.set_title(&tooltip);
+            }
+            banner.set_revealed(revealed);
+        };
+        show(&self.sync_banner, step.is_some() && self.split.is_collapsed());
+        // Closed match pages drop out.
+        self.match_banners.borrow_mut().retain(|weak| {
+            let banner = weak.upgrade();
+            if let Some(banner) = &banner {
+                show(banner, step.is_some());
+            }
+            banner.is_some()
+        });
+    }
+
+    /// A banner for a match page, which shows a sync's progress.
+    pub fn sync_banner(&self) -> adw::Banner {
+        let banner = adw::Banner::new("");
+        self.match_banners.borrow_mut().push(banner.downgrade());
+        if let Some(step) = self.sync_step.get() {
+            banner.set_title(&sync_tooltip(step));
+            banner.set_revealed(true);
         }
-        self.sync_banner.set_revealed(step.is_some() && self.split.is_collapsed());
+        banner
     }
 
     /// Download new matches from Steam, showing how far it is (see

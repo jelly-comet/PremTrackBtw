@@ -19,6 +19,7 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
     let bin = adw::Bin::builder().child(&ui::spinner_page()).build();
     let toolbar = adw::ToolbarView::builder().content(&bin).build();
     toolbar.add_top_bar(&header);
+    toolbar.add_top_bar(&app.sync_banner());
     let page = adw::NavigationPage::builder().title("Match").child(&toolbar).build();
 
     let db = app.db.clone();
