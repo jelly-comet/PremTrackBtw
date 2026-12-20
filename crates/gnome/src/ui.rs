@@ -233,14 +233,6 @@ pub fn flow() -> gtk::FlowBox {
         .build()
 }
 
-/// Like [`flow`], for groups of different heights: each row of the grid is
-/// only as tall as its own tallest group, not the tallest of them all.
-pub fn columns() -> gtk::FlowBox {
-    let f = flow();
-    f.set_homogeneous(false);
-    f
-}
-
 pub fn flow_add(flow: &gtk::FlowBox, child: &impl IsA<gtk::Widget>, min_width: i32) {
     child.set_size_request(min_width, -1);
     child.set_valign(gtk::Align::Start);
@@ -360,14 +352,38 @@ pub fn tile(title: &str, value: &str, note: &gtk::Widget) -> gtk::Box {
 
 /// A stat tile whose value is a widget of its own.
 pub fn tile_with(title: &str, value: &impl IsA<gtk::Widget>, note: &gtk::Widget) -> gtk::Box {
-    let b = card();
-    b.remove_css_class("pad");
+    let b = tile_content(&styled(title, &["caption", "dim-label"]), value, note);
+    b.add_css_class("card");
     b.add_css_class("tile");
-    b.set_spacing(2);
-    b.append(&styled(title, &["caption", "dim-label"]));
+    b
+}
+
+/// A stat tile that opens something when clicked, a chevron by its title.
+pub fn tile_button(title: &str, value: &impl IsA<gtk::Widget>, note: &gtk::Widget) -> gtk::Button {
+    let top = hbox(4);
+    let t = styled(title, &["caption", "dim-label"]);
+    t.set_hexpand(true);
+    top.append(&t);
+    top.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
+    let content = tile_content(&top, value, note);
+    gtk::Button::builder().child(&content).css_classes(["card", "tile"]).build()
+}
+
+fn tile_content(title: &impl IsA<gtk::Widget>, value: &impl IsA<gtk::Widget>, note: &gtk::Widget) -> gtk::Box {
+    let b = vbox(2);
+    b.append(title);
     b.append(value);
     b.append(note);
     b
+}
+
+/// A number for a column: right-aligned, in tabular figures, on one line.
+pub fn number(text: &str, classes: &[&str]) -> gtk::Label {
+    let l = styled(text, classes);
+    l.add_css_class("numeric");
+    l.set_xalign(1.0);
+    l.set_wrap(false);
+    l
 }
 
 /// Insights as a boxed list, or a placeholder row when there are none.

@@ -25,7 +25,7 @@ const GRID: usize = 128;
 const SPREAD: f32 = 95.0;
 /// Pick up the mark this close to the pointer, in screen pixels.
 const HOVER: f64 = 12.0;
-const TILES: [&str; 5] = ["kd", "adr", "kast", "hs_kills", "opening_win"];
+const TILES: [&str; 6] = ["rating", "kd", "adr", "kast", "hs_kills", "opening_win"];
 
 pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
     Box::pin(async move {
@@ -120,8 +120,9 @@ fn record(m: &MapStats) -> String {
     parts.join(" · ")
 }
 
-fn value(m: &MapStats, key: &str) -> String {
-    fmt(metric(key).expect("known metric").unit, m.values.key(key))
+/// A metric's value over the map's matches: the rating in its colour.
+fn value(m: &MapStats, key: &str, classes: &[&str]) -> gtk::Label {
+    ui::metric_label(metric(key).expect("known metric"), m.values.key(key), classes)
 }
 
 fn percent(v: Option<f64>) -> String {
@@ -141,14 +142,14 @@ fn map_row(m: &MapStats) -> adw::ActionRow {
         .title(glib::markup_escape_text(&map_name(&m.map)).as_str())
         .subtitle(format!("{} · {} · last played {}", plural(m.matches, "match", "matches"), record(m), date(m.last_played)))
         .build();
-    let rating = metric("rating").expect("known metric");
+    let column = &["metric-value"];
     for (label, number) in [
-        ("Win rate", ui::styled(&value(m, "win_rate"), &["metric-value"])),
-        ("CT rounds", ui::styled(&percent(m.ct.win_rate()), &["metric-value"])),
-        ("T rounds", ui::styled(&percent(m.t.win_rate()), &["metric-value"])),
-        ("Rating", ui::metric_label(rating, m.values.key("rating"), &["metric-value"])),
-        ("K/D", ui::styled(&value(m, "kd"), &["metric-value"])),
-        ("ADR", ui::styled(&value(m, "adr"), &["metric-value"])),
+        ("Win rate", value(m, "win_rate", column)),
+        ("CT rounds", ui::styled(&percent(m.ct.win_rate()), column)),
+        ("T rounds", ui::styled(&percent(m.t.win_rate()), column)),
+        ("Rating", value(m, "rating", column)),
+        ("K/D", value(m, "kd", column)),
+        ("ADR", value(m, "adr", column)),
     ] {
         let column = ui::vbox(0);
         column.set_valign(gtk::Align::Center);
@@ -171,21 +172,15 @@ fn map_detail(maps: &Rc<Maps>, index: usize) -> gtk::Widget {
     content.append(&ui::section_title(&map_name(&m.map)));
     let note = |text: &str| ui::styled(text, &["caption", "dim-label"]).upcast::<gtk::Widget>();
     let tiles = ui::flow();
-    ui::flow_add(&tiles, &ui::tile("Win rate", &value(m, "win_rate"), &note(&record(m))), 150);
+    let tile_value = &["value", "numeric"];
+    ui::flow_add(&tiles, &ui::tile_with("Win rate", &value(m, "win_rate", tile_value), &note(&record(m))), 150);
     for (title, side) in [("CT rounds won", m.ct), ("T rounds won", m.t)] {
         let rounds = note(&format!("{} of {} rounds", side.won, side.played));
         ui::flow_add(&tiles, &ui::tile(title, &percent(side.win_rate()), &rounds), 150);
     }
-    let rating = metric("rating").expect("known metric");
-    if m.values.get(rating).is_some() {
-        let v = ui::metric_label(rating, m.values.get(rating), &["value", "numeric"]);
-        ui::flow_add(&tiles, &ui::tile_with("Rating", &v, &note("average, all matches here")), 150);
-    }
-    for key in TILES {
-        let metric = metric(key).expect("known metric");
-        if m.values.get(metric).is_some() {
-            ui::flow_add(&tiles, &ui::tile(metric.label, &value(m, key), &note("all matches here")), 150);
-        }
+    for key in TILES.into_iter().filter(|key| m.values.key(key).is_some()) {
+        let label = metric(key).expect("known metric").label;
+        ui::flow_add(&tiles, &ui::tile_with(label, &value(m, key, tile_value), &note("all matches here")), 150);
     }
     content.append(&tiles);
 

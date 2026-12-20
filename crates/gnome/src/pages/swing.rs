@@ -6,55 +6,56 @@ use std::collections::HashMap;
 
 use adw::prelude::*;
 use cs2_analysis::PlayerReport;
-use cs2_analysis::impact::{SwingEvent, SwingKind};
-use cs2_analysis::rating::{AVERAGE_IMPACT, IMPACT_PER_POINT};
+use cs2_analysis::impact::{ImpactStats, SwingEvent, SwingKind};
+use cs2_analysis::rating::{AVERAGE_IMPACT, IMPACT_PER_POINT, RatingStats};
+use cs2_cli::deaths::clock;
 
 use crate::ui;
 
-/// A rating tile that opens the breakdown when clicked.
-pub fn tile(r: &PlayerReport, players: &[PlayerReport], swing: f32, weight: f32) -> gtk::Widget {
-    let content = ui::vbox(2);
-    let top = ui::hbox(4);
-    let title = ui::styled("Round swing", &["caption", "dim-label"]);
-    title.set_hexpand(true);
-    top.append(&title);
-    top.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
-    content.append(&top);
-    content.append(&ui::rating_label(Some(f64::from(swing)), &format!("{swing:.2}"), &["value", "numeric"]));
-    content.append(&ui::styled(&format!("{:.0}% of the rating · click for what's in it", weight * 100.0), &["caption", "dim-label"]));
+/// What the breakdown shows, copied out of the match.
+struct Breakdown {
+    impact: ImpactStats,
+    rating: RatingStats,
+    /// The sub-rating's share of the rating.
+    weight: f32,
+    /// The player's events, `None` when the match predates them.
+    events: Option<Vec<SwingEvent>>,
+    /// Who the events name.
+    names: HashMap<u64, String>,
+}
 
-    let button = gtk::MenuButton::builder()
-        .child(&content)
-        .css_classes(["card", "tile", "swing-tile"])
-        .tooltip_text("Show the kills, deaths and plants behind it")
-        .build();
-    let (r, names) = (r.clone(), names(players));
-    // Built when first opened: a long match has a few hundred rows.
-    button.set_create_popup_func(move |button| {
-        if button.popover().is_none() {
-            let popover = gtk::Popover::builder().child(&breakdown(&r, &names)).build();
-            popover.add_css_class("swing-popover");
-            button.set_popover(Some(&popover));
+/// The round swing tile, opening the breakdown when clicked. `swing` holds
+/// the match's events, `players` everyone in it.
+pub fn tile(r: &PlayerReport, weight: f32, swing: Option<&[SwingEvent]>, players: &[PlayerReport]) -> gtk::Widget {
+    let rating = r.metrics.rating;
+    let value = ui::rating_label(Some(f64::from(rating.swing)), &format!("{:.2}", rating.swing), &["value", "numeric"]);
+    let note = ui::styled(&format!("{:.0}% of the rating · click for what's in it", weight * 100.0), &["caption", "dim-label"]);
+    let button = ui::tile_button("Round swing", &value, &note.upcast());
+    button.set_tooltip_text(Some("Show the kills, deaths and plants behind it"));
+
+    let events: Option<Vec<SwingEvent>> = swing.map(|all| all.iter().filter(|e| e.player == r.steamid).copied().collect());
+    let named: Vec<u64> = events.iter().flatten().filter_map(|e| e.other).collect();
+    let names = players.iter().filter(|p| named.contains(&p.steamid)).map(|p| (p.steamid, p.name.clone())).collect();
+    let data = Breakdown { impact: r.metrics.impact, rating, weight, events, names };
+
+    // Filled when first opened: a long match has a few hundred rows.
+    let popover = gtk::Popover::new();
+    popover.set_parent(&button);
+    let p = popover.clone();
+    button.connect_destroy(move |_| p.unparent());
+    button.connect_clicked(move |_| {
+        if popover.child().is_none() {
+            popover.set_child(Some(&breakdown(&data)));
         }
+        popover.popup();
     });
     button.upcast()
 }
 
-fn names(players: &[PlayerReport]) -> HashMap<u64, String> {
-    players.iter().map(|p| (p.steamid, p.name.clone())).collect()
-}
-
-/// Win probability as signed percentage points.
-fn points(change: f32) -> String {
-    format!("{:+.1}", 100.0 * change)
-}
-
-fn signed_label(change: f32, classes: &[&str]) -> gtk::Label {
-    let l = ui::styled(&points(change), classes);
-    l.add_css_class("numeric");
-    l.set_xalign(1.0);
-    l.set_wrap(false);
-    // Under a tenth of a point rounds to ±0.0: leave it uncoloured.
+/// Win probability as signed percentage points, coloured by its sign.
+fn points(change: f32, classes: &[&str]) -> gtk::Label {
+    let l = ui::number(&format!("{:+.1}", 100.0 * change), classes);
+    // Under a twentieth of a point it shows as ±0.0: leave it uncoloured.
     if 100.0 * change >= 0.05 {
         l.add_css_class("success");
     } else if 100.0 * change <= -0.05 {
@@ -75,22 +76,15 @@ fn line(label: &str, value: &impl IsA<gtk::Widget>) -> gtk::Box {
     b
 }
 
-fn numeric(text: &str) -> gtk::Label {
-    let l = ui::styled(text, &["numeric"]);
-    l.set_xalign(1.0);
-    l.set_wrap(false);
-    l
-}
-
-fn breakdown(r: &PlayerReport, names: &HashMap<u64, String>) -> gtk::Widget {
-    let impact = &r.metrics.impact;
-    let rating = r.metrics.rating;
-    let (_, swing, weight) = rating.parts()[0];
+fn breakdown(d: &Breakdown) -> gtk::Widget {
+    let (impact, rating, weight) = (d.impact, d.rating, d.weight);
+    let swing = rating.swing;
     let b = ui::vbox(8);
     b.set_margin_top(6);
     b.set_margin_bottom(6);
     b.set_margin_start(6);
     b.set_margin_end(6);
+    b.set_width_request(520);
 
     let head = ui::hbox(8);
     head.append(&ui::styled("Round swing", &["title-4"]));
@@ -105,66 +99,66 @@ fn breakdown(r: &PlayerReport, names: &HashMap<u64, String>) -> gtk::Widget {
 
     // The totals by kind, then the formula with this match's numbers.
     b.append(&ui::styled("How it adds up", &["section-label"]));
-    let total = |kind: SwingKind| impact.events.iter().filter(|e| e.kind == kind).map(|e| e.change).sum::<f32>();
-    let count = |kind: SwingKind| impact.events.iter().filter(|e| e.kind == kind).count();
-    if !impact.events.is_empty() {
-        for (kind, label) in [
-            (SwingKind::Kill, "Kills and damage on enemies who died"),
-            (SwingKind::Death, "Own deaths"),
-            (SwingKind::Plant, "Bomb plants"),
-            (SwingKind::TeamKill, "Team kills"),
-        ] {
-            if count(kind) > 0 {
-                b.append(&line(&format!("{label} ({})", count(kind)), &signed_label(total(kind), &[])));
-            }
+    let events = d.events.as_deref().unwrap_or_default();
+    for (kind, label) in [
+        (SwingKind::Kill, "Kills and damage on enemies who died"),
+        (SwingKind::Death, "Own deaths"),
+        (SwingKind::Plant, "Bomb plants"),
+        (SwingKind::TeamKill, "Team kills"),
+    ] {
+        let (count, total) =
+            events.iter().filter(|e| e.kind == kind).fold((0, 0.0), |(n, sum), e| (n + 1, sum + e.change));
+        if count > 0 {
+            b.append(&line(&format!("{label} ({count})"), &points(total, &[])));
         }
     }
     b.append(&line(
         &format!("Win probability added, in points, over {} rounds alive at the start", impact.rounds),
-        &signed_label(impact.win_prob_added, &["heading"]),
+        &points(impact.win_prob_added, &["heading"]),
     ));
     b.append(&line(
-        &format!("Impact rating: per round ({} ÷ {})", points(impact.win_prob_added), impact.rounds),
-        &numeric(&format!("{:+.2}", impact.rating)),
+        &format!("Impact rating: per round ({:+.1} ÷ {})", 100.0 * impact.win_prob_added, impact.rounds),
+        &ui::number(&format!("{:+.2}", impact.rating), &[]),
     ));
-    b.append(&line("Round swing", &numeric(&format!("1.00 + ({:+.2} − {AVERAGE_IMPACT:.2}) ÷ {IMPACT_PER_POINT:.0} = {swing:.2}", impact.rating))));
+    b.append(&line(
+        "Round swing",
+        &ui::number(&format!("1.00 + ({:+.2} − {AVERAGE_IMPACT:.2}) ÷ {IMPACT_PER_POINT:.0} = {swing:.2}", impact.rating), &[]),
+    ));
     b.append(&ui::styled(
         &format!("{AVERAGE_IMPACT:.2} is an average match's impact; every {IMPACT_PER_POINT:.0} points above or below it move the swing by 1."),
         &["caption", "dim-label"],
     ));
     b.append(&line(
         &format!("Its {:.0}% share of the rating ({:.2})", weight * 100.0, rating.rating),
-        &numeric(&format!("{swing:.2} × {weight:.2} = {:.2}", swing * weight)),
+        &ui::number(&format!("{swing:.2} × {weight:.2} = {:.2}", swing * weight), &[]),
     ));
 
     b.append(&ui::styled("Round by round", &["section-label"]));
-    if impact.events.is_empty() {
-        let text = if impact.rounds == 0 {
-            "Nothing moved this player's win probability."
-        } else {
-            "This match was analyzed before the single kills, deaths and plants were kept. Sync to analyze it again and list them here."
-        };
-        b.append(&ui::styled(text, &["dim-label"]));
-    } else {
-        // Only the rounds scroll, so the sums above stay in view.
-        let scroller = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .max_content_height(380)
-            .child(&rounds(&impact.events, names))
-            .build();
-        b.append(&scroller);
-        let listed = impact.events.iter().map(|e| e.round).collect::<std::collections::BTreeSet<_>>().len();
-        let quiet = (impact.rounds as usize).saturating_sub(listed);
-        if quiet > 0 {
-            b.append(&ui::styled(
-                &format!("{quiet} more round{} without a change aren't listed.", if quiet == 1 { "" } else { "s" }),
-                &["caption", "dim-label"],
-            ));
+    match &d.events {
+        None => b.append(&ui::styled(
+            "This match was analyzed before the single kills, deaths and plants were kept. Sync to analyze it again and list them here.",
+            &["dim-label"],
+        )),
+        Some(events) if events.is_empty() => {
+            b.append(&ui::styled("Nothing moved this player's win probability.", &["dim-label"]));
+        }
+        Some(events) => {
+            // Only the rounds scroll, so the sums above stay in view.
+            let scroller = gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .propagate_natural_height(true)
+                .max_content_height(380)
+                .child(&rounds(events, &d.names))
+                .build();
+            b.append(&scroller);
+            let listed = events.chunk_by(|a, e| a.round == e.round).count();
+            let quiet = (impact.rounds as usize).saturating_sub(listed);
+            if quiet > 0 {
+                let text = format!("{} without a change {} listed.", ui::plural(quiet, "more round", "more rounds"), if quiet == 1 { "isn't" } else { "aren't" });
+                b.append(&ui::styled(&text, &["caption", "dim-label"]));
+            }
         }
     }
-
-    b.set_width_request(520);
     b.upcast()
 }
 
@@ -172,39 +166,33 @@ fn breakdown(r: &PlayerReport, names: &HashMap<u64, String>) -> gtk::Widget {
 fn rounds(events: &[SwingEvent], names: &HashMap<u64, String>) -> gtk::Widget {
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
     list.add_css_class("boxed-list");
-    let mut start = 0;
-    while start < events.len() {
-        let round = events[start].round;
-        let end = start + events[start..].iter().take_while(|e| e.round == round).count();
-        let these = &events[start..end];
+    for these in events.chunk_by(|a, e| a.round == e.round) {
         let b = ui::vbox(4);
         b.set_margin_top(8);
         b.set_margin_bottom(8);
         b.set_margin_start(12);
         b.set_margin_end(12);
         let sum: f32 = these.iter().map(|e| e.change).sum();
-        b.append(&line(&format!("Round {round}"), &signed_label(sum, &["heading"])));
+        b.append(&line(&format!("Round {}", these[0].round), &points(sum, &["heading"])));
         for e in these {
             b.append(&event_row(e, names));
         }
         list.append(&gtk::ListBoxRow::builder().child(&b).activatable(false).build());
-        start = end;
     }
     list.upcast()
 }
 
 fn event_row(e: &SwingEvent, names: &HashMap<u64, String>) -> gtk::Box {
-    let name = |id: Option<u64>| id.and_then(|id| names.get(&id)).map_or("someone", String::as_str).to_string();
+    let name = || e.other.and_then(|id| names.get(&id)).map_or("someone", String::as_str);
     let what = match e.kind {
-        SwingKind::Kill if e.share >= 0.995 => format!("Killed {}", name(e.other)),
-        SwingKind::Kill => format!("{:.0}% of the damage on {}", 100.0 * e.share, name(e.other)),
-        SwingKind::Death if e.other.is_some() => format!("Died to {}", name(e.other)),
+        SwingKind::Kill if e.share >= 0.995 => format!("Killed {}", name()),
+        SwingKind::Kill => format!("{:.0}% of the damage on {}", 100.0 * e.share, name()),
+        SwingKind::Death if e.other.is_some() => format!("Died to {}", name()),
         SwingKind::Death => "Died".to_string(),
-        SwingKind::TeamKill => format!("Killed teammate {}", name(e.other)),
+        SwingKind::TeamKill => format!("Killed teammate {}", name()),
         SwingKind::Plant => "Planted the bomb".to_string(),
     };
-    let secs = e.seconds.max(0.0).round() as i32;
-    let mut situation = format!("{}:{:02} · {}v{} before", secs / 60, secs % 60, e.alive.0, e.alive.1);
+    let mut situation = format!("{} · {}v{} before", clock(e.seconds.max(0.0)), e.alive.0, e.alive.1);
     if e.planted {
         situation.push_str(", bomb down");
     }
@@ -214,7 +202,7 @@ fn event_row(e: &SwingEvent, names: &HashMap<u64, String>) -> gtk::Box {
     text.append(&ui::styled(&what, &[]));
     text.append(&ui::styled(&situation, &["caption", "dim-label"]));
     row.append(&text);
-    let v = signed_label(e.change, &[]);
+    let v = points(e.change, &[]);
     v.set_valign(gtk::Align::Center);
     row.append(&v);
     row

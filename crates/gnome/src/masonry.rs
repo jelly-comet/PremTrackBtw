@@ -40,13 +40,13 @@ mod imp {
                 let n = self.max_columns.get() as i32;
                 return (min, n * min + SPACING * (n - 1), -1, -1);
             }
-            let total = self.place(&kids, if for_size < 0 { min } else { for_size }).2;
+            let total = self.place(&kids, if for_size < 0 { min } else { for_size }, min).2;
             (total, total, -1, -1)
         }
 
         fn allocate(&self, widget: &gtk::Widget, width: i32, _: i32, _: i32) {
             let kids = children(widget);
-            let (column_width, spots, _) = self.place(&kids, width);
+            let (column_width, spots, _) = self.place(&kids, width, self.column_min(&kids));
             for (child, (column, top, height)) in kids.iter().zip(spots) {
                 let x = column as i32 * (column_width + SPACING);
                 child.size_allocate(&gtk::Allocation::new(x, top, column_width, height), -1);
@@ -61,10 +61,10 @@ mod imp {
             widest.max(self.min_width.get())
         }
 
-        /// For `width`: each child's column, top and height, the columns'
-        /// width, and the height of it all.
-        fn place(&self, kids: &[gtk::Widget], width: i32) -> (i32, Vec<(usize, i32, i32)>, i32) {
-            let fit = (width + SPACING) / (self.column_min(kids) + SPACING);
+        /// For `width`, with columns at least `column_min` wide: the columns'
+        /// width, each child's column, top and height, and the height of it all.
+        fn place(&self, kids: &[gtk::Widget], width: i32, column_min: i32) -> (i32, Vec<(usize, i32, i32)>, i32) {
+            let fit = (width + SPACING) / (column_min + SPACING);
             let n = (fit.max(1) as usize).min(self.max_columns.get());
             let column_width = ((width - SPACING * (n as i32 - 1)) / n as i32).max(1);
             let mut bottoms = vec![0; n];

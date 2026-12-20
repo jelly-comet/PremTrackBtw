@@ -21,6 +21,3 @@
 .focus-advice { margin-top: 2px; }
 flowbox > flowboxchild { background: none; padding: 0; }
 .heatmap { border-radius: 12px; }
-.swing-tile { padding: 0; }
-.swing-tile > button { padding: 12px 14px; border-radius: inherit; }
-.swing-tile > button:not(:hover):not(:checked):not(:active) { background: none; }
