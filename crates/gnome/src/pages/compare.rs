@@ -94,7 +94,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         content.append(&notes);
         if !g.enough {
             content.append(&ui::status(
-                "cs2a-compare-symbolic",
+                "prem-track-compare-symbolic",
                 "No baselines yet",
                 "There aren't enough matches to compare with yet.",
             ));

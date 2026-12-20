@@ -1,5 +1,5 @@
 [package]
-name = "cs2-cli"
+name = "prem-track-btw"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -9,11 +9,11 @@ name = "cs2_cli"
 path = "src/lib.rs"
 
 [[bin]]
-name = "cs2a"
+name = "prem-track-btw"
 path = "src/main.rs"
 
 [features]
-# `cs2a review` runs a model with llama.cpp, compiled into the binary.
+# `prem-track-btw review` runs a model with llama.cpp, compiled into the binary.
 # `vulkan` (the default) runs it on the GPU, any make; plain `ai` runs it on
 # the CPU. `--no-default-features` builds without llama.cpp and AI reviews.
 default = ["vulkan"]
@@ -25,7 +25,7 @@ cs2-coach = { version = "0.1.0", path = "../coach" }
 cs2-analysis = { path = "../analysis" }
 anyhow.workspace = true
 clap = { workspace = true, features = ["env"] }
-# preserve_order keeps the facts for `cs2a review` in the order they are written.
+# preserve_order keeps the facts for `prem-track-btw review` in the order they are written.
 serde_json = { workspace = true, features = ["preserve_order"] }
 dirs = "7.0.0"
 cs2-store = { version = "0.1.0", path = "../store" }

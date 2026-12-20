@@ -16,7 +16,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         let s = app.summary().await?;
         if s.matches.len() < 2 {
             return Ok(ui::status(
-                "cs2a-trends-symbolic",
+                "prem-track-trends-symbolic",
                 "Not enough matches",
                 &format!("Trends need at least 2 matches; you have {}.", s.matches.len()),
             ));

@@ -49,7 +49,7 @@ pub fn print_player(p: &PlayerReport, line_of_sight: bool) {
 
     section("When an enemy appears");
     if !line_of_sight {
-        row("Not available", "no map mesh for this map; run `cs2a maps update`".into());
+        row("Not available", "no map mesh for this map; run `prem-track-btw maps update`".into());
     } else if en.sightings == 0 {
         row("No data", "no enemy came into view on this player's screen".into());
     } else {

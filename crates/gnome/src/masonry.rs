@@ -22,7 +22,7 @@ mod imp {
 
     #[glib::object_subclass]
     impl ObjectSubclass for Masonry {
-        const NAME: &'static str = "Cs2aMasonry";
+        const NAME: &'static str = "PremTrackMasonry";
         type Type = super::Masonry;
         type ParentType = gtk::LayoutManager;
     }

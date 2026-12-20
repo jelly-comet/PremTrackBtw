@@ -447,7 +447,7 @@ impl Store {
         let (mut m, swing) = m;
         // Unreadable events count as missing: the rest of the match still shows.
         m.swing = swing.and_then(|json| {
-            serde_json::from_str(&json).inspect_err(|e| eprintln!("cs2a: the swing events of match {id}: {e}")).ok()
+            serde_json::from_str(&json).inspect_err(|e| eprintln!("prem-track-btw: the swing events of match {id}: {e}")).ok()
         });
         let mut stmt =
             self.conn.prepare("SELECT report FROM player_matches WHERE match_id = ?1 ORDER BY kills DESC")?;
@@ -578,6 +578,29 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Points the stored matches whose demos were in folder `from` (at any
+    /// depth) at the same files in folder `to`, after it was moved there.
+    pub fn move_demo_folder(&self, from: &Path, to: &Path) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
+        let moved: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare("SELECT id, demo_path FROM matches")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+            rows.filter_map(|row| match row {
+                Ok((id, path)) => Path::new(&path)
+                    .strip_prefix(from)
+                    .ok()
+                    .map(|rest| Ok((id, to.join(rest).to_string_lossy().into_owned()))),
+                Err(e) => Some(Err(e)),
+            })
+            .collect::<Result<_, _>>()?
+        };
+        for (id, path) in &moved {
+            tx.execute("UPDATE matches SET demo_path = ?2 WHERE id = ?1", params![id, path])?;
+        }
+        tx.commit()?;
+        Ok(moved.len())
+    }
+
     /// Valve match IDs of stored matchmaking matches.
     pub fn valve_match_ids(&self) -> Result<std::collections::HashSet<u64>> {
         let mut stmt = self.conn.prepare("SELECT valve_match_id FROM matches WHERE valve_match_id IS NOT NULL")?;
@@ -633,6 +656,20 @@ pub fn demo_hash(path: &Path) -> Result<String> {
 mod tests {
     use super::*;
     use cs2_analysis::impact::{SwingEvent, SwingKind};
+
+    #[test]
+    fn moves_demo_folder() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        store.save("a", Path::new("/data/cs2-demo/demos/a.dem"), &report(1, vec![player(1, "p", 0)]))?;
+        store.save("b", Path::new("/steam/replays/b.dem"), &report(2, vec![player(1, "p", 0)]))?;
+        store.save("c", Path::new("/data/cs2-demo-other/c.dem"), &report(3, vec![player(1, "p", 0)]))?;
+        let moved = store.move_demo_folder(Path::new("/data/cs2-demo"), Path::new("/data/prem-track-btw"))?;
+        assert_eq!(moved, 1);
+        let paths = store.demo_paths()?;
+        let expected = ["/data/prem-track-btw/demos/a.dem", "/steam/replays/b.dem", "/data/cs2-demo-other/c.dem"];
+        assert_eq!(paths, expected.iter().map(|p| p.to_string()).collect());
+        Ok(())
+    }
     use cs2_analysis::{MatchResult, PlayerMetrics, PlayerStats};
 
     fn player(steamid: u64, name: &str, kills: i32) -> PlayerReport {
@@ -871,7 +908,7 @@ mod tests {
 
         // Sync analyzes a match again only if its demo is there and was readable.
         assert!(!store.stored_match(with_swing)?.expect("stored").can_reanalyze, "no c.dem");
-        let dir = std::env::temp_dir().join(format!("cs2a-reanalyze-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("prem-track-btw-reanalyze-{}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let demo = dir.join("c.dem");
         std::fs::write(&demo, b"demo")?;

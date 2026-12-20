@@ -1,5 +1,5 @@
-//! cs2a for GNOME: your match history, skills, trends and comparisons in a
-//! native libadwaita window. It reads the same database as the `cs2a` command.
+//! PremTrackBtw for GNOME: your match history, skills, trends and comparisons in a
+//! native libadwaita window. It reads the same database as the `prem-track-btw` command.
 
 mod chart;
 mod data;
@@ -29,12 +29,12 @@ use crate::data::Summary;
 use crate::settings::Settings;
 use crate::ui::plural;
 
-const APP_ID: &str = "io.github.cs2a.Dashboard";
+const APP_ID: &str = "io.github.PremTrackBtw";
 /// Up to this window width the sidebar and the page take turns, as in GNOME
 /// Settings: the sidebar first, a page after picking it. Above it they are
 /// side by side, which leaves the page at least ~480 wide next to the sidebar.
 const NARROW: i32 = 720;
-/// How often the app checks whether something else, such as `cs2a fetch`,
+/// How often the app checks whether something else, such as `prem-track-btw fetch`,
 /// wrote to the database.
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 
@@ -46,13 +46,16 @@ const TABS: [(&str, &str, &str, Render); 6] = [
     ("overview", "Overview", "go-home-symbolic", pages::overview::render),
     ("matches", "Matches", "view-list-symbolic", pages::matches::render),
     ("maps", "Maps", "mark-location-symbolic", pages::maps::render),
-    ("skills", "Skills", "cs2a-skills-symbolic", pages::skills::render),
-    ("trends", "Trends", "cs2a-trends-symbolic", pages::trends::render),
-    ("compare", "Compare", "cs2a-compare-symbolic", pages::compare::render),
+    ("skills", "Skills", "prem-track-skills-symbolic", pages::skills::render),
+    ("trends", "Trends", "prem-track-trends-symbolic", pages::trends::render),
+    ("compare", "Compare", "prem-track-compare-symbolic", pages::compare::render),
 ];
 
 fn main() -> glib::ExitCode {
-    gio::resources_register_include!("cs2a.gresource").expect("bundled resources");
+    if let Err(e) = cs2_cli::local::move_old_folders() {
+        eprintln!("prem-track-gui: {e:#}");
+    }
+    gio::resources_register_include!("prem-track.gresource").expect("bundled resources");
     let app = adw::Application::builder().application_id(APP_ID).build();
     // The window's state lives as long as the application; closures hold weak references to it.
     let state: RefCell<Option<Rc<App>>> = RefCell::new(None);
@@ -66,7 +69,7 @@ fn main() -> glib::ExitCode {
                 a.window.present();
                 state.replace(Some(a));
             }
-            Err(e) => eprintln!("cs2a: {e:#}"),
+            Err(e) => eprintln!("prem-track-gui: {e:#}"),
         }
     });
     app.set_accels_for_action("win.sync", &["<Control>s"]);
@@ -123,7 +126,7 @@ pub struct App {
 
 impl App {
     fn new(application: &adw::Application) -> Result<Rc<Self>> {
-        let db = match std::env::var_os("CS2A_DB") {
+        let db = match std::env::var_os("PREMTRACK_DB") {
             Some(p) => PathBuf::from(p),
             None => cs2_cli::local::default_db_path()?,
         };
@@ -148,7 +151,7 @@ impl App {
         for (_, title, icon, _) in TABS {
             sidebar_list.append(&sidebar_row(title, icon));
         }
-        let sidebar_title = adw::WindowTitle::new("cs2a", "");
+        let sidebar_title = adw::WindowTitle::new("PremTrackBtw", "");
         let sidebar_header = adw::HeaderBar::builder().title_widget(&sidebar_title).build();
         let sync_button = gtk::Button::builder()
             .icon_name(SYNC_ICON)
@@ -162,7 +165,7 @@ impl App {
         extras_list.add_css_class("navigation-sidebar");
         for (title, icon, action) in [
             ("Preferences", "emblem-system-symbolic", "app.preferences"),
-            ("About cs2a", "help-about-symbolic", "win.about"),
+            ("About PremTrackBtw", "help-about-symbolic", "win.about"),
         ] {
             let row = sidebar_row(title, icon);
             row.set_action_name(Some(action));
@@ -181,7 +184,7 @@ impl App {
                 .child(&sidebar_list)
                 .build(),
         ));
-        let sidebar_page = adw::NavigationPage::builder().title("cs2a").tag("sidebar").child(&sidebar_toolbar).build();
+        let sidebar_page = adw::NavigationPage::builder().title("PremTrackBtw").tag("sidebar").child(&sidebar_toolbar).build();
 
         // Shows the title of the page it is on, the tab's.
         let header = adw::HeaderBar::new();
@@ -220,7 +223,7 @@ impl App {
         toolbar.add_top_bar(&header);
         toolbar.add_top_bar(&sync_banner);
         toolbar.set_content(Some(&stack));
-        let content_page = adw::NavigationPage::builder().title("cs2a").tag("content").child(&toolbar).build();
+        let content_page = adw::NavigationPage::builder().title("PremTrackBtw").tag("content").child(&toolbar).build();
         let split = adw::NavigationSplitView::builder()
             .sidebar(&sidebar_page)
             .content(&content_page)
@@ -228,7 +231,7 @@ impl App {
             .max_sidebar_width(260.0)
             .show_content(true)
             .build();
-        let main_page = adw::NavigationPage::builder().title("cs2a").tag("main").child(&split).build();
+        let main_page = adw::NavigationPage::builder().title("PremTrackBtw").tag("main").child(&split).build();
         let nav = adw::NavigationView::new();
         nav.add(&main_page);
         let toasts = adw::ToastOverlay::new();
@@ -236,7 +239,7 @@ impl App {
 
         let window = adw::ApplicationWindow::builder()
             .application(application)
-            .title("cs2a")
+            .title("PremTrackBtw")
             .default_width(settings.width.max(360))
             .default_height(settings.height.max(400))
             .width_request(360)
@@ -400,8 +403,8 @@ impl App {
         let about = gio::ActionEntry::builder("about")
             .activate(|window: &adw::ApplicationWindow, _, _| {
                 adw::AboutDialog::builder()
-                    .application_name("cs2a")
-                    .application_icon("applications-games")
+                    .application_name("PremTrackBtw")
+                    .application_icon(APP_ID)
                     .version(env!("CARGO_PKG_VERSION"))
                     .comments("Your CS2 matches, skills and trends, from your own demos.")
                     .license_type(gtk::License::MitX11)
@@ -534,7 +537,7 @@ impl App {
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let result = background(move || {
-                let maps = match std::env::var_os("CS2A_MAPS") {
+                let maps = match std::env::var_os("PREMTRACK_MAPS") {
                     Some(dir) => PathBuf::from(dir),
                     None => cs2_cli::maps::default_dir()?,
                 };
@@ -565,8 +568,8 @@ impl App {
         });
     }
 
-    /// Reload whenever something else writes to the database: `cs2a fetch`,
-    /// `cs2a import`, another window. A batch of writes reloads once, when it
+    /// Reload whenever something else writes to the database: `prem-track-btw fetch`,
+    /// `prem-track-btw import`, another window. A batch of writes reloads once, when it
     /// has been quiet for a check. A sync reloads by itself, so its writes
     /// are left out.
     fn watch_database(self: &Rc<Self>) {
@@ -837,7 +840,7 @@ fn sync_report(synced: &Synced) -> Vec<String> {
     }
     if !synced.failed.is_empty() {
         lines.push(format!(
-            "{} couldn't be fetched or analyzed; run `cs2a fetch` for details",
+            "{} couldn't be fetched or analyzed; run `prem-track-btw fetch` for details",
             plural(synced.failed.len(), "match", "matches")
         ));
     }

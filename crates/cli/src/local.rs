@@ -70,11 +70,57 @@ pub fn find_demos(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-fn data_dir() -> Result<PathBuf> {
-    Ok(dirs::data_dir().context("no data folder found")?.join("cs2-demo"))
+/// The folder this app keeps its things in, under `~/.local/share` (data)
+/// and `~/.config` (settings).
+pub const DIR_NAME: &str = "prem-track-btw";
+/// [`DIR_NAME`] before the app was named PremTrackBtw.
+const OLD_DIR_NAME: &str = "cs2-demo";
+
+/// `~/.local/share/prem-track-btw`: the match database, demos, maps, models.
+pub fn data_dir() -> Result<PathBuf> {
+    Ok(dirs::data_dir().context("no data folder found")?.join(DIR_NAME))
 }
 
-/// Where `cs2a fetch` saves demos.
+/// `~/.config/prem-track-btw`: the settings.
+pub fn config_dir() -> Result<PathBuf> {
+    Ok(dirs::config_dir().context("no config folder found")?.join(DIR_NAME))
+}
+
+/// Moves the folders of the app's old name (`cs2-demo`) to [`DIR_NAME`],
+/// once: only while the new ones don't exist yet. Saved matches and added
+/// model files keep absolute paths, so those that pointed into the old
+/// data folder are pointed at the new one.
+pub fn move_old_folders() -> Result<()> {
+    let (Some(data), Some(config)) = (dirs::data_dir(), dirs::config_dir()) else { return Ok(()) };
+    move_old_folders_in(&data, &config)
+}
+
+fn move_old_folders_in(data: &Path, config: &Path) -> Result<()> {
+    let (old_data, new_data) = (data.join(OLD_DIR_NAME), data.join(DIR_NAME));
+    if old_data.is_dir() && !new_data.exists() {
+        std::fs::rename(&old_data, &new_data)
+            .with_context(|| format!("moving {} to {}", old_data.display(), new_data.display()))?;
+        let db = new_data.join("matches.db");
+        if db.exists() {
+            cs2_store::Store::open(&db)?.move_demo_folder(&old_data, &new_data)?;
+        }
+    }
+    let (old_config, new_config) = (config.join(OLD_DIR_NAME), config.join(DIR_NAME));
+    if old_config.is_dir() && !new_config.exists() {
+        std::fs::rename(&old_config, &new_config)
+            .with_context(|| format!("moving {} to {}", old_config.display(), new_config.display()))?;
+        let ai = new_config.join("ai.toml");
+        if let Ok(text) = std::fs::read_to_string(&ai) {
+            let (from, to) = (format!("{}/", old_data.display()), format!("{}/", new_data.display()));
+            if text.contains(&from) {
+                std::fs::write(&ai, text.replace(&from, &to)).with_context(|| format!("writing {}", ai.display()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Where `prem-track-btw fetch` saves demos.
 pub fn fetched_demos_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("demos"))
 }
@@ -85,13 +131,11 @@ pub fn leftover_faceit_demos() -> Option<PathBuf> {
     data_dir().ok().map(|dir| dir.join("faceit")).filter(|dir| dir.is_dir())
 }
 
-/// Files `cs2a fetch` reads and writes.
+/// Files `prem-track-btw fetch` reads and writes.
 pub fn fetch_paths() -> Result<cs2_fetch::Paths> {
     let data = data_dir()?;
     Ok(cs2_fetch::Paths {
-        config: dirs::config_dir()
-            .context("no config folder found")?
-            .join("cs2-demo/fetch.toml"),
+        config: config_dir()?.join("fetch.toml"),
         state: data.join("fetch-state.json"),
         demos: fetched_demos_dir()?,
         login: cs2_fetch::gc::LoginFiles {
@@ -104,20 +148,18 @@ pub fn fetch_paths() -> Result<cs2_fetch::Paths> {
 
 /// Where the match database lives by default.
 pub fn default_db_path() -> Result<PathBuf> {
-    Ok(dirs::data_dir()
-        .context("no data folder found; pass --db")?
-        .join("cs2-demo/matches.db"))
+    Ok(data_dir().context("pass --db")?.join("matches.db"))
 }
 
 /// Coaching knowledge (`.md` and `.txt` files) the model reads with every
 /// match it reviews in full.
 pub fn knowledge_dir() -> Result<PathBuf> {
-    Ok(dirs::data_dir().context("no data folder found")?.join("cs2-demo/knowledge"))
+    Ok(data_dir()?.join("knowledge"))
 }
 
-/// Where models for `cs2a review` live.
+/// Where models for `prem-track-btw review` live.
 pub fn models_dir() -> Result<PathBuf> {
-    Ok(dirs::data_dir().context("no data folder found; pass --model")?.join("cs2-demo/models"))
+    Ok(data_dir().context("pass --model")?.join("models"))
 }
 
 /// A graphics card and its video memory, in bytes.
@@ -214,6 +256,29 @@ mod tests {
     fn reads_nvidia_smi() {
         let gpus = nvidia_gpus("NVIDIA GeForce RTX 4080, 16376\nbroken line\n");
         assert_eq!(gpus, [Gpu { name: "NVIDIA GeForce RTX 4080".into(), memory: 16376 << 20 }]);
+    }
+
+    #[test]
+    fn moves_old_folders_once() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("prem-track-move-{}", std::process::id()));
+        let (data, config) = (root.join("share"), root.join("config"));
+        let old_data = data.join(OLD_DIR_NAME);
+        std::fs::create_dir_all(old_data.join("models"))?;
+        std::fs::create_dir_all(config.join(OLD_DIR_NAME))?;
+        let added = old_data.join("models/mine.gguf");
+        std::fs::write(config.join(OLD_DIR_NAME).join("ai.toml"), format!("added = [\"{}\"]\n", added.display()))?;
+
+        move_old_folders_in(&data, &config)?;
+        assert!(!old_data.exists() && data.join(DIR_NAME).join("models").is_dir());
+        let ai = std::fs::read_to_string(config.join(DIR_NAME).join("ai.toml"))?;
+        assert_eq!(ai, format!("added = [\"{}\"]\n", data.join(DIR_NAME).join("models/mine.gguf").display()));
+
+        // A folder of the old name made again later is left alone.
+        std::fs::create_dir_all(&old_data)?;
+        move_old_folders_in(&data, &config)?;
+        assert!(old_data.is_dir());
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
     }
 
     #[test]

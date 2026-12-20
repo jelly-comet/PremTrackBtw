@@ -257,7 +257,7 @@ fn cut(text: &str, bytes: usize) -> String {
 
 #[cfg(feature = "local")]
 impl crate::Coach {
-    /// A review of a match from `facts` (as built by `cs2a review --facts`
+    /// A review of a match from `facts` (as built by `prem-track-btw review --facts`
     /// for the same `depth`). A full review also gets `knowledge`, cut short
     /// if the whole of it doesn't fit the context next to the facts. `on_text`
     /// gets the raw JSON answer as it is written.

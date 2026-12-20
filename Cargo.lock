@@ -670,28 +670,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cs2-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "cs2-analysis",
- "cs2-coach",
- "cs2-fetch",
- "cs2-store",
- "dirs",
- "rpassword",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "toml",
- "tracing-subscriber",
- "ureq",
- "zip",
-]
-
-[[package]]
 name = "cs2-coach"
 version = "0.1.0"
 dependencies = [
@@ -719,24 +697,6 @@ dependencies = [
  "tokio",
  "toml",
  "ureq",
-]
-
-[[package]]
-name = "cs2-gnome"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "cs2-analysis",
- "cs2-cli",
- "cs2-fetch",
- "cs2-store",
- "dirs",
- "glib-build-tools",
- "gtk4",
- "libadwaita",
- "pangocairo",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2276,6 +2236,46 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
+]
+
+[[package]]
+name = "prem-track-btw"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "cs2-analysis",
+ "cs2-coach",
+ "cs2-fetch",
+ "cs2-store",
+ "dirs",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "toml",
+ "tracing-subscriber",
+ "ureq",
+ "zip",
+]
+
+[[package]]
+name = "prem-track-gui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cs2-analysis",
+ "cs2-fetch",
+ "cs2-store",
+ "dirs",
+ "glib-build-tools",
+ "gtk4",
+ "libadwaita",
+ "pangocairo",
+ "prem-track-btw",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

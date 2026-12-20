@@ -746,14 +746,14 @@ mod tests {
 
     /// Draws one frame of a real replay to a PNG, to look at:
     ///
-    ///     CS2A_REPLAY="<db> <match id> <steamid> <round> <m:ss> <out.png>" \
-    ///         cargo test -p cs2-gnome renders_a_replay_frame -- --ignored
+    ///     PREMTRACK_REPLAY="<db> <match id> <steamid> <round> <m:ss> <out.png>" \
+    ///         cargo test -p prem-track-gui renders_a_replay_frame -- --ignored
     #[test]
     #[ignore]
     fn renders_a_replay_frame() -> Result<()> {
-        let args = std::env::var("CS2A_REPLAY").context("set CS2A_REPLAY")?;
+        let args = std::env::var("PREMTRACK_REPLAY").context("set PREMTRACK_REPLAY")?;
         let [db, match_id, steamid, round, time, out] = args.split(' ').collect::<Vec<_>>()[..] else {
-            anyhow::bail!("CS2A_REPLAY needs six values");
+            anyhow::bail!("PREMTRACK_REPLAY needs six values");
         };
         gtk::init()?;
         let moment = Moment {

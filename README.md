@@ -1,4 +1,4 @@
-# cs2-demo
+# PremTrackBtw
 
 A CS2 demo analyzer: match stats plus aim, movement and utility metrics, with
 coaching notes on what to improve.
@@ -6,30 +6,35 @@ coaching notes on what to improve.
 Parsing is done by [awpy](https://docs.rs/awpy) (Rust). This project adds the
 analysis on top.
 
+It was called `cs2a` (folders `cs2-demo`) before. The first run of
+`prem-track-btw` or `prem-track-gui` moves `~/.local/share/cs2-demo` and
+`~/.config/cs2-demo` to `prem-track-btw`, and points the saved matches at their
+demos' new place; the install script removes the old `cs2a` programs and launcher.
+
 ## Usage
 
 ```bash
-cargo install --path crates/cli        # installs the `cs2a` command
-cargo install --path crates/gnome      # optional: the `cs2a-gnome` desktop app (needs GTK 4 and libadwaita)
-                                       # both build llama.cpp for AI reviews; see "AI review"
-cs2a maps update                       # one-time: map meshes for line-of-sight metrics, radars for replays (~50 MB)
+cargo install --path crates/cli            # installs the `prem-track-btw` command
+cargo install --path crates/gnome          # optional: the `prem-track-gui` desktop app (needs GTK 4 and libadwaita)
+                                           # both build llama.cpp for AI reviews; see "AI review"
+prem-track-btw maps update                 # one-time: map meshes for line-of-sight metrics, radars for replays (~50 MB)
 
-cs2a analyze                           # newest demo in your CS2 replays folder (saved to history)
-cs2a analyze path/to/match.dem         # a specific demo
-cs2a analyze --player "name"           # someone else (SteamID64 or part of a name)
-cs2a analyze --json                    # full report as JSON
-cs2a fetch                             # download your new matchmaking demos and add them to history
-cs2a import                            # save every demo in your replays folder (or pass files/folders)
-cs2a history                           # your saved matches, newest first
-cs2a trends --last 10                  # last 10 matches vs the 10 before, plus per-map results
-cs2a fetch --recent                    # your last 8 matches from CS2's "Your Matches" list
-cs2a fetch --from CSGO-xxxxx-…         # every match since an older share code (demos last ~4 weeks)
-cs2a skills                            # percentile per skill and your focus areas
-cs2a compare                           # vs the other players in your own matches
-cs2a deaths                            # how you died in your newest match, death by death
-cs2a review                            # an AI coach's review of your newest match (see "AI review")
-cs2a model pull                        # the AI model suggested for your graphics card
-cs2a compare --vs donk                 # vs one player's stored matches
+prem-track-btw analyze                     # newest demo in your CS2 replays folder (saved to history)
+prem-track-btw analyze path/to/match.dem   # a specific demo
+prem-track-btw analyze --player "name"     # someone else (SteamID64 or part of a name)
+prem-track-btw analyze --json              # full report as JSON
+prem-track-btw fetch                       # download your new matchmaking demos and add them to history
+prem-track-btw import                      # save every demo in your replays folder (or pass files/folders)
+prem-track-btw history                     # your saved matches, newest first
+prem-track-btw trends --last 10            # last 10 matches vs the 10 before, plus per-map results
+prem-track-btw fetch --recent              # your last 8 matches from CS2's "Your Matches" list
+prem-track-btw fetch --from CSGO-xxxxx-…   # every match since an older share code (demos last ~4 weeks)
+prem-track-btw skills                      # percentile per skill and your focus areas
+prem-track-btw compare                     # vs the other players in your own matches
+prem-track-btw deaths                      # how you died in your newest match, death by death
+prem-track-btw review                      # an AI coach's review of your newest match (see "AI review")
+prem-track-btw model pull                  # the AI model suggested for your graphics card
+prem-track-btw compare --vs donk           # vs one player's stored matches
 
 ```
 
@@ -38,12 +43,12 @@ this machine (read from `loginusers.vdf`).
 
 ## Match history
 
-Matches are stored in SQLite at `~/.local/share/cs2-demo/matches.db` (change it
-with `--db` or `CS2A_DB`). Every player in the demo is saved, not just you, so
+Matches are stored in SQLite at `~/.local/share/prem-track-btw/matches.db` (change it
+with `--db` or `PREMTRACK_DB`). Every player in the demo is saved, not just you, so
 lobby comparisons are possible later. Demos are identified by a hash of their
 contents, so importing the same file twice does nothing. Bump
 `ANALYSIS_VERSION` in `crates/analysis/src/lib.rs` when metrics change, and
-`cs2a import` will re-analyze any stored demo it comes across again; the
+`prem-track-btw import` will re-analyze any stored demo it comes across again; the
 app's Sync does it for every saved match whose demo is still there. A match
 analyzed again keeps its reviews.
 
@@ -56,14 +61,14 @@ total shots), so one short match can't skew them. Tracked metrics are defined in
 
 ## Fetching your demos
 
-`cs2a fetch` finds matches you played since last time, downloads their demos
-from Valve into `~/.local/share/cs2-demo/demos`, and adds them to your history.
+`prem-track-btw fetch` finds matches you played since last time, downloads their demos
+from Valve into `~/.local/share/prem-track-btw/demos`, and adds them to your history.
 
 **Setup (once)**, in the app's **Preferences → Steam** (Ctrl+,) or by hand:
 
 1. Fill in the settings. In the app the link buttons next to each field open
-   the page it comes from; by hand, run `cs2a fetch` once, which creates
-   `~/.config/cs2-demo/fetch.toml` (readable only by you), and fill that in:
+   the page it comes from; by hand, run `prem-track-btw fetch` once, which creates
+   `~/.config/prem-track-btw/fetch.toml` (readable only by you), and fill that in:
    - `steam_api_key`: from https://steamcommunity.com/dev/apikey
    - `auth_code` and `known_share_code`: on Steam's
      [match history page](https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&issueid=128),
@@ -72,7 +77,7 @@ from Valve into `~/.local/share/cs2-demo/demos`, and adds them to your history.
    - `steam_id`: only if it isn't the account logged in to Steam on this computer
 
    **Check with Steam** in the app asks the Steam Web API whether it accepts them.
-2. Log in once: **Log In** in the app, or `cs2a fetch` in a terminal. Type your
+2. Log in once: **Log In** in the app, or `prem-track-btw fetch` in a terminal. Type your
    Steam password, then approve the login in the Steam mobile app or type the
    Steam Guard code (from the app, or emailed).
 
@@ -89,7 +94,7 @@ it.
 3. The `.dem.bz2` is downloaded and unpacked, and a `.dem.info` with the match
    details is written next to it, the same way CS2 does.
 
-Progress lives in `~/.local/share/cs2-demo/fetch-state.json`. A match that fails
+Progress lives in `~/.local/share/prem-track-btw/fetch-state.json`. A match that fails
 is retried on later runs, up to 3 times. Valve deletes demos after about a
 month, so fetch at least that often.
 
@@ -101,12 +106,12 @@ month, so fetch at least that often.
 - Only Valve matchmaking (Premier, Competitive, Wingman) has share codes.
   FACEIT matches aren't included.
 - Login data (`steam-login.json`, `steam-guard.json`) is kept in
-  `~/.local/share/cs2-demo/`, readable only by you. Your password is never
+  `~/.local/share/prem-track-btw/`, readable only by you. Your password is never
   stored, by the app or the command.
 
 ## Skills and focus areas
 
-`cs2a skills` ranks your last 10 matches (`--last`) against the players in your matches.
+`prem-track-btw skills` ranks your last 10 matches (`--last`) against the players in your matches.
 For every metric it shows your value, the group's average, and "better than
 X%": the share of the group's single matches you beat, with
 words (Poor, Subpar, Average, Good, Great) and the change from your 10 matches
@@ -124,7 +129,7 @@ app has the same on its Skills tab and the focus areas on the Overview.
 
 ## Deaths
 
-`cs2a deaths` lists your deaths in one match (`cs2a deaths 3` for your
+`prem-track-btw deaths` lists your deaths in one match (`prem-track-btw deaths 3` for your
 third-newest), each with what was going on around it:
 
 ```
@@ -141,18 +146,18 @@ and the grenades you died holding. `--json` prints the whole match: every
 round (winner, reason, bomb plant, each player's side, equipment, kills and
 damage) and every player's deaths.
 
-Place names and who-saw-whom need the map's mesh (`cs2a maps update`).
+Place names and who-saw-whom need the map's mesh (`prem-track-btw maps update`).
 Matches saved before this existed have no deaths until their demos are
-analyzed again: `cs2a import` does that for every demo it finds.
+analyzed again: `prem-track-btw import` does that for every demo it finds.
 
 ## AI review
 
-`cs2a review` has an AI coach review one match (`cs2a review 3` for your
+`prem-track-btw review` has an AI coach review one match (`prem-track-btw review 3` for your
 third-newest). The model runs on this computer with
 [llama.cpp](https://github.com/ggml-org/llama.cpp), so nothing leaves it. It
 gets the match's stats, every skill against your earlier matches (`--last`)
-and its rank among the players in your matches (as in `cs2a skills`), every
-round, and every one of your deaths as `cs2a deaths` shows them. It writes:
+and its rank among the players in your matches (as in `prem-track-btw skills`), every
+round, and every one of your deaths as `prem-track-btw deaths` shows them. It writes:
 
 - a summary of how the match went;
 - two to four things to work on, each with the rounds it showed in, the facts
@@ -162,11 +167,11 @@ round, and every one of your deaths as `cs2a deaths` shows them. It writes:
 - a short plan for the next match.
 
 ```bash
-cs2a model pull                # the model suggested for your graphics card
-cs2a review                    # review your newest match with the default model
-cs2a review --fresh            # write a new one instead of showing the saved one
-cs2a review --facts            # print exactly what the model is given, and stop
-cs2a review --model gemma-12b-q3   # another model, or the path of a .gguf file
+prem-track-btw model pull                    # the model suggested for your graphics card
+prem-track-btw review                        # review your newest match with the default model
+prem-track-btw review --fresh                # write a new one instead of showing the saved one
+prem-track-btw review --facts                # print exactly what the model is given, and stop
+prem-track-btw review --model gemma-12b-q3   # another model, or the path of a .gguf file
 ```
 
 Other players appear as "Enemy 1" or "Teammate 2"; their names aren't in
@@ -182,7 +187,7 @@ unsloth on Hugging Face:
 
 The 3-bit one finds the same patterns; its advice is a little more generic.
 A review takes about 25 seconds on an RTX 4080. The memory figures are
-measured on top of what the desktop already uses. `cs2a model list` shows
+measured on top of what the desktop already uses. `prem-track-btw model list` shows
 your graphics card, which model it suggests and what is installed. A
 download that breaks off continues where it stopped, and the file is checked
 against its checksum. The model is loaded for the one review and unloaded
@@ -191,22 +196,22 @@ again, so it doesn't hold video memory while you play.
 **Your own model files.** Any chat model in GGUF format works:
 
 ```bash
-cs2a model add ~/models/some-model.gguf          # --full for a full review
-cs2a model test ~/models/some-model.gguf         # does this build's llama.cpp run it?
-cs2a model default ~/models/some-model.gguf      # or a name; --clear for the best installed
-cs2a model remove ~/models/some-model.gguf       # forget it (the file stays)
+prem-track-btw model add ~/models/some-model.gguf       # --full for a full review
+prem-track-btw model test ~/models/some-model.gguf      # does this build's llama.cpp run it?
+prem-track-btw model default ~/models/some-model.gguf   # or a name; --clear for the best installed
+prem-track-btw model remove ~/models/some-model.gguf    # forget it (the file stays)
 ```
 
 A model file of your own writes a brief review (a summary, up to three things
 to work on and what went well, from the match's stats and a summary of where
 and how you died) unless it is added with `--full`: only models of about 12B
 parameters or more handle every round and death. `.gguf` files put in
-`~/.local/share/cs2-demo/models` are found without adding them. These
-settings live in `~/.config/cs2-demo/ai.toml`, shared with the app.
+`~/.local/share/prem-track-btw/models` are found without adding them. These
+settings live in `~/.config/prem-track-btw/ai.toml`, shared with the app.
 
 **How you died, and where.** Fixed rules label each of your deaths with what
 it shows, such as "caught by an enemy who saw you first", "no teammate close
-enough to trade you" or "died with a flash, HE or molotov unused"; `cs2a
+enough to trade you" or "died with a flash, HE or molotov unused"; `prem-track-btw
 deaths` prints them too. On the Active Duty maps (Ancient, Anubis, Cache,
 Dust II, Inferno, Mirage and Nuke) a full review also gets what each place in
 your deaths is, how to play it on the side you were on, and notes on the
@@ -214,7 +219,7 @@ angles you were shot from. The guides are keyed by the game's own place names
 and live in `crates/cli/knowledge/`.
 
 **Coaching notes.** Every `.md` or `.txt` file in
-`~/.local/share/cs2-demo/knowledge/` is given to the model with each full
+`~/.local/share/prem-track-btw/knowledge/` is given to the model with each full
 review, as reference to explain what it sees and choose advice from: map
 callouts and default setups, utility line-ups, your role, what you are
 working on. What doesn't fit the context next to the match is cut off. The
@@ -248,18 +253,18 @@ testing them and picking the default are under **Preferences → AI Models**
 
 ## Older matches
 
-`cs2a fetch` only walks forward from the last match it knows. To pick up
+`prem-track-btw fetch` only walks forward from the last match it knows. To pick up
 earlier ones while Valve still keeps their demos (about four weeks):
 
-- `cs2a fetch --recent` asks the Game Coordinator for the matches in CS2's
+- `prem-track-btw fetch --recent` asks the Game Coordinator for the matches in CS2's
   "Your Matches" list (your last 8).
-- `cs2a fetch --from <share code>` walks forward from an older match. Share
+- `prem-track-btw fetch --from <share code>` walks forward from an older match. Share
   codes are under "Open in CS2" on a Leetify match page, or in CS2's match
   history. Matches you already have are skipped, and expired demos aren't retried.
 
 ## Desktop app
 
-`cs2a-gnome` is a native GNOME app (GTK 4 and libadwaita) over the same match
+`prem-track-gui` is a native GNOME app (GTK 4 and libadwaita) over the same match
 database. It follows the system's dark mode and accent colour, and switches to
 a bottom tab bar in narrow windows. Its six tabs:
 
@@ -292,9 +297,9 @@ console command (`playdemo <demo> start=<tick>`) to paste into CS2's console;
 the button then copies `spec_player "<you>"`, to paste once the demo plays, so
 you watch the same moment through your own eyes.
 Radar images come from awpy-data (`images.zip`, ~3 MB) and are downloaded the
-first time you open a replay, or with `cs2a maps update`.
+first time you open a replay, or with `prem-track-btw maps update`.
 
-The **Sync** button in the header (Ctrl+S) does what `cs2a fetch` does from the
+The **Sync** button in the header (Ctrl+S) does what `prem-track-btw fetch` does from the
 app: it downloads your new matchmaking demos, analyzes them, analyzes saved
 matches again if an update changed the analysis. It never asks for your Steam password: if the
 saved login has expired, log in again under Preferences → Steam. While CS2 is
@@ -305,9 +310,9 @@ network), saved matches are still brought up to date. A demo the new analysis
 can't read is left alone until the analysis changes again.
 
 The player button at the top left (Ctrl+P) switches to anyone in your
-database. Matches added by `cs2a fetch` or `cs2a import` show up in the
-open app by themselves, a moment after they are saved. It reads `CS2A_DB` like the CLI
-and remembers its choices in `~/.config/cs2-demo/app.json`.
+database. Matches added by `prem-track-btw fetch` or `prem-track-btw import` show up in the
+open app by themselves, a moment after they are saved. It reads `PREMTRACK_DB` like the CLI
+and remembers its choices in `~/.config/prem-track-btw/app.json`.
 
 **Preferences** (Ctrl+, or the main menu) has two pages. **Steam** holds the
 settings Sync needs, a check of them with Steam, and the Steam login (see
@@ -320,11 +325,12 @@ download carries on when the preferences are closed.
 To install or update both programs, with a launcher in the app grid:
 
 ```bash
-.claude/skills/install/scripts/install.sh              # --cli for the CLI only, --check, --uninstall
+.claude/skills/install/scripts/install.sh   # --cli for the CLI only, --check, --uninstall
 ```
 
-It runs `cargo install` for both crates and writes the launcher with the full
-path to `cs2a-gnome`, because GNOME's session PATH usually doesn't include
+It runs `cargo install` for both crates, installs the app icon into
+`~/.local/share/icons`, and writes the launcher with the full path to
+`prem-track-gui`, because GNOME's session PATH usually doesn't include
 `~/.cargo/bin`. In Claude Code, `/install` does the same and checks the
 prerequisites (GTK 4.18+ and libadwaita 1.7+ development packages) first.
 
@@ -333,8 +339,8 @@ prerequisites (GTK 4.18+ and libadwaita 1.7+ development packages) first.
 Crosshair placement, reaction time and time to damage need to know when an
 enemy *appears*. That comes from ray casts against each map's collision mesh,
 from awpy's data releases ([awpy-data](https://github.com/pnxenopoulos/awpy-data),
-`geometry.zip`). `cs2a maps update` downloads them into
-`~/.local/share/cs2-demo/maps` (change with `--maps` or `CS2A_MAPS`); `cs2a maps
+`geometry.zip`). `prem-track-btw maps update` downloads them into
+`~/.local/share/prem-track-btw/maps` (change with `--maps` or `PREMTRACK_MAPS`); `prem-track-btw maps
 status` lists them. Without a mesh for the demo's map those metrics are skipped.
 
 An enemy counts as seen while there is a clear line from your eyes to their
@@ -355,8 +361,8 @@ placement and reaction look far better than it is.
 | `crates/analysis` | `analyze(path, maps_dir) -> MatchReport`: awpy stats plus the metrics in `metrics.rs`, line of sight in `engagements.rs` and the coaching rules in `insights.rs` |
 | `crates/store` | SQLite match history: save reports, read a player's matches |
 | `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download and unpacking |
-| `crates/cli` | `cs2a` binary: analyze, fetch, import, history, trends, compare, maps; its modules double as a library for the app |
-| `crates/gnome` | `cs2a-gnome`: the GTK 4 / libadwaita desktop app (pages in `src/pages`, charts in `src/chart.rs`) |
+| `crates/cli` | `prem-track-btw` binary: analyze, fetch, import, history, trends, compare, maps; its modules double as a library for the app |
+| `crates/gnome` | `prem-track-gui`: the GTK 4 / libadwaita desktop app (pages in `src/pages`, charts in `src/chart.rs`) |
 
 Examples in `crates/analysis/examples` help when adding or checking a metric:
 `probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`
@@ -384,5 +390,5 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 2. ~~More metrics: time to damage, crosshair placement, reaction time, spray control~~
 3. ~~Store matches and show trends over time~~
 4. ~~Fetch new matchmaking demos automatically~~ (run by hand; a timer can come later)
-5. ~~Import FACEIT demos to build baselines per skill level~~ (removed again: comparisons use the players in your own matches; demos unpacked to `~/.local/share/cs2-demo/faceit` can be deleted)
-6. ~~Dashboard~~ (now the `cs2a-gnome` desktop app)
+5. ~~Import FACEIT demos to build baselines per skill level~~ (removed again: comparisons use the players in your own matches; demos unpacked to `~/.local/share/prem-track-btw/faceit` can be deleted)
+6. ~~Dashboard~~ (now the `prem-track-gui` desktop app)

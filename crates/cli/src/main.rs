@@ -8,13 +8,13 @@ use cs2_store::{Saved, Store};
 use cs2_cli::{ai, compare, deaths, history, local, maps, models, report, review, skills, sync};
 
 #[derive(Parser)]
-#[command(name = "cs2a", about = "CS2 demo analyzer", version)]
+#[command(name = "prem-track-btw", about = "CS2 demo analyzer", version)]
 struct Cli {
-    /// Match database. Defaults to ~/.local/share/cs2-demo/matches.db.
-    #[arg(long, global = true, env = "CS2A_DB")]
+    /// Match database. Defaults to ~/.local/share/prem-track-btw/matches.db.
+    #[arg(long, global = true, env = "PREMTRACK_DB")]
     db: Option<PathBuf>,
-    /// Folder with map meshes. Defaults to ~/.local/share/cs2-demo/maps.
-    #[arg(long, global = true, env = "CS2A_MAPS")]
+    /// Folder with map meshes. Defaults to ~/.local/share/prem-track-btw/maps.
+    #[arg(long, global = true, env = "PREMTRACK_MAPS")]
     maps: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
@@ -41,7 +41,7 @@ enum Command {
     /// saved are skipped.
     Import {
         /// Demo files or folders. Defaults to your CS2 replays folder and the
-        /// folder `cs2a fetch` downloads to.
+        /// folder `prem-track-btw fetch` downloads to.
         paths: Vec<PathBuf>,
         /// Re-analyze demos that are already saved.
         #[arg(long)]
@@ -66,7 +66,7 @@ enum Command {
         last: usize,
     },
     /// Download your new matchmaking demos from Valve and add them to your
-    /// history. Settings live in ~/.config/cs2-demo/fetch.toml (created on first run).
+    /// history. Settings live in ~/.config/prem-track-btw/fetch.toml (created on first run).
     Fetch {
         /// Download only; don't analyze and save the demos.
         #[arg(long)]
@@ -107,7 +107,7 @@ enum Command {
     /// How you died in one match: where, to whom, and the situation around
     /// each death (traded or not, who saw whom first, grenades left unused).
     Deaths {
-        /// Which match: 1 is your newest, in the order `cs2a history` lists them.
+        /// Which match: 1 is your newest, in the order `prem-track-btw history` lists them.
         #[arg(default_value_t = 1)]
         nth: usize,
         /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
@@ -119,7 +119,7 @@ enum Command {
     },
     /// An AI coach's review of one match, written by a model on this computer.
     Review {
-        /// Which match: 1 is your newest, in the order `cs2a history` lists them.
+        /// Which match: 1 is your newest, in the order `prem-track-btw history` lists them.
         #[arg(default_value_t = 1)]
         nth: usize,
         /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
@@ -128,10 +128,10 @@ enum Command {
         /// How many earlier matches make up "your average".
         #[arg(short, long, default_value_t = 10)]
         last: usize,
-        /// Who writes it: a model from `cs2a model list`, or a .gguf file.
-        /// Defaults to the one set with `cs2a model default`, else the best
+        /// Who writes it: a model from `prem-track-btw model list`, or a .gguf file.
+        /// Defaults to the one set with `prem-track-btw model default`, else the best
         /// installed model.
-        #[arg(short, long, env = "CS2A_MODEL")]
+        #[arg(short, long, env = "PREMTRACK_MODEL")]
         model: Option<String>,
         /// Write a new review even if one is saved for this match and model.
         #[arg(long)]
@@ -143,7 +143,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Models for `cs2a review`: download, add, test, pick and remove them.
+    /// Models for `prem-track-btw review`: download, add, test, pick and remove them.
     Model {
         #[command(subcommand)]
         action: ModelAction,
@@ -163,7 +163,7 @@ enum ModelAction {
     /// Download a model (several GB). An interrupted download continues
     /// where it stopped.
     Pull {
-        /// Model name from `cs2a model list`. Defaults to the one suggested
+        /// Model name from `prem-track-btw model list`. Defaults to the one suggested
         /// for this computer's graphics card.
         name: Option<String>,
     },
@@ -178,21 +178,21 @@ enum ModelAction {
     },
     /// Check that a model runs with this build's llama.cpp.
     Test {
-        /// Model name from `cs2a model list`, or a .gguf file. Defaults to the
+        /// Model name from `prem-track-btw model list`, or a .gguf file. Defaults to the
         /// default model.
         model: Option<String>,
     },
-    /// Show or set the model `cs2a review` and the app use by default.
+    /// Show or set the model `prem-track-btw review` and the app use by default.
     Default {
-        /// Model name from `cs2a model list`, or a .gguf file.
+        /// Model name from `prem-track-btw model list`, or a .gguf file.
         model: Option<String>,
         /// Go back to the best installed model.
         #[arg(long, conflicts_with = "model")]
         clear: bool,
     },
-    /// Delete a downloaded model, or stop using a file added with `cs2a model add`.
+    /// Delete a downloaded model, or stop using a file added with `prem-track-btw model add`.
     Remove {
-        /// Model name from `cs2a model list`, or the path of an added file.
+        /// Model name from `prem-track-btw model list`, or the path of an added file.
         name: String,
     },
 }
@@ -218,6 +218,9 @@ fn main() -> Result<()> {
             .init();
     }
     let cli = Cli::parse();
+    if let Err(e) = local::move_old_folders() {
+        eprintln!("prem-track-btw: {e:#}");
+    }
     let db_path = match cli.db {
         Some(p) => p,
         None => local::default_db_path()?,
@@ -238,7 +241,7 @@ fn main() -> Result<()> {
             if !report.line_of_sight {
                 eprintln!(
                     "note: no map mesh for {}, so crosshair placement and time to damage are skipped; \
-                     run `cs2a maps update`",
+                     run `prem-track-btw maps update`",
                     report.map
                 );
             }
@@ -283,7 +286,7 @@ fn main() -> Result<()> {
             let steamid = resolve_player(&store, player)?;
             let matches = store.player_matches(steamid, Some(limit))?;
             let Some(latest) = matches.first() else {
-                bail!("no saved matches for {steamid}; run `cs2a import` first");
+                bail!("no saved matches for {steamid}; run `prem-track-btw import` first");
             };
             history::print_history(&latest.report.name, &matches);
         }
@@ -295,7 +298,7 @@ fn main() -> Result<()> {
             let steamid = resolve_player(&store, player)?;
             let matches = store.player_matches(steamid, None)?;
             let Some(latest) = matches.first() else {
-                bail!("no saved matches for {steamid}; run `cs2a import` first");
+                bail!("no saved matches for {steamid}; run `prem-track-btw import` first");
             };
             history::print_trends(&latest.report.name, &matches, last);
         }
@@ -329,7 +332,7 @@ fn main() -> Result<()> {
             let steamid = resolve_player(&store, player)?;
             let mine = store.player_matches(steamid, Some(last))?;
             let Some(latest) = mine.first() else {
-                bail!("no saved matches for {steamid}; run `cs2a fetch` or `cs2a import` first");
+                bail!("no saved matches for {steamid}; run `prem-track-btw fetch` or `prem-track-btw import` first");
             };
             let mode = match vs {
                 Some(query) => compare::Mode::Player(resolve_player(&store, Some(query))?),
@@ -388,7 +391,7 @@ fn main() -> Result<()> {
                     config.add_model(path.clone(), full);
                     config.save()?;
                     let depth = if full { "full" } else { "brief" };
-                    println!("Added {} ({depth} reviews). `cs2a model test {}` checks that it runs.", path.display(), path.display());
+                    println!("Added {} ({depth} reviews). `prem-track-btw model test {}` checks that it runs.", path.display(), path.display());
                 }
                 ModelAction::Test { model } => {
                     let engine = review::Engine::resolve(model.as_deref())?;
@@ -460,7 +463,7 @@ fn main() -> Result<()> {
                     maps_dir.display(),
                     names.join(", ")
                 ),
-                None => println!("No map meshes installed. Run `cs2a maps update`."),
+                None => println!("No map meshes installed. Run `prem-track-btw maps update`."),
             }
         }
     }
@@ -562,7 +565,7 @@ fn list_models(dir: &Path, config: &ai::Config) {
         Some(gpu) => println!("Graphics card: {} ({:.0} GB)", gpu.name, gpu.gigabytes()),
         None => println!("Graphics card: not found"),
     }
-    println!("Models for `cs2a review`, in {}\n", dir.display());
+    println!("Models for `prem-track-btw review`, in {}\n", dir.display());
     for m in models::MODELS {
         let mut state = vec![if m.installed(dir) { "installed" } else { "not installed" }];
         if default.as_deref() == Some(&m.path(dir)) {
@@ -592,7 +595,7 @@ fn list_models(dir: &Path, config: &ai::Config) {
         println!("  {}  ({})", path.display(), state.join(", "));
     }
     if default.is_none() {
-        println!("\nNone installed yet. Run `cs2a model pull` to get {}.", suggested.title);
+        println!("\nNone installed yet. Run `prem-track-btw model pull` to get {}.", suggested.title);
     }
 }
 

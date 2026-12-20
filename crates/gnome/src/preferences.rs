@@ -569,7 +569,7 @@ impl AiPage {
         if !CAN_RUN_MODELS {
             let row = adw::ActionRow::builder()
                 .title("This build can't run models")
-                .subtitle("Install cs2a with its default features, which build llama.cpp for the graphics card (Vulkan).")
+                .subtitle("Install PremTrackBtw with its default features, which build llama.cpp for the graphics card (Vulkan).")
                 .build();
             let icon = gtk::Image::from_icon_name("dialog-warning-symbolic");
             icon.add_css_class("warning");
@@ -597,8 +597,8 @@ impl AiPage {
         });
         let best = (selected == 0).then(|| Engine::best(config, dir).ok()).flatten();
         let subtitle = match (selected, best) {
-            (0, Some(best)) => format!("Now {}. Writes the reviews in the app and for cs2a review.", best.title()),
-            _ => "Writes the reviews in the app and for cs2a review.".into(),
+            (0, Some(best)) => format!("Now {}. Writes the reviews in the app and for prem-track-btw review.", best.title()),
+            _ => "Writes the reviews in the app and for prem-track-btw review.".into(),
         };
         model.set_subtitle(&escape(&subtitle));
         group.add(&model);

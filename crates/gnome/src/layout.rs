@@ -23,7 +23,7 @@ mod imp {
 
     #[glib::object_subclass]
     impl ObjectSubclass for Columns {
-        const NAME: &'static str = "Cs2aColumns";
+        const NAME: &'static str = "PremTrackColumns";
         type Type = super::Columns;
         type ParentType = gtk::LayoutManager;
     }
@@ -117,7 +117,7 @@ mod imp {
 
     #[glib::object_subclass]
     impl ObjectSubclass for Beside {
-        const NAME: &'static str = "Cs2aBeside";
+        const NAME: &'static str = "PremTrackBeside";
         type Type = super::Beside;
         type ParentType = gtk::LayoutManager;
     }
@@ -191,7 +191,7 @@ mod imp {
 
     #[glib::object_subclass]
     impl ObjectSubclass for Square {
-        const NAME: &'static str = "Cs2aSquare";
+        const NAME: &'static str = "PremTrackSquare";
         type Type = super::Square;
         type ParentType = gtk::LayoutManager;
     }
