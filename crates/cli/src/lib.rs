@@ -1,6 +1,6 @@
 //! The CLI's building blocks, shared with the GNOME app (`crates/gnome`).
 
-pub mod claude;
+pub mod ai;
 pub mod compare;
 pub mod cs2;
 pub mod deaths;

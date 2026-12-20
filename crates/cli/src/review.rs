@@ -20,7 +20,7 @@ use crate::history::{area_name, date, fmt};
 use crate::skills::{self, Score};
 use crate::deaths::Lesson;
 use crate::knowledge::{self, MapGuide};
-use crate::{claude, deaths, models};
+use crate::{ai, deaths, models};
 
 /// A skill resting on fewer events than this in one match (say, two opening
 /// duels) is left out: it is noise, and the model would read it as a weakness.
@@ -370,81 +370,100 @@ fn where_you_died(deaths: &[&Death], guide: Option<&MapGuide>) -> Value {
     spots.collect::<Vec<_>>().into()
 }
 
-/// What writes a review.
+/// What writes a review: a model file run on this computer with llama.cpp
+/// (in a build with the `ai` feature).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Engine {
-    /// Claude, through the Claude Code command, by model name (`sonnet`, `opus`…).
-    Claude(String),
-    /// A model file run on this computer (needs a build with the `ai` feature).
-    Local(PathBuf),
+pub struct Engine {
+    pub path: PathBuf,
+    /// How much it can be trusted with: a known model's depth, else whether
+    /// the settings say the model file gets the full review.
+    pub depth: Depth,
+    /// The longest prompt and answer together, in tokens, from the settings.
+    pub context: u32,
 }
 
+/// Whether this build can run models: built with the `ai` feature.
+pub const CAN_RUN_MODELS: bool = cfg!(feature = "ai");
+
+/// Why a build without the `ai` feature can't write reviews.
+pub const NO_LLAMA: &str = "this cs2a was built without llama.cpp, so it can't run models; rebuild \
+                            with the `vulkan` feature (the default) or `--features ai` (CPU only)";
+
 impl Engine {
-    /// The engine for `--model`: a Claude model name, a local model's name
-    /// from `cs2a model list`, or a `.gguf` file. Without one: Claude if its
-    /// command is installed, else the best local model.
+    /// The engine for `--model` (a known model's name from `cs2a model
+    /// list` or a `.gguf` file), else the default from the AI settings, else
+    /// the best installed model.
     pub fn resolve(model: Option<&str>) -> Result<Engine> {
-        let dir = crate::local::models_dir()?;
-        match model {
-            Some(m) if claude::is_model(m) => Ok(Engine::Claude(m.to_ascii_lowercase())),
-            Some(m) => Ok(Engine::Local(models::resolve(&dir, m)?)),
-            None if claude::program().is_some() => Ok(Engine::Claude(claude::DEFAULT_MODEL.into())),
-            None => models::default_model(&dir).map(Engine::Local).map_err(|_| {
-                anyhow::anyhow!(
-                    "nothing to write a review with: install Claude Code (https://claude.com/claude-code) \
-                     and sign in, or get a local model with `cs2a model pull`"
-                )
-            }),
+        Self::resolve_with(&ai::Config::load()?, &crate::local::models_dir()?, model)
+    }
+
+    pub fn resolve_with(config: &ai::Config, dir: &std::path::Path, model: Option<&str>) -> Result<Engine> {
+        if let Some(m) = model {
+            return Ok(Self::for_path(config, models::resolve(dir, m)?));
+        }
+        // A default that is gone (deleted, or its file moved) doesn't stand
+        // in the way of the models that are there.
+        let default = config.default_model.as_deref().and_then(|m| models::resolve(dir, m).ok());
+        match default.filter(|p| p.is_file()) {
+            Some(path) => Ok(Self::for_path(config, path)),
+            None => Self::best(config, dir),
         }
     }
 
-    /// Every engine that could write a review here, the default first:
-    /// Claude's models if its command is installed, then the local models
-    /// that are installed, if this build can run them.
+    /// The engine used when none is named or set as the default: the best
+    /// installed model.
+    pub fn best(config: &ai::Config, dir: &std::path::Path) -> Result<Engine> {
+        Ok(Self::for_path(config, models::default_model(dir, config)?))
+    }
+
+    fn for_path(config: &ai::Config, path: PathBuf) -> Engine {
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let depth = match models::by_file(&file) {
+            Some(known) => known.depth,
+            None if config.custom(&path).is_some_and(|m| m.full) => Depth::Full,
+            None => Depth::Brief,
+        };
+        Engine { path, depth, context: config.context() }
+    }
+
+    /// Every engine that could write a review here, best first: the known
+    /// models that are installed, then other model files in the models
+    /// folder and those added in the settings. None if this build can't run
+    /// models.
     pub fn choices() -> Vec<Engine> {
-        let mut out = Vec::new();
-        if claude::program().is_some() {
-            out.extend(claude::ALIASES.iter().map(|m| Engine::Claude(m.to_string())));
+        if !CAN_RUN_MODELS {
+            return Vec::new();
         }
-        if cfg!(feature = "ai")
-            && let Ok(dir) = crate::local::models_dir()
-        {
-            out.extend(models::MODELS.iter().filter(|m| m.installed(&dir)).map(|m| Engine::Local(m.path(&dir))));
-            out.extend(models::others(&dir).into_iter().map(Engine::Local));
-        }
-        out
+        let (Ok(config), Ok(dir)) = (ai::Config::load(), crate::local::models_dir()) else {
+            return Vec::new();
+        };
+        Self::choices_with(&config, &dir)
     }
 
-    /// What [`Engine::resolve`] turns back into this engine: for remembering a choice.
+    pub fn choices_with(config: &ai::Config, dir: &std::path::Path) -> Vec<Engine> {
+        let known = models::MODELS.iter().filter(|m| m.installed(dir)).map(|m| m.path(dir));
+        let own = models::own(dir, config).into_iter().filter(|p| p.is_file());
+        known.chain(own).map(|p| Self::for_path(config, p)).collect()
+    }
+
+    /// What [`Engine::resolve`] turns back into this engine: for remembering
+    /// a choice. A known model's name only for its file in the models
+    /// folder: a copy of that file elsewhere goes by its path.
     pub fn id(&self) -> String {
-        match self {
-            Engine::Claude(model) => model.clone(),
-            Engine::Local(path) => self.known().map_or_else(|| path.to_string_lossy().into_owned(), |m| m.name.into()),
+        match (self.known(), crate::local::models_dir()) {
+            (Some(known), Ok(dir)) if known.path(&dir) == self.path => known.name.into(),
+            _ => self.path.to_string_lossy().into_owned(),
         }
     }
 
-    /// How much the engine can be trusted with.
-    pub fn depth(&self) -> Depth {
-        match self {
-            Engine::Claude(_) => Depth::Full,
-            Engine::Local(_) => self.known().map_or(Depth::Brief, |m| m.depth),
-        }
-    }
-
-    /// The known model a local engine runs, if it is one.
+    /// The known model this engine runs, if it is one.
     fn known(&self) -> Option<&'static models::Model> {
-        match self {
-            Engine::Claude(_) => None,
-            Engine::Local(_) => models::by_file(&self.key()),
-        }
+        models::by_file(&self.key())
     }
 
     /// The name reviews are saved under.
     pub fn key(&self) -> String {
-        match self {
-            Engine::Claude(model) => format!("claude:{model}"),
-            Engine::Local(path) => path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-        }
+        self.path.file_name().unwrap_or_default().to_string_lossy().into_owned()
     }
 
     /// The name to show people.
@@ -453,13 +472,8 @@ impl Engine {
     }
 }
 
-/// "Claude Sonnet" or "Gemma 4 12B (4-bit)" for the name a review is saved under.
+/// "Gemma 4 12B (4-bit)" for the name a review is saved under.
 pub fn model_title(key: &str) -> String {
-    if let Some(model) = key.strip_prefix("claude:") {
-        let mut chars = model.chars();
-        let name: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
-        return format!("Claude {name}");
-    }
     models::by_file(key).map_or(key, |m| m.title).to_string()
 }
 
@@ -484,14 +498,14 @@ fn key<'a>(facts: &'a Facts, model: &'a str, version: &'a str) -> cs2_store::Rev
     }
 }
 
-/// The version a review is saved under. A local model's full reviews get
-/// their own: local models once wrote only brief reviews under the plain
-/// version, and one that now writes full ones must not show those.
+/// The version a review is saved under. Full reviews get their own: local
+/// models once wrote only brief reviews under the plain version, and one
+/// that now writes full ones must not show those.
 fn version(engine: &Engine) -> String {
     let plain = format!("{}.{FACTS_VERSION}", cs2_coach::PROMPT_VERSION);
-    match engine {
-        Engine::Local(_) if engine.depth() == Depth::Full => format!("{plain}.full"),
-        _ => plain,
+    match engine.depth {
+        Depth::Full => format!("{plain}.full"),
+        Depth::Brief => plain,
     }
 }
 
@@ -510,16 +524,14 @@ pub fn saved(store: &Store, facts: &Facts, engine: &Engine) -> Result<Option<Wri
 
 /// Have `engine` write a review of these facts, and save it. `facts` must be
 /// of the engine's [`Engine::depth`]. `on_text` is called with each piece of
-/// the answer as a local model writes it; Claude answers all at once.
+/// the answer as the model writes it.
 pub fn write(store: &Store, facts: &Facts, engine: &Engine, on_text: impl FnMut(&str)) -> Result<Written> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let review = match engine {
-        Engine::Claude(model) => {
-            let knowledge = claude::knowledge(&crate::local::knowledge_dir()?);
-            claude::review(model, &facts.json, knowledge.as_deref())?
-        }
-        Engine::Local(model) => local_review(model, engine.depth(), facts, now.subsec_nanos(), on_text)?,
+    let notes = match engine.depth {
+        Depth::Full => knowledge::notes(&crate::local::knowledge_dir()?),
+        Depth::Brief => None,
     };
+    let review = local_review(engine, facts, notes.as_deref(), now.subsec_nanos(), on_text)?;
     let name = engine.key();
     store.save_review(key(facts, &name, &version(engine)), &serde_json::to_string(&review)?, &facts.json.to_string())?;
     let unsupported = cs2_coach::unsupported_numbers(&review, &facts.json);
@@ -530,28 +542,26 @@ pub fn write(store: &Store, facts: &Facts, engine: &Engine, on_text: impl FnMut(
 /// its memory. A new `seed` each time gives a different review of the same facts.
 #[cfg(feature = "ai")]
 fn local_review(
-    model: &std::path::Path,
-    depth: Depth,
+    engine: &Engine,
     facts: &Facts,
+    notes: Option<&str>,
     seed: u32,
     on_text: impl FnMut(&str),
 ) -> Result<Review> {
-    let options = cs2_coach::Options { seed, ..Default::default() };
-    cs2_coach::Coach::load(model, options)?.review(&facts.json, depth, on_text)
+    let options = cs2_coach::Options { seed, context: engine.context, ..Default::default() };
+    cs2_coach::Coach::load(&engine.path, options)?.review(&facts.json, engine.depth, notes, on_text)
 }
 
 #[cfg(not(feature = "ai"))]
-fn local_review(_: &std::path::Path, _: Depth, _: &Facts, _: u32, _: impl FnMut(&str)) -> Result<Review> {
-    bail!(
-        "this cs2a was built without local models; use Claude (`--model sonnet`), or rebuild with \
-         `--features vulkan` (GPU) or `--features ai` (CPU only)"
-    )
+fn local_review(_: &Engine, _: &Facts, _: Option<&str>, _: u32, _: impl FnMut(&str)) -> Result<Review> {
+    bail!("{NO_LLAMA}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use cs2_analysis::timeline::{Death, RoundInfo, RoundPlayer};
+    use std::fs::File;
 
     #[test]
     fn timeline_facts_leave_names_out_and_follow_the_player() {
@@ -639,25 +649,45 @@ mod tests {
     }
 
     #[test]
-    fn engines_have_names_for_saving_and_for_people() {
-        let claude = Engine::Claude("opus".into());
-        assert_eq!((claude.key().as_str(), claude.title().as_str()), ("claude:opus", "Claude Opus"));
-        assert_eq!(claude.depth(), Depth::Full);
-        let local = Engine::Local(models::MODELS[0].path(std::path::Path::new("/models")));
-        assert_eq!((local.key().as_str(), local.title()), (models::MODELS[0].file, models::MODELS[0].title.to_string()));
-        assert_eq!(local.depth(), Depth::Full, "Gemma 4 12B writes full reviews");
-        let small = Engine::Local(models::find("nemotron-4b").unwrap().path(std::path::Path::new("/models")));
-        assert_eq!(small.depth(), Depth::Brief);
-        let mine = Engine::Local("/elsewhere/mine.gguf".into());
-        assert_eq!(mine.depth(), Depth::Brief, "unknown models get the brief review");
-        let versions = [version(&claude), version(&local), version(&small)];
-        assert!(versions[0] != versions[1] && versions[1] != versions[2], "saved apart: {versions:?}");
-        assert_eq!(model_title("mine.gguf"), "mine.gguf");
-        assert_eq!(Engine::resolve(Some("Sonnet")).ok(), Some(Engine::Claude("sonnet".into())));
-        assert_eq!((claude.id().as_str(), local.id().as_str()), ("opus", models::MODELS[0].name));
-        assert_eq!(Engine::Local("/elsewhere/mine.gguf".into()).id(), "/elsewhere/mine.gguf");
-        for engine in Engine::choices() {
-            assert_eq!(Engine::resolve(Some(&engine.id())).ok(), Some(engine), "a choice can be remembered");
+    fn engines_have_names_for_saving_and_for_people() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("cs2-engines-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut config = ai::Config::default();
+        let gemma = Engine::for_path(&config, models::MODELS[0].path(&dir));
+        assert_eq!((gemma.key().as_str(), gemma.title()), (models::MODELS[0].file, models::MODELS[0].title.to_string()));
+        assert_eq!(gemma.depth, Depth::Full, "Gemma 4 12B writes full reviews");
+        assert_eq!(gemma.id(), gemma.path.to_string_lossy(), "a copy outside the models folder goes by its path");
+        let installed = Engine::for_path(&config, models::MODELS[0].path(&crate::local::models_dir()?));
+        assert_eq!(installed.id(), models::MODELS[0].name);
+
+        let mine = dir.join("mine.gguf");
+        std::fs::write(&mine, b"x")?;
+        assert_eq!(Engine::for_path(&config, mine.clone()).depth, Depth::Brief, "unknown models get the brief review");
+        config.add_model(mine.clone(), true);
+        let full = Engine::for_path(&config, mine.clone());
+        assert_eq!(full.depth, Depth::Full, "unless the settings say otherwise");
+        assert_eq!((full.id(), model_title("mine.gguf")), (mine.to_string_lossy().into_owned(), "mine.gguf".into()));
+        assert!(version(&gemma) != version(&Engine::for_path(&ai::Config::default(), mine.clone())), "saved apart");
+
+        // The default from the settings wins over the best installed model.
+        File::create(models::MODELS[0].path(&dir))?.set_len(models::MODELS[0].size)?;
+        assert_eq!(Engine::resolve_with(&config, &dir, None)?.path, models::MODELS[0].path(&dir));
+        config.default_model = Some(mine.to_string_lossy().into_owned());
+        assert_eq!(Engine::resolve_with(&config, &dir, None)?, full);
+        assert_eq!(Engine::resolve_with(&config, &dir, Some("gemma-12b"))?.path, models::MODELS[0].path(&dir));
+        // A default that is gone gives way to the best installed model.
+        let gone = ai::Config { default_model: Some("gemma-12b-q3".into()), ..Default::default() };
+        assert_eq!(Engine::resolve_with(&gone, &dir, None)?.path, models::MODELS[0].path(&dir));
+        // A path is looked up as the settings keep it: absolute.
+        let relative = Engine::resolve_with(&config, &dir, Some("some/mine.gguf"))?;
+        assert!(relative.path.is_absolute());
+
+        let choices = Engine::choices_with(&config, &dir);
+        assert_eq!(choices.len(), 2, "the file in the folder and the one added are the same file");
+        for engine in choices {
+            assert_eq!(Engine::resolve_with(&config, &dir, Some(&engine.id()))?, engine, "a choice can be remembered");
         }
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 }

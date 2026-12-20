@@ -9,6 +9,7 @@
 //! `cargo run --release -p cs2-analysis --example places -- --map de_<map> <demos>`.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -78,9 +79,55 @@ pub fn guide(map: &str) -> Option<MapGuide> {
     Some(toml::from_str(text).expect("the built-in map guides are checked by the tests"))
 }
 
+/// Your own notes beyond this many bytes are left out: far more than any
+/// context holds. The review cuts them further to what fits.
+const MAX_NOTES_BYTES: usize = 1_000_000;
+
+/// The `.md` and `.txt` files in `dir`, in name order: coaching knowledge
+/// of your own.
+pub fn note_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|d| d.filter_map(|e| Some(e.ok()?.path())).collect())
+        .unwrap_or_default();
+    files.retain(|p| p.extension().is_some_and(|e| e == "md" || e == "txt"));
+    files.sort();
+    files
+}
+
+/// The [`note_files`] in `dir` as one text, which the model reads next to
+/// the match. `None` if there is none.
+pub fn notes(dir: &Path) -> Option<String> {
+    let mut out = String::new();
+    for file in note_files(dir) {
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        out.push_str(&format!("## {name}\n\n{}\n\n", text.trim()));
+        if out.len() > MAX_NOTES_BYTES {
+            out.truncate(out.floor_char_boundary(MAX_NOTES_BYTES));
+            break;
+        }
+    }
+    (!out.trim().is_empty()).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gathers_note_files_in_order() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("cs2-knowledge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        assert_eq!(notes(&dir), None);
+        std::fs::write(dir.join("b-utility.md"), "Flash before you peek.")?;
+        std::fs::write(dir.join("a-trading.md"), "Stay within a trade's reach.\n")?;
+        std::fs::write(dir.join("notes.json"), "{}")?;
+        let text = notes(&dir).expect("notes");
+        assert!(text.find("a-trading.md").unwrap() < text.find("b-utility.md").unwrap());
+        assert!(text.contains("Flash before you peek.") && !text.contains("notes.json"));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
 
     fn all() -> impl Iterator<Item = (&'static str, MapGuide)> {
         GUIDES.iter().map(|(map, text)| {

@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+base64 = "0.22"
 bzip2 = "0.6.1"
 futures-util = "0.3.34"
 num-bigint = "0.5.1"

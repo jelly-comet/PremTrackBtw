@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use cs2_analysis::ANALYSIS_VERSION;
 use cs2_store::{Saved, Store};
-use cs2_cli::{compare, deaths, history, local, maps, models, report, review, skills, sync};
+use cs2_cli::{ai, compare, deaths, history, local, maps, models, report, review, skills, sync};
 
 #[derive(Parser)]
 #[command(name = "cs2a", about = "CS2 demo analyzer", version)]
@@ -117,8 +117,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// An AI coach's review of one match: by Claude (through the Claude Code
-    /// command and your account), or by a local model on this machine.
+    /// An AI coach's review of one match, written by a model on this computer.
     Review {
         /// Which match: 1 is your newest, in the order `cs2a history` lists them.
         #[arg(default_value_t = 1)]
@@ -129,9 +128,9 @@ enum Command {
         /// How many earlier matches make up "your average".
         #[arg(short, long, default_value_t = 10)]
         last: usize,
-        /// Who writes it: a Claude model (sonnet, opus), a local model from
-        /// `cs2a model list`, or a .gguf file. Defaults to Claude Sonnet if
-        /// Claude Code is installed, else the best local model.
+        /// Who writes it: a model from `cs2a model list`, or a .gguf file.
+        /// Defaults to the one set with `cs2a model default`, else the best
+        /// installed model.
         #[arg(short, long, env = "CS2A_MODEL")]
         model: Option<String>,
         /// Write a new review even if one is saved for this match and model.
@@ -144,7 +143,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Models for `cs2a review`: download, list and remove them.
+    /// Models for `cs2a review`: download, add, test, pick and remove them.
     Model {
         #[command(subcommand)]
         action: ModelAction,
@@ -164,13 +163,36 @@ enum ModelAction {
     /// Download a model (several GB). An interrupted download continues
     /// where it stopped.
     Pull {
-        /// Model name from `cs2a model list`.
-        #[arg(default_value = models::MODELS[0].name)]
-        name: String,
+        /// Model name from `cs2a model list`. Defaults to the one suggested
+        /// for this computer's graphics card.
+        name: Option<String>,
     },
-    /// Delete a downloaded model.
+    /// Use a model file of your own, wherever it is.
+    Add {
+        /// A chat model in GGUF format.
+        path: PathBuf,
+        /// Give it the full review, like the known models: only for models of
+        /// about 12B parameters or more.
+        #[arg(long)]
+        full: bool,
+    },
+    /// Check that a model runs with this build's llama.cpp.
+    Test {
+        /// Model name from `cs2a model list`, or a .gguf file. Defaults to the
+        /// default model.
+        model: Option<String>,
+    },
+    /// Show or set the model `cs2a review` and the app use by default.
+    Default {
+        /// Model name from `cs2a model list`, or a .gguf file.
+        model: Option<String>,
+        /// Go back to the best installed model.
+        #[arg(long, conflicts_with = "model")]
+        clear: bool,
+    },
+    /// Delete a downloaded model, or stop using a file added with `cs2a model add`.
     Remove {
-        /// Model name from `cs2a model list`.
+        /// Model name from `cs2a model list`, or the path of an added file.
         name: String,
     },
 }
@@ -339,7 +361,7 @@ fn main() -> Result<()> {
             let store = open_store()?;
             let steamid = resolve_player(&store, player)?;
             let engine = review::Engine::resolve(model.as_deref())?;
-            let f = review::facts(&store, steamid, review::Which::Nth(nth), last, engine.depth())?;
+            let f = review::facts(&store, steamid, review::Which::Nth(nth), last, engine.depth)?;
             if facts {
                 println!("{}", serde_json::to_string_pretty(&f.json)?);
                 return Ok(());
@@ -348,16 +370,77 @@ fn main() -> Result<()> {
         }
         Command::Model { action } => {
             let dir = local::models_dir()?;
+            let mut config = ai::Config::load()?;
             match action {
-                ModelAction::List => list_models(&dir),
-                ModelAction::Pull { name } => pull_model(&dir, models::find(&name)?)?,
-                ModelAction::Remove { name } => {
-                    let model = models::find(&name)?;
-                    match models::remove(&dir, model)? {
-                        0 => println!("{} isn't installed.", model.title),
-                        freed => println!("Removed {} ({:.1} GB freed).", model.title, freed as f64 / 1e9),
+                ModelAction::List => list_models(&dir, &config),
+                ModelAction::Pull { name } => {
+                    let model = match name {
+                        Some(name) => models::find(&name)?,
+                        None => models::suggested(local::gpu().as_ref()),
+                    };
+                    pull_model(&dir, model)?
+                }
+                ModelAction::Add { path, full } => {
+                    let path = std::path::absolute(&path)?;
+                    if !path.is_file() {
+                        bail!("{} isn't a file", path.display());
+                    }
+                    config.add_model(path.clone(), full);
+                    config.save()?;
+                    let depth = if full { "full" } else { "brief" };
+                    println!("Added {} ({depth} reviews). `cs2a model test {}` checks that it runs.", path.display(), path.display());
+                }
+                ModelAction::Test { model } => {
+                    let engine = review::Engine::resolve(model.as_deref())?;
+                    eprintln!("Loading {}…", engine.path.display());
+                    let tested = models::test(&engine.path)?;
+                    println!(
+                        "{} works: {}. Trained for {} tokens of context.",
+                        engine.title(),
+                        tested.summary(),
+                        tested.trained_context,
+                    );
+                }
+                ModelAction::Default { model: Some(model), .. } => {
+                    let engine = review::Engine::resolve_with(&config, &dir, Some(&model))?;
+                    if !engine.path.is_file() {
+                        bail!("no model file at {}", engine.path.display());
+                    }
+                    config.default_model = Some(engine.id());
+                    config.save()?;
+                    println!("Reviews are now written by {} unless you pick another.", engine.title());
+                }
+                ModelAction::Default { model: None, clear } => {
+                    if clear {
+                        config.default_model = None;
+                        config.save()?;
+                    }
+                    match review::Engine::resolve_with(&config, &dir, None) {
+                        Ok(engine) => println!("{} ({})", engine.title(), engine.path.display()),
+                        Err(e) => println!("{e:#}"),
                     }
                 }
+                ModelAction::Remove { name } => match models::find(&name) {
+                    Ok(model) => {
+                        let freed = models::remove(&dir, model)?;
+                        if config.forget_default(model.name) {
+                            config.save()?;
+                        }
+                        match freed {
+                            0 => println!("{} isn't installed.", model.title),
+                            freed => println!("Removed {} ({:.1} GB freed).", model.title, freed as f64 / 1e9),
+                        }
+                    }
+                    Err(unknown) => {
+                        let path = std::path::absolute(&name)?;
+                        if config.custom(&path).is_none() {
+                            return Err(unknown);
+                        }
+                        config.remove_model(&path);
+                        config.save()?;
+                        println!("No longer using {}; the file itself is still there.", path.display());
+                    }
+                },
             }
         }
         Command::Maps { action: MapsAction::Update { force } } => maps::update(&maps_dir, force)?,
@@ -397,10 +480,7 @@ fn write_review(store: &Store, facts: &review::Facts, engine: &review::Engine, f
 
     let progress = std::io::stderr().is_terminal();
     if progress {
-        match engine {
-            review::Engine::Claude(_) => eprint!("{} is reviewing the match; this usually takes under a minute…", engine.title()),
-            review::Engine::Local(_) => eprint!("Loading the model…"),
-        }
+        eprint!("Loading the model…");
     }
     let started = std::time::Instant::now();
     let mut pieces = 0;
@@ -474,25 +554,45 @@ fn print_review(facts: &review::Facts, written: &review::Written, json: bool) ->
     Ok(())
 }
 
-fn list_models(dir: &Path) {
-    let default = models::default_model(dir).ok();
+fn list_models(dir: &Path, config: &ai::Config) {
+    let default = review::Engine::resolve_with(config, dir, None).ok().map(|e| e.path);
+    let gpu = local::gpu();
+    let suggested = models::suggested(gpu.as_ref());
+    match &gpu {
+        Some(gpu) => println!("Graphics card: {} ({:.0} GB)", gpu.name, gpu.gigabytes()),
+        None => println!("Graphics card: not found"),
+    }
     println!("Models for `cs2a review`, in {}\n", dir.display());
     for m in models::MODELS {
-        let state = match (m.installed(dir), default.as_deref() == Some(&m.path(dir))) {
-            (true, true) => "installed, default",
-            (true, false) => "installed",
-            (false, _) => "not installed",
-        };
-        println!("  {:<12} {:<30} {:>4.1} GB  {state}", m.name, m.title, m.size as f64 / 1e9);
-        println!("  {:<12} {}", "", m.note);
+        let mut state = vec![if m.installed(dir) { "installed" } else { "not installed" }];
+        if default.as_deref() == Some(&m.path(dir)) {
+            state.push("default");
+        }
+        if m.name == suggested.name {
+            state.push("suggested for this computer");
+        }
+        println!("  {:<13} {:<22} {:>4.1} GB  {}", m.name, m.title, m.size as f64 / 1e9, state.join(", "));
+        println!("  {:<13} {}", "", m.note);
     }
-    for path in models::others(dir) {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let is_default = if default.as_deref() == Some(&path) { ", default" } else { "" };
-        println!("  {name}  (your own file{is_default})");
+    let own = models::own(dir, config);
+    if !own.is_empty() {
+        println!("\nYour own model files:");
+    }
+    for path in own {
+        let mut state = vec![match config.custom(&path) {
+            Some(m) if m.full => "full reviews",
+            _ => "brief reviews",
+        }];
+        if !path.is_file() {
+            state.push("missing");
+        }
+        if default.as_deref() == Some(&path) {
+            state.push("default");
+        }
+        println!("  {}  ({})", path.display(), state.join(", "));
     }
     if default.is_none() {
-        println!("\nNone installed yet. Run `cs2a model pull` to get {}.", models::MODELS[0].title);
+        println!("\nNone installed yet. Run `cs2a model pull` to get {}.", suggested.title);
     }
 }
 
@@ -506,7 +606,7 @@ fn pull_model(dir: &Path, model: &models::Model) -> Result<()> {
     println!("Downloading {} ({:.1} GB) into {}", model.title, model.size as f64 / 1e9, dir.display());
     let show = std::io::stderr().is_terminal();
     let mut last = std::time::Instant::now();
-    let path = models::pull(dir, model, |progress| {
+    let path = models::pull(dir, model, &std::sync::atomic::AtomicBool::new(false), |progress| {
         // Redrawing for every megabyte would flicker.
         if !show || last.elapsed().as_millis() < 200 {
             return;

@@ -1,7 +1,8 @@
 //! The "AI review" group on the match page: a review of one player's match
-//! written by Claude or a local model (see `cs2a review`), shown if one is
+//! written by a model on this computer (see `cs2a review`), shown if one is
 //! saved and written on request otherwise.
 
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -30,16 +31,21 @@ struct Target {
     picker: Option<gtk::DropDown>,
     /// Writes a new review; shown next to a saved one.
     again: gtk::Button,
+    /// The model picked in the header for this match, as `cs2a review
+    /// --model` takes it; `None` for the default from the preferences.
+    picked: Rc<RefCell<Option<String>>>,
+    /// A review is being written.
+    busy: Rc<Cell<bool>>,
 }
 
 impl Target {
-    /// The model picked in the app, as `cs2a review --model` takes it.
     fn model(&self) -> Option<String> {
-        self.app.upgrade().and_then(|app| app.settings.borrow().review_model.clone())
+        self.picked.borrow().clone()
     }
 
     /// While a review is being written the model can't be changed.
     fn set_busy(&self, busy: bool) {
+        self.busy.set(busy);
         if let Some(picker) = &self.picker {
             picker.set_sensitive(!busy);
         }
@@ -50,26 +56,48 @@ pub fn section(app: &Rc<App>, match_id: i64, steamid: u64) -> adw::PreferencesGr
     let group = ui::group("AI review", None);
     let body = adw::Bin::new();
     group.add(&body);
+    let busy = Rc::new(Cell::new(false));
+    fill(app, &group, &body, match_id, steamid, &busy);
 
-    let again = gtk::Button::builder()
-        .icon_name("view-refresh-symbolic")
-        .tooltip_text("Write a new review")
-        .valign(gtk::Align::Center)
-        .visible(false)
-        .build();
-    again.add_css_class("flat");
+    // The preferences change which models there are and which is the
+    // default: show the group again then, unless a review is being written.
+    let (weak_app, weak_group, weak_body) = (Rc::downgrade(app), group.downgrade(), body.downgrade());
+    app.on_models_changed(move || {
+        let (Some(app), Some(group), Some(body)) = (weak_app.upgrade(), weak_group.upgrade(), weak_body.upgrade())
+        else {
+            return false;
+        };
+        if !busy.get() {
+            fill(&app, &group, &body, match_id, steamid, &busy);
+        }
+        true
+    });
+    group
+}
+
+/// The group's header (the model picker and "write again") and its body, from
+/// the models installed and the default set now.
+fn fill(
+    app: &Rc<App>,
+    group: &adw::PreferencesGroup,
+    body: &adw::Bin,
+    match_id: i64,
+    steamid: u64,
+    busy: &Rc<Cell<bool>>,
+) {
+    let again = ui::icon_button("view-refresh-symbolic", "Write a new review");
+    again.set_visible(false);
     let header = ui::hbox(6);
     let choices = Engine::choices();
+    let default = data::review_engine(None).ok().and_then(|e| choices.iter().position(|c| *c == e));
     let picker = (choices.len() > 1).then(|| {
         let titles: Vec<String> = choices.iter().map(Engine::title).collect();
         let model = gtk::StringList::new(&titles.iter().map(String::as_str).collect::<Vec<_>>());
-        let picked = data::review_engine(app.settings.borrow().review_model.as_deref()).ok();
-        let selected = picked.and_then(|e| choices.iter().position(|c| *c == e)).unwrap_or(0);
         gtk::DropDown::builder()
             .model(&model)
-            .selected(selected as u32)
+            .selected(default.unwrap_or(0) as u32)
             .valign(gtk::Align::Center)
-            .tooltip_text("Who writes the review")
+            .tooltip_text("Which model writes the review; the default is set in Preferences")
             .build()
     });
     if let Some(picker) = &picker {
@@ -83,18 +111,22 @@ pub fn section(app: &Rc<App>, match_id: i64, steamid: u64) -> adw::PreferencesGr
         db: app.db.clone(),
         match_id,
         steamid,
-        body,
+        body: body.clone(),
         picker: picker.clone(),
         again: again.clone(),
+        // Without a default among the choices, the picker shows the first
+        // one: that is then the one used.
+        picked: Rc::new(RefCell::new(match (&picker, default) {
+            (Some(_), None) => choices.first().map(Engine::id),
+            _ => None,
+        })),
+        busy: busy.clone(),
     };
     if let Some(picker) = picker {
         let t = target.clone();
         picker.connect_selected_notify(move |picker| {
-            let (Some(app), Some(engine)) = (t.app.upgrade(), choices.get(picker.selected() as usize)) else {
-                return;
-            };
-            app.settings.borrow_mut().review_model = Some(engine.id());
-            app.settings.borrow().save();
+            let Some(engine) = choices.get(picker.selected() as usize) else { return };
+            t.picked.replace(Some(engine.id()));
             // Each model keeps its own review of a match.
             load(t.clone());
         });
@@ -105,32 +137,19 @@ pub fn section(app: &Rc<App>, match_id: i64, steamid: u64) -> adw::PreferencesGr
         Err(e) => failed(&t, &e),
     });
     load(target);
-    group
-}
-
-/// A boxed list holding one row.
-fn single(row: &impl IsA<gtk::Widget>) -> gtk::ListBox {
-    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-    list.add_css_class("boxed-list");
-    list.append(row);
-    list
-}
-
-fn escape(text: &str) -> glib::GString {
-    glib::markup_escape_text(text)
 }
 
 fn failed(t: &Target, e: &anyhow::Error) {
     let row = adw::ActionRow::builder()
         .title("Couldn't write the review")
-        .subtitle(escape(&format!("{e:#}")).as_str())
+        .subtitle(ui::escape(&format!("{e:#}")).as_str())
         .build();
     row.add_prefix(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
     let retry = gtk::Button::builder().label("Try again").valign(gtk::Align::Center).build();
     let again = t.clone();
     retry.connect_clicked(move |_| load(again.clone()));
     row.add_suffix(&retry);
-    t.body.set_child(Some(&single(&row)));
+    t.body.set_child(Some(&ui::single(&row)));
 }
 
 /// Show the saved review, or the offer to write one.
@@ -141,32 +160,32 @@ fn load(t: Target) {
         match background(move || data::review_state(&db, match_id, steamid, model.as_deref())).await {
             Ok(ReviewState::Saved(written)) => show(&t, &written),
             Ok(ReviewState::Ready(engine)) => {
-                let subtitle = match engine {
-                    Engine::Claude(_) => {
-                        "Usually takes under a minute. Sends this match's stats to Anthropic through \
-                         your Claude account; other players' names are left out."
-                    }
-                    Engine::Local(_) => {
-                        "Takes about 10 seconds and uses the graphics card. Nothing leaves this computer."
-                    }
-                };
                 let row = adw::ActionRow::builder()
-                    .title(escape(&format!("Have {} review this match", engine.title())).as_str())
-                    .subtitle(subtitle)
+                    .title(ui::escape(&format!("Have {} review this match", engine.title())).as_str())
+                    .subtitle("Takes about half a minute and uses the graphics card. Nothing leaves this computer.")
                     .build();
                 let button = gtk::Button::builder().label("Write review").valign(gtk::Align::Center).build();
                 button.add_css_class("suggested-action");
                 let target = t.clone();
                 button.connect_clicked(move |_| write(target.clone(), engine.clone()));
                 row.add_suffix(&button);
-                t.body.set_child(Some(&single(&row)));
+                t.body.set_child(Some(&ui::single(&row)));
             }
             Ok(ReviewState::NoEngine(why)) => {
                 let row = adw::ActionRow::builder()
                     .title("Nothing to write a review with")
-                    .subtitle(escape(&why).as_str())
+                    .subtitle(ui::escape(&why).as_str())
                     .build();
-                t.body.set_child(Some(&single(&row)));
+                if cs2_cli::review::CAN_RUN_MODELS {
+                    let open = gtk::Button::builder()
+                        .label("Get a model")
+                        .valign(gtk::Align::Center)
+                        .action_name("app.preferences-page")
+                        .action_target(&"ai".to_variant())
+                        .build();
+                    row.add_suffix(&open);
+                }
+                t.body.set_child(Some(&ui::single(&row)));
             }
             Err(e) => failed(&t, &e),
         }
@@ -177,15 +196,9 @@ fn load(t: Target) {
 fn write(t: Target, engine: Engine) {
     t.again.set_visible(false);
     t.set_busy(true);
-    let row = match &engine {
-        Engine::Claude(_) => adw::ActionRow::builder()
-            .title(escape(&format!("{} is reviewing the match…", engine.title())).as_str())
-            .subtitle("This usually takes under a minute.")
-            .build(),
-        Engine::Local(_) => adw::ActionRow::builder().title("Loading the model…").build(),
-    };
+    let row = adw::ActionRow::builder().title("Loading the model…").build();
     row.add_prefix(&adw::Spinner::new());
-    t.body.set_child(Some(&single(&row)));
+    t.body.set_child(Some(&ui::single(&row)));
 
     // The worker counts the pieces of text it has written; the row shows the count.
     let written = Arc::new(AtomicUsize::new(0));
@@ -228,8 +241,8 @@ fn show(t: &Target, written: &Written) {
     list.add_css_class("boxed-list");
     for focus in &review.focus {
         let row = adw::ActionRow::builder()
-            .title(escape(&focus.title).as_str())
-            .subtitle(format!("{}\n<b>Try:</b> {}", escape(&focus.evidence), escape(&focus.advice)).as_str())
+            .title(ui::escape(&focus.title).as_str())
+            .subtitle(format!("{}\n<b>Try:</b> {}", ui::escape(&focus.evidence), ui::escape(&focus.advice)).as_str())
             .build();
         let icon = gtk::Image::from_icon_name("dialog-warning-symbolic");
         icon.add_css_class("warning");
@@ -247,7 +260,7 @@ fn show(t: &Target, written: &Written) {
         list.append(&row);
     }
     for strength in &review.strengths {
-        let row = adw::ActionRow::builder().title(escape(strength).as_str()).build();
+        let row = adw::ActionRow::builder().title(ui::escape(strength).as_str()).build();
         let icon = gtk::Image::from_icon_name("object-select-symbolic");
         icon.add_css_class("success");
         row.add_prefix(&icon);
@@ -261,8 +274,8 @@ fn show(t: &Target, written: &Written) {
         list.add_css_class("boxed-list");
         for r in &review.rewatch {
             let row = adw::ActionRow::builder()
-                .title(escape(&format!("Round {} at {}", r.round, r.time)).as_str())
-                .subtitle(escape(&r.why).as_str())
+                .title(ui::escape(&format!("Round {} at {}", r.round, r.time)).as_str())
+                .subtitle(ui::escape(&r.why).as_str())
                 .activatable(true)
                 .tooltip_text("Watch the round on the map")
                 .build();
@@ -284,7 +297,7 @@ fn show(t: &Target, written: &Written) {
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
         list.add_css_class("boxed-list");
         for (i, step) in review.plan.iter().enumerate() {
-            let row = adw::ActionRow::builder().title(escape(step).as_str()).build();
+            let row = adw::ActionRow::builder().title(ui::escape(step).as_str()).build();
             row.add_prefix(&ui::styled(&(i + 1).to_string(), &["heading", "numeric", "dim-label"]));
             list.append(&row);
         }

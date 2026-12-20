@@ -49,8 +49,8 @@ pub fn next_code(creds: &Credentials, known: &str) -> Result<Option<String>> {
     match response.status().as_u16() {
         200 | 202 => {}
         403 => bail!(
-            "Steam rejected the request (403): check `steam_api_key` and `auth_code`, \
-             and that `steam_id` is the account the auth code belongs to"
+            "Steam rejected the request (403): check the Steam Web API key and the match \
+             history authentication code, and that the SteamID64 is the account the code belongs to"
         ),
         412 => bail!(
             "Steam doesn't accept the share code {known} (412): it must be from one of \

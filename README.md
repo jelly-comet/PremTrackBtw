@@ -11,6 +11,7 @@ analysis on top.
 ```bash
 cargo install --path crates/cli        # installs the `cs2a` command
 cargo install --path crates/gnome      # optional: the `cs2a-gnome` desktop app (needs GTK 4 and libadwaita)
+                                       # both build llama.cpp for AI reviews; see "AI review"
 cs2a maps update                       # one-time: map meshes for line-of-sight metrics, radars for replays (~50 MB)
 
 cs2a analyze                           # newest demo in your CS2 replays folder (saved to history)
@@ -27,6 +28,7 @@ cs2a skills                            # percentile per skill and your focus are
 cs2a compare                           # vs the other players in your own matches
 cs2a deaths                            # how you died in your newest match, death by death
 cs2a review                            # an AI coach's review of your newest match (see "AI review")
+cs2a model pull                        # the AI model suggested for your graphics card
 cs2a compare --vs donk                 # vs one player's stored matches
 
 ```
@@ -57,20 +59,26 @@ total shots), so one short match can't skew them. Tracked metrics are defined in
 `cs2a fetch` finds matches you played since last time, downloads their demos
 from Valve into `~/.local/share/cs2-demo/demos`, and adds them to your history.
 
-**Setup (once):**
+**Setup (once)**, in the app's **Preferences → Steam** (Ctrl+,) or by hand:
 
-1. Run `cs2a fetch`. It creates `~/.config/cs2-demo/fetch.toml`, readable only by you.
-2. Fill it in:
+1. Fill in the settings. In the app the link buttons next to each field open
+   the page it comes from; by hand, run `cs2a fetch` once, which creates
+   `~/.config/cs2-demo/fetch.toml` (readable only by you), and fill that in:
    - `steam_api_key`: from https://steamcommunity.com/dev/apikey
    - `auth_code` and `known_share_code`: on Steam's
      [match history page](https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&issueid=128),
      create the authentication code and copy the share code of a recent match
    - `account_name`: your Steam login name
-3. Run `cs2a fetch` again in a terminal. Type your Steam password when asked,
-   then approve the login in the Steam mobile app (or type the Steam Guard code).
+   - `steam_id`: only if it isn't the account logged in to Steam on this computer
 
-After that, `cs2a fetch` logs in with a saved token (about 200 days) and won't
-ask again until it expires.
+   **Check with Steam** in the app asks the Steam Web API whether it accepts them.
+2. Log in once: **Log In** in the app, or `cs2a fetch` in a terminal. Type your
+   Steam password, then approve the login in the Steam mobile app or type the
+   Steam Guard code (from the app, or emailed).
+
+After that, fetching logs in with a saved token (about 200 days) and won't
+ask again until it expires. The app shows until when, and **Log Out** forgets
+it.
 
 **How it works:**
 
@@ -93,7 +101,8 @@ month, so fetch at least that often.
 - Only Valve matchmaking (Premier, Competitive, Wingman) has share codes.
   FACEIT matches aren't included.
 - Login data (`steam-login.json`, `steam-guard.json`) is kept in
-  `~/.local/share/cs2-demo/`, readable only by you. Your password is never stored.
+  `~/.local/share/cs2-demo/`, readable only by you. Your password is never
+  stored, by the app or the command.
 
 ## Skills and focus areas
 
@@ -139,11 +148,10 @@ analyzed again: `cs2a import` does that for every demo it finds.
 ## AI review
 
 `cs2a review` has an AI coach review one match (`cs2a review 3` for your
-third-newest). By default that is **Claude**, through the
-[Claude Code](https://claude.com/claude-code) command and the account it is
-signed in with (`claude auth login`), so reviews count against that account's
-usage. Claude gets the match's stats, every skill against your earlier matches
-(`--last`) and its rank among the players in your matches (as in `cs2a skills`), every
+third-newest). The model runs on this computer with
+[llama.cpp](https://github.com/ggml-org/llama.cpp), so nothing leaves it. It
+gets the match's stats, every skill against your earlier matches (`--last`)
+and its rank among the players in your matches (as in `cs2a skills`), every
 round, and every one of your deaths as `cs2a deaths` shows them. It writes:
 
 - a summary of how the match went;
@@ -154,67 +162,89 @@ round, and every one of your deaths as `cs2a deaths` shows them. It writes:
 - a short plan for the next match.
 
 ```bash
-cs2a review                    # Claude Sonnet
-cs2a review --model opus       # a stronger, slower model
+cs2a model pull                # the model suggested for your graphics card
+cs2a review                    # review your newest match with the default model
 cs2a review --fresh            # write a new one instead of showing the saved one
 cs2a review --facts            # print exactly what the model is given, and stop
+cs2a review --model gemma-12b-q3   # another model, or the path of a .gguf file
 ```
 
-Claude runs without tools and without your own Claude Code setup: it gets the
-facts and returns the review. Other players appear as "Enemy 1" or
-"Teammate 2"; their names are not sent. Numbers in a review that aren't in the
-facts are flagged below it.
+Other players appear as "Enemy 1" or "Teammate 2"; their names aren't in
+the facts. Numbers in a review that aren't in the facts are flagged below it.
+
+**Models.** Two are known to write full reviews, both Gemma 4 12B from
+unsloth on Hugging Face:
+
+| Name | File | Suggested for | Video memory for a review |
+|---|---|---|---|
+| `gemma-12b` | 4-bit (QAT), 6.7 GB | 12 GB of video memory or more | about 7.4 GB; 7.9 GB with notes filling 32k |
+| `gemma-12b-q3` | 3-bit, 6.0 GB | 8 GB | about 6.6 GB; about 7 GB with notes filling 32k |
+
+The 3-bit one finds the same patterns; its advice is a little more generic.
+A review takes about 25 seconds on an RTX 4080. The memory figures are
+measured on top of what the desktop already uses. `cs2a model list` shows
+your graphics card, which model it suggests and what is installed. A
+download that breaks off continues where it stopped, and the file is checked
+against its checksum. The model is loaded for the one review and unloaded
+again, so it doesn't hold video memory while you play.
+
+**Your own model files.** Any chat model in GGUF format works:
+
+```bash
+cs2a model add ~/models/some-model.gguf          # --full for a full review
+cs2a model test ~/models/some-model.gguf         # does this build's llama.cpp run it?
+cs2a model default ~/models/some-model.gguf      # or a name; --clear for the best installed
+cs2a model remove ~/models/some-model.gguf       # forget it (the file stays)
+```
+
+A model file of your own writes a brief review (a summary, up to three things
+to work on and what went well, from the match's stats and a summary of where
+and how you died) unless it is added with `--full`: only models of about 12B
+parameters or more handle every round and death. `.gguf` files put in
+`~/.local/share/cs2-demo/models` are found without adding them. These
+settings live in `~/.config/cs2-demo/ai.toml`, shared with the app.
 
 **How you died, and where.** Fixed rules label each of your deaths with what
 it shows, such as "caught by an enemy who saw you first", "no teammate close
 enough to trade you" or "died with a flash, HE or molotov unused"; `cs2a
 deaths` prints them too. On the Active Duty maps (Ancient, Anubis, Cache,
-Dust II, Inferno, Mirage and Nuke) the review also gets what each place in
+Dust II, Inferno, Mirage and Nuke) a full review also gets what each place in
 your deaths is, how to play it on the side you were on, and notes on the
 angles you were shot from. The guides are keyed by the game's own place names
 and live in `crates/cli/knowledge/`.
 
-**Coaching knowledge.** Every `.md` or `.txt` file in
-`~/.local/share/cs2-demo/knowledge/` is given to Claude with each match, as
-reference to explain what it sees and choose advice from: map callouts and
-default setups, utility line-ups, your role, what you are working on.
+**Coaching notes.** Every `.md` or `.txt` file in
+`~/.local/share/cs2-demo/knowledge/` is given to the model with each full
+review, as reference to explain what it sees and choose advice from: map
+callouts and default setups, utility line-ups, your role, what you are
+working on. What doesn't fit the context next to the match is cut off. The
+context is 32,768 tokens unless set otherwise (`context` in `ai.toml`, or the
+app's preferences); a 30-round match takes about 13,000 of them with the
+answer, so the rest is room for notes. More context takes more video
+memory and time only when your notes fill it: with the 4-bit model, a review
+with 128k of notes took 8.5 GB and almost two minutes. On an 8 GB card stay at
+24k or 32k; if a review fails for lack of memory, pick 24k.
 
-**A local model instead.** Nothing leaves your machine. Gemma 4 12B gets the
-same facts and instructions as Claude and writes the same kind of review, if
-a shallower one: it finds fewer patterns, and its advice is less tied to the
-map. It doesn't get the reference knowledge. A smaller model, or a model file
-of your own, writes a brief review: a summary, up to three things to work on
-and what went well, from the match's stats and a summary of where and how
-you died. It needs a build that compiles
-[llama.cpp](https://github.com/ggml-org/llama.cpp), which takes about two
-minutes the first time. It runs the model on any GPU through Vulkan, which
-needs the Vulkan and SPIR-V headers and the `glslc` shader compiler
-(`install.sh --features vulkan --check` says what's missing):
+**Building.** Both programs build llama.cpp by default and run the model on
+any GPU through Vulkan, which needs the Vulkan and SPIR-V headers and the
+`glslc` shader compiler (`install.sh --check` says what's missing). The
+first build compiles llama.cpp, which takes about two minutes:
 
 ```bash
-cargo install --path crates/cli --features vulkan   # GPU
-cargo install --path crates/cli --features ai       # CPU only (slow)
-
-cs2a model pull                # Gemma 4 12B, 6.7 GB; needs about 8 GB of video memory
-cs2a model list                # known models and which are installed
-cs2a review --model gemma-12b  # or the path of any chat model in GGUF format
+cargo install --path crates/cli                                  # GPU (Vulkan)
+cargo install --path crates/cli --no-default-features --features ai   # CPU only (slow)
+cargo install --path crates/cli --no-default-features            # no AI reviews
 ```
-
-A local model is also what `cs2a review` uses when Claude Code isn't installed.
-A download that breaks off continues where it stopped, and the file is checked
-against its checksum. The model is loaded for the one review and unloaded
-again, so it doesn't hold video memory while you play.
 
 Reviews are saved in the match database per model and comparison, so asking
 again shows the saved one at once.
 
 The desktop app shows the same on a match's page, in an **AI review** group
 for the player picked: the saved review, or a button to write one. A dropdown
-in the group's header picks who writes it (Claude Sonnet, Opus, Fable or
-Haiku, or an installed local model); the app remembers the choice, and each
-model keeps its own review of a match. It takes
-the same build features for local models (`cargo install --path crates/gnome
---features vulkan`).
+in the group's header picks another installed model for that match; each
+model keeps its own review of a match. Downloading models, adding your own,
+testing them and picking the default are under **Preferences → AI Models**
+(Ctrl+,).
 
 ## Older matches
 
@@ -267,7 +297,7 @@ first time you open a replay, or with `cs2a maps update`.
 The **Sync** button in the header (Ctrl+S) does what `cs2a fetch` does from the
 app: it downloads your new matchmaking demos, analyzes them, analyzes saved
 matches again if an update changed the analysis. It never asks for your Steam password: if the
-saved login has expired, run `cs2a fetch` in a terminal once. While CS2 is
+saved login has expired, log in again under Preferences → Steam. While CS2 is
 running it fetches nothing, because fetching logs your account in and
 could drop you from a match, and it leaves saved matches for the next sync,
 because analyzing them all again takes every core for minutes. When fetching fails (no `fetch.toml`, no
@@ -278,6 +308,14 @@ The player button at the top left (Ctrl+P) switches to anyone in your
 database. Matches added by `cs2a fetch` or `cs2a import` show up in the
 open app by themselves, a moment after they are saved. It reads `CS2A_DB` like the CLI
 and remembers its choices in `~/.config/cs2-demo/app.json`.
+
+**Preferences** (Ctrl+, or the main menu) has two pages. **Steam** holds the
+settings Sync needs, a check of them with Steam, and the Steam login (see
+"Fetching your demos"). **AI Models** shows your graphics card, downloads the
+model suggested for it (or the other one), tests model files with this
+build's llama.cpp, adds model files from anywhere, and picks the default model
+and the context size; it also opens the folder for your coaching notes. A
+download carries on when the preferences are closed.
 
 To install or update both programs, with a launcher in the app grid:
 

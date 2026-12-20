@@ -22,8 +22,11 @@ pub struct Model {
     pub url: &'static str,
     pub size: u64,
     pub sha256: &'static str,
-    /// The review it writes: a full one, like Claude's, needs a model this
-    /// strong. Model files of your own get the brief one.
+    /// The video memory it is suggested for, in GB: the model and a full
+    /// review's context fit with room left for the desktop.
+    pub video_memory: u64,
+    /// The review it writes: a full one needs a model this strong. Model
+    /// files of your own get the brief one unless you say otherwise.
     pub depth: Depth,
 }
 
@@ -32,26 +35,38 @@ pub static MODELS: &[Model] = &[
     Model {
         name: "gemma-12b",
         title: "Gemma 4 12B (4-bit)",
-        note: "Best reviews, as full as Claude's; about 8 GB of video memory, 25 s a review on an RTX 4080",
+        note: "The best reviews; for graphics cards with 12 GB of video memory or more",
         file: "gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",
         url: "https://huggingface.co/unsloth/gemma-4-12B-it-qat-GGUF/resolve/\
               980b060c40a8539ac159e0501a3e0f66a6365af3/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",
         size: 6_716_356_800,
         sha256: "90fd44e29e0d7cffeb0fd00dc73cfdab9ed0b0e95306ecf7821ea634c940c370",
+        video_memory: 12,
         depth: Depth::Full,
     },
     Model {
-        name: "nemotron-4b",
-        title: "Nemotron 3.5 Bolt E4B (4-bit)",
-        note: "Smaller and faster, but its reviews are brief and mostly repeat the numbers",
-        file: "NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf",
-        url: "https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/\
-              b738967d6da3441a7d1c71fcec15e49e32e16ecd/NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf",
-        size: 5_060_482_240,
-        sha256: "84ff34f5834b929043f5ae74799e8d562d4056998f6a5923ceb44831e8ad84d6",
-        depth: Depth::Brief,
+        name: "gemma-12b-q3",
+        title: "Gemma 4 12B (3-bit)",
+        note: "The same model, smaller; for graphics cards with 8 GB of video memory",
+        file: "gemma-4-12b-it-UD-Q3_K_XL.gguf",
+        url: "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/\
+              fc034cfff751157913579611efad8462ac1be606/gemma-4-12b-it-UD-Q3_K_XL.gguf",
+        size: 6_022_684_480,
+        sha256: "30adc491834f9e57625331b5ae2a51d59a817458d6d9406eca4fd71ff88b9295",
+        video_memory: 8,
+        depth: Depth::Full,
     },
 ];
+
+/// The known model to suggest for `gpu`: the best one its video memory
+/// fits. With less than any needs, or when there is no card, the smallest.
+pub fn suggested(gpu: Option<&crate::local::Gpu>) -> &'static Model {
+    let smallest = MODELS.iter().min_by_key(|m| m.video_memory).expect("known models");
+    let Some(gpu) = gpu else { return smallest };
+    // A card sold as 8 GB reports a little less.
+    let gb = gpu.gigabytes().round() as u64;
+    MODELS.iter().find(|m| m.video_memory <= gb).unwrap_or(smallest)
+}
 
 pub fn find(name: &str) -> Result<&'static Model> {
     MODELS.iter().find(|m| m.name.eq_ignore_ascii_case(name)).with_context(|| {
@@ -81,7 +96,8 @@ impl Model {
     }
 }
 
-/// Other model files in `dir`: ones you put there yourself.
+/// Other model files in `dir`: ones you put there yourself. Model files
+/// elsewhere are listed in the AI settings ([`crate::ai::Config::models`]).
 pub fn others(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|d| d.filter_map(|e| Some(e.ok()?.path())).collect())
@@ -97,28 +113,90 @@ pub fn others(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The model `cs2a review` uses when none is named: the best known model
-/// that is installed, else the only other model file in `dir`.
-pub fn default_model(dir: &Path) -> Result<PathBuf> {
+/// Model files of your own: the [`others`] in `dir`, then those added in the
+/// settings, each once. Added files may be missing.
+pub fn own(dir: &Path, config: &crate::ai::Config) -> Vec<PathBuf> {
+    let mut files = others(dir);
+    for custom in &config.models {
+        if !files.contains(&custom.path) {
+            files.push(custom.path.clone());
+        }
+    }
+    files
+}
+
+/// The model `cs2a review` uses when none is named and none is set as the
+/// default: the best known model that is installed, else the only other
+/// model file there is, in `dir` or added in the settings.
+pub fn default_model(dir: &Path, config: &crate::ai::Config) -> Result<PathBuf> {
     if let Some(model) = MODELS.iter().find(|m| m.installed(dir)) {
         return Ok(model.path(dir));
     }
-    match others(dir).as_slice() {
+    let mut files = own(dir, config);
+    files.retain(|p| p.is_file());
+    match files.as_slice() {
         [one] => Ok(one.clone()),
         [] => bail!("no model installed: run `cs2a model pull`, or pass a .gguf file with --model"),
-        many => bail!("{} models in {}; pick one with --model or CS2A_MODEL", many.len(), dir.display()),
+        many => bail!("{} model files; pick one with `cs2a model default` or --model", many.len()),
     }
 }
 
-/// The model file for `--model`: a known model's name, or a path.
+/// The model file for `--model`: a known model's name, or a path. A path
+/// comes back absolute, as the settings keep added model files.
 pub fn resolve(dir: &Path, model: &str) -> Result<PathBuf> {
     let Ok(known) = find(model) else {
-        return Ok(PathBuf::from(model));
+        return Ok(std::path::absolute(model).unwrap_or_else(|_| PathBuf::from(model)));
     };
     if !known.installed(dir) {
         bail!("{} isn't installed: run `cs2a model pull {}`", known.title, known.name);
     }
     Ok(known.path(dir))
+}
+
+/// What [`test`] found.
+pub struct Tested {
+    /// Whether the model ran on the graphics card.
+    pub gpu: bool,
+    pub load_seconds: f64,
+    pub answer_seconds: f64,
+    /// The longest context the model was trained on, in tokens.
+    pub trained_context: u32,
+}
+
+impl Tested {
+    /// "loaded in 4.2 s on the graphics card, answered in 1.1 s"
+    pub fn summary(&self) -> String {
+        format!(
+            "loaded in {:.1} s on the {}, answered in {:.1} s",
+            self.load_seconds,
+            if self.gpu { "graphics card" } else { "processor (slow)" },
+            self.answer_seconds
+        )
+    }
+}
+
+/// Load the model file at `path` with this build's llama.cpp and have it
+/// answer a tiny request, to show it works. Takes as long as loading it.
+#[cfg(feature = "ai")]
+pub fn test(path: &Path) -> Result<Tested> {
+    use std::time::Instant;
+    let started = Instant::now();
+    let options = cs2_coach::Options { context: 4096, ..Default::default() };
+    let coach = cs2_coach::Coach::load(path, options)?;
+    let load_seconds = started.elapsed().as_secs_f64();
+    let started = Instant::now();
+    coach.smoke_test()?;
+    Ok(Tested {
+        gpu: coach.gpu(),
+        load_seconds,
+        answer_seconds: started.elapsed().as_secs_f64(),
+        trained_context: coach.trained_context(),
+    })
+}
+
+#[cfg(not(feature = "ai"))]
+pub fn test(_: &Path) -> Result<Tested> {
+    bail!("{}", crate::review::NO_LLAMA)
 }
 
 /// What [`pull`] is doing, in bytes done of the file's size.
@@ -129,7 +207,14 @@ pub enum Progress {
 
 /// Download `model` into `dir`, picking up where an earlier try stopped, and
 /// check it against its checksum. Does nothing if it is already there.
-pub fn pull(dir: &Path, model: &Model, mut progress: impl FnMut(Progress)) -> Result<PathBuf> {
+/// Setting `cancel` stops it, keeping what was downloaded for the next try.
+pub fn pull(
+    dir: &Path,
+    model: &Model,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut progress: impl FnMut(Progress),
+) -> Result<PathBuf> {
+    use std::sync::atomic::Ordering;
     let (target, part) = (model.path(dir), model.part(dir));
     if model.installed(dir) {
         return Ok(target);
@@ -155,6 +240,10 @@ pub fn pull(dir: &Path, model: &Model, mut progress: impl FnMut(Progress)) -> Re
         let mut body = response.body_mut().with_config().limit(model.size - have).reader();
         let mut buffer = vec![0u8; 1 << 20];
         loop {
+            if cancel.load(Ordering::Relaxed) {
+                file.sync_all()?;
+                bail!("the download was stopped; it continues from here next time");
+            }
             let n = body.read(&mut buffer).context("the download broke off; run it again to continue")?;
             if n == 0 {
                 break;
@@ -174,6 +263,9 @@ pub fn pull(dir: &Path, model: &Model, mut progress: impl FnMut(Progress)) -> Re
     let mut buffer = vec![0u8; 1 << 20];
     let mut checked = 0;
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            bail!("the download was stopped before its checksum was checked");
+        }
         let n = reader.read(&mut buffer)?;
         if n == 0 {
             break;
@@ -218,23 +310,38 @@ mod tests {
         File::create(model.path(dir)).unwrap().set_len(model.size).unwrap();
     }
 
+    /// Settings with `paths` added as model files.
+    fn added(paths: &[&Path]) -> crate::ai::Config {
+        let mut config = crate::ai::Config::default();
+        for path in paths {
+            config.add_model(path.to_path_buf(), false);
+        }
+        config
+    }
+
     #[test]
     fn default_prefers_the_best_installed_model() -> Result<()> {
         let dir = temp_dir("default");
-        assert!(default_model(&dir).is_err(), "nothing installed");
+        let none = added(&[]);
+        assert!(default_model(&dir, &none).is_err(), "nothing installed");
 
         std::fs::write(dir.join("mine.gguf"), b"x")?;
         std::fs::write(dir.join("mmproj-mine.gguf"), b"x")?;
-        assert_eq!(default_model(&dir)?, dir.join("mine.gguf"), "the only model, ignoring mmproj");
+        assert_eq!(default_model(&dir, &none)?, dir.join("mine.gguf"), "the only model, ignoring mmproj");
+        let elsewhere = temp_dir("default-elsewhere").join("theirs.gguf");
+        std::fs::write(&elsewhere, b"x")?;
+        assert!(default_model(&dir, &added(&[&elsewhere])).is_err(), "two to pick from");
+        assert!(default_model(&dir, &added(&[&dir.join("mine.gguf")])).is_ok(), "the same file counts once");
 
         fake(&dir, &MODELS[1]);
-        assert_eq!(default_model(&dir)?, MODELS[1].path(&dir), "a known model beats an unknown one");
+        assert_eq!(default_model(&dir, &added(&[&elsewhere]))?, MODELS[1].path(&dir), "a known model beats an unknown one");
         fake(&dir, &MODELS[0]);
-        assert_eq!(default_model(&dir)?, MODELS[0].path(&dir));
+        assert_eq!(default_model(&dir, &none)?, MODELS[0].path(&dir));
 
         // A cut-off file under the final name doesn't count.
         File::create(MODELS[0].path(&dir))?.set_len(10)?;
-        assert_eq!(default_model(&dir)?, MODELS[1].path(&dir));
+        assert_eq!(default_model(&dir, &none)?, MODELS[1].path(&dir));
+        std::fs::remove_dir_all(elsewhere.parent().unwrap())?;
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
@@ -250,6 +357,17 @@ mod tests {
         assert!(!MODELS[0].installed(&dir));
         std::fs::remove_dir_all(dir)?;
         Ok(())
+    }
+
+    #[test]
+    fn suggests_the_best_model_the_card_fits() {
+        const GB: u64 = 1 << 30;
+        let card = |memory| suggested(Some(&crate::local::Gpu { name: "card".into(), memory })).name;
+        assert_eq!(card(16 * GB), "gemma-12b");
+        assert_eq!(card(12 * GB - (200 << 20)), "gemma-12b", "a 12 GB card reports a little less");
+        assert_eq!(card(8 * GB), "gemma-12b-q3");
+        assert_eq!(card(6 * GB), "gemma-12b-q3", "nothing fits: the smallest");
+        assert_eq!(suggested(None).name, "gemma-12b-q3");
     }
 
     #[test]

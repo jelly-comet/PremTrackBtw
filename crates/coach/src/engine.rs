@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, Result, anyhow, bail};
-use llama_cpp_2::context::params::LlamaContextParams;
+use llama_cpp_2::context::params::{KvCacheType, LlamaContextParams};
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
@@ -31,11 +31,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        // A full review's prompt comes to 7,000 tokens for a short match and
-        // 12,700 for a 30-round one with 24 deaths (about 300 more a round).
-        // 32k leaves room for overtime and long matches; Gemma 4 12B (4-bit)
-        // then takes at most about 8 GB of video memory.
-        Options { gpu_layers: 999, context: 32768, temperature: 0.4, seed: 1 }
+        Options { gpu_layers: 999, context: crate::DEFAULT_CONTEXT, temperature: 0.4, seed: 1 }
     }
 }
 
@@ -65,13 +61,61 @@ impl Coach {
         let backend = LlamaBackend::init().context("couldn't start llama.cpp")?;
         let params = LlamaModelParams::default().with_n_gpu_layers(options.gpu_layers);
         let model = LlamaModel::load_from_file(&backend, model, &params)
-            .with_context(|| format!("couldn't load the model {}", model.display()))?;
+            .with_context(|| {
+                format!(
+                    "couldn't load the model {}: it may not fit the graphics card's free memory, \
+                     or not be a model this llama.cpp can read",
+                    model.display()
+                )
+            })?;
         Ok(Coach { model, backend, options, _only_one: only_one })
     }
 
     /// Whether this build can put the model on a GPU.
     pub fn gpu(&self) -> bool {
         self.backend.supports_gpu_offload()
+    }
+
+    /// The most tokens a prompt and its answer may take together: the
+    /// configured limit, or less if the model was trained on a shorter context.
+    pub fn context(&self) -> u32 {
+        match self.trained_context() {
+            0 => self.options.context,
+            trained => self.options.context.min(trained),
+        }
+    }
+
+    /// The longest context the model was trained on, in tokens.
+    pub fn trained_context(&self) -> u32 {
+        self.model.n_ctx_train()
+    }
+
+    /// How many tokens `text` takes, as plain text.
+    pub fn count_tokens(&self, text: &str) -> usize {
+        self.model.vocab().tokenize(text.as_bytes(), false, false).len()
+    }
+
+    /// Have the model answer a tiny request in JSON, to show that this build
+    /// of llama.cpp can run it: its chat template works and it follows a
+    /// schema.
+    pub fn smoke_test(&self) -> Result<()> {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": { "answer": { "type": "string", "maxLength": 40 } },
+            "required": ["answer"],
+            "additionalProperties": false,
+        });
+        let answer = self.generate_json(
+            "Reply with a JSON object whose `answer` is a short greeting to a Counter-Strike player.",
+            &schema,
+            64,
+            |_| {},
+        )?;
+        let parsed: serde_json::Value = serde_json::from_str(&answer).context("the answer wasn't JSON")?;
+        if !parsed["answer"].is_string() {
+            bail!("the answer didn't follow the schema: {answer}");
+        }
+        Ok(())
     }
 
     /// `prompt` as one user message in the model's own chat format, ready for
@@ -126,11 +170,11 @@ impl Coach {
         let add_bos = bos.is_empty() || !text.starts_with(&bos);
         let tokens = vocab.tokenize(text.as_bytes(), add_bos, true);
         let budget = tokens.len() as u32 + max_tokens;
-        if budget > o.context {
+        if budget > self.context() {
             bail!(
                 "the prompt is {} tokens, which with a {max_tokens}-token answer doesn't fit the {}-token context",
                 tokens.len(),
-                o.context
+                self.context()
             );
         }
 
@@ -139,11 +183,36 @@ impl Coach {
         // those layers unless told not to, which only pays when a cached prompt
         // is reused, and we never reuse one. For Gemma 4 12B at a full
         // review's size that's gigabytes of video memory.
-        let params = LlamaContextParams::default()
-            .with_n_ctx(NonZeroU32::new(budget))
-            .with_n_batch(budget)
-            .with_swa_full(false);
-        let mut ctx = self.model.new_context(&self.backend, params).context("couldn't create a context")?;
+        //
+        // The cache is kept in 8 bits instead of 16, which halves its memory
+        // for a barely measurable change in the answer, and the prompt is
+        // read 256 tokens at a time instead of 512. With both, Gemma 4 12B
+        // (3-bit) writes a full review in 6.7 GB of video memory instead of
+        // 7.3, which is what lets it run on an 8 GB card next to a desktop.
+        //
+        // llama.cpp refuses an 8-bit cache for models whose attention heads
+        // aren't a multiple of its 32-value blocks; those get the usual 16 bits.
+        let params = |cache: Option<KvCacheType>| {
+            let params = LlamaContextParams::default()
+                .with_n_ctx(NonZeroU32::new(budget))
+                .with_n_batch(budget)
+                .with_n_ubatch(256)
+                .with_swa_full(false);
+            match cache {
+                Some(cache) => params.with_type_k(cache).with_type_v(cache),
+                None => params,
+            }
+        };
+        let ctx = match self.model.new_context(&self.backend, params(Some(KvCacheType::Q8_0))) {
+            Ok(ctx) => Ok(ctx),
+            Err(_) => self.model.new_context(&self.backend, params(None)),
+        };
+        let mut ctx = ctx.with_context(|| {
+            format!(
+                "couldn't make room for {budget} tokens: the graphics card may be out of memory \
+                 (a smaller context size or a smaller model needs less)"
+            )
+        })?;
 
         let grammar = json_schema_to_grammar(&schema.to_string()).context("bad JSON schema")?;
         let mut rules = LlamaSampler::grammar(&self.model, &grammar, "root").context("bad grammar")?;
@@ -158,7 +227,8 @@ impl Coach {
         for (i, token) in tokens.iter().enumerate() {
             batch.add(*token, i as i32, &[0], i == last)?;
         }
-        ctx.decode(&mut batch).context("the model failed on the prompt")?;
+        ctx.decode(&mut batch)
+            .context("the model failed on the prompt; the graphics card may be out of memory")?;
 
         let mut answer = String::new();
         // Bytes of a character split across tokens, held back until it is whole.

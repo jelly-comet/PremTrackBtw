@@ -5,8 +5,9 @@
 #   install.sh --cli      CLI only (no GTK needed)
 #   install.sh --check    only check prerequisites, install nothing
 #   install.sh --uninstall
-#   install.sh --features vulkan  with the AI coach on the GPU (any make), or
-#                                 ai for CPU only; goes with the default mode or --cli
+#   install.sh --features ai      the AI coach on the CPU only, or none for no AI
+#                                 coach; the default, vulkan, runs it on the GPU
+#                                 (any make). Goes with the default mode or --cli
 #
 # Run from anywhere; paths are resolved from the repo root.
 set -euo pipefail
@@ -18,26 +19,27 @@ desktop="$apps_dir/$app_id.desktop"
 cargo_bin="${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin"
 
 mode="all"
-features=""
+features="vulkan"
 while [ $# -gt 0 ]; do
   case "$1" in
     --cli) mode="cli" ;;
     --check) mode="check" ;;
     --uninstall) mode="uninstall" ;;
     --features)
-      [ $# -ge 2 ] || { echo "--features needs a value: vulkan or ai" >&2; exit 2; }
+      [ $# -ge 2 ] || { echo "--features needs a value: vulkan, ai or none" >&2; exit 2; }
       features="$2"; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
 done
+# Both crates take the same features; vulkan (their default) and ai compile
+# llama.cpp into them.
 case "$features" in
-  ""|vulkan|ai) ;;
-  *) echo "unknown feature: $features (use vulkan or ai)" >&2; exit 2 ;;
+  vulkan) feature_args=() ;;
+  ai) feature_args=(--no-default-features --features ai) ;;
+  none) feature_args=(--no-default-features) ;;
+  *) echo "unknown feature: $features (use vulkan, ai or none)" >&2; exit 2 ;;
 esac
-# Both crates take the same feature; it compiles llama.cpp into them.
-feature_args=()
-[ -n "$features" ] && feature_args=(--features "$features")
 
 if [ "$mode" = uninstall ]; then
   for pkg in cs2-gnome cs2-cli; do
@@ -72,7 +74,7 @@ if [ "$mode" != cli ]; then
       "Arch: pacman -S libadwaita · Fedora: dnf install libadwaita-devel · Debian/Ubuntu: apt install libadwaita-1-dev"
   fi
 fi
-if [ -n "$features" ]; then
+if [ "$features" != none ]; then
   need cmake "$(has cmake)" "install cmake (llama.cpp is built with it)"
   need "a C++ compiler" "$(has c++)" "Arch: pacman -S base-devel · Fedora: dnf install gcc-c++ · Debian/Ubuntu: apt install build-essential"
 fi

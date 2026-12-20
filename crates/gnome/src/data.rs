@@ -187,7 +187,7 @@ pub fn skills(db: &Path, steamid: u64, last: usize) -> Result<skills::Report> {
 
 /// What the match page's "AI review" group has to show.
 pub enum ReviewState {
-    /// There is nothing to write one with: neither Claude Code nor a local model.
+    /// There is nothing to write one with: no model, or a build without llama.cpp.
     NoEngine(String),
     /// None written yet; `engine` would write it.
     Ready(cs2_cli::review::Engine),
@@ -205,7 +205,7 @@ fn review_facts(
     engine: &cs2_cli::review::Engine,
 ) -> Result<cs2_cli::review::Facts> {
     use cs2_cli::review::{Which, facts};
-    facts(store, steamid, Which::Id(match_id), 10, engine.depth())
+    facts(store, steamid, Which::Id(match_id), 10, engine.depth)
 }
 
 /// The engine for the model picked in the app, or the default when none is
@@ -216,9 +216,25 @@ pub fn review_engine(model: Option<&str>) -> Result<cs2_cli::review::Engine> {
 }
 
 pub fn review_state(db: &Path, match_id: i64, steamid: u64, model: Option<&str>) -> Result<ReviewState> {
+    if !cs2_cli::review::CAN_RUN_MODELS {
+        return Ok(ReviewState::NoEngine(
+            "This build of cs2a can't run models. Install it with the default features, which \
+             include llama.cpp on the graphics card (Vulkan)."
+                .into(),
+        ));
+    }
     let engine = match review_engine(model) {
         Ok(engine) => engine,
-        Err(e) => return Ok(ReviewState::NoEngine(format!("{e:#}"))),
+        Err(e) => {
+            // Nothing installed is the usual reason; anything else (settings
+            // that don't read, several model files and no default) is said as it is.
+            let nothing_installed = cs2_cli::ai::Config::load().is_ok() && cs2_cli::review::Engine::choices().is_empty();
+            return Ok(ReviewState::NoEngine(if nothing_installed {
+                "No model installed yet. Download one under Preferences → AI models (Ctrl+,).".into()
+            } else {
+                format!("{e:#}")
+            }));
+        }
     };
     let store = open(db)?;
     let facts = review_facts(&store, match_id, steamid, &engine)?;
@@ -228,8 +244,8 @@ pub fn review_state(db: &Path, match_id: i64, steamid: u64, model: Option<&str>)
     })
 }
 
-/// Write and save a new review, counting the pieces of text a local model
-/// has written in `progress` (Claude answers all at once).
+/// Write and save a new review, counting the pieces of text the model has
+/// written in `progress`.
 pub fn write_review(
     db: &Path,
     match_id: i64,

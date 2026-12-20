@@ -10,16 +10,18 @@ name = "cs2a-gnome"
 path = "src/main.rs"
 
 [features]
-# AI reviews on the match page from a local model instead of Claude.
-# Building it compiles llama.cpp, so it is off by default. `vulkan` runs the
-# model on the GPU; plain `ai` runs it on the CPU.
+# AI reviews on the match page, by a model run with llama.cpp. `vulkan` (the
+# default) runs it on the GPU, any make; plain `ai` runs it on the CPU.
+# `--no-default-features` builds without llama.cpp and AI reviews.
+default = ["vulkan"]
 ai = ["cs2-cli/ai"]
 vulkan = ["ai", "cs2-cli/vulkan"]
 
 [dependencies]
 cs2-analysis = { path = "../analysis" }
-cs2-cli = { path = "../cli" }
+cs2-cli = { path = "../cli", default-features = false }
 cs2-store = { path = "../store" }
+cs2-fetch = { path = "../fetch" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

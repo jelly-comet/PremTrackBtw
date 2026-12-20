@@ -708,6 +708,7 @@ name = "cs2-fetch"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bzip2",
  "futures-util",
  "num-bigint",
@@ -727,6 +728,7 @@ dependencies = [
  "anyhow",
  "cs2-analysis",
  "cs2-cli",
+ "cs2-fetch",
  "cs2-store",
  "dirs",
  "glib-build-tools",
