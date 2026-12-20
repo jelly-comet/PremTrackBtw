@@ -29,10 +29,10 @@ const AVERAGE_ADR: f32 = 79.0;
 const AVERAGE_SURVIVAL: f32 = 0.28;
 const AVERAGE_KAST: f32 = 70.6;
 const AVERAGE_MULTI_KILLS: f32 = 0.24;
-const AVERAGE_IMPACT: f32 = 0.44;
+pub const AVERAGE_IMPACT: f32 = 0.44;
 /// Points of impact rating that move the swing sub-rating by 1: it then
 /// spreads about as wide as the kills one.
-const IMPACT_PER_POINT: f32 = 18.0;
+pub const IMPACT_PER_POINT: f32 = 18.0;
 /// Equipment below this is counted as this: a knife and a default pistol.
 const LEAST_EQUIPMENT: f32 = 200.0;
 /// How far the equipment gap can scale one kill or death.
@@ -165,7 +165,7 @@ mod tests {
         let timeline = Timeline { rounds, deaths };
         let average = PlayerStats { adr: 79.0, kast: 70.6, ..Default::default() };
         let stats: HashMap<u64, &PlayerStats> = [(1, &average), (2, &average)].into();
-        let impact: HashMap<u64, ImpactStats> = [(1, ImpactStats { rounds: 100, win_prob_added: 0.44, rating: 0.44 })].into();
+        let impact: HashMap<u64, ImpactStats> = [(1, ImpactStats { rounds: 100, win_prob_added: 0.44, rating: 0.44, ..Default::default() })].into();
 
         let ratings = compute(&timeline, &stats, &impact);
         let r = ratings[&1];

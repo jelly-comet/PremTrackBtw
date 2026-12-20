@@ -202,7 +202,7 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
             if let Some(p) = ids.get(row.index() as usize).and_then(|id| m.players.iter().find(|p| p.steamid == *id))
                 && let Some(app) = weak.upgrade()
             {
-                panel.set_child(Some(&player_panel(p, s.as_deref(), &app, m.id)));
+                panel.set_child(Some(&player_panel(p, &m.players, s.as_deref(), &app, m.id)));
             }
         });
         b.append(&list);
@@ -212,13 +212,14 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
     root.append(&ui::styled("Pick a player to see their breakdown.", &["dim-label", "caption"]));
     let focus = m.players.iter().find(|p| Some(p.steamid) == me).or(m.players.first());
     if let Some(p) = focus {
-        panel.set_child(Some(&player_panel(p, s.as_deref(), app, m.id)));
+        panel.set_child(Some(&player_panel(p, &m.players, s.as_deref(), app, m.id)));
     }
     root.append(&panel);
     ui::page(&root, 1200).upcast()
 }
 
-fn player_panel(r: &PlayerReport, s: Option<&Summary>, app: &Rc<App>, match_id: i64) -> gtk::Widget {
+/// `players` are everyone in the match, for the names in the breakdowns.
+fn player_panel(r: &PlayerReport, players: &[PlayerReport], s: Option<&Summary>, app: &Rc<App>, match_id: i64) -> gtk::Widget {
     let mine = s.filter(|s| s.steamid == r.steamid && s.matches.len() > 1);
     let values = Values::of([r]);
     let b = ui::vbox(12);
@@ -251,6 +252,10 @@ fn player_panel(r: &PlayerReport, s: Option<&Summary>, app: &Rc<App>, match_id: 
         });
         let parts = ui::flow();
         for (name, part, weight) in rating.parts() {
+            if name == "Round swing" {
+                ui::flow_add(&parts, &super::swing::tile(r, players, part, weight), 150);
+                continue;
+            }
             let note = ui::styled(&format!("{:.0}% of the rating", weight * 100.0), &["caption", "dim-label"]);
             let value = ui::rating_label(Some(f64::from(part)), &format!("{part:.2}"), &["value", "numeric"]);
             ui::flow_add(&parts, &ui::tile_with(name, &value, &note.upcast()), 150);
@@ -262,8 +267,7 @@ fn player_panel(r: &PlayerReport, s: Option<&Summary>, app: &Rc<App>, match_id: 
     g.add(&ui::insights_list(&r.insights.iter().collect::<Vec<_>>(), "No insights."));
     b.append(&g);
 
-    let areas = ui::flow();
-    areas.set_max_children_per_line(3);
+    let mut groups = Vec::new();
     for area in AREAS {
         let g = ui::group(ui::area_name(area), None);
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
@@ -283,8 +287,9 @@ fn player_panel(r: &PlayerReport, s: Option<&Summary>, app: &Rc<App>, match_id: 
             list.append(&row);
         }
         g.add(&list);
-        ui::flow_add(&areas, &g, 340);
+        groups.push(g.upcast());
     }
+    let areas = crate::masonry::new(&groups, 3, 340);
     b.append(&areas);
     b.upcast()
 }
