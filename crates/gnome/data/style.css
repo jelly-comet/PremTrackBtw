@@ -21,3 +21,5 @@
 .focus-advice { margin-top: 2px; }
 flowbox > flowboxchild { background: none; padding: 0; }
 .heatmap { border-radius: 12px; }
+.map-row { margin: 8px 12px; min-height: 34px; }
+.row-subtitle { font-size: smaller; }

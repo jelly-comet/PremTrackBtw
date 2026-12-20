@@ -135,14 +135,25 @@ fn hex((r, g, b): (f64, f64, f64)) -> String {
     format!("#{:02x}{:02x}{:02x}", byte(r), byte(g), byte(b))
 }
 
-/// One map in the list: its record, and a few numbers in columns.
-fn map_row(m: &MapStats) -> adw::ActionRow {
-    let row = adw::ActionRow::builder()
-        // The title is read as markup, and a map can be called anything.
-        .title(glib::markup_escape_text(&map_name(&m.map)).as_str())
-        .subtitle(format!("{} · {} · last played {}", plural(m.matches, "match", "matches"), record(m), date(m.last_played)))
-        .build();
+/// One map in the list: its record, and a few numbers in columns. A narrow
+/// list drops the CT and T columns first, then K/D and ADR.
+fn map_row(m: &MapStats) -> gtk::ListBoxRow {
+    let title = ui::vbox(2);
+    title.set_valign(gtk::Align::Center);
+    for (text, classes) in [
+        (map_name(&m.map), &[][..]),
+        (
+            format!("{} · {} · last played {}", plural(m.matches, "match", "matches"), record(m), date(m.last_played)),
+            &["row-subtitle", "dim-label"][..],
+        ),
+    ] {
+        let label = ui::styled(&text, classes);
+        label.set_xalign(0.0);
+        label.set_wrap(true);
+        title.append(&label);
+    }
     let column = &["metric-value"];
+    let mut columns = Vec::new();
     for (label, number) in [
         ("Win rate", value(m, "win_rate", column)),
         ("CT rounds", ui::styled(&percent(m.ct.win_rate()), column)),
@@ -159,9 +170,11 @@ fn map_row(m: &MapStats) -> adw::ActionRow {
             l.set_wrap(false);
             column.append(&l);
         }
-        row.add_suffix(&column);
+        columns.push(column.upcast());
     }
-    row
+    let content = crate::layout::columns(&title.upcast(), &columns, &[&[1, 2], &[4, 5]], 150, 6);
+    content.add_css_class("map-row");
+    gtk::ListBoxRow::builder().child(&content).build()
 }
 
 /// The picked map: its numbers, then the heatmap.
@@ -285,12 +298,7 @@ impl Heat {
         let m = &maps.maps[index];
         let Some(radar) = m.radar.clone() else { return Ok(None) };
         let level = Level::load(&radar)?;
-        let area = gtk::DrawingArea::builder()
-            .content_width(480)
-            .content_height(480)
-            .hexpand(true)
-            .has_tooltip(true)
-            .build();
+        let area = gtk::DrawingArea::builder().has_tooltip(true).build();
         area.set_accessible_role(gtk::AccessibleRole::Img);
         area.update_property(&[gtk::accessible::Property::Label(&format!(
             "Heatmap of your kills and deaths on {}",
@@ -473,10 +481,10 @@ impl Heat {
         motion.connect_motion(move |_, _, _| area.trigger_tooltip_query());
         self.area.add_controller(motion);
 
-        let columns = ui::hbox(18);
         let map = ui::vbox(8);
-        map.set_hexpand(true);
-        let frame = gtk::AspectFrame::builder().ratio(1.0).obey_child(false).yalign(0.0).child(&self.area).build();
+        // As wide as there is room for, up to 480.
+        let frame = crate::layout::square(&self.area, 200, 480);
+        frame.set_halign(gtk::Align::Center);
         frame.add_css_class("heatmap");
         frame.set_overflow(gtk::Overflow::Hidden);
         map.append(&frame);
@@ -485,11 +493,10 @@ impl Heat {
             "Each mark is where you stood. Brighter areas are where more of them happened.",
             &["caption", "dim-label"],
         ));
-        columns.append(&map);
         self.places.set_size_request(280, -1);
         self.places.set_valign(gtk::Align::Start);
-        columns.append(&self.places);
-        content.append(&columns);
+        // The places go under the map when it would be narrower than 360.
+        content.append(&crate::layout::beside(&map, &self.places, 360, 320, 18));
         // The handlers above only borrow the heatmap: the widget keeps it
         // alive, and lets go of it when the page is replaced.
         let heat = self.clone();
