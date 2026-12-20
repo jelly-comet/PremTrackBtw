@@ -9,7 +9,8 @@ use anyhow::{Result, bail};
 use serde::Deserialize;
 
 const URL: &str = "https://api.steampowered.com/ICSGOPlayers_730/GetNextMatchSharingCode/v1";
-/// Stop after this many codes in one run, as a guard against loops.
+/// Stop after this many codes in one run, as a guard against loops. The
+/// next run goes on from the last one.
 const MAX_CODES: usize = 100;
 
 pub struct Credentials<'a> {
@@ -66,7 +67,7 @@ pub fn next_code(creds: &Credentials, known: &str) -> Result<Option<String>> {
     Ok((next != "n/a" && !next.is_empty()).then_some(next))
 }
 
-/// Every share code after `known`, oldest first.
+/// The share codes after `known`, oldest first: at most [`MAX_CODES`] of them.
 pub fn codes_after(creds: &Credentials, known: &str) -> Result<Vec<String>> {
     let mut codes = Vec::new();
     let mut current = known.to_string();
@@ -87,10 +88,11 @@ pub fn codes_after(creds: &Credentials, known: &str) -> Result<Vec<String>> {
             }
         };
         let Some(next) = next else { break };
-        if codes.len() >= MAX_CODES {
-            bail!("more than {MAX_CODES} new matches in one go; is the known share code very old?");
-        }
         codes.push(next.clone());
+        if codes.len() >= MAX_CODES {
+            eprintln!("  Stopping at {MAX_CODES} matches for this run; fetch again for the ones after them.");
+            break;
+        }
         if codes.len() % 10 == 0 {
             eprintln!("  {} matches found so far…", codes.len());
         }

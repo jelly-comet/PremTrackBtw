@@ -123,7 +123,7 @@ pub fn run(
 
     let codes: Vec<String> = state.pending.iter().map(|p| p.share_code.clone()).collect();
     let runtime = tokio::runtime::Runtime::new()?;
-    let infos = runtime.block_on(async {
+    let (infos, gc_answers) = runtime.block_on(async {
         let files = &paths.login;
         let version = paths.steam_inf.as_deref().and_then(client_version);
         let client = GcClient::connect(&config.account_name, files, version, ask_password).await?;
@@ -135,12 +135,18 @@ pub fn run(
             };
             infos.push(info);
         }
-        anyhow::Ok(infos)
+        // No answer for any match: either they are all too old, or the Game
+        // Coordinator is down. It always answers for your recent matches, so
+        // ask for those to tell the two apart.
+        let gc_answers = infos.iter().any(Result::is_ok) || client.recent_matches(steam_id).await.is_ok();
+        anyhow::Ok((infos, gc_answers))
     })?;
     // Dropping the runtime ends the Steam session before the slow downloads.
     drop(runtime);
 
     for (code, info) in codes.iter().zip(infos) {
+        // The match isn't to blame for an outage: it keeps its tries.
+        let outage = info.is_err() && !gc_answers;
         let result = info.and_then(|info| {
             let url = gc::replay_url(&info).context("the match has no demo link")?;
             let started = Instant::now();
@@ -159,7 +165,7 @@ pub fn run(
             Err(e) => {
                 let reason = format!("{e:#}");
                 println!("  {code}  failed: {reason}");
-                if let Some(p) = entry {
+                if let Some(p) = entry.filter(|_| !outage) {
                     // An expired demo won't come back; don't retry it.
                     p.attempts = if reason.contains("no longer has this demo") { MAX_ATTEMPTS } else { p.attempts + 1 };
                 }

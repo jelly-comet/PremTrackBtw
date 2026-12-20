@@ -41,6 +41,10 @@ const SMOKE_RADIUS: f32 = 140.0;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Sighting {
     pub tick: i32,
+    /// The last tick the target was still in view, without a gap of
+    /// [`REENGAGE_SECONDS`] or more since `tick`.
+    #[serde(default)]
+    pub until: i32,
     pub observer: u64,
     pub target: u64,
     /// Angle between the observer's view and the target's head, in degrees.
@@ -227,7 +231,9 @@ pub fn sightings(
 
     let reengage = (REENGAGE_SECONDS * tickrate).round() as i32;
     let mut last_seen: HashMap<(u64, u64), i32> = HashMap::new();
-    let mut out = Vec::new();
+    // Where in `out` each pair's latest sighting is.
+    let mut latest: HashMap<(u64, u64), usize> = HashMap::new();
+    let mut out: Vec<Sighting> = Vec::new();
     for (frame, pairs) in live.iter().zip(visible) {
         for (o, t) in pairs {
             let (observer, target) = (&frame.pawns[o], &frame.pawns[t]);
@@ -237,9 +243,14 @@ pub fn sightings(
             if s.yaw_off > HALF_FOV_YAW || s.pitch_below.abs() > HALF_FOV_PITCH {
                 continue;
             }
-            let previous = last_seen.insert((observer.steamid, target.steamid), frame.tick);
-            if previous.is_none_or(|p| frame.tick - p >= reengage) {
-                out.push(s);
+            let pair = (observer.steamid, target.steamid);
+            let previous = last_seen.insert(pair, frame.tick);
+            match latest.get(&pair) {
+                Some(&i) if previous.is_some_and(|p| frame.tick - p < reengage) => out[i].until = frame.tick,
+                _ => {
+                    latest.insert(pair, out.len());
+                    out.push(s);
+                }
             }
         }
     }
@@ -310,6 +321,7 @@ fn sighting(tick: i32, observer: &Pawn, target: &Pawn) -> Sighting {
     let target_yaw = d[1].atan2(d[0]).to_degrees();
     Sighting {
         tick,
+        until: tick,
         observer: observer.steamid,
         target: target.steamid,
         angle: angle_between(observer.pitch, observer.yaw, target_pitch, target_yaw),
