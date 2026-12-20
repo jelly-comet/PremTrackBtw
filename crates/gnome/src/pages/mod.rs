@@ -33,7 +33,8 @@ pub fn match_row(app: &Rc<App>, row: &MatchRow) -> adw::ActionRow {
         fmt(metric("crosshair").unit, row.values.key("crosshair")),
     );
     let action = adw::ActionRow::builder()
-        .title(map_name(&m.map))
+        // The title is read as markup, and a map can be called anything.
+        .title(gtk::glib::markup_escape_text(&map_name(&m.map)).as_str())
         .subtitle(subtitle)
         .activatable(true)
         .build();

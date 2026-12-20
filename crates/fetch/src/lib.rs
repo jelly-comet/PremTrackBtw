@@ -167,7 +167,7 @@ pub fn run(
                 println!("  {code}  failed: {reason}");
                 if let Some(p) = entry.filter(|_| !outage) {
                     // An expired demo won't come back; don't retry it.
-                    p.attempts = if reason.contains("no longer has this demo") { MAX_ATTEMPTS } else { p.attempts + 1 };
+                    p.attempts = if download::is_expired(&reason) { MAX_ATTEMPTS } else { p.attempts + 1 };
                 }
                 state.pending.retain(|p| p.attempts < MAX_ATTEMPTS);
                 outcome.failed.push((code.clone(), reason));
@@ -223,7 +223,7 @@ pub fn run_recent(
             }
             Err(e) => {
                 let reason = format!("{e:#}");
-                if reason.contains("expired") {
+                if download::is_expired(&reason) {
                     println!("demo expired");
                     expired += 1;
                 } else {
