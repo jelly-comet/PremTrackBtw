@@ -30,5 +30,6 @@ Variants:    first round (no JellyComet elements): a crosshair jelly on navy
 ```
 
 The symbolic icon (`symbolic/apps/…-symbolic.svg`, 16×16, one colour #222) is
-the same comet: a ring for the bell with donk's gapped cross inside and three tentacles
-up and to the right, strokes converted to fills so GTK can recolour it.
+the same comet: a ring for the bell with donk's gapped cross inside (in the
+app icon's proportions) and three long wavy tentacles reaching the top-right
+corner, strokes converted to fills so GTK can recolour it.
