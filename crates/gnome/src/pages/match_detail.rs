@@ -99,12 +99,11 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
     let m = Rc::new(m);
 
     if let Some(average) = match_average {
-        let line = ui::styled(
-            &format!("Average Premier rating in this match: {}, going into it.", ui::grouped(average)),
+        root.append(&ui::labelled_premier(
+            "Average Premier rating in this match, going into it:",
             &["dim-label"],
-        );
-        line.set_max_width_chars(-1);
-        root.append(&line);
+            average,
+        ));
     }
     let boards = ui::flow();
     boards.set_max_children_per_line(2);
@@ -120,7 +119,7 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
         result.set_hexpand(true);
         top.append(&result);
         if let Some(average) = average_rating(players.iter().copied()) {
-            let l = ui::styled(&format!("Team average {}", ui::grouped(average)), &["dim-label", "numeric"]);
+            let l = ui::labelled_premier("Team average", &["dim-label"], average);
             l.set_tooltip_text(Some("Average Premier rating of this team, going into the match"));
             top.append(&l);
         }
@@ -156,25 +155,39 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
             name.append(&n);
             names.add_widget(&name);
             line.append(&name);
-            let mut cells = vec![
-                r.stats.kills.to_string(),
-                r.stats.deaths.to_string(),
-                r.stats.assists.to_string(),
-                format!("{:.0}", r.stats.adr),
-                format!("{:.0}%", r.stats.kast),
-                fmt(metric("crosshair").expect("metric").unit, values.key("crosshair")),
-                fmt(metric("ttd").expect("metric").unit, values.key("ttd")),
-                fmt(metric("rating").expect("metric").unit, values.key("rating")),
-            ];
-            if match_average.is_some() {
-                cells.insert(0, rating(r).map_or("–".into(), ui::grouped));
-            }
-            for (cell, size) in cells.iter().zip(&sizes) {
-                let l = ui::styled(cell, &["numeric"]);
+            let right = |l: gtk::Label| {
                 l.set_xalign(1.0);
                 l.set_wrap(false);
-                size.add_widget(&l);
-                line.append(&l);
+                l.upcast::<gtk::Widget>()
+            };
+            let number = |text: String| right(ui::styled(&text, &["numeric"]));
+            let value = |key| right(ui::metric_label(metric(key).expect("metric"), values.key(key), &["numeric"]));
+            let mut cells = vec![
+                number(r.stats.kills.to_string()),
+                number(r.stats.deaths.to_string()),
+                number(r.stats.assists.to_string()),
+                number(format!("{:.0}", r.stats.adr)),
+                number(format!("{:.0}%", r.stats.kast)),
+                value("crosshair"),
+                value("ttd"),
+                value("rating"),
+            ];
+            if match_average.is_some() {
+                // In a box the column's width, so the badge keeps its own
+                // width at the column's right edge, like the numbers.
+                let column = ui::hbox(0);
+                let badge: gtk::Widget = match rating(r) {
+                    Some(rating) => ui::premier_badge(rating).upcast(),
+                    None => ui::styled("–", &["dim-label"]).upcast(),
+                };
+                badge.set_hexpand(true);
+                badge.set_halign(gtk::Align::End);
+                column.append(&badge);
+                cells.insert(0, column.upcast());
+            }
+            for (cell, size) in cells.iter().zip(&sizes) {
+                size.add_widget(cell);
+                line.append(cell);
             }
             let row = gtk::ListBoxRow::builder().child(&line).activatable(true).build();
             if Some(r.steamid) == me {
@@ -213,31 +226,31 @@ fn player_panel(r: &PlayerReport, s: Option<&Summary>, app: &Rc<App>, match_id: 
     head.set_margin_top(12);
     head.append(&ui::styled(&r.name, &["title-2"]));
     if let Some(rank) = r.rank.filter(|rank| rank.premier_before().is_some()) {
-        let text = match (rank.after, rank.change()) {
-            (Some(after), Some(change)) => {
-                let sign = if change < 0 { "−" } else { "+" };
-                format!("Premier {} → {} ({sign}{})", ui::grouped(rank.before), ui::grouped(after), ui::grouped(change.abs()))
-            }
-            _ => format!("Premier {}", ui::grouped(rank.before)),
-        };
-        let badge = ui::styled(&text, &["badge", "numeric"]);
-        badge.set_valign(gtk::Align::Center);
-        badge.set_max_width_chars(-1);
-        badge.set_tooltip_text(Some("Rating going into the match, and what the game predicted for its result"));
-        head.append(&badge);
+        let premier = ui::hbox(6);
+        premier.set_valign(gtk::Align::Center);
+        premier.set_tooltip_text(Some("Rating going into the match, and what the game predicted for its result"));
+        premier.append(&ui::premier_badge(rank.before));
+        if let (Some(after), Some(change)) = (rank.after, rank.change()) {
+            premier.append(&ui::styled("→", &["dim-label"]));
+            premier.append(&ui::premier_badge(after));
+            premier.append(&ui::premier_change(change));
+        }
+        head.append(&premier);
     }
     b.append(&head);
     b.append(&super::ai_review::section(app, match_id, r.steamid));
     let rating = r.metrics.rating;
     if rating.rounds > 0 {
-        let g = ui::group(
-            &format!("Rating {:.2}", rating.rating),
-            Some("1.00 is an average match. Six parts, each rated the same way, weighted by the share shown."),
-        );
+        let total = ui::rating_markup(Some(f64::from(rating.rating)), &format!("{:.2}", rating.rating));
+        let g = adw::PreferencesGroup::builder()
+            .title(format!("Rating {total}"))
+            .description("1.00 is an average match. Six parts, each rated the same way, weighted by the share shown.")
+            .build();
         let parts = ui::flow();
         for (name, part, weight) in rating.parts() {
             let note = ui::styled(&format!("{:.0}% of the rating", weight * 100.0), &["caption", "dim-label"]);
-            ui::flow_add(&parts, &ui::tile(name, &format!("{part:.2}"), &note.upcast()), 150);
+            let value = ui::rating_label(Some(f64::from(part)), &format!("{part:.2}"), &["value", "numeric"]);
+            ui::flow_add(&parts, &ui::tile_with(name, &value, &note.upcast()), 150);
         }
         g.add(&parts);
         b.append(&g);

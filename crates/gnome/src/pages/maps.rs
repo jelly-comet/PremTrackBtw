@@ -29,15 +29,11 @@ const TILES: [&str; 5] = ["kd", "adr", "kast", "hs_kills", "opening_win"];
 
 pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
     Box::pin(async move {
-        let steamid = app.summary().await?.steamid;
-        let db = app.db.clone();
+        let s = app.summary().await?;
+        let (db, steamid) = (app.db.clone(), s.steamid);
         let maps = background(move || data::maps(&db, steamid)).await?;
         if maps.maps.is_empty() {
-            return Ok(ui::status(
-                "mark-location-symbolic",
-                "No matches yet",
-                "Run <tt>cs2a fetch</tt> or <tt>cs2a import</tt> to add your matches, then reload.",
-            ));
+            return Ok(super::no_matches("mark-location-symbolic", s.other_modes));
         }
         let content = ui::vbox(6);
         content.append(&ui::styled("Maps", &["title-1"]));

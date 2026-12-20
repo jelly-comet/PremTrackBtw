@@ -28,17 +28,89 @@ pub fn fmt(unit: Unit, v: Option<f64>) -> String {
     }
 }
 
-/// 15974 as "15,974".
-pub fn grouped(n: i32) -> String {
-    let digits = n.unsigned_abs().to_string();
-    let mut out = String::from(if n < 0 { "−" } else { "" });
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
+/// A Premier rating as the game shows it: the number without a thousands
+/// separator, on a badge in the colour of its tier.
+pub fn premier_badge(rating: i32) -> gtk::Label {
+    let l = gtk::Label::new(Some(&rating.to_string()));
+    l.add_css_class("premier");
+    l.add_css_class(&format!("premier-{}", premier_tier(rating)));
+    l.set_valign(gtk::Align::Center);
+    l
+}
+
+/// How good a rating is (1.00 is an average match): 0 for 2.00 and up, then
+/// down through the good and bad steps to 5; `None` near average.
+fn rating_step(rating: f64) -> Option<usize> {
+    Some(match rating {
+        r if r >= 2.0 => 0,
+        r if r >= 1.4 => 1,
+        r if r >= 1.1 => 2,
+        r if r >= 0.9 => return None,
+        r if r >= 0.75 => 3,
+        r if r >= 0.6 => 4,
+        _ => 5,
+    })
+}
+
+/// `text` in the colour of `rating`'s step: gold, green, light green, then
+/// light red, red, dark red; plain without a rating. As Pango markup, so it
+/// also colours row subtitles and group titles; the shades suit the light or
+/// dark style the page was drawn in.
+pub fn rating_markup(rating: Option<f64>, text: &str) -> String {
+    const DARK: [&str; 6] = ["#f6d32d", "#33d17a", "#8ff0a4", "#ff9f9f", "#f66151", "#c01c28"];
+    const LIGHT: [&str; 6] = ["#b98900", "#1b8a4c", "#3fae6b", "#e06c6c", "#c01c28", "#7d0e14"];
+    let text = gtk::glib::markup_escape_text(text);
+    match rating.and_then(rating_step) {
+        Some(step) => {
+            let palette = if adw::StyleManager::default().is_dark() { DARK } else { LIGHT };
+            format!("<span foreground=\"{}\" weight=\"bold\">{text}</span>", palette[step])
         }
-        out.push(c);
+        None => text.to_string(),
     }
-    out
+}
+
+/// A label showing `text` in the colour of `rating`.
+pub fn rating_label(rating: Option<f64>, text: &str, classes: &[&str]) -> gtk::Label {
+    let l = styled("", classes);
+    l.set_markup(&rating_markup(rating, text));
+    l
+}
+
+/// A metric's value as markup: coloured when the metric is the rating.
+pub fn metric_markup(m: &Metric, v: Option<f64>) -> String {
+    rating_markup(v.filter(|_| m.key == "rating"), &fmt(m.unit, v))
+}
+
+/// A label showing a metric's value, coloured when it is the rating.
+pub fn metric_label(m: &Metric, v: Option<f64>, classes: &[&str]) -> gtk::Label {
+    let l = styled("", classes);
+    l.set_markup(&metric_markup(m, v));
+    l
+}
+
+/// A dim caption, then a Premier rating's badge.
+pub fn labelled_premier(caption: &str, caption_classes: &[&str], rating: i32) -> gtk::Box {
+    let b = hbox(6);
+    let caption = styled(caption, caption_classes);
+    // As long as it is: next to the badge it would wrap at a label's usual width.
+    caption.set_max_width_chars(-1);
+    b.append(&caption);
+    b.append(&premier_badge(rating));
+    b
+}
+
+/// Premier rating won (green) or lost (red) in a match.
+pub fn premier_change(change: i32) -> gtk::Label {
+    match change {
+        c if c > 0 => styled(&format!("+{c}"), &["success", "numeric"]),
+        c if c < 0 => styled(&format!("−{}", c.abs()), &["error", "numeric"]),
+        _ => styled("±0", &["dim-label", "numeric"]),
+    }
+}
+
+/// The game's colour tiers: one per 5000 rating, the last from 30000 up.
+fn premier_tier(rating: i32) -> i32 {
+    (rating / 5_000).clamp(0, 6)
 }
 
 pub fn plural(n: usize, one: &str, many: &str) -> String {
@@ -238,12 +310,17 @@ pub fn percentile_bar(p: Option<f64>) -> gtk::LevelBar {
 
 /// A stat tile: small label, big value, and a note under it.
 pub fn tile(title: &str, value: &str, note: &gtk::Widget) -> gtk::Box {
+    tile_with(title, &styled(value, &["value", "numeric"]), note)
+}
+
+/// A stat tile whose value is a widget of its own.
+pub fn tile_with(title: &str, value: &impl IsA<gtk::Widget>, note: &gtk::Widget) -> gtk::Box {
     let b = card();
     b.remove_css_class("pad");
     b.add_css_class("tile");
     b.set_spacing(2);
     b.append(&styled(title, &["caption", "dim-label"]));
-    b.append(&styled(value, &["value", "numeric"]));
+    b.append(value);
     b.append(note);
     b
 }
@@ -294,11 +371,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_group_by_thousands() {
-        assert_eq!(grouped(15974), "15,974");
-        assert_eq!(grouped(987), "987");
-        assert_eq!(grouped(1000), "1,000");
-        assert_eq!(grouped(1234567), "1,234,567");
-        assert_eq!(grouped(-362), "−362");
+    fn ratings_step_from_gold_to_dark_red() {
+        assert_eq!(rating_step(2.31), Some(0));
+        assert_eq!(rating_step(2.0), Some(0));
+        assert_eq!(rating_step(1.5), Some(1));
+        assert_eq!(rating_step(1.15), Some(2));
+        assert_eq!(rating_step(1.0), None);
+        assert_eq!(rating_step(0.9), None);
+        assert_eq!(rating_step(0.8), Some(3));
+        assert_eq!(rating_step(0.65), Some(4));
+        assert_eq!(rating_step(0.3), Some(5));
+    }
+
+    #[test]
+    fn premier_tiers_follow_the_game() {
+        assert_eq!(premier_tier(0), 0);
+        assert_eq!(premier_tier(4_999), 0);
+        assert_eq!(premier_tier(5_000), 1);
+        assert_eq!(premier_tier(14_999), 2);
+        assert_eq!(premier_tier(15_000), 3);
+        assert_eq!(premier_tier(24_999), 4);
+        assert_eq!(premier_tier(29_999), 5);
+        assert_eq!(premier_tier(30_000), 6);
+        assert_eq!(premier_tier(41_000), 6);
     }
 }

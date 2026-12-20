@@ -46,6 +46,10 @@ pub struct MatchReport {
     /// placement, reaction, time to damage) were computed.
     #[serde(default)]
     pub line_of_sight: bool,
+    /// Whether the demo's ranks were read. When they weren't, the players
+    /// have none and the match's mode isn't known.
+    #[serde(default)]
+    pub ranks_read: bool,
     /// Players sorted by kills, then ADR.
     pub players: Vec<PlayerReport>,
     /// Every round and death (empty for matches analyzed before version 4).
@@ -150,9 +154,11 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
             None => Vec::new(),
         };
         // Ranks are an extra: a demo whose ranks can't be read is analyzed without them.
-        let ranks = ranks.join().map_err(|_| join("rank"))?.unwrap_or_default();
+        let ranks = ranks.join().map_err(|_| join("rank"))?.ok();
         anyhow::Ok((inputs, (frames, places), smokes, mesh, ranks))
     })?;
+    let ranks_read = ranks.is_some();
+    let ranks = ranks.unwrap_or_default();
     let events = inputs.event_datasets();
     let rounds: Vec<&Round> = inputs.rounds().iter().filter(|r| !r.is_knife_round).collect();
     let stats = parser.player_stats_from(events, inputs.rounds(), true);
@@ -246,6 +252,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         duration_seconds,
         played_at,
         valve_match_id: info.and_then(|i| i.matchid),
+        ranks_read,
         players,
     })
 }

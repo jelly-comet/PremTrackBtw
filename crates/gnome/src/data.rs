@@ -43,6 +43,8 @@ pub struct MatchRow {
     pub values: Values,
     /// This match and the [`ROLLING`] − 1 before it, pooled.
     pub rolling: Values,
+    /// The average Premier rating of everyone in the match, going into it.
+    pub premier_average: Option<i32>,
 }
 
 pub struct Summary {
@@ -50,15 +52,25 @@ pub struct Summary {
     pub name: String,
     /// Newest first.
     pub matches: Vec<MatchRow>,
+    /// The player's saved matches of other modes, which the app leaves out.
+    pub other_modes: usize,
     pub last5: Values,
     pub last10: Values,
     pub previous10: Values,
     pub all: Values,
 }
 
+/// The match database, as the app reads it: Premier matches only, and those
+/// whose mode isn't known.
+fn open(db: &Path) -> Result<Store> {
+    Ok(Store::open(db)?.premier_only())
+}
+
 pub fn summary(db: &Path, steamid: u64) -> Result<Summary> {
-    let store = Store::open(db)?;
+    let store = open(db)?;
     let matches = store.player_matches(steamid, None)?;
+    let averages = store.premier_averages(steamid)?;
+    let other_modes = store.left_out(steamid)? as usize;
     let name = matches.first().map(|m| m.report.name.clone()).unwrap_or_default();
     let reports: Vec<&PlayerReport> = matches.iter().map(|m| &m.report).collect();
     let window = |from: usize, to: usize| {
@@ -71,6 +83,7 @@ pub fn summary(db: &Path, steamid: u64) -> Result<Summary> {
             m: m.clone(),
             values: Values::of([&m.report]),
             rolling: window(i, i + ROLLING),
+            premier_average: averages.get(&m.match_id).copied(),
         })
         .collect();
     Ok(Summary {
@@ -81,13 +94,14 @@ pub fn summary(db: &Path, steamid: u64) -> Result<Summary> {
         previous10: window(10, 20),
         all: window(0, reports.len()),
         matches: rows,
+        other_modes,
     })
 }
 
 /// A stored match, and which of its two teams (0 or 1) each player was on
 /// (empty for matches analyzed before rounds were recorded).
 pub fn stored_match(db: &Path, id: i64) -> Result<(StoredMatch, Teams)> {
-    let store = Store::open(db)?;
+    let store = open(db)?;
     let m = store.stored_match(id)?.with_context(|| format!("no match {id}"))?;
     let teams = store.timeline(id)?.map(|t| teams(&t)).unwrap_or_default();
     Ok((m, teams))
@@ -110,12 +124,12 @@ fn teams(timeline: &cs2_analysis::timeline::Timeline) -> Teams {
 }
 
 pub fn players(db: &Path) -> Result<Vec<KnownPlayer>> {
-    Store::open(db)?.players("", 200)
+    open(db)?.players("", 200)
 }
 
 /// A SteamID64, or the saved player whose name matches.
 pub fn find_player(db: &Path, query: &str) -> Result<(u64, String)> {
-    let store = Store::open(db)?;
+    let store = open(db)?;
     if let Ok(id) = query.parse::<u64>() {
         let name = store.player_matches(id, Some(1))?.first().map(|m| m.report.name.clone()).unwrap_or_default();
         return Ok((id, name));
@@ -142,7 +156,7 @@ pub struct Comparison {
 }
 
 pub fn comparison(db: &Path, steamid: u64, mode: Mode, last: usize) -> Result<Comparison> {
-    let store = Store::open(db)?;
+    let store = open(db)?;
     let mine = store.player_matches(steamid, Some(last))?;
     let b = compare::baselines(&store, steamid, mode)?;
     Ok(Comparison {
@@ -168,7 +182,7 @@ pub fn reference(db: &Path, steamid: u64) -> Result<Option<Group>> {
 }
 
 pub fn skills(db: &Path, steamid: u64, last: usize) -> Result<skills::Report> {
-    skills::report(&Store::open(db)?, steamid, last)
+    skills::report(&open(db)?, steamid, last)
 }
 
 /// What the match page's "AI review" group has to show.
@@ -181,7 +195,9 @@ pub enum ReviewState {
 }
 
 /// The match is compared the way `cs2a review` does by default, so both
-/// share their saved reviews.
+/// share their saved reviews; unless the player has matches of other modes,
+/// which the app leaves out of the comparison (`review::facts` then saves
+/// the review apart).
 fn review_facts(
     store: &Store,
     match_id: i64,
@@ -204,7 +220,7 @@ pub fn review_state(db: &Path, match_id: i64, steamid: u64, model: Option<&str>)
         Ok(engine) => engine,
         Err(e) => return Ok(ReviewState::NoEngine(format!("{e:#}"))),
     };
-    let store = Store::open(db)?;
+    let store = open(db)?;
     let facts = review_facts(&store, match_id, steamid, &engine)?;
     Ok(match cs2_cli::review::saved(&store, &facts, &engine)? {
         Some(written) => ReviewState::Saved(written),
@@ -221,7 +237,7 @@ pub fn write_review(
     engine: &cs2_cli::review::Engine,
     progress: &std::sync::atomic::AtomicUsize,
 ) -> Result<cs2_cli::review::Written> {
-    let store = Store::open(db)?;
+    let store = open(db)?;
     let facts = review_facts(&store, match_id, steamid, engine)?;
     cs2_cli::review::write(&store, &facts, engine, |_| {
         progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -238,7 +254,7 @@ pub struct ReplayData {
 /// Read round `round` of a stored match from its demo, downloading the radar
 /// images the first time.
 pub fn replay(db: &Path, match_id: i64, round: i32) -> Result<ReplayData> {
-    let demo = Store::open(db)?.demo_path(match_id)?.context("this match is no longer saved")?;
+    let demo = open(db)?.demo_path(match_id)?.context("this match is no longer saved")?;
     let demo = PathBuf::from(demo);
     if !demo.exists() {
         bail!("the demo file is gone: {}", demo.display());
@@ -368,7 +384,7 @@ fn has_positions(timeline: Option<&cs2_analysis::timeline::Timeline>) -> bool {
 /// (downloaded the first time).
 pub fn maps(db: &Path, steamid: u64) -> Result<Maps> {
     use cs2_analysis::MatchResult;
-    let store = Store::open(db)?;
+    let store = open(db)?;
     let matches = store.player_matches(steamid, None)?;
     let maps_dir = cs2_cli::maps::default_dir()?;
     if matches.is_empty() {

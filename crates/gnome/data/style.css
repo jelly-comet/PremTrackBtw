@@ -6,7 +6,15 @@
 .col-header { font-size: 0.85em; font-weight: 600; opacity: 0.6; }
 .section-label { font-size: 0.85em; font-weight: 700; opacity: 0.6; margin-top: 10px; }
 .me-row { background-color: alpha(var(--accent-bg-color), 0.12); }
-.badge { font-size: 0.8em; font-weight: 700; padding: 0 5px; border-radius: 4px; background-color: alpha(currentColor, 0.1); }
+.premier { font-weight: 800; font-feature-settings: "tnum"; padding: 1px 7px; border-radius: 4px; color: #16181d; }
+.tile .premier { font-size: 1.5em; padding: 2px 10px; border-radius: 6px; }
+.premier-0 { background-color: #b0c3d9; }
+.premier-1 { background-color: #5e98d9; }
+.premier-2 { background-color: #4b69ff; color: white; }
+.premier-3 { background-color: #8847ff; color: white; }
+.premier-4 { background-color: #d32ce6; color: white; }
+.premier-5 { background-color: #eb4b4b; color: white; }
+.premier-6 { background-color: #ffd700; }
 .result-win { color: var(--success-color); font-weight: 700; }
 .result-loss { color: var(--error-color); font-weight: 700; }
 .result-tie { opacity: 0.6; font-weight: 700; }

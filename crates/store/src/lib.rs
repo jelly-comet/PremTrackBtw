@@ -5,10 +5,12 @@
 //! JSON. Demos are identified by a hash of their contents, so importing the
 //! same file twice (even renamed) is a no-op.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use cs2_analysis::rank::Rank;
 use cs2_analysis::timeline::Timeline;
 use cs2_analysis::{MatchReport, PlayerReport};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -88,10 +90,20 @@ const MIGRATIONS: &[&str] = &[r#"
     -- The analysis version that couldn't read the match's demo again, so it
     -- isn't tried at every sync; NULL when none failed.
     ALTER TABLE matches ADD COLUMN failed_version INTEGER;
+"#, r#"
+    -- The game's rank type of the match (11 for Premier), from its players'
+    -- ranks; 0 for unranked modes. NULL when it isn't known: the match was
+    -- analyzed before ranks were read (version 5), or they couldn't be read.
+    ALTER TABLE matches ADD COLUMN rank_kind INTEGER;
+    UPDATE matches SET rank_kind =
+        (SELECT max(json_extract(report, '$.rank.kind')) FROM player_matches WHERE match_id = matches.id);
+    UPDATE matches SET rank_kind = 0 WHERE rank_kind IS NULL AND analysis_version >= 5;
 "#];
 
 pub struct Store {
     conn: Connection,
+    /// Leave out the matches of other modes than Premier ([`Store::premier_only`]).
+    premier_only: bool,
 }
 
 /// One player's side of one stored match.
@@ -197,7 +209,41 @@ impl Store {
             }
             tx.commit()?;
         }
-        Ok(Self { conn })
+        Ok(Self { conn, premier_only: false })
+    }
+
+    /// Read only Premier matches: no Competitive, Wingman or unranked ones.
+    /// A match whose mode isn't known (analyzed before ranks were read, or
+    /// its ranks couldn't be read) is kept rather than lost from sight.
+    /// Saving is unaffected.
+    pub fn premier_only(self) -> Self {
+        Self { premier_only: true, ..self }
+    }
+
+    /// The SQL condition that keeps the rows whose match (the `match_id`
+    /// column) is read: all of them, or only those [`Store::premier_only`] keeps.
+    fn only(&self, match_id: &str) -> String {
+        if self.premier_only {
+            format!(
+                "{match_id} IN (SELECT id FROM matches WHERE rank_kind = {} OR rank_kind IS NULL)",
+                Rank::PREMIER
+            )
+        } else {
+            "1".into()
+        }
+    }
+
+    /// How many of a player's stored matches this store leaves out: those of
+    /// other modes when it is [`Store::premier_only`], else none.
+    pub fn left_out(&self, steamid: u64) -> Result<i64> {
+        if !self.premier_only {
+            return Ok(0);
+        }
+        Ok(self.conn.query_row(
+            &format!("SELECT count(*) FROM player_matches WHERE steamid = ?1 AND NOT ({})", self.only("match_id")),
+            [steamid as i64],
+            |r| r.get(0),
+        )?)
     }
 
     /// The analysis version a demo was stored with, if it is stored.
@@ -234,13 +280,14 @@ impl Store {
             report.played_at,
             cs2_analysis::ANALYSIS_VERSION,
             serde_json::to_string(&report.timeline)?,
+            rank_kind(report),
         ];
         let match_id = match existing {
             Some(id) => {
                 tx.execute(
                     "UPDATE matches SET demo_path = ?2, valve_match_id = ?3, map = ?4, rounds = ?5,
                          tickrate = ?6, duration_s = ?7, played_at = ?8, analyzed_at = unixepoch(),
-                         analysis_version = ?9, timeline = ?10, failed_version = NULL
+                         analysis_version = ?9, timeline = ?10, failed_version = NULL, rank_kind = ?11
                      WHERE demo_hash = ?1",
                     values,
                 )?;
@@ -250,8 +297,8 @@ impl Store {
             None => {
                 tx.execute(
                     "INSERT INTO matches (demo_hash, demo_path, valve_match_id, map, rounds, tickrate,
-                         duration_s, played_at, analyzed_at, analysis_version, timeline)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9, ?10)",
+                         duration_s, played_at, analyzed_at, analysis_version, timeline, rank_kind)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9, ?10, ?11)",
                     values,
                 )?;
                 tx.last_insert_rowid()
@@ -287,13 +334,14 @@ impl Store {
 
     /// A player's matches, newest first.
     pub fn player_matches(&self, steamid: u64, limit: Option<usize>) -> Result<Vec<PlayerMatch>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT m.id, m.map, m.rounds, m.played_at, m.demo_path, p.report
              FROM player_matches p JOIN matches m ON m.id = p.match_id
-             WHERE p.steamid = ?1
+             WHERE p.steamid = ?1 AND {}
              ORDER BY m.played_at DESC, m.id DESC
              LIMIT ?2",
-        )?;
+            self.only("p.match_id"),
+        ))?;
         let limit = limit.map_or(-1, |l| l as i64);
         let rows = stmt.query_map(params![steamid as i64, limit], |r| {
             Ok((
@@ -314,15 +362,36 @@ impl Store {
         .collect()
     }
 
+    /// The average Premier rating going into the match, of the players that
+    /// had one ([`Rank::premier_before`]), in each of this player's Premier
+    /// matches: by match id.
+    pub fn premier_averages(&self, steamid: u64) -> Result<HashMap<i64, i32>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.match_id, avg(json_extract(p.report, '$.rank.before'))
+             FROM player_matches p JOIN matches m ON m.id = p.match_id
+             WHERE p.match_id IN (SELECT match_id FROM player_matches WHERE steamid = ?1)
+               AND m.rank_kind = ?2
+               AND json_extract(p.report, '$.rank.before') > 0
+             GROUP BY p.match_id",
+        )?;
+        let rows = stmt.query_map(params![steamid as i64, Rank::PREMIER], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?.round() as i32))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The SteamID64 and latest name of the player whose name, in their most
     /// recent match, contains `query` (case-insensitive).
     pub fn find_player(&self, query: &str) -> Result<Option<(u64, String)>> {
         Ok(self
             .conn
             .query_row(
-                "SELECT p.steamid, p.name FROM player_matches p JOIN matches m ON m.id = p.match_id
-                 WHERE p.name LIKE '%' || ?1 || '%'
-                 ORDER BY m.played_at DESC LIMIT 1",
+                &format!(
+                    "SELECT p.steamid, p.name FROM player_matches p JOIN matches m ON m.id = p.match_id
+                     WHERE p.name LIKE '%' || ?1 || '%' AND {}
+                     ORDER BY m.played_at DESC LIMIT 1",
+                    self.only("p.match_id"),
+                ),
                 [query],
                 |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)),
             )
@@ -364,17 +433,20 @@ impl Store {
     /// Players whose latest name contains `query` (all players if empty),
     /// those with the most matches first.
     pub fn players(&self, query: &str, limit: usize) -> Result<Vec<KnownPlayer>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT p.steamid,
                     (SELECT p2.name FROM player_matches p2 JOIN matches m2 ON m2.id = p2.match_id
-                     WHERE p2.steamid = p.steamid ORDER BY m2.played_at DESC LIMIT 1) AS name,
+                     WHERE p2.steamid = p.steamid AND {} ORDER BY m2.played_at DESC LIMIT 1) AS name,
                     count(*) AS n
              FROM player_matches p
+             WHERE {}
              GROUP BY p.steamid
              HAVING name LIKE '%' || ?1 || '%'
              ORDER BY n DESC, name
              LIMIT ?2",
-        )?;
+            self.only("p2.match_id"),
+            self.only("p.match_id"),
+        ))?;
         let rows = stmt.query_map(params![query, limit as i64], |r| {
             Ok(KnownPlayer { steamid: r.get::<_, i64>(0)? as u64, name: r.get(1)?, matches: r.get(2)? })
         })?;
@@ -385,8 +457,12 @@ impl Store {
     /// opponents at their skill level.
     pub fn lobby_reports(&self, steamid: u64) -> Result<GroupReports> {
         let rows = self.rows(
-            "SELECT match_id, report FROM player_matches
-             WHERE steamid != ?1 AND match_id IN (SELECT match_id FROM player_matches WHERE steamid = ?1)",
+            &format!(
+                "SELECT match_id, report FROM player_matches
+                 WHERE steamid != ?1 AND match_id IN (SELECT match_id FROM player_matches WHERE steamid = ?1)
+                   AND {}",
+                self.only("match_id"),
+            ),
             params![steamid as i64],
         )?;
         let mut reports = Vec::new();
@@ -483,7 +559,7 @@ impl Store {
     /// How many stored matches a player played in.
     pub fn player_match_count(&self, steamid: u64) -> Result<i64> {
         Ok(self.conn.query_row(
-            "SELECT count(*) FROM player_matches WHERE steamid = ?1",
+            &format!("SELECT count(*) FROM player_matches WHERE steamid = ?1 AND {}", self.only("match_id")),
             [steamid as i64],
             |r| r.get(0),
         )?)
@@ -498,6 +574,15 @@ impl Store {
 
     pub fn match_count(&self) -> Result<i64> {
         Ok(self.conn.query_row("SELECT count(*) FROM matches", [], |r| r.get(0))?)
+    }
+}
+
+/// The game's rank type of a match, from its players' ranks: 0 for a demo
+/// without ranks (an unranked mode), `None` when the ranks couldn't be read.
+fn rank_kind(report: &MatchReport) -> Option<i32> {
+    match report.players.iter().find_map(|p| p.rank) {
+        Some(rank) => Some(rank.kind),
+        None => report.ranks_read.then_some(0),
     }
 }
 
@@ -537,9 +622,116 @@ mod tests {
             played_at,
             valve_match_id: Some(3842710995680100754),
             line_of_sight: false,
+            ranks_read: true,
             players,
             timeline: Timeline::default(),
         }
+    }
+
+    #[test]
+    fn premier_only_leaves_out_other_modes() -> Result<()> {
+        let ranked = |steamid, kind| PlayerReport {
+            rank: Some(Rank { kind, before: 15_000, ..Default::default() }),
+            ..player(steamid, "p", 0)
+        };
+        let mut store = Store::open_in_memory()?;
+        // Player 5's rank couldn't be read; the match is still Premier.
+        let premier = vec![ranked(1, Rank::PREMIER), ranked(2, Rank::PREMIER), player(5, "r", 0)];
+        store.save("a", Path::new("a.dem"), &report(1, premier))?;
+        store.save("b", Path::new("b.dem"), &report(2, vec![ranked(1, 7), ranked(3, 7)]))?;
+        store.save("c", Path::new("c.dem"), &report(3, vec![player(1, "p", 0), player(4, "q", 0)]))?;
+        assert_eq!(store.player_matches(1, None)?.len(), 3);
+        assert_eq!(store.left_out(1)?, 0);
+
+        let store = store.premier_only();
+        assert_eq!(store.player_matches(1, None)?.len(), 1);
+        assert_eq!(store.player_match_count(1)?, 1);
+        assert_eq!(store.left_out(1)?, 2);
+        assert_eq!(store.left_out(2)?, 0);
+        let lobby = store.lobby_reports(1)?;
+        assert_eq!((lobby.matches, lobby.reports.len()), (1, 2));
+        let mut players: Vec<u64> = store.players("", 10)?.iter().map(|p| p.steamid).collect();
+        players.sort();
+        assert_eq!(players, [1, 2, 5]);
+        assert_eq!(store.find_player("q")?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn premier_only_keeps_a_match_whose_ranks_could_not_be_read() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        // No ranks in the demo: an unranked mode.
+        store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 0)]))?;
+        // The ranks couldn't be read: it may well be a Premier match.
+        let unread = MatchReport { ranks_read: false, ..report(2, vec![player(1, "p", 0), player(2, "q", 0)]) };
+        let Saved::Inserted(unknown) = store.save("b", Path::new("b.dem"), &unread)? else {
+            panic!("expected an insert")
+        };
+        let store = store.premier_only();
+        let shown: Vec<i64> = store.player_matches(1, None)?.iter().map(|m| m.match_id).collect();
+        assert_eq!(shown, [unknown]);
+        assert_eq!(store.left_out(1)?, 1);
+        assert_eq!(store.find_player("q")?, Some((2, "q".into())));
+        Ok(())
+    }
+
+    #[test]
+    fn the_rank_kind_migration_tells_unranked_from_unknown() -> Result<()> {
+        // A database as it was before matches had a rank type.
+        let conn = Connection::open_in_memory()?;
+        let before = MIGRATIONS.iter().position(|sql| sql.contains("ADD COLUMN rank_kind")).expect("the migration");
+        for sql in &MIGRATIONS[..before] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", before as i64)?;
+        // Premier, Competitive, an unranked mode, and one from before ranks were read.
+        conn.execute_batch(
+            r#"INSERT INTO matches (id, demo_hash, demo_path, map, rounds, tickrate, duration_s, played_at,
+                   analyzed_at, analysis_version)
+               VALUES (1, 'a', 'a.dem', 'de_mirage', 20, 64, 1800, 1, 1, 9),
+                      (2, 'b', 'b.dem', 'de_mirage', 20, 64, 1800, 2, 2, 9),
+                      (3, 'c', 'c.dem', 'de_mirage', 20, 64, 1800, 3, 3, 9),
+                      (4, 'd', 'd.dem', 'de_mirage', 20, 64, 1800, 4, 4, 4);
+               INSERT INTO player_matches (match_id, steamid, name, result, rounds_won, rounds_lost, kills,
+                   deaths, assists, adr, kast, report)
+               VALUES (1, 7, 'me', 'win', 13, 7, 9, 9, 9, 80, 70, '{"rank":{"kind":11,"before":15000}}'),
+                      (1, 8, 'bot', 'win', 13, 7, 9, 9, 9, 80, 70, '{}'),
+                      (2, 7, 'me', 'win', 13, 7, 9, 9, 9, 80, 70, '{"rank":{"kind":12,"before":9}}'),
+                      (3, 7, 'me', 'win', 13, 7, 9, 9, 9, 80, 70, '{}'),
+                      (4, 7, 'me', 'win', 13, 7, 9, 9, 9, 80, 70, '{}');"#,
+        )?;
+        let store = Store::init(conn)?;
+        let mut stmt = store.conn.prepare("SELECT rank_kind FROM matches ORDER BY id")?;
+        let kinds: Vec<Option<i32>> = stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        assert_eq!(kinds, [Some(Rank::PREMIER), Some(12), Some(0), None]);
+        drop(stmt);
+        // The match of unknown mode stays in sight.
+        let store = store.premier_only();
+        assert_eq!(store.player_match_count(7)?, 2);
+        assert_eq!(store.left_out(7)?, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn premier_averages_leave_out_players_without_a_rating() -> Result<()> {
+        let ranked = |steamid, before, kind| PlayerReport {
+            rank: Some(Rank { kind, before, ..Default::default() }),
+            ..player(steamid, "p", 0)
+        };
+        let mut store = Store::open_in_memory()?;
+        let players = vec![
+            ranked(1, 15_000, Rank::PREMIER),
+            ranked(2, 16_001, Rank::PREMIER),
+            ranked(3, 0, Rank::PREMIER),
+            player(4, "bot", 0),
+        ];
+        let Saved::Inserted(premier) = store.save("a", Path::new("a.dem"), &report(1, players))? else {
+            panic!("expected an insert")
+        };
+        store.save("b", Path::new("b.dem"), &report(2, vec![ranked(1, 12, 6), ranked(2, 14, 6)]))?;
+        store.save("c", Path::new("c.dem"), &report(3, vec![ranked(5, 20_000, Rank::PREMIER)]))?;
+        assert_eq!(store.premier_averages(1)?, HashMap::from([(premier, 15_501)]));
+        Ok(())
     }
 
     #[test]

@@ -33,7 +33,9 @@ pub const FACTS_VERSION: u32 = 5;
 
 pub struct Facts {
     pub player: String,
-    /// What the match was compared with: the group and the number of earlier matches.
+    /// What the match was compared with: the group and the number of earlier
+    /// matches, after `premier/` when the player's matches of other modes
+    /// were left out.
     pub compared: String,
     pub played: PlayerMatch,
     pub json: Value,
@@ -135,7 +137,11 @@ pub fn facts(
         }
         (Depth::Brief, None) => {}
     }
-    Ok(Facts { player: r.name.clone(), compared: format!("lobbies/{last}"), played: played.clone(), json })
+    // A store that leaves out some of the player's matches (the app's)
+    // compares with other ones than `cs2a review` does: that review is kept
+    // apart. When it leaves out none, the facts are the same and so is the key.
+    let scope = if store.left_out(steamid)? > 0 { "premier/" } else { "" };
+    Ok(Facts { player: r.name.clone(), compared: format!("{scope}lobbies/{last}"), played: played.clone(), json })
 }
 
 /// "Mirage" for `de_mirage`: the model repeats the name as it is given.
