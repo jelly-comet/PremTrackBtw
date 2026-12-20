@@ -414,13 +414,7 @@ impl Engine {
     pub fn id(&self) -> String {
         match self {
             Engine::Claude(model) => model.clone(),
-            Engine::Local(path) => {
-                let file = path.file_name().unwrap_or_default().to_string_lossy();
-                match models::MODELS.iter().find(|m| m.file == file) {
-                    Some(known) => known.name.to_string(),
-                    None => path.to_string_lossy().into_owned(),
-                }
-            }
+            Engine::Local(path) => self.known().map_or_else(|| path.to_string_lossy().into_owned(), |m| m.name.into()),
         }
     }
 
@@ -428,10 +422,15 @@ impl Engine {
     pub fn depth(&self) -> Depth {
         match self {
             Engine::Claude(_) => Depth::Full,
-            Engine::Local(path) => {
-                let file = path.file_name().unwrap_or_default().to_string_lossy();
-                models::MODELS.iter().find(|m| m.file == file).map_or(Depth::Brief, |m| m.depth)
-            }
+            Engine::Local(_) => self.known().map_or(Depth::Brief, |m| m.depth),
+        }
+    }
+
+    /// The known model a local engine runs, if it is one.
+    fn known(&self) -> Option<&'static models::Model> {
+        match self {
+            Engine::Claude(_) => None,
+            Engine::Local(_) => models::by_file(&self.key()),
         }
     }
 
@@ -456,7 +455,7 @@ pub fn model_title(key: &str) -> String {
         let name: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
         return format!("Claude {name}");
     }
-    models::MODELS.iter().find(|m| m.file == key).map_or(key, |m| m.title).to_string()
+    models::by_file(key).map_or(key, |m| m.title).to_string()
 }
 
 /// A review and where it came from.
@@ -480,15 +479,14 @@ fn key<'a>(facts: &'a Facts, model: &'a str, version: &'a str) -> cs2_store::Rev
     }
 }
 
-/// The version a review is saved under. A local model's names its depth too:
-/// local models once wrote only brief reviews under the plain version, and
-/// one that now writes full ones must not show those.
+/// The version a review is saved under. A local model's full reviews get
+/// their own: local models once wrote only brief reviews under the plain
+/// version, and one that now writes full ones must not show those.
 fn version(engine: &Engine) -> String {
     let plain = format!("{}.{FACTS_VERSION}", cs2_coach::PROMPT_VERSION);
-    match (engine, engine.depth()) {
-        (Engine::Claude(_), _) => plain,
-        (Engine::Local(_), Depth::Brief) => format!("{plain}.brief"),
-        (Engine::Local(_), Depth::Full) => format!("{plain}.full"),
+    match engine {
+        Engine::Local(_) if engine.depth() == Depth::Full => format!("{plain}.full"),
+        _ => plain,
     }
 }
 
@@ -533,7 +531,7 @@ fn local_review(
     seed: u32,
     on_text: impl FnMut(&str),
 ) -> Result<Review> {
-    let options = cs2_coach::Options { seed, ..cs2_coach::Options::for_depth(depth) };
+    let options = cs2_coach::Options { seed, ..Default::default() };
     cs2_coach::Coach::load(model, options)?.review(&facts.json, depth, on_text)
 }
 
@@ -640,10 +638,10 @@ mod tests {
         let claude = Engine::Claude("opus".into());
         assert_eq!((claude.key().as_str(), claude.title().as_str()), ("claude:opus", "Claude Opus"));
         assert_eq!(claude.depth(), Depth::Full);
-        let local = Engine::Local(format!("/models/{}", models::MODELS[0].file).into());
+        let local = Engine::Local(models::MODELS[0].path(std::path::Path::new("/models")));
         assert_eq!((local.key().as_str(), local.title()), (models::MODELS[0].file, models::MODELS[0].title.to_string()));
         assert_eq!(local.depth(), Depth::Full, "Gemma 4 12B writes full reviews");
-        let small = Engine::Local(format!("/models/{}", models::find("nemotron-4b").unwrap().file).into());
+        let small = Engine::Local(models::find("nemotron-4b").unwrap().path(std::path::Path::new("/models")));
         assert_eq!(small.depth(), Depth::Brief);
         let mine = Engine::Local("/elsewhere/mine.gguf".into());
         assert_eq!(mine.depth(), Depth::Brief, "unknown models get the brief review");

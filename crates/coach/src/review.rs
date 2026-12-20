@@ -243,11 +243,15 @@ pub fn prompt(facts: &Value, depth: Depth) -> Result<String> {
 #[cfg(feature = "local")]
 impl crate::Coach {
     /// A review of a match from `facts` (as built by `cs2a review --facts`
-    /// for the same `depth`). Load the model with [`crate::Options::for_depth`]
-    /// so the review fits. `on_text` gets the raw JSON answer as it is written.
+    /// for the same `depth`). `on_text` gets the raw JSON answer as it is written.
     pub fn review(&self, facts: &Value, depth: Depth, on_text: impl FnMut(&str)) -> Result<Review> {
         use anyhow::Context;
-        let answer = self.generate_json(&prompt(facts, depth)?, &schema(depth), on_text)?;
+        // A full review is much longer: patterns, rounds to rewatch, a plan.
+        let max_tokens = match depth {
+            Depth::Brief => 900,
+            Depth::Full => 4000,
+        };
+        let answer = self.generate_json(&prompt(facts, depth)?, &schema(depth), max_tokens, on_text)?;
         serde_json::from_str(&answer).context("the model's answer wasn't a valid review")
     }
 }

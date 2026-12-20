@@ -21,31 +21,21 @@ pub struct Options {
     /// Layers to run on the GPU. The default puts the whole model there;
     /// builds without a GPU backend ignore it.
     pub gpu_layers: u32,
-    /// Context size in tokens: the prompt plus the answer must fit.
+    /// The most tokens a prompt and its answer may take together. Each
+    /// answer gets a context just big enough for its prompt and longest
+    /// answer, so a short prompt doesn't take the memory of a long one.
     pub context: u32,
-    /// Longest answer, in tokens.
-    pub max_tokens: u32,
     pub temperature: f32,
     pub seed: u32,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { gpu_layers: 999, context: 8192, max_tokens: 900, temperature: 0.4, seed: 1 }
-    }
-}
-
-impl Options {
-    /// Room for a review of `depth`. A full one gets every round and death,
-    /// which with its instructions comes to 7,000 tokens for a short match and
-    /// 12,700 for a 30-round one with 24 deaths (about 300 more a round), and
-    /// a much longer answer. 32k leaves room for overtime and long matches;
-    /// Gemma 4 12B (4-bit) then takes about 8 GB of video memory.
-    pub fn for_depth(depth: crate::Depth) -> Self {
-        match depth {
-            crate::Depth::Brief => Options::default(),
-            crate::Depth::Full => Options { context: 32768, max_tokens: 4000, ..Options::default() },
-        }
+        // A full review's prompt comes to 7,000 tokens for a short match and
+        // 12,700 for a 30-round one with 24 deaths (about 300 more a round).
+        // 32k leaves room for overtime and long matches; Gemma 4 12B (4-bit)
+        // then takes at most about 8 GB of video memory.
+        Options { gpu_layers: 999, context: 32768, temperature: 0.4, seed: 1 }
     }
 }
 
@@ -118,12 +108,13 @@ impl Coach {
         }
     }
 
-    /// Answer `prompt` with JSON matching `schema`. `on_text` gets the answer
-    /// piece by piece as it is written.
+    /// Answer `prompt` with JSON matching `schema`, in at most `max_tokens`.
+    /// `on_text` gets the answer piece by piece as it is written.
     pub fn generate_json(
         &self,
         prompt: &str,
         schema: &serde_json::Value,
+        max_tokens: u32,
         mut on_text: impl FnMut(&str),
     ) -> Result<String> {
         let o = &self.options;
@@ -134,12 +125,11 @@ impl Coach {
         // Most templates write the start-of-text token themselves; add it only if this one didn't.
         let add_bos = bos.is_empty() || !text.starts_with(&bos);
         let tokens = vocab.tokenize(text.as_bytes(), add_bos, true);
-        let budget = tokens.len() + o.max_tokens as usize;
-        if budget > o.context as usize {
+        let budget = tokens.len() as u32 + max_tokens;
+        if budget > o.context {
             bail!(
-                "the prompt is {} tokens, which with a {}-token answer doesn't fit the {}-token context",
+                "the prompt is {} tokens, which with a {max_tokens}-token answer doesn't fit the {}-token context",
                 tokens.len(),
-                o.max_tokens,
                 o.context
             );
         }
@@ -147,11 +137,11 @@ impl Coach {
         // Models with sliding-window attention (Gemma) look back only a short
         // window in most layers. llama.cpp still caches the whole context for
         // those layers unless told not to, which only pays when a cached prompt
-        // is reused, and we never reuse one. For Gemma 4 12B at 16k tokens
-        // that's gigabytes of video memory.
+        // is reused, and we never reuse one. For Gemma 4 12B at a full
+        // review's size that's gigabytes of video memory.
         let params = LlamaContextParams::default()
-            .with_n_ctx(NonZeroU32::new(o.context))
-            .with_n_batch(o.context)
+            .with_n_ctx(NonZeroU32::new(budget))
+            .with_n_batch(budget)
             .with_swa_full(false);
         let mut ctx = self.model.new_context(&self.backend, params).context("couldn't create a context")?;
 
@@ -163,7 +153,7 @@ impl Coach {
             LlamaSampler::dist(o.seed),
         ]);
 
-        let mut batch = LlamaBatch::new(o.context as usize, 1);
+        let mut batch = LlamaBatch::new(tokens.len(), 1);
         let last = tokens.len() - 1;
         for (i, token) in tokens.iter().enumerate() {
             batch.add(*token, i as i32, &[0], i == last)?;
@@ -175,7 +165,7 @@ impl Coach {
         let mut pending: Vec<u8> = Vec::new();
         let first = tokens.len() as i32;
         let mut finished = false;
-        for position in first..first + o.max_tokens as i32 {
+        for position in first..first + max_tokens as i32 {
             let token = next_token(&ctx.token_data_array_ith(batch.n_tokens() - 1), &mut rules, &mut pick)?;
             rules.accept(token);
             if vocab.is_eog(token) {
@@ -198,7 +188,7 @@ impl Coach {
             ctx.decode(&mut batch).context("the model failed while answering")?;
         }
         if !finished {
-            return Err(anyhow!("the answer was cut off after {} tokens", o.max_tokens));
+            return Err(anyhow!("the answer was cut off after {max_tokens} tokens"));
         }
         Ok(answer)
     }

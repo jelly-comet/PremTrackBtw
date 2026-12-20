@@ -60,6 +60,11 @@ pub fn find(name: &str) -> Result<&'static Model> {
     })
 }
 
+/// The known model saved as `file`, a file name without its folder.
+pub fn by_file(file: &str) -> Option<&'static Model> {
+    MODELS.iter().find(|m| m.file == file)
+}
+
 impl Model {
     pub fn path(&self, dir: &Path) -> PathBuf {
         dir.join(self.file)
@@ -86,7 +91,7 @@ pub fn others(dir: &Path) -> Vec<PathBuf> {
         // An mmproj file is a model's vision part, not a model.
         p.extension().is_some_and(|e| e == "gguf")
             && !name.starts_with("mmproj")
-            && !MODELS.iter().any(|m| m.file == name)
+            && by_file(&name).is_none()
     });
     found.sort();
     found
