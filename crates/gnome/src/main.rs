@@ -29,11 +29,10 @@ use crate::settings::Settings;
 use crate::ui::plural;
 
 const APP_ID: &str = "io.github.cs2a.Dashboard";
-/// Up to this window width the tabs are in a bar at the bottom. Above it the
-/// header has to fit all six tabs next to the Sync button while it shows a
-/// sync's progress: up to 766 with four-digit counts, measured with GTK 4.24
-/// and libadwaita 1.10. The player button can shrink, so a name adds nothing.
-const NARROW: i32 = 800;
+/// Up to this window width the sidebar and the page take turns, as in GNOME
+/// Settings: the sidebar first, a page after picking it. Above it they are
+/// side by side, which leaves the page at least ~480 wide next to the sidebar.
+const NARROW: i32 = 720;
 /// How often the app checks whether something else, such as `cs2a fetch`,
 /// wrote to the database.
 const WATCH_EVERY: Duration = Duration::from_secs(1);
@@ -87,6 +86,8 @@ pub struct App {
     stack: adw::ViewStack,
     player_button: gtk::MenuButton,
     sync_button: gtk::Button,
+    /// The sidebar's header, whose title makes room for a sync's progress.
+    sidebar_header: adw::HeaderBar,
     syncing: Cell<bool>,
     player_list: gtk::ListBox,
     pages: Vec<Page>,
@@ -121,6 +122,7 @@ impl App {
             ("trends", "Trends", "cs2a-trends-symbolic", pages::trends::render),
             ("compare", "Compare", "cs2a-compare-symbolic", pages::compare::render),
         ];
+        let tabs_meta = tabs;
         let pages = tabs
             .into_iter()
             .map(|(name, title, icon, render)| {
@@ -130,9 +132,52 @@ impl App {
             })
             .collect();
 
-        let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build();
-        let switcher_bar = adw::ViewSwitcherBar::builder().stack(&stack).build();
-        let header = adw::HeaderBar::builder().title_widget(&switcher).build();
+        // The tabs in a sidebar, as GNOME Settings has them.
+        let sidebar_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
+        sidebar_list.add_css_class("navigation-sidebar");
+        for (_, title, icon, _) in &tabs_meta {
+            let row_box = ui::hbox(12);
+            row_box.append(&gtk::Image::from_icon_name(icon));
+            row_box.append(&gtk::Label::builder().label(*title).xalign(0.0).build());
+            sidebar_list.append(&gtk::ListBoxRow::builder().child(&row_box).build());
+        }
+        let sidebar_header = adw::HeaderBar::builder().title_widget(&adw::WindowTitle::new("cs2a", "")).build();
+        let sync_button = gtk::Button::builder()
+            .icon_name(SYNC_ICON)
+            .action_name("win.sync")
+            .tooltip_text(SYNC_TOOLTIP)
+            .build();
+        sidebar_header.pack_start(&sync_button);
+
+        // Preferences and About at the bottom of the sidebar, as rows like the tabs.
+        let extras_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+        extras_list.add_css_class("navigation-sidebar");
+        for (title, icon, action) in [
+            ("Preferences", "emblem-system-symbolic", "app.preferences"),
+            ("About cs2a", "help-about-symbolic", "win.about"),
+        ] {
+            let row_box = ui::hbox(12);
+            row_box.append(&gtk::Image::from_icon_name(icon));
+            row_box.append(&gtk::Label::builder().label(title).xalign(0.0).build());
+            extras_list.append(&gtk::ListBoxRow::builder().child(&row_box).action_name(action).build());
+        }
+        let extras = ui::vbox(0);
+        extras.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        extras.append(&extras_list);
+
+        let sidebar_toolbar = adw::ToolbarView::new();
+        sidebar_toolbar.add_top_bar(&sidebar_header);
+        sidebar_toolbar.add_bottom_bar(&extras);
+        sidebar_toolbar.set_content(Some(
+            &gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .child(&sidebar_list)
+                .build(),
+        ));
+        let sidebar_page = adw::NavigationPage::builder().title("cs2a").tag("sidebar").child(&sidebar_toolbar).build();
+
+        let page_title = adw::WindowTitle::new("", "");
+        let header = adw::HeaderBar::builder().title_widget(&page_title).build();
 
         let player_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
         player_list.add_css_class("navigation-sidebar");
@@ -163,29 +208,18 @@ impl App {
             .build();
         header.pack_start(&player_button);
 
-        let menu = gio::Menu::new();
-        menu.append(Some("_Sync"), Some("win.sync"));
-        menu.append(Some("_Preferences"), Some("app.preferences"));
-        menu.append(Some("_About cs2a"), Some("win.about"));
-        let menu_button = gtk::MenuButton::builder()
-            .icon_name("open-menu-symbolic")
-            .menu_model(&menu)
-            .primary(true)
-            .tooltip_text("Main Menu")
-            .build();
-        header.pack_end(&menu_button);
-        let sync_button = gtk::Button::builder()
-            .icon_name(SYNC_ICON)
-            .action_name("win.sync")
-            .tooltip_text(SYNC_TOOLTIP)
-            .build();
-        header.pack_end(&sync_button);
-
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
-        toolbar.add_bottom_bar(&switcher_bar);
         toolbar.set_content(Some(&stack));
-        let main_page = adw::NavigationPage::builder().title("cs2a").tag("main").child(&toolbar).build();
+        let content_page = adw::NavigationPage::builder().title("cs2a").tag("content").child(&toolbar).build();
+        let split = adw::NavigationSplitView::builder()
+            .sidebar(&sidebar_page)
+            .content(&content_page)
+            .min_sidebar_width(200.0)
+            .max_sidebar_width(260.0)
+            .show_content(true)
+            .build();
+        let main_page = adw::NavigationPage::builder().title("cs2a").tag("main").child(&split).build();
         let nav = adw::NavigationView::new();
         nav.add(&main_page);
         let toasts = adw::ToastOverlay::new();
@@ -203,8 +237,7 @@ impl App {
         let narrow = adw::Breakpoint::new(
             adw::BreakpointCondition::parse(&format!("max-width: {NARROW}sp")).expect("valid condition"),
         );
-        narrow.add_setter(&switcher_bar, "reveal", Some(&true.to_value()));
-        narrow.add_setter(&header, "title-widget", Some(&None::<gtk::Widget>.to_value()));
+        narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
         window.add_breakpoint(narrow);
 
         let app = Rc::new(App {
@@ -220,22 +253,51 @@ impl App {
             summary: RefCell::new(None),
             players: RefCell::new(Rc::new(Vec::new())),
             sync_button,
+            sidebar_header,
             syncing: Cell::new(false),
             downloads: RefCell::default(),
             gpu: Default::default(),
             models_changed: RefCell::default(),
         });
 
+        // The sidebar and the page title follow the stack, however it changed.
+        let show_tab_title = {
+            let (stack, sidebar_list, content_page) = (app.stack.clone(), sidebar_list.clone(), content_page.clone());
+            move || {
+                let Some(child) = stack.visible_child() else { return };
+                let page = stack.page(&child);
+                let title = page.title().unwrap_or_default();
+                page_title.set_title(&title);
+                content_page.set_title(&title);
+                let index = page.name().and_then(|n| tabs_meta.iter().position(|t| t.0 == n.as_str()));
+                if let Some(row) = index.and_then(|i| sidebar_list.row_at_index(i as i32))
+                    && !row.is_selected()
+                {
+                    sidebar_list.select_row(Some(&row));
+                }
+            }
+        };
         let tab = app.settings.borrow().tab.clone();
         if app.pages.iter().any(|p| p.name == tab) {
             app.stack.set_visible_child_name(&tab);
         }
+        show_tab_title();
         let weak = Rc::downgrade(&app);
         app.stack.connect_visible_child_name_notify(move |stack| {
+            show_tab_title();
             if let (Some(app), Some(name)) = (weak.upgrade(), stack.visible_child_name()) {
                 app.settings.borrow_mut().tab = name.to_string();
                 app.render_visible();
             }
+        });
+        // Activated, not selected: a narrow window shows the page even when
+        // its row was already selected.
+        let stack = app.stack.clone();
+        sidebar_list.connect_row_activated(move |_, row| {
+            if let Some(name) = tabs_meta.get(row.index() as usize).map(|t| t.0) {
+                stack.set_visible_child_name(name);
+            }
+            split.set_show_content(true);
         });
 
         let weak = Rc::downgrade(&app);
@@ -393,6 +455,7 @@ impl App {
         content.append(&adw::Spinner::new());
         content.append(&label);
         self.sync_button.set_child(Some(&content));
+        self.sidebar_header.set_show_title(false);
         self.sync_button.set_tooltip_text(Some(&sync_tooltip(Step::Steam)));
 
         // The worker reports its step; the button shows it.
@@ -429,6 +492,7 @@ impl App {
             let Some(app) = weak.upgrade() else { return };
             app.syncing.set(false);
             app.sync_button.set_icon_name(SYNC_ICON);
+            app.sidebar_header.set_show_title(true);
             app.sync_button.set_tooltip_text(Some(SYNC_TOOLTIP));
             match result {
                 Ok(synced) => {
@@ -650,8 +714,8 @@ impl App {
 const SYNC_ICON: &str = "emblem-synchronizing-symbolic";
 const SYNC_TOOLTIP: &str = "Sync: new matches from Steam (Ctrl+S)";
 
-/// A sync's step on the Sync button: short, because the header has to fit it
-/// next to the tabs (see [`NARROW`]).
+/// A sync's step on the Sync button: short, because the sidebar's header has
+/// to fit it (it hides its title meanwhile).
 fn sync_step(step: Step) -> String {
     match step {
         Step::Steam => "Checking Steam…".into(),
