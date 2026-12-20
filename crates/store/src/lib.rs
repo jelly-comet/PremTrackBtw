@@ -201,6 +201,13 @@ impl Store {
         Self::init(Connection::open_in_memory()?)
     }
 
+    /// A number that changes whenever another connection commits, in this
+    /// process or another, and never for this connection's own writes or
+    /// reads: a long-lived `Store` asks it to tell that the database changed.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self.conn.pragma_query_value(None, "data_version", |r| r.get(0))?)
+    }
+
     fn init(mut conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "foreign_keys", true)?;
         let version = |conn: &Connection| conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0));
@@ -945,6 +952,27 @@ mod tests {
     /// Where the migration that removes FACEIT is in [`MIGRATIONS`].
     fn faceit_migration() -> usize {
         MIGRATIONS.iter().position(|sql| sql.contains("DROP COLUMN faceit_level")).expect("the FACEIT migration")
+    }
+
+    #[test]
+    fn the_data_version_moves_on_only_for_other_connections_commits() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("cs2-store-version-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("v.db");
+        let watcher = Store::open(&path)?;
+        let before = watcher.data_version()?;
+        // Reading, from any connection, changes nothing.
+        Store::open(&path)?.premier_only().player_matches(1, None)?;
+        watcher.match_count()?;
+        assert_eq!(watcher.data_version()?, before);
+        // Its own write doesn't count; another connection's does.
+        watcher.conn.execute_batch("CREATE TABLE scratch (x); INSERT INTO scratch VALUES (1)")?;
+        assert_eq!(watcher.data_version()?, before);
+        Store::open(&path)?.conn.execute("INSERT INTO scratch VALUES (2)", [])?;
+        assert_ne!(watcher.data_version()?, before);
+        drop(watcher);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 
     #[test]

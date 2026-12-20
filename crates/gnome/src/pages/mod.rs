@@ -27,7 +27,7 @@ pub fn no_matches(icon: &str, other_modes: usize) -> gtk::Widget {
         return ui::status(
             icon,
             "No matches yet",
-            "Run <tt>cs2a fetch</tt> or <tt>cs2a import</tt> to add your matches, then reload.",
+            "Run <tt>cs2a fetch</tt> or <tt>cs2a import</tt> to add your matches: they show up here as they are saved.",
         );
     }
     ui::status(

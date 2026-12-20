@@ -275,7 +275,8 @@ network), saved matches are still brought up to date. A demo the new analysis
 can't read is left alone until the analysis changes again.
 
 The player button at the top left (Ctrl+P) switches to anyone in your
-database; Ctrl+R reloads after a `cs2a fetch`. It reads `CS2A_DB` like the CLI
+database. Matches added by `cs2a fetch` or `cs2a import` show up in the
+open app by themselves, a moment after they are saved. It reads `CS2A_DB` like the CLI
 and remembers its choices in `~/.config/cs2-demo/app.json`.
 
 To install or update both programs, with a launcher in the app grid:
