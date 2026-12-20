@@ -149,7 +149,12 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
         header.set_margin_end(12);
         header.set_margin_top(8);
         header.set_margin_bottom(4);
-        b.append(&header);
+        // In a row of a list of its own, so the theme pads it like the
+        // players' rows and it is exactly as wide.
+        let header_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+        header_list.add_css_class("board-header");
+        header_list.append(&gtk::ListBoxRow::builder().child(&header).activatable(false).selectable(false).focusable(false).build());
+        b.append(&header_list);
         for &r in &players {
             let values = Values::of([r]);
             let name = gtk::Label::builder().label(&r.name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();

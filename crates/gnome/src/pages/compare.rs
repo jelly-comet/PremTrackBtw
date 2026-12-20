@@ -118,10 +118,15 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
             l.set_wrap(false);
             l
         };
+        // A player's name can be long: cut short, so it doesn't widen its column.
+        let baseline = header(&g.label, 1.0);
+        baseline.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        baseline.set_max_width_chars(10);
+        baseline.set_tooltip_text(Some(&g.label));
         let table = ui::vbox(6);
         table.append(&line(
             &header("Metric", 0.0),
-            [header("You", 1.0).upcast(), header(&g.label, 1.0).upcast(), header("", 0.0).upcast(), header("Difference", 0.0).upcast()],
+            [header("You", 1.0).upcast(), baseline.upcast(), header("", 0.0).upcast(), header("Difference", 0.0).upcast()],
         ));
         for area in AREAS {
             table.append(&ui::styled(ui::area_name(area), &["section-label"]));
