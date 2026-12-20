@@ -30,6 +30,8 @@ use crate::settings::Settings;
 use crate::ui::plural;
 
 const APP_ID: &str = "io.github.PremTrackBtw";
+/// The app's own icon in one colour, for rows and buttons.
+const APP_ICON_SYMBOLIC: &str = "io.github.PremTrackBtw-symbolic";
 /// Up to this window width the sidebar and the page take turns, as in GNOME
 /// Settings: the sidebar first, a page after picking it. Above it they are
 /// side by side, which leaves the page at least ~480 wide next to the sidebar.
@@ -165,7 +167,7 @@ impl App {
         extras_list.add_css_class("navigation-sidebar");
         for (title, icon, action) in [
             ("Preferences", "emblem-system-symbolic", "app.preferences"),
-            ("About PremTrackBtw", "help-about-symbolic", "win.about"),
+            ("About PremTrackBtw", APP_ICON_SYMBOLIC, "win.about"),
         ] {
             let row = sidebar_row(title, icon);
             row.set_action_name(Some(action));
