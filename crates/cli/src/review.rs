@@ -63,7 +63,7 @@ pub fn facts(
 ) -> Result<Facts> {
     let mine = store.player_matches(steamid, None)?;
     if mine.is_empty() {
-        bail!("no saved matches for {steamid}; run `cs2a fetch` or `cs2a import` first");
+        bail!("no saved matches for {steamid}; run `prem-track-btw fetch` or `prem-track-btw import` first");
     }
     let index = match which {
         Which::Nth(nth) => nth.checked_sub(1).context("matches are numbered from 1 (your newest)")?,
@@ -118,7 +118,7 @@ pub fn facts(
     let timeline = store.timeline(played.match_id)?;
     match (depth, timeline) {
         (Depth::Full, None) => bail!(
-            "this match was analyzed before rounds and deaths were recorded; run `cs2a import` to analyze your demos again"
+            "this match was analyzed before rounds and deaths were recorded; run `prem-track-btw import` to analyze your demos again"
         ),
         (Depth::Full, Some(timeline)) => {
             let (rounds, deaths) = timeline_facts(&timeline, steamid, guide.as_ref());
@@ -138,7 +138,7 @@ pub fn facts(
         (Depth::Brief, None) => {}
     }
     // A store that leaves out some of the player's matches (the app's)
-    // compares with other ones than `cs2a review` does: that review is kept
+    // compares with other ones than `prem-track-btw review` does: that review is kept
     // apart. When it leaves out none, the facts are the same and so is the key.
     let scope = if store.left_out(steamid)? > 0 { "premier/" } else { "" };
     Ok(Facts { player: r.name.clone(), compared: format!("{scope}lobbies/{last}"), played: played.clone(), json })
@@ -386,11 +386,11 @@ pub struct Engine {
 pub const CAN_RUN_MODELS: bool = cfg!(feature = "ai");
 
 /// Why a build without the `ai` feature can't write reviews.
-pub const NO_LLAMA: &str = "this cs2a was built without llama.cpp, so it can't run models; rebuild \
+pub const NO_LLAMA: &str = "this prem-track-btw was built without llama.cpp, so it can't run models; rebuild \
                             with the `vulkan` feature (the default) or `--features ai` (CPU only)";
 
 impl Engine {
-    /// The engine for `--model` (a known model's name from `cs2a model
+    /// The engine for `--model` (a known model's name from `prem-track-btw model
     /// list` or a `.gguf` file), else the default from the AI settings, else
     /// the best installed model.
     pub fn resolve(model: Option<&str>) -> Result<Engine> {

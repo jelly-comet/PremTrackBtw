@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
-  <gresource prefix="/io/github/cs2a/Dashboard">
+  <gresource prefix="/io/github/PremTrackBtw">
     <file>style.css</file>
-    <file preprocess="xml-stripblanks">icons/scalable/actions/cs2a-trends-symbolic.svg</file>
-    <file preprocess="xml-stripblanks">icons/scalable/actions/cs2a-skills-symbolic.svg</file>
-    <file preprocess="xml-stripblanks">icons/scalable/actions/cs2a-compare-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/apps/io.github.PremTrackBtw.svg</file>
+    <file preprocess="xml-stripblanks">icons/symbolic/apps/io.github.PremTrackBtw-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-trends-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-skills-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-compare-symbolic.svg</file>
   </gresource>
 </gresources>

@@ -1,4 +1,4 @@
-//! Models for `cs2a review`: the ones we know work, and downloading them.
+//! Models for `prem-track-btw review`: the ones we know work, and downloading them.
 //!
 //! Each is pinned to one revision of its Hugging Face repository, so the
 //! size and checksum here always describe the file that gets downloaded.
@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use cs2_coach::Depth;
 use sha2::{Digest, Sha256};
 
-const USER_AGENT: &str = "cs2-demo-analyzer";
+const USER_AGENT: &str = "prem-track-btw";
 
 pub struct Model {
     /// Short name used on the command line.
@@ -125,7 +125,7 @@ pub fn own(dir: &Path, config: &crate::ai::Config) -> Vec<PathBuf> {
     files
 }
 
-/// The model `cs2a review` uses when none is named and none is set as the
+/// The model `prem-track-btw review` uses when none is named and none is set as the
 /// default: the best known model that is installed, else the only other
 /// model file there is, in `dir` or added in the settings.
 pub fn default_model(dir: &Path, config: &crate::ai::Config) -> Result<PathBuf> {
@@ -136,8 +136,8 @@ pub fn default_model(dir: &Path, config: &crate::ai::Config) -> Result<PathBuf> 
     files.retain(|p| p.is_file());
     match files.as_slice() {
         [one] => Ok(one.clone()),
-        [] => bail!("no model installed: run `cs2a model pull`, or pass a .gguf file with --model"),
-        many => bail!("{} model files; pick one with `cs2a model default` or --model", many.len()),
+        [] => bail!("no model installed: run `prem-track-btw model pull`, or pass a .gguf file with --model"),
+        many => bail!("{} model files; pick one with `prem-track-btw model default` or --model", many.len()),
     }
 }
 
@@ -148,7 +148,7 @@ pub fn resolve(dir: &Path, model: &str) -> Result<PathBuf> {
         return Ok(std::path::absolute(model).unwrap_or_else(|_| PathBuf::from(model)));
     };
     if !known.installed(dir) {
-        bail!("{} isn't installed: run `cs2a model pull {}`", known.title, known.name);
+        bail!("{} isn't installed: run `prem-track-btw model pull {}`", known.title, known.name);
     }
     Ok(known.path(dir))
 }

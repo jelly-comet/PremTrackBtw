@@ -13,7 +13,7 @@ const LATEST_RELEASE: &str = "https://api.github.com/repos/pnxenopoulos/awpy-dat
 const ASSET: &str = "geometry.zip";
 const RADAR_IMAGES: &str = "images.zip";
 const RADAR_DATA: &str = "map_data.json";
-const USER_AGENT: &str = "cs2-demo-analyzer";
+const USER_AGENT: &str = "prem-track-btw";
 const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 const RELEASE_FILE: &str = "release.txt";
 /// Radars live in their own folder with their own release file, so they can
@@ -66,9 +66,7 @@ impl Asset {
 
 /// Where map meshes are kept by default.
 pub fn default_dir() -> Result<PathBuf> {
-    Ok(dirs::data_dir()
-        .context("no data folder found; pass --maps")?
-        .join("cs2-demo/maps"))
+    Ok(crate::local::data_dir().context("pass --maps")?.join("maps"))
 }
 
 /// The awpy-data release the meshes in `dir` came from.

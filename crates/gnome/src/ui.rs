@@ -498,7 +498,7 @@ mod tests {
     }
 
     /// Needs a display:
-    ///         cargo test -p cs2-gnome ratings_follow_the_style -- --ignored
+    ///         cargo test -p prem-track-gui ratings_follow_the_style -- --ignored
     #[test]
     #[ignore]
     fn ratings_follow_the_style() {

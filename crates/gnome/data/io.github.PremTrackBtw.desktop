@@ -1,11 +1,11 @@
 [Desktop Entry]
-Name=cs2a
+Name=PremTrackBtw
 GenericName=CS2 Demo Analyzer
 Comment=Your CS2 matches, skills and trends
-Exec=cs2a-gnome
-Icon=applications-games
+Exec=prem-track-gui
+Icon=io.github.PremTrackBtw
 Terminal=false
 Type=Application
 Categories=Game;
-Keywords=CS2;Counter-Strike;demo;stats;
+Keywords=CS2;Counter-Strike;Premier;demo;stats;
 StartupNotify=true

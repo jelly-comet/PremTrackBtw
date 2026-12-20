@@ -1,4 +1,4 @@
-//! What the app remembers between runs, in ~/.config/cs2-demo/app.json.
+//! What the app remembers between runs, in ~/.config/prem-track-btw/app.json.
 
 use std::path::PathBuf;
 
@@ -42,7 +42,7 @@ impl Default for Settings {
 }
 
 fn path() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("cs2-demo/app.json"))
+    Some(cs2_cli::local::config_dir().ok()?.join("app.json"))
 }
 
 impl Settings {

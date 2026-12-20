@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::sharecode::ShareCode;
 
-const TEMPLATE: &str = r#"# cs2a fetch settings. Keep this file private: it holds keys to your account.
+const TEMPLATE: &str = r#"# prem-track-btw fetch settings. Keep this file private: it holds keys to your account.
 
 # Steam Web API key: https://steamcommunity.com/dev/apikey
 steam_api_key = ""

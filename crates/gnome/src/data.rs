@@ -18,7 +18,7 @@ pub const ROLLING: usize = 5;
 pub struct Values(pub Vec<Option<f64>>);
 
 impl Values {
-    /// Every metric pooled over `reports`, like `cs2a trends`: accuracy over 10
+    /// Every metric pooled over `reports`, like `prem-track-btw trends`: accuracy over 10
     /// matches is total hits / total shots, not the mean of 10 percentages.
     pub fn of<'a>(reports: impl IntoIterator<Item = &'a PlayerReport> + Clone) -> Self {
         Values(METRICS.iter().map(|m| m.aggregate(reports.clone())).collect())
@@ -194,7 +194,7 @@ pub enum ReviewState {
     Saved(cs2_cli::review::Written),
 }
 
-/// The match is compared the way `cs2a review` does by default, so both
+/// The match is compared the way `prem-track-btw review` does by default, so both
 /// share their saved reviews; unless the player has matches of other modes,
 /// which the app leaves out of the comparison (`review::facts` then saves
 /// the review apart).
@@ -218,7 +218,7 @@ pub fn review_engine(model: Option<&str>) -> Result<cs2_cli::review::Engine> {
 pub fn review_state(db: &Path, match_id: i64, steamid: u64, model: Option<&str>) -> Result<ReviewState> {
     if !cs2_cli::review::CAN_RUN_MODELS {
         return Ok(ReviewState::NoEngine(
-            "This build of cs2a can't run models. Install it with the default features, which \
+            "This build of PremTrackBtw can't run models. Install it with the default features, which \
              include llama.cpp on the graphics card (Vulkan)."
                 .into(),
         ));

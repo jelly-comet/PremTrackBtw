@@ -1,12 +1,12 @@
 [package]
-name = "cs2-gnome"
+name = "prem-track-gui"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
-description = "GNOME app for the cs2a match history"
+description = "GNOME app for the PremTrackBtw match history"
 
 [[bin]]
-name = "cs2a-gnome"
+name = "prem-track-gui"
 path = "src/main.rs"
 
 [features]
@@ -19,7 +19,7 @@ vulkan = ["ai", "cs2-cli/vulkan"]
 
 [dependencies]
 cs2-analysis = { path = "../analysis" }
-cs2-cli = { path = "../cli", default-features = false }
+cs2-cli = { package = "prem-track-btw", path = "../cli", default-features = false }
 cs2-store = { path = "../store" }
 cs2-fetch = { path = "../fetch" }
 anyhow.workspace = true

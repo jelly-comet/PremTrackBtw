@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install (or update) the cs2a CLI and the cs2a-gnome desktop app from this checkout.
+# Install (or update) the prem-track-btw CLI and the prem-track-gui desktop app from this checkout.
 #
 #   install.sh            CLI and desktop app
 #   install.sh --cli      CLI only (no GTK needed)
@@ -13,10 +13,25 @@
 set -euo pipefail
 
 repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-app_id="io.github.cs2a.Dashboard"
+app_id="io.github.PremTrackBtw"
 apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 desktop="$apps_dir/$app_id.desktop"
 cargo_bin="${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin"
+icons_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
+# Before the app was named PremTrackBtw: the packages that installed
+# cs2a and cs2a-gnome, and their launcher.
+old_packages=(cs2-gnome cs2-cli)
+old_desktop="$apps_dir/io.github.cs2a.Dashboard.desktop"
+
+# Removes the programs and launcher of the old name, if they are installed.
+remove_old() {
+  for pkg in "${old_packages[@]}"; do
+    if cargo install --list | grep "^$pkg " >/dev/null; then
+      cargo uninstall "$pkg" && echo "removed $pkg (the old name)"
+    fi
+  done
+  if [ -f "$old_desktop" ]; then rm "$old_desktop" && echo "removed $old_desktop"; fi
+}
 
 mode="all"
 features="vulkan"
@@ -42,15 +57,15 @@ case "$features" in
 esac
 
 if [ "$mode" = uninstall ]; then
-  for pkg in cs2-gnome cs2-cli; do
+  for pkg in prem-track-gui prem-track-btw; do
     cargo uninstall "$pkg" 2>/dev/null && echo "removed $pkg" || echo "$pkg was not installed"
   done
-  if [ -f "$desktop" ]; then
-    rm "$desktop"
-    command -v update-desktop-database >/dev/null && update-desktop-database "$apps_dir" || true
-    echo "removed $desktop"
-  fi
-  echo "Your match database and settings in ~/.local/share/cs2-demo and ~/.config/cs2-demo are kept."
+  remove_old
+  for f in "$desktop" "$icons_dir/scalable/apps/$app_id.svg" "$icons_dir/symbolic/apps/$app_id-symbolic.svg"; do
+    if [ -f "$f" ]; then rm "$f" && echo "removed $f"; fi
+  done
+  command -v update-desktop-database >/dev/null && update-desktop-database "$apps_dir" || true
+  echo "Your match database and settings in ~/.local/share/prem-track-btw and ~/.config/prem-track-btw are kept."
   exit 0
 fi
 
@@ -105,8 +120,10 @@ cd "$repo"
 # build, and the next install only rebuilds what changed.
 install_args=(--locked --force --target-dir "$repo/target" "${feature_args[@]}")
 cargo install "${install_args[@]}" --path crates/cli
+# The new programs move the old data and settings folders on their first run.
+remove_old
 if [ "$mode" = cli ]; then
-  echo "Installed: $cargo_bin/cs2a"
+  echo "Installed: $cargo_bin/prem-track-btw"
   exit 0
 fi
 cargo install "${install_args[@]}" --path crates/gnome
@@ -114,8 +131,17 @@ cargo install "${install_args[@]}" --path crates/gnome
 # The desktop session often has no ~/.cargo/bin on its PATH, so point the
 # launcher at the binary itself.
 mkdir -p "$apps_dir"
-sed "s|^Exec=.*|Exec=$cargo_bin/cs2a-gnome|" "crates/gnome/data/$app_id.desktop" > "$desktop"
+sed "s|^Exec=.*|Exec=$cargo_bin/prem-track-gui|" "crates/gnome/data/$app_id.desktop" > "$desktop"
 chmod 644 "$desktop"
+# The app icon, found by the launcher's Icon= (the app ID) in the user's icon theme.
+install -Dm644 "crates/gnome/data/icons/scalable/apps/$app_id.svg" "$icons_dir/scalable/apps/$app_id.svg"
+install -Dm644 "crates/gnome/data/icons/symbolic/apps/$app_id-symbolic.svg" "$icons_dir/symbolic/apps/$app_id-symbolic.svg"
+# Refresh the theme's cache only if it has one; without one GTK reads the folder.
+if [ -f "$icons_dir/icon-theme.cache" ] && command -v gtk-update-icon-cache >/dev/null; then
+  gtk-update-icon-cache -qtf "$icons_dir" || true
+else
+  touch "$icons_dir"
+fi
 # A complaint about the launcher is no reason to stop: everything is installed.
 if command -v desktop-file-validate >/dev/null && ! desktop-file-validate "$desktop"; then
   echo "warning: desktop-file-validate complains about $desktop (see above)" >&2
@@ -123,8 +149,8 @@ fi
 command -v update-desktop-database >/dev/null && update-desktop-database "$apps_dir" || true
 
 echo
-echo "Installed: $cargo_bin/cs2a, $cargo_bin/cs2a-gnome"
-echo "Launcher:  $desktop (search for \"cs2a\" in Activities)"
+echo "Installed: $cargo_bin/prem-track-btw, $cargo_bin/prem-track-gui"
+echo "Launcher:  $desktop (search for \"PremTrackBtw\" in Activities)"
 case ":$PATH:" in
   *":$cargo_bin:"*) ;;
   *) echo "Note: $cargo_bin is not on this shell's PATH, so type the full path or add it to PATH." ;;

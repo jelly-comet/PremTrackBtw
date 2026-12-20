@@ -1,5 +1,5 @@
 //! A player's deaths in one match, in words: where, to whom, and what the
-//! situation was. Used by `cs2a deaths` and as the detail an AI review reads.
+//! situation was. Used by `prem-track-btw deaths` and as the detail an AI review reads.
 
 use std::collections::HashMap;
 
@@ -45,7 +45,7 @@ impl MatchDeaths {
 pub fn load(store: &Store, steamid: u64, which: Which) -> Result<MatchDeaths> {
     let mine = store.player_matches(steamid, None)?;
     if mine.is_empty() {
-        bail!("no saved matches for {steamid}; run `cs2a fetch` or `cs2a import` first");
+        bail!("no saved matches for {steamid}; run `prem-track-btw fetch` or `prem-track-btw import` first");
     }
     let played = match which {
         Which::Nth(nth) => nth.checked_sub(1).and_then(|i| mine.get(i)),
@@ -54,7 +54,7 @@ pub fn load(store: &Store, steamid: u64, which: Which) -> Result<MatchDeaths> {
     .with_context(|| format!("no such match; you have {} saved", mine.len()))?
     .clone();
     let timeline = store.timeline(played.match_id)?.with_context(|| {
-        "this match was analyzed before deaths were recorded; run `cs2a import` to analyze your demos again"
+        "this match was analyzed before deaths were recorded; run `prem-track-btw import` to analyze your demos again"
     })?;
     let names = store
         .stored_match(played.match_id)?

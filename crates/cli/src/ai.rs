@@ -1,6 +1,6 @@
-//! Settings for AI reviews, shared by `cs2a review` and the app:
-//! `~/.config/cs2-demo/ai.toml`. Written by the app's preferences and
-//! `cs2a model default`; it can be edited by hand.
+//! Settings for AI reviews, shared by `prem-track-btw review` and the app:
+//! `~/.config/prem-track-btw/ai.toml`. Written by the app's preferences and
+//! `prem-track-btw model default`; it can be edited by hand.
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +15,7 @@ pub const CONTEXTS: [u32; 4] = [24576, 32768, 65536, 131072];
 #[serde(default)]
 pub struct Config {
     /// The model reviews are written with when none is named: a known
-    /// model's name (`cs2a model list`) or a `.gguf` file. Unset: the best
+    /// model's name (`prem-track-btw model list`) or a `.gguf` file. Unset: the best
     /// installed model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
@@ -41,7 +41,7 @@ pub struct CustomModel {
 
 impl Config {
     pub fn path() -> Result<PathBuf> {
-        Ok(dirs::config_dir().context("no config folder found")?.join("cs2-demo/ai.toml"))
+        Ok(crate::local::config_dir()?.join("ai.toml"))
     }
 
     /// The settings saved at [`Config::path`]; the defaults if there are none.
@@ -63,7 +63,7 @@ impl Config {
 
     pub fn save_to(&self, path: &Path) -> Result<()> {
         let text = format!(
-            "# Settings for cs2a's AI reviews, written by the app and `cs2a model default`.\n\n{}",
+            "# Settings for prem-track-btw's AI reviews, written by the app and `prem-track-btw model default`.\n\n{}",
             toml::to_string(self)?
         );
         cs2_fetch::config::write_private(path, text.as_bytes())

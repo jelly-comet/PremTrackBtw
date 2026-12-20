@@ -593,14 +593,14 @@ mod tests {
 
     /// Draws a real heatmap to a PNG, to look at:
     ///
-    ///     CS2A_HEATMAP="<db> <steamid> <map> <out.png>" \
-    ///         cargo test -p cs2-gnome renders_a_heatmap -- --ignored
+    ///     PREMTRACK_HEATMAP="<db> <steamid> <map> <out.png>" \
+    ///         cargo test -p prem-track-gui renders_a_heatmap -- --ignored
     #[test]
     #[ignore]
     fn renders_a_heatmap() -> Result<()> {
-        let args = std::env::var("CS2A_HEATMAP").context("set CS2A_HEATMAP")?;
+        let args = std::env::var("PREMTRACK_HEATMAP").context("set PREMTRACK_HEATMAP")?;
         let [db, steamid, map, out] = args.split(' ').collect::<Vec<_>>()[..] else {
-            anyhow::bail!("CS2A_HEATMAP needs four values");
+            anyhow::bail!("PREMTRACK_HEATMAP needs four values");
         };
         gtk::init()?;
         adw::init()?;

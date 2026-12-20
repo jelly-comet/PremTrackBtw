@@ -1,11 +1,11 @@
 ---
 name: install
-description: Install, update or uninstall this repo's cs2a CLI and the cs2a-gnome desktop app (GTK 4 / libadwaita) on this machine, including the app-grid launcher. Use it whenever the user wants to install, reinstall, update or upgrade cs2a or "the app", get it into GNOME's app grid/Activities, put the latest build on their system after changes, or remove it, even if they don't say "install".
+description: Install, update or uninstall this repo's prem-track-btw CLI and the prem-track-gui desktop app (GTK 4 / libadwaita) on this machine, including the app-grid launcher. Use it whenever the user wants to install, reinstall, update or upgrade PremTrackBtw or "the app", get it into GNOME's app grid/Activities, put the latest build on their system after changes, or remove it, even if they don't say "install".
 ---
 
-# Install cs2a
+# Install PremTrackBtw
 
-This repo builds two programs: `cs2a` (the CLI, `crates/cli`) and `cs2a-gnome`
+This repo builds two programs: `prem-track-btw` (the CLI, `crates/cli`) and `prem-track-gui`
 (the desktop app, `crates/gnome`). `scripts/install.sh` installs both with
 `cargo install` into `~/.cargo/bin` and puts a launcher in
 `~/.local/share/applications`.
@@ -38,10 +38,10 @@ This repo builds two programs: `cs2a` (the CLI, `crates/cli`) and `cs2a-gnome`
    `target/`, so later installs reuse that build.
 
 4. **Verify** and report what's installed:
-   - `~/.cargo/bin/cs2a --version`
-   - `ls -l ~/.cargo/bin/cs2a-gnome`
-   - `grep ^Exec ~/.local/share/applications/io.github.cs2a.Dashboard.desktop`
-     shows the absolute path to `cs2a-gnome`.
+   - `~/.cargo/bin/prem-track-btw --version`
+   - `ls -l ~/.cargo/bin/prem-track-gui`
+   - `grep ^Exec ~/.local/share/applications/io.github.PremTrackBtw.desktop`
+     shows the absolute path to `prem-track-gui`.
 
    Don't launch the app unless asked; it opens a window on the user's screen.
    If the user has it open, tell them to close and reopen it to get the new
@@ -49,20 +49,20 @@ This repo builds two programs: `cs2a` (the CLI, `crates/cli`) and `cs2a-gnome`
    raises the first window).
 
 5. **First-run hints**, only when they apply:
-   - No `~/.local/share/cs2-demo/maps/*.mesh`: suggest `cs2a maps update`
+   - No `~/.local/share/prem-track-btw/maps/*.mesh`: suggest `prem-track-btw maps update`
      (needed for crosshair placement and time to damage).
-   - No `~/.local/share/cs2-demo/matches.db`: the app will be empty until
-     its Sync, `cs2a fetch` or `cs2a import` has run. The Steam settings and
+   - No `~/.local/share/prem-track-btw/matches.db`: the app will be empty until
+     its Sync, `prem-track-btw fetch` or `prem-track-btw import` has run. The Steam settings and
      login for Sync are in the app's Preferences (Ctrl+,); the README's
      "Fetching your demos" section covers them.
-   - No `.gguf` in `~/.local/share/cs2-demo/models`: AI reviews need a model,
-     downloaded under Preferences → AI Models or with `cs2a model pull`.
+   - No `.gguf` in `~/.local/share/prem-track-btw/models`: AI reviews need a model,
+     downloaded under Preferences → AI Models or with `prem-track-btw model pull`.
 
 ## Why the script does what it does
 
 - **Absolute `Exec=` path.** GNOME starts launchers with the session's PATH,
   which usually lacks `~/.cargo/bin` (it does on this machine), so
-  `Exec=cs2a-gnome` would silently fail from the app grid. The script rewrites
+  `Exec=prem-track-gui` would silently fail from the app grid. The script rewrites
   the line to the installed binary instead of editing the repo's desktop file,
   which stays portable.
 - **`--locked`** builds with the checked-in `Cargo.lock`, so the installed build

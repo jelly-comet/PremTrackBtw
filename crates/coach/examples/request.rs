@@ -1,7 +1,7 @@
 //! Print the prompt and schema for facts read from stdin, as JSON: for
 //! trying the same request on another model server.
 //!
-//!     cs2a review --facts | cargo run -p cs2-coach --example request [full]
+//!     prem-track-btw review --facts | cargo run -p cs2-coach --example request [full]
 
 use cs2_coach::Depth;
 

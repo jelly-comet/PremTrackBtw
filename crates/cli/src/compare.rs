@@ -1,4 +1,4 @@
-//! Baselines to compare a player with, shared by `cs2a compare` and the
+//! Baselines to compare a player with, shared by `prem-track-btw compare` and the
 //! desktop app.
 
 use anyhow::{Result, bail};

@@ -1,5 +1,5 @@
 //! The "AI review" group on the match page: a review of one player's match
-//! written by a model on this computer (see `cs2a review`), shown if one is
+//! written by a model on this computer (see `prem-track-btw review`), shown if one is
 //! saved and written on request otherwise.
 
 use std::cell::{Cell, RefCell};
@@ -31,7 +31,7 @@ struct Target {
     picker: Option<gtk::DropDown>,
     /// Writes a new review; shown next to a saved one.
     again: gtk::Button,
-    /// The model picked in the header for this match, as `cs2a review
+    /// The model picked in the header for this match, as `prem-track-btw review
     /// --model` takes it; `None` for the default from the preferences.
     picked: Rc<RefCell<Option<String>>>,
     /// A review is being written.

@@ -1,5 +1,5 @@
 //! Bring the match history up to date in one go, as the desktop app's Sync
-//! button does: download your new matchmaking demos (like `cs2a fetch`),
+//! button does: download your new matchmaking demos (like `prem-track-btw fetch`),
 //! and analyze them.
 
 use std::path::{Path, PathBuf};

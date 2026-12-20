@@ -45,7 +45,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         content.append(&controls);
 
         if !r.scores.iter().any(|s| s.percentile.is_some()) {
-            content.append(&ui::status("cs2a-skills-symbolic", "Not enough matches yet", "Play or import more matches."));
+            content.append(&ui::status("prem-track-skills-symbolic", "Not enough matches yet", "Play or import more matches."));
             return Ok(ui::page(&content, 1100).upcast());
         }
 
