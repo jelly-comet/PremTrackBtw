@@ -12,7 +12,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
     Box::pin(async move {
         let s = app.summary().await?;
         if s.matches.is_empty() {
-            return Ok(ui::status("view-list-symbolic", "No matches yet", "Run <tt>cs2a fetch</tt> or <tt>cs2a import</tt>, then reload."));
+            return Ok(super::no_matches("view-list-symbolic", s.other_modes));
         }
         let content = ui::vbox(12);
         let head = ui::hbox(12);

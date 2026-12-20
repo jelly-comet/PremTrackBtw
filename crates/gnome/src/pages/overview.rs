@@ -9,7 +9,7 @@ use cs2_analysis::Verdict;
 use gtk::glib;
 
 use crate::data::{self, metric};
-use crate::ui::{self, date, fmt, map_name};
+use crate::ui::{self, date, map_name};
 use crate::{App, LocalFuture, background};
 
 const TILES: [&str; 11] = [
@@ -30,23 +30,20 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
     Box::pin(async move {
         let s = app.summary().await?;
         let Some(latest) = s.matches.first() else {
-            return Ok(ui::status(
-                "applications-games-symbolic",
-                "No matches yet",
-                "Run <tt>cs2a fetch</tt> or <tt>cs2a import</tt> to add your matches, then reload.",
-            ));
+            return Ok(super::no_matches("applications-games-symbolic", s.other_modes));
         };
         let content = ui::vbox(6);
         content.append(&ui::styled(&s.name, &["title-1"]));
-        content.append(&ui::styled(
-            &format!(
-                "{} matches saved · last played {} on {}",
-                s.matches.len(),
-                date(latest.m.played_at),
-                map_name(&latest.m.map)
-            ),
-            &["dim-label"],
-        ));
+        let mut saved = format!(
+            "{} matches saved · last played {} on {}",
+            s.matches.len(),
+            date(latest.m.played_at),
+            map_name(&latest.m.map)
+        );
+        if s.other_modes > 0 {
+            saved.push_str(&format!(" · {} from other modes not shown", s.other_modes));
+        }
+        content.append(&ui::styled(&saved, &["dim-label"]));
 
         let recent = s.matches.len().min(10);
         let before = s.matches.len().saturating_sub(10).min(10);
@@ -68,7 +65,8 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
                 b.append(&ui::styled(&format!("vs previous {before}"), &["caption", "dim-label"]));
                 b.upcast()
             };
-            ui::flow_add(&tiles, &ui::tile(m.label, &fmt(m.unit, s.last10.get(m)), &note), 170);
+            let value = ui::metric_label(m, s.last10.get(m), &["value", "numeric"]);
+            ui::flow_add(&tiles, &ui::tile_with(m.label, &value, &note), 170);
         }
         content.append(&tiles);
 
@@ -119,13 +117,15 @@ fn premier_tile(s: &data::Summary) -> Option<gtk::Box> {
                 _ => ("▼", "error"),
             };
             let b = ui::hbox(4);
-            b.append(&ui::styled(&format!("{arrow} {}", ui::grouped(diff.abs())), &[class, "caption"]));
+            b.append(&ui::styled(&format!("{arrow} {}", diff.abs()), &[class, "caption"]));
             b.append(&ui::styled(&format!("over {}", ui::plural(played, "match", "matches")), &["caption", "dim-label"]));
             b.upcast::<gtk::Widget>()
         }
         None => ui::styled("after your latest Premier match", &["caption", "dim-label"]).upcast(),
     };
-    Some(ui::tile("Premier rating", &ui::grouped(now), &note))
+    let badge = ui::premier_badge(now);
+    badge.set_halign(gtk::Align::Start);
+    Some(ui::tile_with("Premier rating", &badge, &note))
 }
 
 /// The three weakest skill areas.
