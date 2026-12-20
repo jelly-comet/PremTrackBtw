@@ -47,14 +47,9 @@ pub fn match_row(app: &Rc<App>, row: &MatchRow) -> adw::ActionRow {
     let m = &row.m;
     let r = &m.report;
     let metric = |key| crate::data::metric(key).expect("known metric");
-    // The subtitle is read as markup: the rating is coloured.
-    let subtitle = format!(
-        "{} · {}-{}-{} · Rating {} · ADR {} · HS {} · Xhair {}",
-        date(m.played_at),
-        r.stats.kills,
-        r.stats.deaths,
-        r.stats.assists,
-        ui::metric_markup(metric("rating"), row.values.key("rating")),
+    let before = format!("{} · {}-{}-{}", date(m.played_at), r.stats.kills, r.stats.deaths, r.stats.assists);
+    let after = format!(
+        "ADR {} · HS {} · Xhair {}",
         fmt(metric("adr").unit, row.values.key("adr")),
         fmt(metric("head_hits").unit, row.values.key("head_hits")),
         fmt(metric("crosshair").unit, row.values.key("crosshair")),
@@ -62,31 +57,55 @@ pub fn match_row(app: &Rc<App>, row: &MatchRow) -> adw::ActionRow {
     let action = adw::ActionRow::builder()
         // The title is read as markup, and a map can be called anything.
         .title(gtk::glib::markup_escape_text(&map_name(&m.map)).as_str())
-        .subtitle(subtitle)
         .activatable(true)
         .build();
+    // The subtitle is read as markup: the rating is coloured, in the shade
+    // of the style of the moment.
+    let rating = row.values.key("rating");
+    ui::on_style(&action, move |action| {
+        let rating = ui::metric_markup(metric("rating"), rating);
+        action.set_subtitle(&format!("{before} · Rating {rating} · {after}"));
+    });
     let score = ui::styled(&format!("{}–{}", r.rounds_won, r.rounds_lost), &["numeric", ui::result_class(r.result)]);
     score.set_width_chars(5);
     score.set_xalign(0.5);
     action.add_prefix(&score);
-    if let Some(rank) = r.rank
-        && let Some(mine) = rank.premier()
-    {
-        let b = ui::hbox(6);
-        b.set_tooltip_text(Some("Your Premier rating after this match, and what you won or lost in it"));
-        b.append(&ui::premier_badge(mine));
-        // Wider than "−1234" whether or not there is a change, so rows line up.
-        let change = rank.change().map_or_else(|| ui::styled("", &[]), ui::premier_change);
-        change.set_width_chars(5);
-        change.set_xalign(0.0);
-        b.append(&change);
-        action.add_suffix(&b);
+    // Every row has both boxes, as wide empty as filled, so rows line up:
+    // a placement match has no rating yet, and an old one no average.
+    let mine = r.rank.and_then(|rank| Some((rank, rank.premier()?)));
+    let b = ui::hbox(6);
+    // Wider than "−1234" whether or not there is a change.
+    let change = match mine {
+        Some((rank, mine)) => {
+            b.set_tooltip_text(Some("Your Premier rating after this match, and what you won or lost in it"));
+            b.append(&ui::premier_badge(mine));
+            rank.change().map_or_else(|| ui::styled("", &[]), ui::premier_change)
+        }
+        None => {
+            b.append(&ui::premier_blank());
+            ui::styled("", &[])
+        }
+    };
+    change.set_width_chars(5);
+    change.set_xalign(0.0);
+    b.append(&change);
+    action.add_suffix(&b);
+    let b = ui::hbox(6);
+    let caption = ui::styled("avg", &["caption", "dim-label"]);
+    b.append(&caption);
+    match row.premier_average {
+        Some(average) => {
+            b.set_tooltip_text(Some("Average Premier rating in this match, going into it"));
+            b.append(&ui::premier_badge(average));
+        }
+        None => {
+            // There, to take its room, but neither seen nor read out.
+            caption.set_opacity(0.0);
+            caption.update_state(&[gtk::accessible::State::Hidden(true)]);
+            b.append(&ui::premier_blank());
+        }
     }
-    if let Some(average) = row.premier_average {
-        let b = ui::labelled_premier("avg", &["caption", "dim-label"], average);
-        b.set_tooltip_text(Some("Average Premier rating in this match, going into it"));
-        action.add_suffix(&b);
-    }
+    action.add_suffix(&b);
     // As wide as "Loss" whatever the result, so the badges line up.
     let result = ui::styled(ui::result_word(r.result), &[ui::result_class(r.result)]);
     result.set_width_chars(4);

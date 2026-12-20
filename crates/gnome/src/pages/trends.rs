@@ -8,7 +8,7 @@ use anyhow::Result;
 use cs2_analysis::trends::METRICS;
 
 use crate::chart::{self, Point};
-use crate::ui::{self, AREAS, date, fmt, map_name};
+use crate::ui::{self, AREAS, date, map_name};
 use crate::{App, LocalFuture, background, data};
 
 pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
@@ -52,7 +52,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
                 } else {
                     s.last5.get(metric)
                 };
-                head.append(&ui::styled(&fmt(metric.unit, headline), &["metric-value"]));
+                head.append(&ui::metric_label(metric, headline, &["metric-value"]));
                 card.append(&head);
                 card.append(&ui::styled(
                     if metric.better == cs2_analysis::trends::Better::Higher { "Higher is better" } else { "Lower is better" },

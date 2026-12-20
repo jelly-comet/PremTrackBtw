@@ -594,7 +594,12 @@ fn sync_report(synced: &Synced) -> Vec<String> {
     }
     let mut done = Vec::new();
     if synced.added > 0 {
-        done.push(plural(synced.added, "new match", "new matches"));
+        let mut added = plural(synced.added, "new match", "new matches");
+        // The app shows Premier matches only: say so, or they seem lost.
+        if synced.added_other_modes > 0 {
+            added.push_str(&format!(" ({} not Premier, not shown)", synced.added_other_modes));
+        }
+        done.push(added);
     }
     if synced.updated > 0 {
         done.push(format!("{} updated", plural(synced.updated, "saved match", "saved matches")));
@@ -626,6 +631,8 @@ mod tests {
         let report = |synced: Synced| sync_report(&synced);
         assert_eq!(report(Synced::default()), ["No new matches"]);
         assert_eq!(report(Synced { added: 1, updated: 2, ..Default::default() }), ["1 new match · 2 saved matches updated"]);
+        let mixed = Synced { added: 3, added_other_modes: 1, ..Default::default() };
+        assert_eq!(report(mixed), ["3 new matches (1 not Premier, not shown)"]);
         let offline = Synced { fetch_error: Some("no network".into()), updated: 1, ..Default::default() };
         assert_eq!(report(offline), ["Couldn't fetch new matches: no network", "1 saved match updated"]);
         let failed = Synced { fetch_error: Some("no network".into()), failed: vec!["a.dem: broken".into()], ..Default::default() };

@@ -9,7 +9,7 @@ use cs2_store::StoredMatch;
 use gtk::glib;
 
 use crate::data::{self, Summary, Teams, Values, metric};
-use crate::ui::{self, AREAS, date, fmt, map_name};
+use crate::ui::{self, AREAS, date, map_name};
 use crate::{App, background};
 
 pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
@@ -241,11 +241,14 @@ fn player_panel(r: &PlayerReport, s: Option<&Summary>, app: &Rc<App>, match_id: 
     b.append(&super::ai_review::section(app, match_id, r.steamid));
     let rating = r.metrics.rating;
     if rating.rounds > 0 {
-        let total = ui::rating_markup(Some(f64::from(rating.rating)), &format!("{:.2}", rating.rating));
         let g = adw::PreferencesGroup::builder()
-            .title(format!("Rating {total}"))
             .description("1.00 is an average match. Six parts, each rated the same way, weighted by the share shown.")
             .build();
+        // The title is read as markup: the rating in its colour.
+        ui::on_style(&g, move |g| {
+            let total = ui::rating_markup(Some(f64::from(rating.rating)), &format!("{:.2}", rating.rating));
+            g.set_title(&format!("Rating {total}"));
+        });
         let parts = ui::flow();
         for (name, part, weight) in rating.parts() {
             let note = ui::styled(&format!("{:.0}% of the rating", weight * 100.0), &["caption", "dim-label"]);
@@ -274,7 +277,7 @@ fn player_panel(r: &PlayerReport, s: Option<&Summary>, app: &Rc<App>, match_id: 
                 d.set_tooltip_text(Some("vs your average"));
                 row.add_suffix(&d);
             }
-            let v = ui::styled(&fmt(metric.unit, values.get(metric)), &["metric-value"]);
+            let v = ui::metric_label(metric, values.get(metric), &["metric-value"]);
             v.set_wrap(false);
             row.add_suffix(&v);
             list.append(&row);

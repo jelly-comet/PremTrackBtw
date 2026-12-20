@@ -586,6 +586,12 @@ fn rank_kind(report: &MatchReport) -> Option<i32> {
     }
 }
 
+/// Whether a match is of another mode than Premier: one that
+/// [`Store::premier_only`] leaves out. Not when its mode isn't known.
+pub fn other_mode(report: &MatchReport) -> bool {
+    rank_kind(report).is_some_and(|kind| kind != Rank::PREMIER)
+}
+
 /// Content hash identifying a demo file.
 pub fn demo_hash(path: &Path) -> Result<String> {
     let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -667,6 +673,8 @@ mod tests {
         let Saved::Inserted(unknown) = store.save("b", Path::new("b.dem"), &unread)? else {
             panic!("expected an insert")
         };
+        assert!(!other_mode(&unread));
+        assert!(other_mode(&report(1, vec![player(1, "p", 0)])));
         let store = store.premier_only();
         let shown: Vec<i64> = store.player_matches(1, None)?.iter().map(|m| m.match_id).collect();
         assert_eq!(shown, [unknown]);

@@ -28,6 +28,9 @@ pub struct Synced {
     pub cs2_running: bool,
     /// New matches saved.
     pub added: usize,
+    /// Those of them that are of other modes than Premier, which the app
+    /// leaves out.
+    pub added_other_modes: usize,
     /// Saved matches analyzed again with a newer analysis.
     pub updated: usize,
     /// Saved matches left for the next sync: analyzing them all again is
@@ -91,7 +94,7 @@ fn outdated_demos(store: &Store) -> Result<Vec<PathBuf>> {
 /// Returns how many were updated, and what failed.
 pub fn update(store: &mut Store, maps_dir: &Path, progress: impl Fn(usize, usize)) -> Result<(usize, Vec<String>)> {
     let demos = outdated_demos(store)?;
-    let (updated, failed) = analyze_all(store, &demos, maps_dir, progress)?;
+    let Analyzed { saved: updated, failed, .. } = analyze_all(store, &demos, maps_dir, progress)?;
     // A match that is still outdated now would be read again at every sync
     // and end the same way: its demo can't be analyzed, or the file has
     // become another match's demo. Only a failed save is worth another try.
@@ -102,19 +105,27 @@ pub fn update(store: &mut Store, maps_dir: &Path, progress: impl Fn(usize, usize
     Ok((updated, failed.iter().map(Failed::to_string).collect()))
 }
 
-/// Analyze demos a few at a time and save them. Returns how many were saved,
-/// and what failed.
+/// What [`analyze_all`] did.
+#[derive(Default)]
+struct Analyzed<'a> {
+    saved: usize,
+    /// Saved matches of other modes than Premier.
+    other_modes: usize,
+    failed: Vec<Failed<'a>>,
+}
+
+/// Analyze demos a few at a time and save them.
 fn analyze_all<'a>(
     store: &mut Store,
     demos: &'a [PathBuf],
     maps_dir: &Path,
     progress: impl Fn(usize, usize),
-) -> Result<(usize, Vec<Failed<'a>>)> {
+) -> Result<Analyzed<'a>> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let total = demos.len();
-    let (mut saved, mut failed) = (0, Vec::new());
+    let mut analyzed = Analyzed::default();
     if total == 0 {
-        return Ok((saved, failed));
+        return Ok(analyzed);
     }
     progress(0, total);
     // Analysis already uses a few threads per demo and holds the map's mesh.
@@ -136,15 +147,18 @@ fn analyze_all<'a>(
         // The database is written from this thread only.
         for (done, (demo, report)) in receive.into_iter().enumerate() {
             let unreadable = report.is_err();
-            match report.and_then(|report| save(store, demo, &report)) {
-                Ok(_) => saved += 1,
-                Err(e) => failed.push(Failed { demo, reason: format!("{e:#}"), unreadable }),
+            match report.and_then(|report| save(store, demo, &report).map(|_| cs2_store::other_mode(&report))) {
+                Ok(other_mode) => {
+                    analyzed.saved += 1;
+                    analyzed.other_modes += usize::from(other_mode);
+                }
+                Err(e) => analyzed.failed.push(Failed { demo, reason: format!("{e:#}"), unreadable }),
             }
             progress(done + 1, total);
         }
         Ok(())
     })?;
-    Ok((saved, failed))
+    Ok(analyzed)
 }
 
 /// Download, analyze and save new matches, then bring saved matches up to
@@ -185,9 +199,10 @@ pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced
         ..Default::default()
     };
     let demos = unsaved_demos(&store, fetched.downloaded)?;
-    let (added, failed) = analyze_all(&mut store, &demos, maps_dir, |done, total| progress(Step::Analyzing { done, total }))?;
-    synced.added = added;
-    synced.failed.extend(failed.iter().map(Failed::to_string));
+    let added = analyze_all(&mut store, &demos, maps_dir, |done, total| progress(Step::Analyzing { done, total }))?;
+    synced.added = added.saved;
+    synced.added_other_modes = added.other_modes;
+    synced.failed.extend(added.failed.iter().map(Failed::to_string));
 
     if cs2_running {
         synced.waiting = outdated_demos(&store)?.len();
