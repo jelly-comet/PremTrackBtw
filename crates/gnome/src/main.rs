@@ -775,11 +775,12 @@ impl App {
 }
 
 /// A row of the sidebar: an icon and a title.
-/// A sidebar row with an icon of `size` pixels. The labels line up whatever
-/// the size: the gap before them shrinks as the icon grows past 16.
+/// A sidebar row with an icon of `size` pixels. Every icon sits centred in a
+/// slot as wide as the largest, so icons and labels line up whatever the size.
 fn sidebar_row(title: &str, icon: &str, size: i32) -> gtk::ListBoxRow {
-    let content = ui::hbox(28 - size);
-    content.append(&gtk::Image::builder().icon_name(icon).pixel_size(size).build());
+    const ICON_SLOT: i32 = 20;
+    let content = ui::hbox(8);
+    content.append(&gtk::Image::builder().icon_name(icon).pixel_size(size).width_request(ICON_SLOT).build());
     content.append(&gtk::Label::builder().label(title).xalign(0.0).build());
     gtk::ListBoxRow::builder().child(&content).build()
 }
