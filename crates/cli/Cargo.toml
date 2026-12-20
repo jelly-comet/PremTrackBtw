@@ -14,10 +14,9 @@ path = "src/main.rs"
 
 [features]
 # `cs2a review` with a local model instead of Claude. Building it compiles
-# llama.cpp, so it is off by default. Pick a GPU backend with cuda or vulkan;
-# plain `ai` runs the model on the CPU.
+# llama.cpp, so it is off by default. `vulkan` runs the model on the GPU;
+# plain `ai` runs it on the CPU.
 ai = ["cs2-coach/local"]
-cuda = ["ai", "cs2-coach/cuda"]
 vulkan = ["ai", "cs2-coach/vulkan"]
 
 [dependencies]

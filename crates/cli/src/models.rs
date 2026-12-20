@@ -8,6 +8,7 @@ use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use cs2_coach::Depth;
 use sha2::{Digest, Sha256};
 
 const USER_AGENT: &str = "cs2-demo-analyzer";
@@ -21,6 +22,9 @@ pub struct Model {
     pub url: &'static str,
     pub size: u64,
     pub sha256: &'static str,
+    /// The review it writes: a full one, like Claude's, needs a model this
+    /// strong. Model files of your own get the brief one.
+    pub depth: Depth,
 }
 
 /// Known models, best first: the first one installed is the default.
@@ -28,22 +32,24 @@ pub static MODELS: &[Model] = &[
     Model {
         name: "gemma-12b",
         title: "Gemma 4 12B (4-bit)",
-        note: "Best reviews; about 10 GB of video memory, 8 s a review on an RTX 4080",
+        note: "Best reviews, as full as Claude's; about 8 GB of video memory, 25 s a review on an RTX 4080",
         file: "gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",
         url: "https://huggingface.co/unsloth/gemma-4-12B-it-qat-GGUF/resolve/\
               980b060c40a8539ac159e0501a3e0f66a6365af3/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",
         size: 6_716_356_800,
         sha256: "90fd44e29e0d7cffeb0fd00dc73cfdab9ed0b0e95306ecf7821ea634c940c370",
+        depth: Depth::Full,
     },
     Model {
         name: "nemotron-4b",
         title: "Nemotron 3.5 Bolt E4B (4-bit)",
-        note: "Smaller and faster, but its reviews mostly repeat the numbers",
+        note: "Smaller and faster, but its reviews are brief and mostly repeat the numbers",
         file: "NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf",
         url: "https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/\
               b738967d6da3441a7d1c71fcec15e49e32e16ecd/NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf",
         size: 5_060_482_240,
         sha256: "84ff34f5834b929043f5ae74799e8d562d4056998f6a5923ceb44831e8ad84d6",
+        depth: Depth::Brief,
     },
 ];
 

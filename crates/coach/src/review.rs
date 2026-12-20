@@ -14,7 +14,8 @@ pub enum Depth {
     /// From the match's numbers alone: what a small local model can handle.
     Brief,
     /// Also from every round and death: patterns across the match, rounds
-    /// worth rewatching and a plan. Needs a strong model.
+    /// worth rewatching and a plan. Needs Claude or a local model of about
+    /// 12B parameters.
     Full,
 }
 
@@ -241,11 +242,12 @@ pub fn prompt(facts: &Value, depth: Depth) -> Result<String> {
 
 #[cfg(feature = "local")]
 impl crate::Coach {
-    /// A brief review of a match from `facts` (as built by `cs2a review
-    /// --facts`). `on_text` gets the raw JSON answer as it is written.
-    pub fn review(&self, facts: &Value, on_text: impl FnMut(&str)) -> Result<Review> {
+    /// A review of a match from `facts` (as built by `cs2a review --facts`
+    /// for the same `depth`). Load the model with [`crate::Options::for_depth`]
+    /// so the review fits. `on_text` gets the raw JSON answer as it is written.
+    pub fn review(&self, facts: &Value, depth: Depth, on_text: impl FnMut(&str)) -> Result<Review> {
         use anyhow::Context;
-        let answer = self.generate_json(&prompt(facts, Depth::Brief)?, &schema(Depth::Brief), on_text)?;
+        let answer = self.generate_json(&prompt(facts, depth)?, &schema(depth), on_text)?;
         serde_json::from_str(&answer).context("the model's answer wasn't a valid review")
     }
 }

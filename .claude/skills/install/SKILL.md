@@ -17,8 +17,8 @@ This repo builds two programs: `cs2a` (the CLI, `crates/cli`) and `cs2a-gnome`
      `.claude/skills/install/scripts/install.sh`
    - CLI only, e.g. on a machine without GTK: `… install.sh --cli`
    - AI reviews by Claude need no feature, only the `claude` command. For
-     reviews by a local model as well, add `--features cuda` on an NVIDIA GPU,
-     `--features vulkan` on any other GPU, or `--features ai` for CPU only.
+     reviews by a local model as well, add `--features vulkan` to run it on the
+     GPU (NVIDIA, AMD or Intel), or `--features ai` for CPU only.
      Check whether the installed build has it with
      `cs2a review --model gemma-12b` (a build without it says so), and keep
      the same one when updating: a plain install would silently drop it.
@@ -36,7 +36,8 @@ This repo builds two programs: `cs2a` (the CLI, `crates/cli`) and `cs2a-gnome`
 3. **Run the install** in the background or with a long timeout: a release
    build of both crates takes a few minutes from scratch and well under one
    when only this repo's code changed. With `--features`, the first build also
-   compiles llama.cpp, which adds about 8 minutes.
+   compiles llama.cpp, which adds about 2 minutes. It builds in the repo's
+   `target/`, so later installs reuse that build.
 
 4. **Verify** and report what's installed:
    - `~/.cargo/bin/cs2a --version`
@@ -67,6 +68,9 @@ This repo builds two programs: `cs2a` (the CLI, `crates/cli`) and `cs2a-gnome`
   matches what was tested.
 - **`--force`** reinstalls even when the version number hasn't changed, which is
   almost always the case here; without it cargo can keep an older build.
+- **`--target-dir`** points `cargo install` at the repo's `target/`. Without
+  it, cargo builds each program in a new temporary folder and compiles
+  everything, llama.cpp included, from scratch on every install.
 
 ## If the build fails
 

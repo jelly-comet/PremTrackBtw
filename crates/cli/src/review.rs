@@ -127,8 +127,8 @@ pub fn facts(
                 json["map_guide"] = guide_facts(guide, timeline.deaths.iter().filter(|d| d.victim == steamid));
             }
         }
-        // A brief review gets the deaths summed up: all of them would not fit
-        // a small model's context.
+        // A brief review (a small local model) gets the deaths summed up:
+        // all of them would not fit its context.
         (Depth::Brief, Some(timeline)) => {
             let mine: Vec<&Death> = timeline.deaths.iter().filter(|d| d.victim == steamid).collect();
             json["how_you_died"] = how_you_died(&mine);
@@ -428,7 +428,10 @@ impl Engine {
     pub fn depth(&self) -> Depth {
         match self {
             Engine::Claude(_) => Depth::Full,
-            Engine::Local(_) => Depth::Brief,
+            Engine::Local(path) => {
+                let file = path.file_name().unwrap_or_default().to_string_lossy();
+                models::MODELS.iter().find(|m| m.file == file).map_or(Depth::Brief, |m| m.depth)
+            }
         }
     }
 
@@ -477,14 +480,22 @@ fn key<'a>(facts: &'a Facts, model: &'a str, version: &'a str) -> cs2_store::Rev
     }
 }
 
-fn version() -> String {
-    format!("{}.{FACTS_VERSION}", cs2_coach::PROMPT_VERSION)
+/// The version a review is saved under. A local model's names its depth too:
+/// local models once wrote only brief reviews under the plain version, and
+/// one that now writes full ones must not show those.
+fn version(engine: &Engine) -> String {
+    let plain = format!("{}.{FACTS_VERSION}", cs2_coach::PROMPT_VERSION);
+    match (engine, engine.depth()) {
+        (Engine::Claude(_), _) => plain,
+        (Engine::Local(_), Depth::Brief) => format!("{plain}.brief"),
+        (Engine::Local(_), Depth::Full) => format!("{plain}.full"),
+    }
 }
 
 /// The review `engine` already wrote for these facts, if it is saved.
 pub fn saved(store: &Store, facts: &Facts, engine: &Engine) -> Result<Option<Written>> {
     let name = engine.key();
-    let Some(saved) = store.review(key(facts, &name, &version()))? else {
+    let Some(saved) = store.review(key(facts, &name, &version(engine)))? else {
         return Ok(None);
     };
     let review: Review = serde_json::from_str(&saved.review).context("reading the saved review")?;
@@ -504,10 +515,10 @@ pub fn write(store: &Store, facts: &Facts, engine: &Engine, on_text: impl FnMut(
             let knowledge = claude::knowledge(&crate::local::knowledge_dir()?);
             claude::review(model, &facts.json, knowledge.as_deref())?
         }
-        Engine::Local(model) => local_review(model, facts, now.subsec_nanos(), on_text)?,
+        Engine::Local(model) => local_review(model, engine.depth(), facts, now.subsec_nanos(), on_text)?,
     };
     let name = engine.key();
-    store.save_review(key(facts, &name, &version()), &serde_json::to_string(&review)?, &facts.json.to_string())?;
+    store.save_review(key(facts, &name, &version(engine)), &serde_json::to_string(&review)?, &facts.json.to_string())?;
     let unsupported = cs2_coach::unsupported_numbers(&review, &facts.json);
     Ok(Written { review, model: name, created_at: now.as_secs() as i64, unsupported })
 }
@@ -515,16 +526,22 @@ pub fn write(store: &Store, facts: &Facts, engine: &Engine, on_text: impl FnMut(
 /// The model is loaded for this one review and unloaded again, which frees
 /// its memory. A new `seed` each time gives a different review of the same facts.
 #[cfg(feature = "ai")]
-fn local_review(model: &std::path::Path, facts: &Facts, seed: u32, on_text: impl FnMut(&str)) -> Result<Review> {
-    let options = cs2_coach::Options { seed, ..Default::default() };
-    cs2_coach::Coach::load(model, options)?.review(&facts.json, on_text)
+fn local_review(
+    model: &std::path::Path,
+    depth: Depth,
+    facts: &Facts,
+    seed: u32,
+    on_text: impl FnMut(&str),
+) -> Result<Review> {
+    let options = cs2_coach::Options { seed, ..cs2_coach::Options::for_depth(depth) };
+    cs2_coach::Coach::load(model, options)?.review(&facts.json, depth, on_text)
 }
 
 #[cfg(not(feature = "ai"))]
-fn local_review(_: &std::path::Path, _: &Facts, _: u32, _: impl FnMut(&str)) -> Result<Review> {
+fn local_review(_: &std::path::Path, _: Depth, _: &Facts, _: u32, _: impl FnMut(&str)) -> Result<Review> {
     bail!(
         "this cs2a was built without local models; use Claude (`--model sonnet`), or rebuild with \
-         `--features cuda` (NVIDIA), `--features vulkan` (any GPU) or `--features ai` (CPU only)"
+         `--features vulkan` (GPU) or `--features ai` (CPU only)"
     )
 }
 
@@ -625,7 +642,13 @@ mod tests {
         assert_eq!(claude.depth(), Depth::Full);
         let local = Engine::Local(format!("/models/{}", models::MODELS[0].file).into());
         assert_eq!((local.key().as_str(), local.title()), (models::MODELS[0].file, models::MODELS[0].title.to_string()));
-        assert_eq!(local.depth(), Depth::Brief);
+        assert_eq!(local.depth(), Depth::Full, "Gemma 4 12B writes full reviews");
+        let small = Engine::Local(format!("/models/{}", models::find("nemotron-4b").unwrap().file).into());
+        assert_eq!(small.depth(), Depth::Brief);
+        let mine = Engine::Local("/elsewhere/mine.gguf".into());
+        assert_eq!(mine.depth(), Depth::Brief, "unknown models get the brief review");
+        let versions = [version(&claude), version(&local), version(&small)];
+        assert!(versions[0] != versions[1] && versions[1] != versions[2], "saved apart: {versions:?}");
         assert_eq!(model_title("mine.gguf"), "mine.gguf");
         assert_eq!(Engine::resolve(Some("Sonnet")).ok(), Some(Engine::Claude("sonnet".into())));
         assert_eq!((claude.id().as_str(), local.id().as_str()), ("opus", models::MODELS[0].name));

@@ -9,8 +9,8 @@ description = "AI match reviews: their shape and prompts, and a local model to w
 # Running a model in-process compiles llama.cpp, so it is optional; without
 # it this crate is only the review's shape and prompts.
 local = ["dep:llama-cpp-2", "dep:minijinja", "dep:minijinja-contrib"]
-# Pick one GPU backend at build time; plain `local` runs the model on the CPU.
-cuda = ["local", "llama-cpp-2/cuda"]
+# `vulkan` runs the model on the GPU (any make: Vulkan on NVIDIA is within
+# about 20% of CUDA and builds four times faster); plain `local` on the CPU.
 vulkan = ["local", "llama-cpp-2/vulkan"]
 
 [dependencies]
