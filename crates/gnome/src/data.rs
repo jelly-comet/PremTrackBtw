@@ -279,6 +279,11 @@ pub struct ReplayDemo {
 }
 
 impl ReplayDemo {
+    /// How many rounds the demo has, not counting a knife round.
+    pub fn rounds(&self) -> usize {
+        self.demo.rounds()
+    }
+
     pub fn round(&self, round: i32) -> Result<ReplayData> {
         Ok(ReplayData { replay: self.demo.round(round)?, radar: self.radar.clone(), demo: self.path.clone() })
     }
@@ -308,6 +313,12 @@ pub fn replay_demo(db: &Path, match_id: i64) -> Result<ReplayDemo> {
 #[cfg(test)]
 pub fn replay(db: &Path, match_id: i64, round: i32) -> Result<ReplayData> {
     replay_demo(db, match_id)?.round(round)
+}
+
+/// Whether a stored match's demo file is still there to replay.
+pub fn has_demo(db: &Path, match_id: i64) -> bool {
+    let path = open(db).and_then(|store| store.demo_path(match_id));
+    path.ok().flatten().is_some_and(|p| Path::new(&p).exists())
 }
 
 /// A stored match's share code, when it is a Valve match whose demo is still there.

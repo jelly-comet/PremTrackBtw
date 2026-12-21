@@ -34,11 +34,12 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
     glib::spawn_future_local(async move {
         let loaded = async {
             let s = app.summary().await.ok();
-            let (m, code) = background(move || Ok((data::stored_match(&db, id)?, data::share_code(&db, id)))).await?;
-            Ok::<_, anyhow::Error>((s, m, code))
+            let read = move || Ok((data::stored_match(&db, id)?, data::has_demo(&db, id), data::share_code(&db, id)));
+            let (m, has_demo, code) = background(read).await?;
+            Ok::<_, anyhow::Error>((s, m, has_demo, code))
         };
         match loaded.await {
-            Ok((s, (m, sides), share_code)) => {
+            Ok((s, (m, sides), has_demo, share_code)) => {
                 let score = teams(&m, &sides).iter().map(|t| t.0.to_string()).collect::<Vec<_>>().join(" : ");
                 let name = format!("{} · {score}", map_name(&m.map));
                 title.set_title(&name);
@@ -54,7 +55,11 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
                     let (title, share_code) = (name.clone(), share_code.clone());
                     replay::open_match(&a, button, replay::Match { match_id: id, steamid: me, rounds, title, share_code });
                 });
-                watch.set_sensitive(true);
+                if has_demo {
+                    watch.set_sensitive(true);
+                } else {
+                    watch.set_tooltip_text(Some("This match's demo is no longer saved, so it can't be watched"));
+                }
                 bin.set_child(Some(&content(m, &sides, s, &app)));
             }
             Err(e) => bin.set_child(Some(&ui::error_page(&e))),

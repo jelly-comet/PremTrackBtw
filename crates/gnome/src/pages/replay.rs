@@ -1,15 +1,16 @@
 //! A 2D replay of one round on the map's radar: everyone's position and
 //! view, shots, grenades, smokes, fires, kills and the bomb, with play, pause
 //! and a timeline. Opened from a review's "Rewatch in the demo" list, at a
-//! moment, where it can copy console commands that play the same moment in
-//! CS2; or from a match page, round by round, where it can open the match in
-//! CS2 from its share code.
+//! moment, or from a match page, round by round. It can copy console
+//! commands that play the same moment in CS2 and, for a Valve match opened
+//! from its page, open the match in CS2 from its share code.
 
 use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use adw::prelude::*;
 use anyhow::{Context, Result};
@@ -52,6 +53,8 @@ pub struct Match {
     pub match_id: i64,
     /// Who is drawn larger, with their deaths marked: you.
     pub steamid: u64,
+    /// How many rounds the match is saved with: the demo's own count
+    /// replaces it once the demo is open.
     pub rounds: i32,
     /// The match page's title: map and score.
     pub title: String,
@@ -92,19 +95,18 @@ struct Shell {
     steamid: u64,
     title: adw::WindowTitle,
     bin: adw::Bin,
+    /// Copies console commands that play the demo in CS2.
     cs2: gtk::Button,
     /// The match page's round picker; a review's moment has none.
     rounds: Option<gtk::DropDown>,
-    /// The CS2 button watches the match from its share code, when it has
-    /// one, instead of copying console commands.
-    share_code: Option<String>,
     viewer: RefCell<Option<Rc<Viewer>>>,
-    /// The demo, opened once for every round.
-    demo: RefCell<Option<Arc<data::ReplayDemo>>>,
+    /// The demo, opened once for every round: whichever load gets here
+    /// first opens it, and the others wait for that.
+    demo: Arc<Mutex<Option<Arc<data::ReplayDemo>>>>,
     /// The map's radar images, decoded once for every round.
     level: RefCell<Option<Rc<Level>>>,
     /// Counts the rounds asked for: only the last one is loaded and shown.
-    loads: Cell<u32>,
+    loads: Arc<AtomicU32>,
     /// The next copy is the command that follows the player.
     follow: Cell<bool>,
 }
@@ -127,6 +129,24 @@ impl Shell {
         }
         let cs2 = gtk::Button::builder().sensitive(false).build();
         header.pack_end(&cs2);
+        if let Some(code) = share_code {
+            // Needs nothing from the demo here, so it works whatever a round's load does.
+            let watch = gtk::Button::builder()
+                .child(&adw::ButtonContent::builder().icon_name("media-playback-start-symbolic").label("Watch in CS2").build())
+                .tooltip_text("Open CS2, which downloads this match and plays it from the start")
+                .build();
+            let title = window_title.clone();
+            watch.connect_clicked(move |button| {
+                let title = title.clone();
+                ui::launch_uri(button, &cs2_cli::cs2::watch_link(&code), move |r| {
+                    title.set_subtitle(match r {
+                        Ok(()) => "Opening CS2: it downloads the match, then plays it",
+                        Err(_) => "Couldn't open Steam: is it installed?",
+                    });
+                });
+            });
+            header.pack_end(&watch);
+        }
         let bin = adw::Bin::new();
         let toolbar = adw::ToolbarView::builder().content(&bin).build();
         toolbar.add_top_bar(&header);
@@ -139,11 +159,10 @@ impl Shell {
             bin,
             cs2,
             rounds,
-            share_code,
             viewer: RefCell::new(None),
-            demo: RefCell::new(None),
+            demo: Arc::default(),
             level: RefCell::new(None),
-            loads: Cell::new(0),
+            loads: Arc::default(),
             follow: Cell::new(false),
         });
         shell.set_cs2_button();
@@ -160,8 +179,7 @@ impl Shell {
 
     /// Show round `round` from `time` into it, with the note `why` above it.
     fn load(self: &Rc<Self>, round: i32, time: &str, why: &str) {
-        let load = self.loads.get() + 1;
-        self.loads.set(load);
+        let load = self.loads.fetch_add(1, Ordering::Relaxed) + 1;
         self.viewer.replace(None);
         self.bin.set_child(Some(&ui::spinner_page()));
         self.cs2.set_sensitive(false);
@@ -175,26 +193,34 @@ impl Shell {
         glib::spawn_future_local(async move {
             // Paging through rounds only reads the one it stops at.
             glib::timeout_future(LOAD_DELAY).await;
-            let Some(demo) = s.upgrade().filter(|s| s.loads.get() == load).map(|s| s.demo.borrow().clone()) else {
+            let latest = |s: &Shell| s.loads.load(Ordering::Relaxed) == load;
+            let Some((demo, loads)) = s.upgrade().filter(|s| latest(s)).map(|s| (s.demo.clone(), s.loads.clone())) else {
                 return;
             };
             let loaded = background(move || {
-                let demo = match demo {
-                    Some(demo) => demo,
-                    None => Arc::new(data::replay_demo(&db, match_id)?),
+                let demo = {
+                    let mut opened = demo.lock().unwrap_or_else(PoisonError::into_inner);
+                    match &*opened {
+                        Some(demo) => demo.clone(),
+                        None => opened.insert(Arc::new(data::replay_demo(&db, match_id)?)).clone(),
+                    }
                 };
-                let round = demo.round(round);
-                Ok((demo, round))
+                // Another round was picked while the demo opened: leave this one unread.
+                let data = (loads.load(Ordering::Relaxed) == load).then(|| demo.round(round));
+                Ok((demo.rounds(), data))
             })
             .await;
             let Some(s) = s.upgrade() else { return };
-            let loaded = loaded.and_then(|(demo, round)| {
-                s.demo.replace(Some(demo));
-                round
+            let loaded = loaded.map(|(rounds, data)| {
+                s.set_rounds(rounds);
+                data
             });
-            if s.loads.get() != load {
+            // After `set_rounds`, which picks another round if this one isn't in the demo.
+            if !latest(&s) {
                 return;
             }
+            let Some(loaded) = loaded.transpose() else { return };
+            let loaded = loaded.and_then(|round| round);
             let level = s.level.borrow().clone();
             match loaded.and_then(|d| Viewer::new(d, level, s.steamid, &time)) {
                 Ok(viewer) => {
@@ -219,36 +245,36 @@ impl Shell {
         });
     }
 
-    /// Label the CS2 button for what its next click does.
+    /// Make the round picker list the `count` rounds the demo has, which
+    /// the count the match is saved with can differ from.
+    fn set_rounds(&self, count: usize) {
+        let Some(names) = self.rounds.as_ref().and_then(|r| r.model()).and_downcast::<gtk::StringList>() else {
+            return;
+        };
+        let (had, count) = (names.n_items(), u32::try_from(count).unwrap_or(u32::MAX).max(1));
+        if count < had {
+            names.splice(count, had - count, &[]);
+        }
+        for round in had + 1..=count {
+            names.append(&format!("Round {round}"));
+        }
+    }
+
+    /// Label the copy button for what its next click does.
     fn set_cs2_button(&self) {
-        let (icon, label, tooltip) = match (&self.share_code, self.follow.get()) {
-            (Some(_), _) => (
-                "media-playback-start-symbolic",
-                "Watch in CS2",
-                "Open CS2, which downloads this match and plays it",
-            ),
-            (None, false) => (
-                "edit-copy-symbolic",
+        let (label, tooltip) = if self.follow.get() {
+            ("Copy follow command", "Copy the command that watches this player")
+        } else {
+            (
                 "Copy for CS2",
                 "Copy console commands that play the demo in CS2 from where the replay is, through this player's eyes",
-            ),
-            (None, true) => ("edit-copy-symbolic", "Copy follow command", "Copy the command that watches this player"),
+            )
         };
-        self.cs2.set_child(Some(&adw::ButtonContent::builder().icon_name(icon).label(label).build()));
+        self.cs2.set_child(Some(&adw::ButtonContent::builder().icon_name("edit-copy-symbolic").label(label).build()));
         self.cs2.set_tooltip_text(Some(tooltip));
     }
 
     fn cs2_clicked(&self, button: &gtk::Button) {
-        if let Some(code) = &self.share_code {
-            let title = self.title.clone();
-            ui::launch_uri(button, &cs2_cli::cs2::watch_link(code), move |r| {
-                title.set_subtitle(match r {
-                    Ok(()) => "Opening CS2: it downloads the match, then plays it",
-                    Err(_) => "Couldn't open Steam: is it installed?",
-                });
-            });
-            return;
-        }
         let Some(v) = self.viewer.borrow().clone() else { return };
         // First click: the demo from here. Second: follow the player, once it plays.
         let name = v.focus.map(|i| v.replay.players[usize::from(i)].name.clone());

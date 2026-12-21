@@ -336,6 +336,11 @@ impl Demo {
         &self.map
     }
 
+    /// How many rounds there are to read, not counting a knife round.
+    pub fn rounds(&self) -> usize {
+        self.rounds.iter().filter(|r| !r.is_knife_round).count()
+    }
+
     /// Read round `round`, from 1, not counting a knife round.
     pub fn round(&self, round: i32) -> Result<Replay> {
         let Demo { parser, map, tickrate, rounds, round_seconds, bomb_seconds, events, projectiles } = self;
