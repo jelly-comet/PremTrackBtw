@@ -173,7 +173,7 @@ fn spray_facts(traces: &[cs2_analysis::guns::Trace]) -> Vec<Value> {
 }
 
 /// "Mirage" for `de_mirage`: the model repeats the name as it is given.
-fn map_name(map: &str) -> String {
+pub fn map_name(map: &str) -> String {
     let name = map.strip_prefix("de_").or_else(|| map.strip_prefix("cs_")).unwrap_or(map);
     let mut chars = name.chars();
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()

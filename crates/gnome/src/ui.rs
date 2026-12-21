@@ -192,11 +192,7 @@ pub fn date(unix: i64) -> String {
         .unwrap_or_default()
 }
 
-pub fn map_name(map: &str) -> String {
-    let m = map.strip_prefix("de_").unwrap_or(map);
-    let mut c = m.chars();
-    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
-}
+pub use cs2_cli::review::map_name;
 
 pub fn result_word(r: MatchResult) -> &'static str {
     match r {
@@ -473,10 +469,37 @@ pub fn launch_uri(widget: &impl IsA<gtk::Widget>, uri: &str, done: impl FnOnce(R
 pub fn open_folder(widget: &impl IsA<gtk::Widget>, dir: &std::path::Path) -> anyhow::Result<()> {
     use anyhow::Context;
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    let window = widget.root().and_downcast::<gtk::Window>();
-    let folder = gtk::gio::File::for_path(dir);
-    gtk::FileLauncher::new(Some(&folder)).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
+    open_path(widget, dir);
     Ok(())
+}
+
+/// Open a file or folder with the desktop's app for it, over `widget`'s window.
+pub fn open_path(widget: &impl IsA<gtk::Widget>, path: &std::path::Path) {
+    let window = widget.root().and_downcast::<gtk::Window>();
+    let file = gtk::gio::File::for_path(path);
+    gtk::FileLauncher::new(Some(&file)).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
+}
+
+/// A dialog asking to confirm something that can't be undone, answered with
+/// `response` (a destructive button labelled `label`) or cancelled. The
+/// caller connects its response and presents it.
+pub fn confirm_dialog(heading: &str, body: &str, response: &str, label: &str) -> adw::AlertDialog {
+    let ask = adw::AlertDialog::builder()
+        .heading(heading)
+        .body(body)
+        .default_response("cancel")
+        .close_response("cancel")
+        .build();
+    ask.add_responses(&[("cancel", "_Cancel"), (response, label)]);
+    ask.set_response_appearance(response, adw::ResponseAppearance::Destructive);
+    ask
+}
+
+/// A row saying what went wrong, with a warning icon.
+pub fn error_row(title: &str, e: &anyhow::Error) -> adw::ActionRow {
+    let row = adw::ActionRow::builder().title(title).subtitle(escape(&format!("{e:#}")).as_str()).build();
+    row.add_prefix(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
+    row
 }
 
 /// A flat button showing only an icon, for the end of a row.

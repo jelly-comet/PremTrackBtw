@@ -2,6 +2,7 @@
 
 mod ai_review;
 pub mod areas;
+pub mod coaching;
 pub mod compare;
 pub mod crosshair;
 pub mod match_detail;

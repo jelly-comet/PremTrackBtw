@@ -20,6 +20,81 @@ pub struct Timeline {
     pub deaths: Vec<Death>,
 }
 
+/// Rounds a player won and played on one side.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SideRounds {
+    pub won: u32,
+    pub played: u32,
+}
+
+impl SideRounds {
+    /// The share of rounds won, 0–100.
+    pub fn win_rate(self) -> Option<f64> {
+        (self.played > 0).then(|| 100.0 * f64::from(self.won) / f64::from(self.played))
+    }
+}
+
+impl std::ops::AddAssign for SideRounds {
+    fn add_assign(&mut self, other: SideRounds) {
+        self.won += other.won;
+        self.played += other.played;
+    }
+}
+
+/// One of a player's own kills or deaths (teamkills left out), from their side of it.
+pub struct Own<'a> {
+    pub death: &'a Death,
+    /// The player made the kill, rather than died.
+    pub kill: bool,
+    /// The player's side.
+    pub side: crate::replay::Side,
+}
+
+impl Own<'_> {
+    /// Where the player stood, by the map's name for it.
+    pub fn place(&self) -> Option<&str> {
+        if self.kill { &self.death.killer_place } else { &self.death.place }.as_deref()
+    }
+
+    /// Where the player stood, in game coordinates.
+    pub fn position(&self) -> Option<[f32; 3]> {
+        if self.kill { self.death.killer_position } else { self.death.position }
+    }
+}
+
+impl Timeline {
+    /// The rounds `steamid` won and played as T and as CT.
+    pub fn side_rounds(&self, steamid: u64) -> (SideRounds, SideRounds) {
+        use crate::replay::Side;
+        let (mut t, mut ct) = (SideRounds::default(), SideRounds::default());
+        for round in &self.rounds {
+            let Some(me) = round.players.iter().find(|p| p.steamid == steamid) else { continue };
+            let rounds = match Side::from_short(&me.side) {
+                Some(Side::T) => &mut t,
+                Some(Side::Ct) => &mut ct,
+                None => continue,
+            };
+            rounds.played += 1;
+            rounds.won += u32::from(round.winner == me.side);
+        }
+        (t, ct)
+    }
+
+    /// `steamid`'s own kills and deaths, in the order they happened.
+    pub fn own(&self, steamid: u64) -> impl Iterator<Item = Own<'_>> {
+        self.deaths.iter().filter_map(move |d| {
+            let victim_side = crate::replay::Side::from_short(&d.victim_side)?;
+            if d.victim == steamid {
+                Some(Own { death: d, kill: false, side: victim_side })
+            } else if d.killer == Some(steamid) && !d.teamkill {
+                Some(Own { death: d, kill: true, side: victim_side.other() })
+            } else {
+                None
+            }
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RoundInfo {

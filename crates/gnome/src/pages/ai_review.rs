@@ -140,11 +140,7 @@ fn fill(
 }
 
 fn failed(t: &Target, e: &anyhow::Error) {
-    let row = adw::ActionRow::builder()
-        .title("Couldn't write the review")
-        .subtitle(ui::escape(&format!("{e:#}")).as_str())
-        .build();
-    row.add_prefix(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
+    let row = ui::error_row("Couldn't write the review", e);
     let retry = gtk::Button::builder().label("Try again").valign(gtk::Align::Center).build();
     let again = t.clone();
     retry.connect_clicked(move |_| load(again.clone()));
@@ -196,11 +192,10 @@ fn load(t: Target) {
 fn write(t: Target, engine: Engine) {
     let Some(app) = t.app.upgrade() else { return };
     // The model's file may be on its way to another folder.
-    if app.moving_models.get() {
-        failed(&t, &anyhow::anyhow!("the models are being moved to another folder: try again once they are there"));
-        return;
-    }
-    app.reviews.set(app.reviews.get() + 1);
+    let in_use = match app.use_model() {
+        Ok(in_use) => in_use,
+        Err(e) => return failed(&t, &e),
+    };
     t.again.set_visible(false);
     t.set_busy(true);
     let row = adw::ActionRow::builder().title("Loading the model…").build();
@@ -228,7 +223,7 @@ fn write(t: Target, engine: Engine) {
     glib::spawn_future_local(async move {
         let result = background(move || data::write_review(&db, match_id, steamid, &engine, &written)).await;
         done.store(true, Ordering::Relaxed);
-        app.reviews.set(app.reviews.get().saturating_sub(1));
+        drop(in_use);
         t.set_busy(false);
         match result {
             Ok(written) => show(&t, &written),
