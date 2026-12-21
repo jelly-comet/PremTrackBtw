@@ -14,7 +14,7 @@ use adw::prelude::*;
 use anyhow::{Context, Result};
 use cs2_analysis::replay::{self, BombAction, Clock, GrenadeKind, Replay, Side, State};
 use cs2_cli::maps::Radar;
-use gtk::{cairo, gdk, gio, glib, pango};
+use gtk::{cairo, gdk, glib, pango};
 
 use crate::data::{self, ReplayData};
 use crate::{App, background, ui};
@@ -32,6 +32,8 @@ const POP_SECONDS: f64 = 0.4;
 /// Jump this far with the arrow keys, in seconds.
 const STEP_SECONDS: f64 = 5.0;
 const MAX_ZOOM: f64 = 8.0;
+/// Wait this long before reading a round, in case another is picked.
+const LOAD_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// What a "Rewatch" row asks to see.
 pub struct Moment {
@@ -47,38 +49,38 @@ pub struct Moment {
 /// A whole match, to watch round by round.
 pub struct Match {
     pub match_id: i64,
-    /// Who is drawn larger, with their deaths marked: you, when you played.
-    pub steamid: Option<u64>,
+    /// Who is drawn larger, with their deaths marked: you.
+    pub steamid: u64,
     pub rounds: i32,
     /// The match page's title: map and score.
     pub title: String,
+    /// For a Valve match: CS2 can download and play it from this.
+    pub share_code: Option<String>,
 }
 
 /// Open the replay at a review's moment.
 pub fn open(app: &App, parent: &impl IsA<gtk::Widget>, moment: Moment) {
     let title = format!("Round {}", moment.round);
-    let shell = Shell::open(app, parent, moment.match_id, moment.steamid, &title, false);
+    let shell = Shell::open(app, parent, moment.match_id, moment.steamid, &title, None, None);
     shell.title.set_subtitle("Loading the demo…");
     shell.load(moment.round, &moment.time, &moment.why);
 }
 
-/// Open the replay of a match at its first round, with a round picker and a
-/// button that watches the match in CS2.
+/// Open the replay of a match at its first round, with a round picker and,
+/// for a Valve match, a button that watches it in CS2.
 pub fn open_match(app: &App, parent: &impl IsA<gtk::Widget>, m: Match) {
-    let shell = Shell::open(app, parent, m.match_id, m.steamid.unwrap_or(0), &m.title, true);
     let names: Vec<String> = (1..=m.rounds.max(1)).map(|r| format!("Round {r}")).collect();
     let rounds = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
     rounds.set_tooltip_text(Some("Round to watch (Page Up, Page Down)"));
     rounds.set_valign(gtk::Align::Center);
+    let shell = Shell::open(app, parent, m.match_id, m.steamid, &m.title, Some(rounds.clone()), m.share_code);
     let s = Rc::downgrade(&shell);
     rounds.connect_selected_notify(move |d| {
         if let Some(s) = s.upgrade() {
             s.load(d.selected() as i32 + 1, "0:00", "");
         }
     });
-    shell.header.pack_start(&rounds);
-    *shell.rounds.borrow_mut() = Some(rounds.clone());
-    rounds.notify("selected");
+    shell.load(1, "0:00", "");
 }
 
 /// The dialog around the viewer, which changes with the round shown. It
@@ -87,16 +89,18 @@ struct Shell {
     db: PathBuf,
     match_id: i64,
     steamid: u64,
-    header: adw::HeaderBar,
     title: adw::WindowTitle,
     bin: adw::Bin,
     cs2: gtk::Button,
-    rounds: RefCell<Option<gtk::DropDown>>,
-    /// The match page's replay: watch the match in CS2 from its share code,
-    /// when it has one, instead of copying console commands.
-    watch: bool,
+    /// The match page's round picker; a review's moment has none.
+    rounds: Option<gtk::DropDown>,
+    /// The CS2 button watches the match from its share code, when it has
+    /// one, instead of copying console commands.
+    share_code: Option<String>,
     viewer: RefCell<Option<Rc<Viewer>>>,
-    /// Counts the rounds asked for: a slower load of an earlier one is dropped.
+    /// The map's radar images, decoded once for every round.
+    level: RefCell<Option<Rc<Level>>>,
+    /// Counts the rounds asked for: only the last one is loaded and shown.
     loads: Cell<u32>,
     /// The next copy is the command that follows the player.
     follow: Cell<bool>,
@@ -104,9 +108,20 @@ struct Shell {
 
 impl Shell {
     /// Present the dialog over `parent`, empty until a round is loaded.
-    fn open(app: &App, parent: &impl IsA<gtk::Widget>, match_id: i64, steamid: u64, title: &str, watch: bool) -> Rc<Self> {
+    fn open(
+        app: &App,
+        parent: &impl IsA<gtk::Widget>,
+        match_id: i64,
+        steamid: u64,
+        title: &str,
+        rounds: Option<gtk::DropDown>,
+        share_code: Option<String>,
+    ) -> Rc<Self> {
         let window_title = adw::WindowTitle::new(title, "");
         let header = adw::HeaderBar::builder().title_widget(&window_title).build();
+        if let Some(rounds) = &rounds {
+            header.pack_start(rounds);
+        }
         let cs2 = gtk::Button::builder().sensitive(false).build();
         header.pack_end(&cs2);
         let bin = adw::Bin::new();
@@ -117,17 +132,17 @@ impl Shell {
             db: app.db.clone(),
             match_id,
             steamid,
-            header,
             title: window_title,
             bin,
             cs2,
-            rounds: RefCell::new(None),
-            watch,
+            rounds,
+            share_code,
             viewer: RefCell::new(None),
+            level: RefCell::new(None),
             loads: Cell::new(0),
             follow: Cell::new(false),
         });
-        shell.set_cs2_button(false);
+        shell.set_cs2_button();
         let s = Rc::downgrade(&shell);
         shell.cs2.connect_clicked(move |button| {
             if let Some(s) = s.upgrade() {
@@ -146,31 +161,35 @@ impl Shell {
         self.viewer.replace(None);
         self.bin.set_child(Some(&ui::spinner_page()));
         self.cs2.set_sensitive(false);
-        if self.watch {
+        if self.rounds.is_some() {
             self.title.set_subtitle(&format!("Loading round {round}…"));
         }
         let (db, match_id) = (self.db.clone(), self.match_id);
-        let moment = Moment { match_id, steamid: self.steamid, round, time: time.into(), why: why.into() };
-        let s = self.clone();
+        let (time, why) = (time.to_string(), why.to_string());
+        // Weak: closing the dialog while a round loads drops the shell.
+        let s = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let loaded = background(move || data::replay(&db, match_id, round)).await;
-            if s.loads.get() != load {
+            // Paging through rounds only reads the one it stops at.
+            glib::timeout_future(LOAD_DELAY).await;
+            if s.upgrade().is_none_or(|s| s.loads.get() != load) {
                 return;
             }
-            match loaded.and_then(|d| Viewer::new(d, &moment)) {
+            let loaded = background(move || data::replay(&db, match_id, round)).await;
+            let Some(s) = s.upgrade().filter(|s| s.loads.get() == load) else { return };
+            let level = s.level.borrow().clone();
+            match loaded.and_then(|d| Viewer::new(d, level, s.steamid, &time)) {
                 Ok(viewer) => {
-                    if s.watch {
-                        s.title.set_subtitle(&ui::map_name(&viewer.replay.map));
-                    } else {
+                    if s.rounds.is_none() {
                         // The review counts time from the round start; the title shows the game's clock.
                         s.title.set_title(&format!("Round {round} at {}", round_clock(&viewer.replay, viewer.tick.get())));
-                        s.title.set_subtitle(&ui::map_name(&viewer.replay.map));
                     }
-                    s.bin.set_child(Some(&viewer.widget(&moment.why)));
+                    s.title.set_subtitle(&ui::map_name(&viewer.replay.map));
+                    s.bin.set_child(Some(&viewer.widget(&why)));
                     s.follow.set(false);
-                    s.set_cs2_button(s.watch && viewer.share_code.is_some());
+                    s.set_cs2_button();
                     s.cs2.set_sensitive(true);
                     viewer.area.grab_focus();
+                    s.level.replace(Some(viewer.level.clone()));
                     s.viewer.replace(Some(viewer));
                 }
                 Err(e) => {
@@ -182,30 +201,28 @@ impl Shell {
     }
 
     /// Label the CS2 button for what its next click does.
-    fn set_cs2_button(&self, watch: bool) {
-        let (icon, label, tooltip) = match (watch, self.follow.get()) {
-            (true, _) => (
+    fn set_cs2_button(&self) {
+        let (icon, label, tooltip) = match (&self.share_code, self.follow.get()) {
+            (Some(_), _) => (
                 "media-playback-start-symbolic",
                 "Watch in CS2",
                 "Open CS2, which downloads this match and plays it",
             ),
-            (false, false) => (
+            (None, false) => (
                 "edit-copy-symbolic",
                 "Copy for CS2",
                 "Copy console commands that play the demo in CS2 from where the replay is, through this player's eyes",
             ),
-            (false, true) => ("edit-copy-symbolic", "Copy follow command", "Copy the command that watches this player"),
+            (None, true) => ("edit-copy-symbolic", "Copy follow command", "Copy the command that watches this player"),
         };
         self.cs2.set_child(Some(&adw::ButtonContent::builder().icon_name(icon).label(label).build()));
         self.cs2.set_tooltip_text(Some(tooltip));
     }
 
     fn cs2_clicked(&self, button: &gtk::Button) {
-        let Some(v) = self.viewer.borrow().clone() else { return };
-        if let Some(code) = v.share_code.as_deref().filter(|_| self.watch) {
-            let window = button.root().and_downcast::<gtk::Window>();
+        if let Some(code) = &self.share_code {
             let title = self.title.clone();
-            gtk::UriLauncher::new(&cs2_cli::cs2::watch_link(code)).launch(window.as_ref(), gio::Cancellable::NONE, move |r| {
+            ui::launch_uri(button, &cs2_cli::cs2::watch_link(code), move |r| {
                 title.set_subtitle(match r {
                     Ok(()) => "Opening CS2: it downloads the match, then plays it",
                     Err(_) => "Couldn't open Steam: is it installed?",
@@ -213,6 +230,7 @@ impl Shell {
             });
             return;
         }
+        let Some(v) = self.viewer.borrow().clone() else { return };
         // First click: the demo from here. Second: follow the player, once it plays.
         let name = v.focus.map(|i| v.replay.players[usize::from(i)].name.clone());
         let (command, note) = match (&name, self.follow.get()) {
@@ -232,7 +250,7 @@ impl Shell {
         button.clipboard().set_text(&command);
         self.title.set_subtitle(&note);
         self.follow.set(name.is_some() && !self.follow.get());
-        self.set_cs2_button(false);
+        self.set_cs2_button();
     }
 
     /// Space plays and pauses, the arrow keys jump, Page Up and Page Down
@@ -242,8 +260,7 @@ impl Shell {
         let keys = gtk::EventControllerKey::new();
         let s = self.clone();
         keys.connect_key_pressed(move |_, key, _, _| {
-            let rounds = s.rounds.borrow();
-            if let (Some(rounds), gdk::Key::Page_Up | gdk::Key::Page_Down) = (rounds.as_ref(), key) {
+            if let (Some(rounds), gdk::Key::Page_Up | gdk::Key::Page_Down) = (&s.rounds, key) {
                 let last = rounds.model().map_or(1, |m| m.n_items()).saturating_sub(1);
                 let at = rounds.selected();
                 let to = if key == gdk::Key::Page_Up { at.saturating_sub(1) } else { (at + 1).min(last) };
@@ -323,9 +340,8 @@ impl Level {
 struct Viewer {
     replay: Replay,
     radar: Radar,
-    level: Level,
+    level: Rc<Level>,
     demo: PathBuf,
-    share_code: Option<String>,
     focus: Option<u8>,
     /// Where playback is, in ticks.
     tick: Cell<f64>,
@@ -361,15 +377,20 @@ fn surface(path: &Path) -> Result<cairo::ImageSurface> {
 }
 
 impl Viewer {
-    fn new(data: ReplayData, moment: &Moment) -> Result<Rc<Self>> {
-        let ReplayData { replay, radar, demo, share_code } = data;
-        let level = Level::load(&radar)?;
-        let start = f64::from(replay.tick_at(parse_clock(&moment.time).unwrap_or(0.0)));
+    /// The viewer of a loaded round, at `time` into it, with `steamid`
+    /// drawn larger. `level`: the map's radar images, if already decoded.
+    fn new(data: ReplayData, level: Option<Rc<Level>>, steamid: u64, time: &str) -> Result<Rc<Self>> {
+        let ReplayData { replay, radar, demo } = data;
+        let level = match level {
+            Some(level) => level,
+            None => Rc::new(Level::load(&radar)?),
+        };
+        let start = f64::from(replay.tick_at(parse_clock(time).unwrap_or(0.0)));
         let length = replay.seconds_at(f64::from(replay.last_tick));
         let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, length.max(1.0), 0.1);
         scale.set_hexpand(true);
         scale.set_draw_value(false);
-        let focus = replay.player_index(moment.steamid);
+        let focus = replay.player_index(steamid);
         for k in &replay.kills {
             let at = replay.seconds_at(f64::from(k.tick));
             let mine = Some(k.victim) == focus;
@@ -396,7 +417,6 @@ impl Viewer {
             radar,
             level,
             demo,
-            share_code,
         });
         viewer.follow_level();
         viewer.sync();
@@ -904,8 +924,7 @@ mod tests {
             time: time.into(),
             why: String::new(),
         };
-        let viewer = Viewer::new(data::replay(Path::new(db), moment.match_id, moment.round)?, &moment)?;
-        println!("share code: {:?}", viewer.share_code);
+        let viewer = Viewer::new(data::replay(Path::new(db), moment.match_id, moment.round)?, None, moment.steamid, &moment.time)?;
         let (w, h) = (900, 900);
         let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h)?;
         {

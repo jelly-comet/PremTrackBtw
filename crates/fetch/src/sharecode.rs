@@ -60,9 +60,8 @@ impl ShareCode {
     /// The code of a downloaded Valve demo, from the `<demo>.info` saved
     /// next to it; `None` for demos without one (FACEIT, your own).
     pub fn of_demo(demo: &Path) -> Option<Self> {
-        let mut info = demo.as_os_str().to_owned();
-        info.push(".info");
-        Self::of_match(&MatchInfo::parse_from_bytes(&std::fs::read(info).ok()?).ok()?)
+        let bytes = std::fs::read(crate::download::info_path(demo)).ok()?;
+        Self::of_match(&MatchInfo::parse_from_bytes(&bytes).ok()?)
     }
 }
 

@@ -71,10 +71,7 @@ pub fn open(app: &Rc<App>, page: Option<&str>) {
 
 fn link_button(uri: &'static str, tooltip: &str) -> gtk::Button {
     let button = ui::icon_button("adw-external-link-symbolic", tooltip);
-    button.connect_clicked(move |button| {
-        let window = button.root().and_downcast::<gtk::Window>();
-        gtk::UriLauncher::new(uri).launch(window.as_ref(), gio::Cancellable::NONE, |_| {});
-    });
+    button.connect_clicked(move |button| ui::launch_uri(button, uri, |_| {}));
     button
 }
 

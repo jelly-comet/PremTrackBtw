@@ -34,11 +34,11 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
     glib::spawn_future_local(async move {
         let loaded = async {
             let s = app.summary().await.ok();
-            let m = background(move || data::stored_match(&db, id)).await?;
-            Ok::<_, anyhow::Error>((s, m))
+            let (m, code) = background(move || Ok((data::stored_match(&db, id)?, data::share_code(&db, id)))).await?;
+            Ok::<_, anyhow::Error>((s, m, code))
         };
         match loaded.await {
-            Ok((s, (m, sides))) => {
+            Ok((s, (m, sides), share_code)) => {
                 let score = teams(&m, &sides).iter().map(|t| t.0.to_string()).collect::<Vec<_>>().join(" : ");
                 let name = format!("{} · {score}", map_name(&m.map));
                 title.set_title(&name);
@@ -49,12 +49,10 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
                     m.rounds,
                     (m.duration_s / 60.0).round()
                 ));
-                // You are drawn larger, if you played.
-                let me = s.as_ref().map(|s| s.steamid).filter(|me| m.players.iter().any(|p| p.steamid == *me));
-                let (rounds, a) = (m.rounds, app.clone());
+                let (me, rounds, a) = (s.as_ref().map_or(0, |s| s.steamid), m.rounds, app.clone());
                 watch.connect_clicked(move |button| {
-                    let m = replay::Match { match_id: id, steamid: me, rounds, title: name.clone() };
-                    replay::open_match(&a, button, m);
+                    let (title, share_code) = (name.clone(), share_code.clone());
+                    replay::open_match(&a, button, replay::Match { match_id: id, steamid: me, rounds, title, share_code });
                 });
                 watch.set_sensitive(true);
                 bin.set_child(Some(&content(m, &sides, s, &app)));
