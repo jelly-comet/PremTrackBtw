@@ -100,7 +100,12 @@ pub fn render(app: Rc<App>, area: Area) -> LocalFuture<Result<gtk::Widget>> {
             }
             content.append(&cards);
         } else {
-            content.append(&ui::status(icon(area), "Not enough matches yet", "Play or import more matches to rank your skills."));
+            // A line, not a status page: the trends follow it.
+            content.append(&ui::section_title("Skills"));
+            content.append(&ui::styled(
+                "Not enough matches yet: play or import more to rank your skills.",
+                &["dim-label"],
+            ));
         }
 
         content.append(&ui::section_title("Trends"));

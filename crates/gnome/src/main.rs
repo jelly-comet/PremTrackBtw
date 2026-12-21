@@ -134,6 +134,8 @@ pub struct App {
     skills: Cached<(u64, usize), cs2_cli::skills::Report>,
     /// The trend charts' reference line per player, read once per reload.
     reference: Cached<u64, Option<data::Group>>,
+    /// Counts reloads: a read that began before the latest one isn't kept.
+    reloads: Cell<u64>,
     players: RefCell<Rc<Vec<KnownPlayer>>>,
     /// Model downloads running, by model name: they outlive the preferences.
     downloads: RefCell<std::collections::HashMap<&'static str, Arc<preferences::Download>>>,
@@ -307,6 +309,7 @@ impl App {
             summary: RefCell::new(None),
             skills: RefCell::new(None),
             reference: RefCell::new(None),
+            reloads: Cell::new(0),
             players: RefCell::new(Rc::new(Vec::new())),
             sync_button,
             sidebar_title,
@@ -667,6 +670,7 @@ impl App {
 
     /// Forget everything read from the database and render the visible tab again.
     pub fn reload(self: &Rc<Self>) {
+        self.reloads.set(self.reloads.get() + 1);
         self.summary.replace(None);
         self.skills.replace(None);
         self.reference.replace(None);
@@ -753,9 +757,12 @@ impl App {
         {
             return Ok(s.clone());
         }
-        let db = self.db.clone();
+        let (db, reloads) = (self.db.clone(), self.reloads.get());
         let s = Rc::new(background(move || data::summary(&db, steamid)).await?);
-        self.summary.replace(Some((steamid, s.clone())));
+        // Read before a reload: shown this once, not kept.
+        if self.reloads.get() == reloads {
+            self.summary.replace(Some((steamid, s.clone())));
+        }
         if !s.name.is_empty() {
             self.set_player_label(&s.name);
         }
@@ -771,9 +778,11 @@ impl App {
         {
             return Ok(r.clone());
         }
-        let db = self.db.clone();
+        let (db, reloads) = (self.db.clone(), self.reloads.get());
         let r = Rc::new(background(move || data::skills(&db, steamid, last)).await?);
-        self.skills.replace(Some(((steamid, last), r.clone())));
+        if self.reloads.get() == reloads {
+            self.skills.replace(Some(((steamid, last), r.clone())));
+        }
         Ok(r)
     }
 
@@ -786,9 +795,11 @@ impl App {
         {
             return Ok(g.clone());
         }
-        let db = self.db.clone();
+        let (db, reloads) = (self.db.clone(), self.reloads.get());
         let g = Rc::new(background(move || data::reference(&db, steamid)).await?);
-        self.reference.replace(Some((steamid, g.clone())));
+        if self.reloads.get() == reloads {
+            self.reference.replace(Some((steamid, g.clone())));
+        }
         Ok(g)
     }
 
