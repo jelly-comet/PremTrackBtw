@@ -1,4 +1,4 @@
-//! PremTrackBtw for GNOME: your match history, skills, trends and comparisons in a
+//! PremTrackBtw for GNOME: your match history, skill areas and comparisons in a
 //! native libadwaita window. It reads the same database as the `prem-track-btw` command.
 
 mod chart;
@@ -44,14 +44,20 @@ type LocalFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 type Render = fn(Rc<App>) -> LocalFuture<Result<gtk::Widget>>;
 
 /// The tabs, in the sidebar's order: name, title, icon and what renders it.
-const TABS: [(&str, &str, &str, Render); 6] = [
+/// The skill areas' tabs are in [`AREA_TABS`], under a heading.
+const TABS: [(&str, &str, &str, Render); 9] = [
     ("overview", "Overview", "go-home-symbolic", pages::overview::render),
     ("matches", "Matches", "view-list-symbolic", pages::matches::render),
     ("maps", "Maps", "mark-location-symbolic", pages::maps::render),
-    ("skills", "Skills", "prem-track-skills-symbolic", pages::skills::render),
-    ("trends", "Trends", "prem-track-trends-symbolic", pages::trends::render),
+    ("impact", "Impact", "prem-track-impact-symbolic", pages::areas::impact),
+    ("positioning", "Positioning", "prem-track-positioning-symbolic", pages::areas::positioning),
+    ("aim", "Aim", "prem-track-aim-symbolic", pages::areas::aim),
+    ("movement", "Movement", "prem-track-movement-symbolic", pages::areas::movement),
+    ("utility", "Utility", "prem-track-utility-symbolic", pages::areas::utility),
     ("compare", "Compare", "prem-track-compare-symbolic", pages::compare::render),
 ];
+/// Where in [`TABS`] the skill areas are.
+const AREA_TABS: std::ops::Range<usize> = 3..8;
 
 fn main() -> glib::ExitCode {
     if let Err(e) = cs2_cli::local::move_old_folders() {
@@ -153,6 +159,25 @@ impl App {
         for (_, title, icon, _) in TABS {
             sidebar_list.append(&sidebar_row(title, icon, 16));
         }
+        // The skill areas under a heading, set apart from the tabs after them.
+        sidebar_list.set_header_func(|row, _| {
+            let i = row.index() as usize;
+            let header: Option<gtk::Widget> = if i == AREA_TABS.start {
+                let l = ui::styled("Skills", &["caption-heading", "dim-label"]);
+                l.set_margin_start(12);
+                l.set_margin_top(12);
+                l.set_margin_bottom(4);
+                Some(l.upcast())
+            } else if i == AREA_TABS.end {
+                let s = gtk::Separator::new(gtk::Orientation::Horizontal);
+                s.set_margin_top(6);
+                s.set_margin_bottom(6);
+                Some(s.upcast())
+            } else {
+                None
+            };
+            row.set_header(header.as_ref());
+        });
         let sidebar_title = adw::WindowTitle::new("PremTrackBtw", "");
         let sidebar_header = adw::HeaderBar::builder().title_widget(&sidebar_title).build();
         let sync_button = gtk::Button::builder()

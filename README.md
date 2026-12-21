@@ -125,7 +125,7 @@ Metrics are grouped into skill areas (crosshair placement, reaction, headshots,
 first-bullet accuracy, spray control, counter-strafing, opening duels, trading,
 flashbangs, utility). The three weakest are your **focus areas**, each with
 concrete practice advice; the strongest are listed as strengths. The desktop
-app has the same on its Skills tab and the focus areas on the Overview.
+app has them on its skill area pages, and the three weakest on the Overview.
 
 ## Deaths
 
@@ -268,8 +268,10 @@ earlier ones while Valve still keeps their demos (about four weeks):
 database. It follows the system's dark mode and accent colour, and switches to
 a bottom tab bar in narrow windows. Its six tabs:
 
-- **Overview:** your last 10 matches against the 10 before them, focus areas,
+- **Overview:** your last matches against as many before them, focus areas,
   your Premier rating, what your latest match flagged, and recent matches.
+  How many matches count (5, 10, 20 or 30) is one choice, shared with the
+  skill area pages.
 - **Matches:** every saved match, filterable by map. Open one for both
   scoreboards and any player's full breakdown, compared with your own average.
   The scoreboards show each player's Premier rating going into the match, with the average per team and for the match.
@@ -278,12 +280,13 @@ a bottom tab bar in narrow windows. Its six tabs:
   filterable by side (and by level on Nuke, Train and Vertigo), with the
   places you die and kill in most. Matches saved before positions were
   recorded get them at the next sync.
-- **Skills:** a percentile for every skill against the players in your
-  matches, with your focus areas and practice advice.
-- **Trends:** a chart per metric: the line is the average of the last 5
-  matches at each point, dots are single matches (win rate has a win/loss
-  strip). Hover for a match's values. The dashed line is the average of the
-  other players in your matches.
+- **Impact, Positioning, Aim, Movement, Utility:** a page per skill area.
+  Each has that area's focus areas with practice advice (weakest first), a
+  percentile for each of its skills against the players in your matches over
+  your last matches, and a trend chart per skill over every saved match: the
+  line is the average of the last 5 matches at each point, dots are single
+  matches (win rate has a win/loss strip). Hover for a match's values. The
+  dashed line is the average of the other players in your matches.
 - **Compare:** your recent matches next to the players in your matches, or
   one player, with a dot per baseline on each row.
 
@@ -379,7 +382,7 @@ bullet). Run one with `cargo run --release -p cs2-analysis --example <name> -- â
 - **Trading:** teammates' deaths you traded, and your deaths that were traded, counting only those with a teammate within 800 units (about 15 m)
 - **Rating:** one number per match in the style of HLTV's Rating 3.0, whose formula isn't public, so this is the tool's own. Six sub-ratings, each 1.00 for an average match: kills per round (25%) and survival (12%), both weighted by the equipment gap in each fight, damage (15%), KAST (10%), multi-kills (8%) and round swing (30%), which is the impact rating below. The averages come from 500 player-matches around 15,000 Premier rating, where nine in ten matches rate between 0.66 and 1.34. It will not match HLTV's number for the same match
 - **Impact rating:** win probability added per round, in percentage points. Each kill moves the chance of winning the round (from who is alive and whether the bomb is down); the victim loses that change and the enemies who damaged them share it by damage, and planting the bomb earns its change too. The odds are a fit to 8,240 round states from 50 matches around 15,000 Premier rating. Over 459 player-matches it correlated 0.92 with Leetify's rating, which works on the same idea
-- **Premier rating:** read from the demo for every player: the rating going into the match, and the one the game predicted for its result. The app's Overview shows where you stand and Trends charts it match by match
+- **Premier rating:** read from the demo for every player: the rating going into the match, and the one the game predicted for its result. The app's Overview shows where you stand and the Impact page charts it match by match
 - **From awpy:** K/D/A, ADR, KAST, HS%, opening duels, multi-kills, clutches
 
 The coaching thresholds in `insights.rs` are rules of thumb until real baselines exist.

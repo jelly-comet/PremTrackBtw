@@ -54,10 +54,16 @@ pub struct Summary {
     pub matches: Vec<MatchRow>,
     /// The player's saved matches of other modes, which the app leaves out.
     pub other_modes: usize,
-    pub last5: Values,
-    pub last10: Values,
-    pub previous10: Values,
     pub all: Values,
+}
+
+impl Summary {
+    /// Every metric pooled over the matches `from..to`, newest first: 0..10 is
+    /// your last 10 matches, 10..20 the 10 before them.
+    pub fn window(&self, from: usize, to: usize) -> Values {
+        let n = self.matches.len();
+        Values::of(self.matches[from.min(n)..to.min(n)].iter().map(|r| &r.m.report))
+    }
 }
 
 /// The match database, as the app reads it: Premier matches only, and those
@@ -89,9 +95,6 @@ pub fn summary(db: &Path, steamid: u64) -> Result<Summary> {
     Ok(Summary {
         steamid,
         name,
-        last5: window(0, 5),
-        last10: window(0, 10),
-        previous10: window(10, 20),
         all: window(0, reports.len()),
         matches: rows,
         other_modes,

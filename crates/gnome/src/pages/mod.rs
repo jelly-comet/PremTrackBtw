@@ -1,15 +1,14 @@
 //! The main window's tabs, plus the match page pushed on top of them.
 
 mod ai_review;
+pub mod areas;
 pub mod compare;
 pub mod match_detail;
 pub mod maps;
 pub mod matches;
 pub mod overview;
 mod replay;
-pub mod skills;
 mod swing;
-pub mod trends;
 
 use adw::prelude::*;
 

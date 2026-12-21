@@ -12,8 +12,9 @@ pub struct Settings {
     pub tab: String,
     pub width: i32,
     pub height: i32,
-    /// Skills: how many recent matches to rank.
-    pub skills_last: usize,
+    /// How many recent matches the Overview and the skill area pages count.
+    #[serde(alias = "skills_last")]
+    pub last: usize,
     /// Compare: lobbies or player.
     pub compare_mode: String,
     pub compare_vs: Option<u64>,
@@ -31,7 +32,7 @@ impl Default for Settings {
             tab: "overview".into(),
             width: 1180,
             height: 820,
-            skills_last: 10,
+            last: 10,
             compare_mode: "lobbies".into(),
             compare_vs: None,
             compare_last: 10,
