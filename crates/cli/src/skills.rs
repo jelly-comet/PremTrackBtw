@@ -6,6 +6,8 @@
 //! wider than a 10-match average, so percentiles lean towards the middle:
 //! "better than 80%" is a real strength.
 
+use std::ops::Range;
+
 use anyhow::Result;
 use cs2_analysis::{Area, PlayerReport};
 use cs2_analysis::trends::{Better, METRICS, Metric};
@@ -162,8 +164,8 @@ pub struct FamilyScore {
     pub previous_percentile: Option<f64>,
 }
 
-/// Every metric's score for `recent` (and `previous`, the matches before)
-/// against `group`.
+/// Every metric's score for `recent` (and `previous`, what they are compared
+/// with) against `group`.
 pub fn scores(recent: &[&PlayerReport], previous: &[&PlayerReport], group: &[PlayerReport]) -> Vec<Score> {
     METRICS
         .iter()
@@ -239,20 +241,84 @@ pub fn families(scores: &[Score]) -> Vec<FamilyScore> {
 /// matches, who play at your level.
 pub const GROUP: &str = "players in your matches";
 
-/// Your last `last` matches and the `last` before them, ranked against [`GROUP`].
+/// What your last matches are compared with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Baseline {
+    /// The same number of matches just before them.
+    Previous(usize),
+    /// All your saved matches, when there aren't that many earlier ones.
+    All(usize),
+}
+
+impl Baseline {
+    /// For your last `last` of `total` saved matches; none when they are all
+    /// of them.
+    pub fn of(total: usize, last: usize) -> Option<Self> {
+        match total.saturating_sub(last) {
+            0 => None,
+            earlier if earlier >= last => Some(Self::Previous(last)),
+            _ => Some(Self::All(total)),
+        }
+    }
+
+    /// The matches it counts, newest first.
+    pub fn range(self) -> Range<usize> {
+        match self {
+            Self::Previous(n) => n..2 * n,
+            Self::All(n) => 0..n,
+        }
+    }
+
+    /// "vs previous 10", "vs all 39".
+    pub fn label(self) -> String {
+        match self {
+            Self::Previous(n) => format!("vs previous {n}"),
+            Self::All(n) => format!("vs all {n}"),
+        }
+    }
+
+    /// "your 10 matches before them", "all 39 of your saved matches".
+    pub fn describe(self) -> String {
+        match self {
+            Self::Previous(1) => "your match before them".into(),
+            Self::Previous(n) => format!("your {n} matches before them"),
+            Self::All(n) => format!("all {n} of your saved matches"),
+        }
+    }
+
+    /// What its values are called next to your last matches': "before", or
+    /// "your average" when it counts those matches too.
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::Previous(_) => "before",
+            Self::All(_) => "your average",
+        }
+    }
+
+    /// Whether every match it counts is older than your last ones.
+    pub fn is_earlier(self) -> bool {
+        matches!(self, Self::Previous(_))
+    }
+}
+
+/// Your last `last` matches, and what they are compared with, ranked against
+/// [`GROUP`].
 pub struct Report {
     pub group_players: usize,
     pub group_matches: i64,
     pub recent: usize,
-    pub previous: usize,
+    pub baseline: Option<Baseline>,
     pub scores: Vec<Score>,
     pub families: Vec<FamilyScore>,
 }
 
 pub fn report(store: &Store, steamid: u64, last: usize) -> Result<Report> {
+    // Fewer than `2 * last` back means these are all your saved matches.
     let mine = store.player_matches(steamid, Some(last * 2))?;
     let reports: Vec<&PlayerReport> = mine.iter().map(|m| &m.report).collect();
-    let (recent, previous) = reports.split_at(last.min(reports.len()));
+    let baseline = Baseline::of(reports.len(), last);
+    let recent = &reports[..last.min(reports.len())];
+    let previous = baseline.map_or(&[][..], |b| &reports[b.range()]);
     let g = store.lobby_reports(steamid)?;
     let scores = scores(recent, previous, &g.reports);
     let families = families(&scores);
@@ -260,7 +326,7 @@ pub fn report(store: &Store, steamid: u64, last: usize) -> Result<Report> {
         group_players: g.reports.len(),
         group_matches: g.matches,
         recent: recent.len(),
-        previous: previous.len(),
+        baseline,
         scores,
         families,
     })
@@ -285,6 +351,20 @@ mod tests {
         assert_eq!(percentile(acc, 10.0, &group[..5]), None, "too few samples");
         assert_eq!(verdict(10.0), "Poor");
         assert_eq!(verdict(85.0), "Great");
+    }
+
+    #[test]
+    fn baseline_is_as_many_before_or_all() {
+        assert_eq!(Baseline::of(39, 10), Some(Baseline::Previous(10)));
+        assert_eq!(Baseline::of(20, 10), Some(Baseline::Previous(10)));
+        assert_eq!(Baseline::of(39, 30), Some(Baseline::All(39)));
+        assert_eq!(Baseline::of(39, 39), None);
+        assert_eq!(Baseline::of(5, 10), None);
+        assert_eq!(Baseline::Previous(10).range(), 10..20);
+        assert_eq!(Baseline::All(39).range(), 0..39);
+        // All your matches include the last ones, so they aren't "before".
+        assert_eq!((Baseline::Previous(10).noun(), Baseline::All(39).noun()), ("before", "your average"));
+        assert!(Baseline::Previous(10).is_earlier() && !Baseline::All(39).is_earlier());
     }
 
     #[test]

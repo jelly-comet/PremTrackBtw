@@ -7,6 +7,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 use anyhow::Result;
 use cs2_analysis::Verdict;
+use cs2_analysis::rank::Rank;
+use cs2_cli::skills::Baseline;
 use gtk::glib;
 
 use super::areas;
@@ -51,14 +53,23 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         content.append(&ui::styled(&saved, &["dim-label"]));
 
         let last = app.settings.borrow().last;
-        let recent = s.matches.len().min(last);
-        let before = s.matches.len().saturating_sub(last).min(last);
-        let (now, then) = (s.window(0, last), s.window(last, 2 * last));
+        let total = s.matches.len();
+        let recent = total.min(last);
+        let previous;
+        let baseline = match Baseline::of(total, last) {
+            None => None,
+            Some(b @ Baseline::Previous(n)) => {
+                previous = s.window(n, 2 * n);
+                Some((&previous, b.label()))
+            }
+            Some(b @ Baseline::All(_)) => Some((&s.all, b.label())),
+        };
+        let now = s.window(0, last);
         content.append(&ui::section_title(&format!("Your last {}", ui::plural(recent, "match", "matches"))));
         content.append(&areas::last_row(&app));
         let tiles = ui::flow();
         tiles.set_margin_top(6);
-        if let Some(tile) = premier_tile(&s) {
+        if let Some(tile) = premier_tile(&s, last) {
             ui::flow_add(&tiles, &tile, 170);
         }
         for key in TILES {
@@ -66,13 +77,14 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
             if s.all.get(m).is_none() {
                 continue;
             }
-            let note: gtk::Widget = if before == 0 {
-                ui::styled("no earlier matches to compare", &["caption", "dim-label"]).upcast()
-            } else {
-                let b = ui::hbox(4);
-                b.append(&ui::delta(m, now.get(m), then.get(m)));
-                b.append(&ui::styled(&format!("vs previous {before}"), &["caption", "dim-label"]));
-                b.upcast()
+            let note: gtk::Widget = match &baseline {
+                None => ui::styled("no earlier matches to compare", &["caption", "dim-label"]).upcast(),
+                Some((then, against)) => {
+                    let b = ui::hbox(4);
+                    b.append(&ui::delta(m, now.get(m), then.get(m)));
+                    b.append(&ui::styled(against, &["caption", "dim-label"]));
+                    b.upcast()
+                }
             };
             let value = ui::metric_label(m, now.get(m), &["value", "numeric"]);
             ui::flow_add(&tiles, &ui::tile_with(m.label, &value, &note), 170);
@@ -114,14 +126,13 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
 }
 
 /// The Premier rating after the latest Premier match, and how it moved over
-/// the last 10 of them.
-fn premier_tile(s: &data::Summary) -> Option<gtk::Box> {
-    let ratings: Vec<i32> =
-        s.matches.iter().filter_map(|m| m.m.report.rank.as_ref()?.premier()).take(11).collect();
-    let now = *ratings.first()?;
-    let note = match ratings.last().filter(|_| ratings.len() > 1) {
-        Some(&then) => {
-            let (diff, played) = (now - then, ratings.len() - 1);
+/// the rated ones among your last `last` matches.
+fn premier_tile(s: &data::Summary, last: usize) -> Option<gtk::Box> {
+    let ranks: Vec<Option<Rank>> = s.matches.iter().map(|m| m.m.report.rank).collect();
+    let now = ranks.iter().flatten().find_map(Rank::premier)?;
+    let note = match premier_move(&ranks, last) {
+        Some((then, played)) => {
+            let diff = now - then;
             let (arrow, class) = match diff {
                 0 => ("≈", "dim-label"),
                 d if d > 0 => ("▲", "success"),
@@ -137,6 +148,25 @@ fn premier_tile(s: &data::Summary) -> Option<gtk::Box> {
     let badge = ui::premier_badge(now);
     badge.set_halign(gtk::Align::Start);
     Some(ui::tile_with("Premier rating", &badge, &note))
+}
+
+/// The Premier rating your last `last` matches (newest first) started from,
+/// and how many of them moved it. Only rated matches count. The start is the
+/// rating going into the oldest or, when that was a placement match, the one
+/// after it; the newest counts only when its result is in the rating.
+fn premier_move(ranks: &[Option<Rank>], last: usize) -> Option<(i32, usize)> {
+    let rated: Vec<Rank> =
+        ranks.iter().take(last).flatten().filter(|r| r.premier().is_some()).copied().collect();
+    // A newer rated match beyond these is what the tile shows, not these.
+    let (newest, oldest) = (rated.first()?, rated.last()?);
+    let (then, mut played) = match oldest.premier_before() {
+        Some(before) => (before, rated.len()),
+        None => (oldest.premier()?, rated.len() - 1),
+    };
+    if newest.after.is_none() {
+        played = played.saturating_sub(1);
+    }
+    (played > 0).then_some((then, played))
 }
 
 /// The three weakest focus areas, each with a way to its skill area's page,
@@ -161,7 +191,7 @@ fn load_focus(app: &Rc<App>, bin: &adw::Bin, last: usize) {
             .iter()
             .take(3)
             .map(|f| {
-                let card = areas::focus_card(f);
+                let card = areas::focus_card(f, report.baseline);
                 let page = areas::SkillPage::of(f.family.area);
                 let open = gtk::Button::builder()
                     .label(format!("More on {}", page.title()))
@@ -195,4 +225,31 @@ fn load_focus(app: &Rc<App>, bin: &adw::Bin, last: usize) {
         }
         bin.set_child(Some(&b));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rated(before: i32, after: Option<i32>) -> Option<Rank> {
+        Some(Rank { kind: Rank::PREMIER, before, after, wins: 0 })
+    }
+
+    #[test]
+    fn premier_move_counts_rated_matches_only() {
+        // Matches without a rating in between don't count.
+        let ranks = [rated(15100, Some(15200)), None, None, rated(15000, Some(15100))];
+        assert_eq!(premier_move(&ranks, 10), Some((15000, 2)));
+        // Only your last `last`.
+        assert_eq!(premier_move(&ranks, 3), Some((15100, 1)));
+        // A placement match is where the rating starts.
+        let placed = [rated(5100, Some(5200)), rated(0, Some(5100))];
+        assert_eq!(premier_move(&placed, 10), Some((5100, 1)));
+        assert_eq!(premier_move(&placed[1..], 10), None);
+        // A newest match with no result in the rating moved nothing.
+        assert_eq!(premier_move(&[rated(15000, None)], 10), None);
+        assert_eq!(premier_move(&[rated(15100, None), rated(15000, Some(15100))], 10), Some((15000, 1)));
+        // The latest rated match is older than your last `last`.
+        assert_eq!(premier_move(&[None, None, rated(15000, Some(15100))], 2), None);
+    }
 }
