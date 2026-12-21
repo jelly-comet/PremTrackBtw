@@ -22,6 +22,7 @@ pub mod insights;
 pub mod metrics;
 pub mod replay;
 pub mod stats;
+pub mod story;
 pub mod rank;
 pub mod rating;
 pub mod timeline;

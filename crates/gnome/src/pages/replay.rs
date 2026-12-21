@@ -3,22 +3,26 @@
 //! and a timeline. Opened from a review's "Rewatch in the demo" list, at a
 //! moment, or from a match page, round by round. It can copy console
 //! commands that play the same moment in CS2 and, for a Valve match opened
-//! from its page, open the match in CS2 from its share code.
+//! from its page, open the match in CS2 from its share code. "Explain" has
+//! the model on this computer tell what happened in the round and what
+//! decided it, under the map.
 
 use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use adw::prelude::*;
 use anyhow::{Context, Result};
 use cs2_analysis::replay::{self, BombAction, Clock, GrenadeKind, Replay, Side, State};
+use cs2_cli::explain::{self, Explanation};
 use cs2_cli::maps::Radar;
 use gtk::{cairo, gdk, glib, pango};
 
 use crate::data::{self, ReplayData};
+use crate::pages::ai_panel::{Panel, Text, line, paragraph};
 use crate::{App, background, ui};
 
 const T_COLOR: (f64, f64, f64) = (0.92, 0.71, 0.29);
@@ -34,6 +38,8 @@ const POP_SECONDS: f64 = 0.4;
 /// Jump this far with the arrow keys, in seconds.
 const STEP_SECONDS: f64 = 5.0;
 const MAX_ZOOM: f64 = 8.0;
+/// The explanation scrolls beyond this height, leaving room for the map.
+const EXPLANATION_HEIGHT: i32 = 320;
 /// Wait this long before reading a round, in case another is picked.
 const LOAD_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
@@ -63,7 +69,7 @@ pub struct Match {
 }
 
 /// Open the replay at a review's moment.
-pub fn open(app: &App, parent: &impl IsA<gtk::Widget>, moment: Moment) {
+pub fn open(app: &Rc<App>, parent: &impl IsA<gtk::Widget>, moment: Moment) {
     let title = format!("Round {}", moment.round);
     let shell = Shell::open(app, parent, moment.match_id, moment.steamid, &title, None, None);
     shell.title.set_subtitle("Loading the demo…");
@@ -72,7 +78,7 @@ pub fn open(app: &App, parent: &impl IsA<gtk::Widget>, moment: Moment) {
 
 /// Open the replay of a match at its first round, with a round picker and,
 /// for a Valve match, a button that watches it in CS2.
-pub fn open_match(app: &App, parent: &impl IsA<gtk::Widget>, m: Match) {
+pub fn open_match(app: &Rc<App>, parent: &impl IsA<gtk::Widget>, m: Match) {
     let names: Vec<String> = (1..=m.rounds.max(1)).map(|r| format!("Round {r}")).collect();
     let rounds = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
     rounds.set_tooltip_text(Some("Round to watch (Page Up, Page Down)"));
@@ -90,6 +96,7 @@ pub fn open_match(app: &App, parent: &impl IsA<gtk::Widget>, m: Match) {
 /// The dialog around the viewer, which changes with the round shown. It
 /// holds no strong reference to the dialog, which holds it (see [`Shell::keys`]).
 struct Shell {
+    app: Weak<App>,
     db: PathBuf,
     match_id: i64,
     steamid: u64,
@@ -100,21 +107,25 @@ struct Shell {
     /// The match page's round picker; a review's moment has none.
     rounds: Option<gtk::DropDown>,
     viewer: RefCell<Option<Rc<Viewer>>>,
-    /// The demo, opened once for every round: whichever load gets here
-    /// first opens it, and the others wait for that.
-    demo: Arc<Mutex<Option<Arc<data::ReplayDemo>>>>,
+    /// The demo, opened once for every round and its explanation.
+    demo: Arc<data::OpenDemo>,
     /// The map's radar images, decoded once for every round.
     level: RefCell<Option<Rc<Level>>>,
     /// Counts the rounds asked for: only the last one is loaded and shown.
     loads: Arc<AtomicU32>,
     /// The next copy is the command that follows the player.
     follow: Cell<bool>,
+    /// The round shown or being loaded.
+    round: Cell<i32>,
+    /// Shows the round's explanation in `explanation`, under the map.
+    explain: gtk::ToggleButton,
+    explanation: gtk::Revealer,
 }
 
 impl Shell {
     /// Present the dialog over `parent`, empty until a round is loaded.
     fn open(
-        app: &App,
+        app: &Rc<App>,
         parent: &impl IsA<gtk::Widget>,
         match_id: i64,
         steamid: u64,
@@ -129,6 +140,11 @@ impl Shell {
         }
         let cs2 = gtk::Button::builder().sensitive(false).build();
         header.pack_end(&cs2);
+        let explain = gtk::ToggleButton::builder()
+            .label("Explain")
+            .tooltip_text("What happened in this round, what decided it and what you could have done")
+            .build();
+        header.pack_end(&explain);
         if let Some(code) = share_code {
             // Needs nothing from the demo here, so it works whatever a round's load does.
             let watch = gtk::Button::builder()
@@ -148,10 +164,16 @@ impl Shell {
             header.pack_end(&watch);
         }
         let bin = adw::Bin::new();
-        let toolbar = adw::ToolbarView::builder().content(&bin).build();
+        bin.set_vexpand(true);
+        let explanation = gtk::Revealer::builder().transition_type(gtk::RevealerTransitionType::SlideUp).build();
+        let content = ui::vbox(0);
+        content.append(&bin);
+        content.append(&explanation);
+        let toolbar = adw::ToolbarView::builder().content(&content).build();
         toolbar.add_top_bar(&header);
         let dialog = adw::Dialog::builder().title(title).content_width(960).content_height(1000).child(&toolbar).build();
         let shell = Rc::new(Shell {
+            app: Rc::downgrade(app),
             db: app.db.clone(),
             match_id,
             steamid,
@@ -164,8 +186,18 @@ impl Shell {
             level: RefCell::new(None),
             loads: Arc::default(),
             follow: Cell::new(false),
+            round: Cell::new(1),
+            explain,
+            explanation,
         });
         shell.set_cs2_button();
+        let s = Rc::downgrade(&shell);
+        shell.explain.connect_toggled(move |button| {
+            if let Some(s) = s.upgrade() {
+                // Pressing it asks for one; showing another round only offers it.
+                s.show_explanation(button.is_active());
+            }
+        });
         let s = Rc::downgrade(&shell);
         shell.cs2.connect_clicked(move |button| {
             if let Some(s) = s.upgrade() {
@@ -180,6 +212,9 @@ impl Shell {
     /// Show round `round` from `time` into it, with the note `why` above it.
     fn load(self: &Rc<Self>, round: i32, time: &str, why: &str) {
         let load = self.loads.fetch_add(1, Ordering::Relaxed) + 1;
+        if self.round.replace(round) != round && self.explain.is_active() {
+            self.show_explanation(false);
+        }
         self.viewer.replace(None);
         self.bin.set_child(Some(&ui::spinner_page()));
         self.cs2.set_sensitive(false);
@@ -198,13 +233,7 @@ impl Shell {
                 return;
             };
             let loaded = background(move || {
-                let demo = {
-                    let mut opened = demo.lock().unwrap_or_else(PoisonError::into_inner);
-                    match &*opened {
-                        Some(demo) => demo.clone(),
-                        None => opened.insert(Arc::new(data::replay_demo(&db, match_id)?)).clone(),
-                    }
-                };
+                let demo = data::opened(&demo, &db, match_id)?;
                 // Another round was picked while the demo opened: leave this one unread.
                 let data = (loads.load(Ordering::Relaxed) == load).then(|| demo.round(round));
                 Ok((demo.rounds(), data))
@@ -243,6 +272,62 @@ impl Shell {
                 }
             }
         });
+    }
+
+    /// Show the explanation of the round shown, if the button is on; `write`
+    /// one if none is saved.
+    fn show_explanation(self: &Rc<Self>, write: bool) {
+        self.explanation.set_reveal_child(self.explain.is_active());
+        let Some(app) = self.app.upgrade().filter(|_| self.explain.is_active()) else { return };
+        let (match_id, steamid, round) = (self.match_id, self.steamid, self.round.get());
+        let shell = Rc::downgrade(self);
+        // Weak: writing goes on after the dialog is closed, and a demo takes a lot of memory.
+        let (db, demo) = (self.db.clone(), Arc::downgrade(&self.demo));
+        let text = Text {
+            key: format!("round/{steamid}/{match_id}/{round}"),
+            what: "explanation",
+            offer: format!("Have round {round} explained"),
+            button: "Explain",
+            read: Arc::new(move |store, engine| explain::saved(store, steamid, match_id, round, engine)),
+            since: None,
+            write: Arc::new(move |store, engine, on_text| {
+                let opened = demo.upgrade().and_then(|slot| data::opened(&slot, &db, match_id).ok());
+                let facts = match opened {
+                    Some(demo) => explain::facts_from(demo.demo(), store, steamid, match_id, round),
+                    None => explain::facts(store, steamid, match_id, round),
+                }?;
+                explain::write(store, steamid, match_id, round, &facts, engine, on_text)
+            }),
+            show: Box::new(move |written| explanation(&shell, &written.answer)),
+        };
+        let again = ui::icon_button("view-refresh-symbolic", "Write a new explanation");
+        again.set_valign(gtk::Align::Start);
+        let body = adw::Bin::builder().hexpand(true).build();
+        let row = ui::hbox(6);
+        row.set_margin_top(12);
+        row.set_margin_bottom(12);
+        row.set_margin_start(16);
+        row.set_margin_end(16);
+        row.append(&body);
+        row.append(&again);
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(EXPLANATION_HEIGHT)
+            .child(&row)
+            .build();
+        Panel::attach(&app, &body, &again, text, write);
+        self.explanation.set_child(Some(&scroll));
+    }
+
+    /// Jump to `time` into the round.
+    fn jump(&self, time: &str) {
+        let viewer = self.viewer.borrow().clone();
+        if let (Some(v), Some(seconds)) = (viewer, parse_clock(time)) {
+            v.seek(f64::from(v.replay.tick_at(seconds)));
+            // Back to the map, or the list keeps the keys that play and page.
+            v.area.grab_focus();
+        }
     }
 
     /// Make the round picker list the `count` rounds the demo has, which
@@ -324,6 +409,45 @@ impl Shell {
         });
         dialog.add_controller(keys);
     }
+}
+
+/// What the model says about a round. The times jump there in the replay.
+fn explanation(shell: &Weak<Shell>, e: &Explanation) -> gtk::Widget {
+    let content = ui::vbox(12);
+    content.append(&paragraph(&e.what_happened));
+    let list = ui::boxed_list();
+    let at = |row: &adw::ActionRow, time: &str| {
+        // The model's time may not be one.
+        if parse_clock(time).is_none() {
+            return;
+        }
+        row.set_activatable(true);
+        row.set_tooltip_text(Some("Show this moment"));
+        row.add_suffix(&gtk::Image::from_icon_name("media-playback-start-symbolic"));
+        let (shell, time) = (shell.clone(), time.to_string());
+        row.connect_activated(move |_| {
+            if let Some(shell) = shell.upgrade() {
+                shell.jump(&time);
+            }
+        });
+    };
+    let turning = line(&e.turning_point, "media-record-symbolic", "accent");
+    turning.set_title("Turning point");
+    turning.set_subtitle(&ui::escape(&e.turning_point));
+    if let Some(time) = &e.turning_time {
+        at(&turning, time);
+    }
+    list.append(&turning);
+    for better in &e.better {
+        let row = line(&better.advice, "dialog-warning-symbolic", "warning");
+        at(&row, &better.time);
+        list.append(&row);
+    }
+    for good in &e.done_well {
+        list.append(&line(good, "object-select-symbolic", "success"));
+    }
+    content.append(&list);
+    content.upcast()
 }
 
 /// "0:25" → 25 seconds.

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Bump when a prompt or the answer's shape changes, so cached reviews are redone.
-pub const PROMPT_VERSION: u32 = 5;
+pub const PROMPT_VERSION: u32 = 6;
 
 /// How much a review covers, which follows from the model writing it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,16 +178,25 @@ strong). A rank is not a value.
 where they disagree with a skill's rank, trust the rank.
 - `rounds`: every round the player played, with their side, the result, both teams' \
 equipment value and what that buy is called (`team_buy`, `enemy_buy`: pistol round, \
-eco, semi-eco, force buy or full buy), the player's kills and damage, and whether they died.
+eco, semi-eco, force buy or full buy), the player's kills and damage, whether they died, \
+and `your_swing`: by how many percentage points their kills, deaths and plants moved the \
+team's chance of winning the round. `buy_mistakes` names what was wrong with their buy.
 - `deaths`: every death of the player, with the round and time, where they stood, how \
 many were alive on each side just before (their team first, themselves included), \
 who killed them from where and how, and notes: whether a teammate traded the death \
 and after how long, how far the nearest teammate was, who had whom in view first, \
 the health they went into the fight with, whether they were flashed, reloading or \
-running, and the grenades they died holding. Other players are called Enemy 1, \
+running, and the grenades they died holding. `win_chance` is the team's chance of winning \
+the round just before and just after the death, and how much that mattered. Other players are called Enemy 1, \
 Teammate 2 and so on. `lessons` says what fixed rules make of the death (seen first, \
 no teammate close enough to trade, two players down, utility unused…), and `angle`, \
 when there is one, is a coach's note on the line of fire it came from.
+- `best_moments`: the player's kills and plants that raised the team's chance of winning \
+a round the most.
+- `clutches`: each round the player was left alone against one or more, and how it ended.
+- `goals` (when the player set any): what they are working on, how it is measured, and \
+whether this match was better or worse than when they set the goal. That judgement is \
+worked out for you: repeat it, don't make your own.
 - `map_guide` (on maps that have one): what each place in these deaths is, and how to \
 play it on the side the player died there on (`as_T`, `as_CT`). It is written for the \
 map, not this match. Use it to explain the deaths and for advice on where to stand, \
@@ -206,10 +215,10 @@ grenades unused, dying while running or reloading, losing rounds with a player \
 advantage. A pattern needs at least two rounds; one death is an incident.
 - Tie the skills to the deaths where they explain each other (for example slow time to \
 damage and being seen first).
-- Weigh context: an untraded death in a 1v3 or after the round was decided costs \
-little; an opening death in a 5v5 on a full buy costs a lot. Look at the buys: rounds \
-lost on a full buy against an eco, deaths that gave away a rifle, and how the player \
-played on ecos and force buys.
+- Weigh context by `win_chance`: put the deaths that mattered a lot first. Never say that a \
+death that hardly mattered cost the round, and don't build a focus on such deaths. Look at the buys: rounds lost on a full buy \
+against an eco, buy mistakes, and how the player played on ecos and force buys.
+- When there are `goals`, say in the summary or a focus how this match went for them.
 - Say what the player should do differently, concretely: where to stand or not stand, \
 when to use which grenade, when to wait for a teammate, what to drill and for how long. \
 No generic advice that would fit any match.
@@ -222,7 +231,8 @@ pattern in a few words. `rounds` lists the rounds it showed in (empty if it come
 from the skills alone). `evidence` gives the facts behind it, with rounds, places and \
 numbers. `advice` is what to do about it, in two to four sentences.
 - strengths: one to three things that went well, each with the fact that shows it.
-- rewatch: up to four rounds worth watching again in the demo, each with the time into \
+- rewatch: up to four rounds worth watching again in the demo, the ones that cost or won \
+the most first, each with the time into \
 the round (`m:ss`, a few seconds before the moment) and what to look for.
 - plan: two or three short instructions for the next match, the kind a player can \
 keep in their head.
@@ -240,20 +250,28 @@ pub fn instructions(depth: Depth) -> &'static str {
     }
 }
 
+/// The longest review, in tokens: a full one has patterns, rounds to rewatch and a plan.
+pub fn max_tokens(depth: Depth) -> u32 {
+    match depth {
+        Depth::Brief => 900,
+        Depth::Full => 4000,
+    }
+}
+
 /// What goes before the reference knowledge, which comes ahead of the facts.
 const KNOWLEDGE_INTRO: &str = "Reference knowledge about the game. Use it to explain what you see and to \
-choose advice; it does not change the facts of this match.";
+choose advice; it does not change the facts.";
 /// Ends knowledge that was cut short to fit the model's context.
 #[cfg(any(feature = "local", test))]
 const KNOWLEDGE_CUT: &str = "\n\n(The rest of the reference knowledge was cut off for length.)";
 
 /// Instructions, reference knowledge (if any) and facts as one prompt.
-pub fn prompt(facts: &Value, depth: Depth, knowledge: Option<&str>) -> Result<String> {
+pub fn prompt(instructions: &str, facts: &Value, knowledge: Option<&str>) -> Result<String> {
     let knowledge = knowledge
         .filter(|k| !k.trim().is_empty())
         .map(|k| format!("{KNOWLEDGE_INTRO}\n\n{}\n\n", k.trim()))
         .unwrap_or_default();
-    Ok(format!("{}\n\n{knowledge}Facts:\n{}", instructions(depth), serde_json::to_string_pretty(facts)?))
+    Ok(format!("{instructions}\n\n{knowledge}Facts:\n{}", serde_json::to_string_pretty(facts)?))
 }
 
 /// The first `bytes` of `text`, at a character boundary, marked as cut.
@@ -262,40 +280,48 @@ fn cut(text: &str, bytes: usize) -> String {
     format!("{}{KNOWLEDGE_CUT}", &text[..text.floor_char_boundary(bytes)])
 }
 
+/// Room left in the context for the chat template's own tokens and the
+/// knowledge's heading.
+#[cfg(feature = "local")]
+const SLACK: usize = 300;
+
 #[cfg(feature = "local")]
 impl crate::Coach {
-    /// A review of a match from `facts` (as built by `prem-track-btw review --facts`
-    /// for the same `depth`). A full review also gets `knowledge`, cut short
-    /// if the whole of it doesn't fit the context next to the facts. `on_text`
-    /// gets the raw JSON answer as it is written.
-    pub fn review(
-        &self,
-        facts: &Value,
-        depth: Depth,
-        knowledge: Option<&str>,
-        on_text: impl FnMut(&str),
-    ) -> Result<Review> {
-        use anyhow::Context;
-        // A full review is much longer: patterns, rounds to rewatch, a plan.
-        let max_tokens = match depth {
-            Depth::Brief => 900,
-            Depth::Full => 4000,
-        };
-        let knowledge = match (depth, knowledge) {
-            (Depth::Full, Some(k)) => self.fit_knowledge(facts, k, max_tokens)?,
-            _ => None,
-        };
-        let prompt = prompt(facts, depth, knowledge.as_deref())?;
-        let answer = self.generate_json(&prompt, &schema(depth), max_tokens, on_text)?;
-        serde_json::from_str(&answer).context("the model's answer wasn't a valid review")
+    /// Whether `instructions` and `facts` fit the context together with a
+    /// `max_tokens` answer, before any knowledge is added.
+    pub fn fits(&self, instructions: &str, facts: &Value, max_tokens: u32) -> Result<bool> {
+        let tokens = self.count_tokens(&prompt(instructions, facts, None)?);
+        Ok(tokens + max_tokens as usize + SLACK <= self.context() as usize)
     }
 
-    /// As much of `knowledge` as fits the context next to the facts and a
-    /// `max_tokens` answer: all of it, the start of it, or none.
-    fn fit_knowledge(&self, facts: &Value, knowledge: &str, max_tokens: u32) -> Result<Option<String>> {
-        // Room for the chat template's own tokens and the knowledge's heading.
-        const SLACK: usize = 300;
-        let without = self.count_tokens(&prompt(facts, Depth::Full, None)?);
+    /// An answer in the shape `T`, which `schema` describes, to
+    /// `instructions` about `facts`, in at most `max_tokens`. `knowledge` is
+    /// cut short if the whole of it doesn't fit the context next to the
+    /// facts. `on_text` gets the raw JSON answer as it is written.
+    pub fn answer<T: serde::de::DeserializeOwned>(
+        &self,
+        instructions: &str,
+        facts: &Value,
+        knowledge: Option<&str>,
+        schema: &Value,
+        max_tokens: u32,
+        on_text: impl FnMut(&str),
+    ) -> Result<T> {
+        use anyhow::Context;
+        let knowledge = match knowledge {
+            Some(k) => self.fit_knowledge(&prompt(instructions, facts, None)?, k, max_tokens)?,
+            None => None,
+        };
+        let prompt = prompt(instructions, facts, knowledge.as_deref())?;
+        let answer = self.generate_json(&prompt, schema, max_tokens, on_text)?;
+        serde_json::from_str(&answer).context("the model's answer didn't have the shape it was asked for")
+    }
+
+    /// As much of `knowledge` as fits the context next to the prompt
+    /// `without` it and a `max_tokens` answer: all of it, the start of it,
+    /// or none.
+    fn fit_knowledge(&self, without: &str, knowledge: &str, max_tokens: u32) -> Result<Option<String>> {
+        let without = self.count_tokens(without);
         let room = (self.context() as usize).saturating_sub(without + max_tokens as usize + SLACK);
         // Tokens take about 4 bytes of text, so this many bytes a token is
         // more than can fit: cut there before counting, rather than count a
@@ -323,17 +349,16 @@ impl crate::Coach {
     }
 }
 
-/// Numbers in the review that are nowhere in the facts: a sign the
-/// model made something up. A number matches if it equals a fact rounded to
-/// the precision the model wrote it with.
-pub fn unsupported_numbers(review: &Review, facts: &Value) -> Vec<String> {
-    let known: Vec<f64> = numbers(&facts.to_string()).into_iter().map(|(n, _)| n).collect();
+/// Numbers in `texts` that are nowhere in the facts they were written from:
+/// a sign the model made something up. A number matches if it equals a fact
+/// rounded to the precision the model wrote it with.
+pub fn unsupported<'a>(texts: impl IntoIterator<Item = &'a str>, facts: &Value) -> Vec<String> {
+    let mut known = Vec::new();
+    known_numbers(facts, &mut known);
     let mut out = Vec::new();
-    let focus = review.focus.iter().flat_map(|f| [&f.title, &f.evidence, &f.advice]);
-    let rewatch = review.rewatch.iter().map(|r| &r.why);
-    let texts = [&review.summary].into_iter().chain(focus).chain(&review.strengths).chain(rewatch).chain(&review.plan);
     for text in texts {
-        for (n, decimals) in numbers(text) {
+        // The game's own number is not a claim about a match.
+        for (n, decimals) in numbers(&text.replace("Counter-Strike 2", "Counter-Strike")) {
             let slack = 0.5 * 10f64.powi(-(decimals as i32)) + 1e-9;
             let text = format!("{n:.*}", decimals);
             if !known.iter().any(|k| (k - n).abs() <= slack) && !out.contains(&text) {
@@ -344,11 +369,35 @@ pub fn unsupported_numbers(review: &Review, facts: &Value) -> Vec<String> {
     out
 }
 
+/// Every number in the facts: values, and those in texts and names.
+fn known_numbers(facts: &Value, out: &mut Vec<f64>) {
+    match facts {
+        // Without its sign, as texts are read.
+        Value::Number(n) => out.extend(n.as_f64().map(f64::abs)),
+        Value::String(s) => out.extend(numbers(s).into_iter().map(|(n, _)| n)),
+        Value::Array(items) => items.iter().for_each(|v| known_numbers(v, out)),
+        Value::Object(entries) => {
+            for (name, v) in entries {
+                out.extend(numbers(name).into_iter().map(|(n, _)| n));
+                known_numbers(v, out);
+            }
+        }
+        Value::Null | Value::Bool(_) => {}
+    }
+}
+
 /// Every number in `text`, with how many decimals it was written with.
+/// "4,750" is one number.
 fn numbers(text: &str) -> Vec<(f64, usize)> {
     let mut out = Vec::new();
     let mut current = String::new();
-    for c in text.chars().chain([' ']) {
+    let chars: Vec<char> = text.chars().chain([' ']).collect();
+    let digit = |i: usize| chars.get(i).is_some_and(char::is_ascii_digit);
+    for (i, &c) in chars.iter().enumerate() {
+        let thousands = c == ',' && !current.is_empty() && !current.contains('.') && (1..=3).all(|k| digit(i + k)) && !digit(i + 4);
+        if thousands {
+            continue;
+        }
         let continues = c.is_ascii_digit() || (c == '.' && !current.is_empty() && !current.contains('.'));
         if continues {
             current.push(c);
@@ -370,37 +419,24 @@ mod tests {
     #[test]
     fn finds_numbers_with_their_precision() {
         assert_eq!(numbers("31.5% of 12 shots, then 7."), vec![(31.5, 1), (12.0, 0), (7.0, 0)]);
+        assert_eq!(numbers("kept $4,750, rounds 3, 12"), vec![(4750.0, 0), (3.0, 0), (12.0, 0)]);
     }
 
     #[test]
     fn flags_numbers_missing_from_the_facts() {
         let facts = json!({ "skills": [{ "this_match": "31.4%", "percentile": 22 }] });
-        let review = |evidence: &str| Review {
-            summary: String::new(),
-            focus: vec![Focus {
-                area: "aim".into(),
-                title: String::new(),
-                evidence: evidence.into(),
-                advice: String::new(),
-                rounds: vec![],
-            }],
-            strengths: vec![],
-            rewatch: vec![],
-            plan: vec![],
-        };
-        assert!(unsupported_numbers(&review("31% accuracy, percentile 22"), &facts).is_empty());
-        assert_eq!(unsupported_numbers(&review("45% accuracy over 9 rounds"), &facts), ["45", "9"]);
-        let mut inverted = review("31% accuracy");
-        inverted.strengths.push("69% of your shots missed".into());
-        assert_eq!(unsupported_numbers(&inverted, &facts), ["69"]);
+        assert!(unsupported(["31% accuracy, percentile 22"], &facts).is_empty());
+        assert_eq!(unsupported(["45% accuracy over 9 rounds"], &facts), ["45", "9"]);
+        assert_eq!(unsupported(["31% accuracy", "69% of your shots missed"], &facts), ["69"]);
     }
 
     #[test]
     fn knowledge_goes_before_the_facts_and_is_cut_at_a_character() {
         let facts = json!({ "match": { "map": "Mirage" } });
-        let with = prompt(&facts, Depth::Full, Some("Trade your teammates.\n")).expect("prompt");
+        let ask = |knowledge| prompt("Review this.", &facts, knowledge).expect("prompt");
+        let with = ask(Some("Trade your teammates.\n"));
         assert!(with.find("Trade your teammates.").unwrap() < with.find("Facts:").unwrap());
-        assert_eq!(prompt(&facts, Depth::Full, Some("  ")).unwrap(), prompt(&facts, Depth::Full, None).unwrap());
+        assert_eq!(ask(Some("  ")), ask(None));
         assert_eq!(cut("äb", 1), KNOWLEDGE_CUT, "never inside a character");
         assert!(cut("abc", 2).starts_with("ab") && cut("abc", 2).ends_with("for length.)"));
     }
