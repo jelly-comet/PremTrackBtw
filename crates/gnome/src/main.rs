@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use anyhow::{Result, anyhow};
-use cs2_analysis::Area;
+use pages::areas::SkillPage;
 use cs2_cli::sync::{Step, Synced};
 use cs2_store::{KnownPlayer, Store};
 use gtk::{gio, glib};
@@ -48,23 +48,21 @@ type Cached<K, V> = RefCell<Option<(K, Rc<V>)>>;
 
 /// The tabs, in the sidebar's order: name, title, icon and what renders it.
 /// The skill areas' tabs sit together, under a heading.
-const TABS: [(&str, &str, &str, Render); 9] = [
+const TABS: [(&str, &str, &str, Render); 7] = [
     ("overview", "Overview", "go-home-symbolic", pages::overview::render),
     ("matches", "Matches", "view-list-symbolic", pages::matches::render),
     ("maps", "Maps", "mark-location-symbolic", pages::maps::render),
-    area_tab(Area::Impact, |app| pages::areas::render(app, Area::Impact)),
-    area_tab(Area::Positioning, |app| pages::areas::render(app, Area::Positioning)),
-    area_tab(Area::Aim, |app| pages::areas::render(app, Area::Aim)),
-    area_tab(Area::Movement, |app| pages::areas::render(app, Area::Movement)),
-    area_tab(Area::Utility, |app| pages::areas::render(app, Area::Utility)),
+    area_tab(SkillPage::Impact, |app| pages::areas::render(app, SkillPage::Impact)),
+    area_tab(SkillPage::Aim, |app| pages::areas::render(app, SkillPage::Aim)),
+    area_tab(SkillPage::Utility, |app| pages::areas::render(app, SkillPage::Utility)),
     ("compare", "Compare", "prem-track-compare-symbolic", pages::compare::render),
 ];
-const fn area_tab(area: Area, render: Render) -> (&'static str, &'static str, &'static str, Render) {
-    (pages::areas::tab(area), ui::area_name(area), pages::areas::icon(area), render)
+const fn area_tab(page: SkillPage, render: Render) -> (&'static str, &'static str, &'static str, Render) {
+    (page.tab(), page.title(), page.icon(), render)
 }
 
 fn is_area_tab(i: usize) -> bool {
-    TABS.get(i).is_some_and(|t| ui::AREAS.iter().any(|&a| pages::areas::tab(a) == t.0))
+    TABS.get(i).is_some_and(|t| pages::areas::PAGES.iter().any(|p| p.tab() == t.0))
 }
 
 fn main() -> glib::ExitCode {

@@ -5,9 +5,7 @@
     <file preprocess="xml-stripblanks">icons/scalable/apps/io.github.PremTrackBtw.svg</file>
     <file preprocess="xml-stripblanks">icons/symbolic/apps/io.github.PremTrackBtw-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-impact-symbolic.svg</file>
-    <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-positioning-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-aim-symbolic.svg</file>
-    <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-movement-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-utility-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-compare-symbolic.svg</file>
   </gresource>
