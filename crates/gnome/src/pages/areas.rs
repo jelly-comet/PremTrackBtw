@@ -1,6 +1,7 @@
-//! One page per skill area (Impact, Positioning, Aim, Movement, Utility):
-//! its focus areas with what to practise, a percentile per metric against a
-//! group of players and a chart per metric, both over your last matches.
+//! The skill areas' pages (Impact with Positioning, Aim with Movement,
+//! Utility): the focus areas with what to practise, a percentile per metric
+//! against a group of players and a chart per metric, both over your last
+//! matches.
 
 use std::rc::Rc;
 
@@ -17,24 +18,49 @@ use crate::{App, LocalFuture, data};
 /// The choices of how many recent matches the stats count.
 const LAST: [usize; 4] = [5, 10, 20, 30];
 
-/// The tab of each area, as the sidebar and the settings name it.
-pub const fn tab(area: Area) -> &'static str {
-    match area {
-        Area::Impact => "impact",
-        Area::Positioning => "positioning",
-        Area::Aim => "aim",
-        Area::Movement => "movement",
-        Area::Utility => "utility",
-    }
+/// A skill page. Positioning is part of Impact's and Movement of Aim's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SkillPage {
+    Impact,
+    Aim,
+    Utility,
 }
 
-pub const fn icon(area: Area) -> &'static str {
-    match area {
-        Area::Impact => "prem-track-impact-symbolic",
-        Area::Positioning => "prem-track-positioning-symbolic",
-        Area::Aim => "prem-track-aim-symbolic",
-        Area::Movement => "prem-track-movement-symbolic",
-        Area::Utility => "prem-track-utility-symbolic",
+pub const PAGES: [SkillPage; 3] = [SkillPage::Impact, SkillPage::Aim, SkillPage::Utility];
+
+impl SkillPage {
+    /// The page that shows `area`.
+    pub const fn of(area: Area) -> Self {
+        match area {
+            Area::Impact | Area::Positioning => Self::Impact,
+            Area::Aim | Area::Movement => Self::Aim,
+            Area::Utility => Self::Utility,
+        }
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Impact => "Impact",
+            Self::Aim => "Aim",
+            Self::Utility => "Utility",
+        }
+    }
+
+    /// The page's tab, as the sidebar and the settings name it.
+    pub const fn tab(self) -> &'static str {
+        match self {
+            Self::Impact => "impact",
+            Self::Aim => "aim",
+            Self::Utility => "utility",
+        }
+    }
+
+    pub const fn icon(self) -> &'static str {
+        match self {
+            Self::Impact => "prem-track-impact-symbolic",
+            Self::Aim => "prem-track-aim-symbolic",
+            Self::Utility => "prem-track-utility-symbolic",
+        }
     }
 }
 
@@ -57,18 +83,18 @@ pub fn last_row(app: &Rc<App>) -> gtk::ListBox {
     list
 }
 
-pub fn render(app: Rc<App>, area: Area) -> LocalFuture<Result<gtk::Widget>> {
+pub fn render(app: Rc<App>, page: SkillPage) -> LocalFuture<Result<gtk::Widget>> {
     Box::pin(async move {
         let s = app.summary().await?;
         if s.matches.is_empty() {
-            return Ok(super::no_matches(icon(area), s.other_modes));
+            return Ok(super::no_matches(page.icon(), s.other_modes));
         }
         let last = app.settings.borrow().last;
         let r = app.skills(last).await?;
         let reference = app.reference().await?;
 
         let content = ui::vbox(6);
-        content.append(&ui::styled(ui::area_name(area), &["title-1"]));
+        content.append(&ui::styled(page.title(), &["title-1"]));
         let mut about = format!(
             "Your last {} against {}: {} player-matches from {}. “Better than” counts the group's single matches you beat",
             ui::plural(r.recent, "match", "matches"),
@@ -83,11 +109,11 @@ pub fn render(app: Rc<App>, area: Area) -> LocalFuture<Result<gtk::Widget>> {
         content.append(&ui::styled(&about, &["dim-label"]));
         content.append(&last_row(&app));
 
-        let scores: Vec<&Score> = r.scores.iter().filter(|s| s.metric.area == area && s.you.is_some()).collect();
+        let scores: Vec<&Score> = r.scores.iter().filter(|s| SkillPage::of(s.metric.area) == page && s.you.is_some()).collect();
         if scores.iter().any(|s| s.percentile.is_some()) {
             // Weakest first, as on the Overview.
             let focus: Vec<gtk::Widget> =
-                r.families.iter().filter(|f| f.family.area == area).map(|f| focus_card(f).upcast()).collect();
+                r.families.iter().filter(|f| SkillPage::of(f.family.area) == page).map(|f| focus_card(f).upcast()).collect();
             if !focus.is_empty() {
                 content.append(&ui::section_title("Focus areas"));
                 content.append(&ui::styled("Weakest first, with what to practise.", &["dim-label"]));
@@ -117,14 +143,14 @@ pub fn render(app: Rc<App>, area: Area) -> LocalFuture<Result<gtk::Widget>> {
                 &["dim-label"],
             ));
         } else {
-            content.append(&trends(shown, area, reference.as_ref().as_ref()));
+            content.append(&trends(shown, page, reference.as_ref().as_ref()));
         }
         Ok(ui::page(&content, 1300).upcast())
     })
 }
 
-/// A chart per metric of `area` over `shown`, newest first.
-fn trends(shown: &[data::MatchRow], area: Area, reference: Option<&data::Group>) -> gtk::Box {
+/// A chart per metric of `page` over `shown`, newest first.
+fn trends(shown: &[data::MatchRow], page: SkillPage, reference: Option<&data::Group>) -> gtk::Box {
     let b = ui::vbox(6);
     // A point's average also counts the matches just before it, older ones
     // included: the line starts at the first match shown.
@@ -138,7 +164,7 @@ fn trends(shown: &[data::MatchRow], area: Area, reference: Option<&data::Group>)
     }
     b.append(&ui::styled(&about, &["dim-label"]));
     let charts = ui::flow();
-    for metric in METRICS.iter().filter(|m| m.area == area) {
+    for metric in METRICS.iter().filter(|m| SkillPage::of(m.area) == page) {
         ui::flow_add(&charts, &trend_card(shown, metric, reference), 300);
     }
     b.append(&charts);

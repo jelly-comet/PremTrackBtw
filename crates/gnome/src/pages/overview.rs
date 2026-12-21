@@ -162,16 +162,16 @@ fn load_focus(app: &Rc<App>, bin: &adw::Bin, last: usize) {
             .take(3)
             .map(|f| {
                 let card = areas::focus_card(f);
-                let area = f.family.area;
+                let page = areas::SkillPage::of(f.family.area);
                 let open = gtk::Button::builder()
-                    .label(format!("More on {}", ui::area_name(area)))
+                    .label(format!("More on {}", page.title()))
                     .css_classes(["flat"])
                     .halign(gtk::Align::End)
                     .build();
                 let weak = weak.clone();
                 open.connect_clicked(move |_| {
                     if let Some(app) = weak.upgrade() {
-                        app.show_tab(areas::tab(area));
+                        app.show_tab(page.tab());
                     }
                 });
                 card.append(&open);

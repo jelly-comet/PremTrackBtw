@@ -266,7 +266,7 @@ earlier ones while Valve still keeps their demos (about four weeks):
 
 `prem-track-gui` is a native GNOME app (GTK 4 and libadwaita) over the same match
 database. It follows the system's dark mode and accent colour, and switches to
-a bottom tab bar in narrow windows. Its six tabs:
+a bottom tab bar in narrow windows. Its tabs:
 
 - **Overview:** your last matches against as many before them, focus areas,
   your Premier rating, what your latest match flagged, and recent matches.
@@ -280,8 +280,9 @@ a bottom tab bar in narrow windows. Its six tabs:
   filterable by side (and by level on Nuke, Train and Vertigo), with the
   places you die and kill in most. Matches saved before positions were
   recorded get them at the next sync.
-- **Impact, Positioning, Aim, Movement, Utility:** a page per skill area.
-  Each has that area's focus areas with practice advice (weakest first), a
+- **Impact, Aim, Utility:** a page per skill area; Impact includes
+  positioning and Aim includes movement. Each has its focus areas with
+  practice advice (weakest first), a
   percentile for each of its skills against the players in your matches, and
   a trend chart per skill, both over your last matches: the line is the
   average of the last 5 matches at each point, dots are single
