@@ -12,7 +12,9 @@ use anyhow::{Context, Result};
 use awpy::{EventDatasetSelection, Parser, Round};
 use serde::{Deserialize, Serialize};
 
+pub mod crosshair;
 pub mod engagements;
+pub mod guns;
 pub mod impact;
 pub mod insights;
 pub mod metrics;
@@ -29,7 +31,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 12;
+pub const ANALYSIS_VERSION: i32 = 14;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -60,6 +62,10 @@ pub struct MatchReport {
     /// apart from the players: only a match's own page reads them.
     #[serde(default)]
     pub swing: Vec<impact::SwingEvent>,
+    /// Each automatic gun's recoil per bullet, from every hit in the match
+    /// (empty before analysis version 13). Kept apart from the players.
+    #[serde(default)]
+    pub recoil: Vec<guns::Trace>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +102,9 @@ pub struct PlayerReport {
     /// Matchmaking rank, for demos of ranked modes (analysis version 5 on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rank: Option<rank::Rank>,
+    /// The crosshair share code the player had (analysis version 13 on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crosshair: Option<String>,
 }
 
 impl MatchReport {
@@ -136,7 +145,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         .unwrap_or_default();
 
     // Independent passes over the demo, run side by side.
-    let (inputs, (frames, places), smokes, mesh, ranks) = std::thread::scope(|scope| {
+    let (inputs, (frames, places), smokes, mesh, controllers, raw_events) = std::thread::scope(|scope| {
         let mesh = scope.spawn(|| match maps_dir {
             Some(dir) => engagements::load_mesh(dir, &map),
             None => Ok(None),
@@ -144,7 +153,9 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         let mesh = mesh.join().map_err(|_| anyhow::anyhow!("mesh loading panicked"))??;
         let frames = mesh.is_some().then(|| scope.spawn(|| engagements::frames(&parser)));
         let smokes = mesh.is_some().then(|| scope.spawn(|| parser.smokes()));
-        let ranks = scope.spawn(|| rank::read(&parser));
+        let controllers = scope.spawn(|| rank::read(&parser));
+        // The raw event stream, for the recoil each hit reports.
+        let raw_events = scope.spawn(|| parser.events_shared());
         // One decode pass for rounds, roster, and fully enriched event rows.
         let inputs = parser
             .player_stats_inputs_selected(None, EventDatasetSelection::ALL)
@@ -158,12 +169,14 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
             Some(h) => h.join().map_err(|_| join("smoke"))?.context("reading smokes")?,
             None => Vec::new(),
         };
-        // Ranks are an extra: a demo whose ranks can't be read is analyzed without them.
-        let ranks = ranks.join().map_err(|_| join("rank"))?.ok();
-        anyhow::Ok((inputs, (frames, places), smokes, mesh, ranks))
+        // Ranks and crosshairs are extras: a demo whose controllers can't be read is analyzed without them.
+        let controllers = controllers.join().map_err(|_| join("controller"))?.ok();
+        // So is the recoil the hits report: without the raw events there is no pattern.
+        let raw_events = raw_events.join().map_err(|_| join("event"))?.ok();
+        anyhow::Ok((inputs, (frames, places), smokes, mesh, controllers, raw_events))
     })?;
-    let ranks_read = ranks.is_some();
-    let ranks = ranks.unwrap_or_default();
+    let ranks_read = controllers.is_some();
+    let rank::Controllers { ranks, mut crosshairs } = controllers.unwrap_or_default();
     let events = inputs.event_datasets();
     let rounds: Vec<&Round> = inputs.rounds().iter().filter(|r| !r.is_knife_round).collect();
     let stats = parser.player_stats_from(events, inputs.rounds(), true);
@@ -219,6 +232,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
                 metrics,
                 insights,
                 rank: ranks.get(&s.steamid).map(|r| r.rank(rated_as)),
+                crosshair: crosshairs.remove(&s.steamid),
             }
         })
         .collect();
@@ -248,7 +262,10 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         p.metrics.rating = ratings.get(&p.steamid).copied().unwrap_or_default();
     }
 
+    let recoil = guns::patterns(raw_events.as_deref().unwrap_or_default(), &events.damages);
+
     Ok(MatchReport {
+        recoil,
         timeline,
         line_of_sight: mesh.is_some(),
         map,

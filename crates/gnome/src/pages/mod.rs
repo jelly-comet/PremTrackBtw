@@ -3,17 +3,67 @@
 mod ai_review;
 pub mod areas;
 pub mod compare;
+pub mod crosshair;
 pub mod match_detail;
 pub mod maps;
 pub mod matches;
 pub mod overview;
 mod replay;
 mod swing;
+pub mod weapons;
+
+use std::rc::Rc;
 
 use adw::prelude::*;
 
 use crate::data::MatchRow;
-use crate::ui::{self, date, fmt, map_name};
+use crate::App;
+use crate::data::Missing;
+use crate::ui::{self, date, fmt, map_name, plural};
+
+/// A row saying that some matches lack what a page shows because they were
+/// saved by an older analysis, with a button to sync, which reads their
+/// demos again.
+pub fn resync_row(app: &Rc<App>, title: &str, subtitle: &str) -> gtk::ListBox {
+    let row = adw::ActionRow::builder().title(title).subtitle(subtitle).build();
+    row.add_prefix(&gtk::Image::from_icon_name("dialog-information-symbolic"));
+    let button = gtk::Button::builder().label("Sync").valign(gtk::Align::Center).build();
+    let weak = Rc::downgrade(app);
+    button.connect_clicked(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.sync();
+        }
+    });
+    row.add_suffix(&button);
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).margin_top(12).build();
+    list.add_css_class("boxed-list");
+    list.append(&row);
+    list
+}
+
+/// What a page says about matches saved before weapons and crosshairs were
+/// recorded: a sync row for those it can read again, a note for the rest.
+pub fn append_missing(content: &gtk::Box, app: &Rc<App>, missing: Missing, what: &str) {
+    if missing.readable > 0 {
+        content.append(&resync_row(
+            app,
+            &format!("{} without {what}", plural(missing.readable, "match", "matches")),
+            "They were saved before it was recorded. A sync reads their demos again.",
+        ));
+    }
+    if missing.lost > 0 {
+        let lost = ui::styled(
+            &format!(
+                "{} without {what}: saved before it was recorded, and the demo is gone or can't be read again.",
+                plural(missing.lost, "match is", "matches are")
+            ),
+            &["caption", "dim-label"],
+        );
+        lost.set_max_width_chars(-1);
+        lost.set_margin_top(6);
+        content.append(&lost);
+    }
+}
 
 /// The page of a player without matches to show. Says so when they have
 /// saved matches of other modes: the app leaves those out, and importing

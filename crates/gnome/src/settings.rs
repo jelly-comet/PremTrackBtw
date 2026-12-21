@@ -21,6 +21,8 @@ pub struct Settings {
     pub compare_last: usize,
     /// Maps: the map picked.
     pub maps_map: Option<String>,
+    /// Weapons: the guns whose sprays are shown (short names).
+    pub weapons_sprays: Vec<String>,
     /// The note about leftover FACEIT demos has been shown.
     pub told_about_faceit_demos: bool,
 }
@@ -37,6 +39,7 @@ impl Default for Settings {
             compare_vs: None,
             compare_last: 10,
             maps_map: None,
+            weapons_sprays: Vec::new(),
             told_about_faceit_demos: false,
         }
     }

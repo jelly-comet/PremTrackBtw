@@ -48,10 +48,12 @@ type Cached<K, V> = RefCell<Option<(K, Rc<V>)>>;
 
 /// The tabs, in the sidebar's order: name, title, icon and what renders it.
 /// The skill areas' tabs sit together, under a heading.
-const TABS: [(&str, &str, &str, Render); 7] = [
+const TABS: [(&str, &str, &str, Render); 9] = [
     ("overview", "Overview", "go-home-symbolic", pages::overview::render),
     ("matches", "Matches", "view-list-symbolic", pages::matches::render),
     ("maps", "Maps", "mark-location-symbolic", pages::maps::render),
+    ("weapons", "Weapons", "prem-track-weapons-symbolic", pages::weapons::render),
+    ("crosshair", "Crosshair", "prem-track-crosshair-symbolic", pages::crosshair::render),
     area_tab(SkillPage::Impact, |app| pages::areas::render(app, SkillPage::Impact)),
     area_tab(SkillPage::Aim, |app| pages::areas::render(app, SkillPage::Aim)),
     area_tab(SkillPage::Utility, |app| pages::areas::render(app, SkillPage::Utility)),

@@ -8,5 +8,7 @@
     <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-aim-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-utility-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-compare-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-crosshair-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-weapons-symbolic.svg</file>
   </gresource>
 </gresources>

@@ -184,6 +184,7 @@ mod tests {
             metrics,
             insights: vec![],
             rank: None,
+            crosshair: None,
         }
     }
 

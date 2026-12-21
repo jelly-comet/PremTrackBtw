@@ -1,0 +1,80 @@
+# How each automatic gun's spray moves and how to control it, keyed by the
+# game's short weapon name. `pattern` is where the bullets go on a wall;
+# `control` is the mouse movement that holds them on target (the opposite
+# way), and when to burst or tap instead.
+#
+# Sources: Valve's weapon data (recoil seeds, magazines, recovery times),
+# training guides (Refrag and others), checked against the recoil measured
+# from every hit in this project's demos, which settled where guides
+# disagree. Patterns are fixed per gun: the same shape every spray, with a
+# random spread around each bullet that grows as the spray goes on.
+# No numbers, except in gun names as the game writes them: a review must
+# take every number from the match.
+
+[guns.ak47]
+pattern = "The first bullet goes where you aim, then the next few kick up hard. It climbs almost straight up for about the first ten bullets, leaning a little left near the top. It then swings hard right for a handful of bullets with no more climb, comes back left across the top, and ends with a small move right."
+control = "Pull straight down hard from the first shot, hardest over the first few bullets, easing slightly right as the climb ends. Then drag left across the middle of the spray, then right, then a little left. Start the spray at chest or neck height so the climb carries it into the head. Spray fully only up close: at mid range fire short bursts of a few bullets, and at long range tap. Getting the first ten or so bullets right wins most fights."
+
+[guns.m4a1]
+pattern = "Straight up for the first half dozen bullets, then a short lean left, then a long drift right through the middle of the magazine with little more climb, and back left at the end. The M4A1-S has the same shape, smaller and shorter."
+control = "Pull down smoothly, more gently than the AK. Ease slightly right at the top of the climb, drag left through the middle, then right, and hold still for the last few. Past close range, fire bursts of five or so and let it reset: the spread opens quickly late in the spray."
+
+[guns.m4a1_silencer]
+pattern = "A smaller, shorter copy of the M4A4's pattern: straight up for the first half dozen bullets, a short lean left, then a drift right through the rest of its short magazine, coming back toward the middle at the end."
+control = "A steady pull down, a slight right correction at the top, then left, then right. It is the easiest rifle to spray: less kick, a slower fire rate that leaves time to correct, and a short magazine with no long tail. Keep the silencer on. Its few bullets make long sprays and multi-kills costly, so burst at range."
+
+[guns.galilar]
+pattern = "Climbs for about the first ten bullets while leaning left, more than the AK, then turns sharply right at the top and stays mostly flat with sideways movement for the rest of its long magazine."
+control = "Pull down and slightly right through the climb, a bit less hard than the AK: over-pulling is the usual mistake. Then flick left and settle with little vertical movement. Its first shot is less accurate than the AK's, so burst or tap at range. The long magazine suits spamming through smokes and walls."
+
+[guns.famas]
+pattern = "A short climb that leans a little right for the first few bullets, then left while still rising, then quickly right, then back left with little climb before a fairly tight group at the end."
+control = "A short pull down that curves slightly left, then right, then left. It is hard to control past the first half dozen bullets, so fire bursts of three or four at mid range and spray only up close. Burst mode is very accurate but slow between bursts."
+
+[guns.aug]
+pattern = "Mostly straight up for the first several bullets, then a mild sideways drift, slightly left, and a fairly flat top with small swings back. Scoped, the same shape at about two thirds of the size."
+control = "Scoped, pull down lightly and treat it as a tap and burst gun at range: fire, let it settle, fire again. Unscoped up close, pull down like a mild AK and counter the sideways drift. Stop moving before you scope and fire."
+
+[guns.sg556]
+pattern = "A strong climb tilted up and to the right, almost a straight diagonal line for about the first ten bullets, then a pause at the top with short jerks, and a wave back to the left for the rest."
+control = "Pull down and left at the same time through the climb, hold through the cluster at the top, then drag right. Scoped, tap or fire bursts of three at range; spray only up close."
+
+[guns.mp9]
+pattern = "A fast, nearly vertical climb for the first eight or so bullets, then a sharp swing left with almost no climb, back up and to the right, and a drift right until the magazine is empty. It kicks harder than it used to: Valve raised its recoil in a recent patch."
+control = "Pull straight down firmly through the climb, then drag right against the swing left, then left again. It is a close-range gun: spray up close, and fire short bursts of a few bullets at mid range."
+
+[guns.mac10]
+pattern = "Almost no kick for the first few bullets, then a climb up and to the left, then a curve to the right at the top, and side-to-side jumps with little climb for the rest of the magazine."
+control = "Pull down and slightly right through the climb, then drag left, then hold steady. Spray fully up close only; past a few metres use bursts of four or five, and don't count on taps at range: even its first shot spreads widely."
+
+[guns.mp7]
+pattern = "A climb that leans right for about the first ten bullets, a sharp turn left, then a fairly tight group, with a small drift at the end."
+control = "A gentle pull down and slightly left through the climb, then drag right, then hold. Spray up close; at longer range fire bursts of four to six. A gentle downward pull is enough for most fights: SMG fights are short."
+
+[guns.mp5sd]
+pattern = "The same pattern as the MP7, whose recoil it shares: a climb leaning right, a sharp turn left, then a fairly tight group."
+control = "As the MP7: a gentle pull down and slightly left, then right, then hold. Its bullets stay grouped well in long sprays, and the silencer hides your tracers."
+
+[guns.ump45]
+pattern = "Rises almost straight up in a slight curve for about the first dozen bullets, the hardest kick of the SMGs, then the climb nearly stops and the rest land in a tight group at the top."
+control = "Pull down firmly through the climb, then stop pulling and hold still. At range fire two or three shots and let it reset; spray up close."
+
+[guns.p90]
+pattern = "A gentle climb with a mild wave, a little right then left, for about the first dozen bullets, then almost no more climb: sideways right, then left, then right again, and a long swing left toward the end of its big magazine."
+control = "A steady, straight pull down through the climb is enough, then small left and right corrections without pulling down. Fire bursts of a handful of bullets with short pauses; it is weak at range and against armour."
+
+[guns.bizon]
+pattern = "Climbs in a curve up and to the right for about the first dozen bullets, then turns left with almost no more climb, and zigzags sideways for the rest of its very long magazine."
+control = "Pull down, curving slightly left, through the climb, then hold and make small sideways corrections. In practice fire short bursts at chest height up close: only the first ten or so bullets matter."
+
+[guns.m249]
+pattern = "A strong climb curving to the right for about the first ten bullets, then an irregular S shape. It recovers slowly between bursts."
+control = "Pull down hard, curving left, through the climb, then hold. Fire long bursts rather than holding the trigger, crouch and stand still beyond close range, and pause longer between bursts than with a rifle."
+
+[guns.negev]
+pattern = "Climbs straight up with no sideways kick for about the first ten bullets, then settles into an almost still, very accurate stream: the longer it fires, the more accurate it gets."
+control = "Pull straight down through the climb, then hold the mouse still and keep firing. Don't tap it: its first bullets are its worst. Hold pre-aimed angles and fire through smokes in long, committed sprays."
+
+[guns.cz75a]
+pattern = "An erratic pattern that kicks up and to the right after the first few bullets. Its small magazine empties very fast."
+control = "Pull down and slightly left. Fight up close only: full-auto at close range, short bursts beyond it. The magazine empties in about a second, so let go of the trigger as soon as the enemy is down."

@@ -43,7 +43,11 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
             &["dim-label"],
         ));
         if maps.unplaced > 0 {
-            content.append(&unplaced_row(&app, maps.unplaced));
+            content.append(&super::resync_row(
+                &app,
+                &format!("{} without kill and death positions", plural(maps.unplaced, "match", "matches")),
+                "They were saved before positions were recorded. A sync reads their demos again.",
+            ));
         }
         if maps.lost > 0 {
             let lost = ui::styled(
@@ -90,34 +94,8 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
     })
 }
 
-/// Matches saved before positions were recorded whose demos are still
-/// there: a sync analyzes them again.
-fn unplaced_row(app: &Rc<App>, matches: usize) -> gtk::ListBox {
-    let row = adw::ActionRow::builder()
-        .title(format!("{} without kill and death positions", plural(matches, "match", "matches")))
-        .subtitle("They were saved before positions were recorded. A sync reads their demos again.")
-        .build();
-    row.add_prefix(&gtk::Image::from_icon_name("dialog-information-symbolic"));
-    let button = gtk::Button::builder().label("Sync").valign(gtk::Align::Center).build();
-    let weak = Rc::downgrade(app);
-    button.connect_clicked(move |_| {
-        if let Some(app) = weak.upgrade() {
-            app.sync();
-        }
-    });
-    row.add_suffix(&button);
-    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).margin_top(12).build();
-    list.add_css_class("boxed-list");
-    list.append(&row);
-    list
-}
-
 fn record(m: &MapStats) -> String {
-    let mut parts = vec![format!("{} W", m.wins), format!("{} L", m.losses)];
-    if m.ties > 0 {
-        parts.push(format!("{} T", m.ties));
-    }
-    parts.join(" · ")
+    ui::record(m.wins, m.losses, m.ties)
 }
 
 /// A metric's value over the map's matches: the rating in its colour.

@@ -331,7 +331,8 @@ fn sighting(tick: i32, observer: &Pawn, target: &Pawn) -> Sighting {
     }
 }
 
-fn wrap_degrees(a: f32) -> f32 {
+/// An angle difference in -180..180 degrees.
+pub(crate) fn wrap_degrees(a: f32) -> f32 {
     (a + 180.0).rem_euclid(360.0) - 180.0
 }
 

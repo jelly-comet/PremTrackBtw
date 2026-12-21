@@ -102,6 +102,10 @@ const MIGRATIONS: &[&str] = &[r#"
     -- The match's swing events (JSON), apart from the reports since only the
     -- match's page reads them. NULL when analyzed before they were kept.
     ALTER TABLE matches ADD COLUMN swing TEXT;
+"#, r#"
+    -- Each automatic gun's recoil per bullet in the match (JSON), from every
+    -- hit. NULL when analyzed before it was kept (version 13).
+    ALTER TABLE matches ADD COLUMN recoil TEXT;
 "#];
 
 pub struct Store {
@@ -263,6 +267,21 @@ impl Store {
         )?)
     }
 
+    /// Each automatic gun's recoil per bullet, added up over every match this
+    /// store reads (see [`MatchReport::recoil`]).
+    pub fn recoil(&self) -> Result<Vec<cs2_analysis::guns::Trace>> {
+        let mut stmt = self.conn.prepare(&format!("SELECT id, recoil FROM matches WHERE recoil IS NOT NULL AND {}", self.only("id")))?;
+        let mut all = Vec::new();
+        for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+            let (id, json) = row?;
+            match serde_json::from_str::<Vec<cs2_analysis::guns::Trace>>(&json) {
+                Ok(traces) => cs2_analysis::guns::Trace::merge(&mut all, &traces),
+                Err(e) => eprintln!("prem-track-btw: the recoil of match {id}: {e}"),
+            }
+        }
+        Ok(all)
+    }
+
     /// The analysis version a demo was stored with, if it is stored.
     pub fn analysis_version(&self, demo_hash: &str) -> Result<Option<i32>> {
         Ok(self
@@ -299,6 +318,7 @@ impl Store {
             serde_json::to_string(&report.timeline)?,
             rank_kind(report),
             serde_json::to_string(&report.swing)?,
+            serde_json::to_string(&report.recoil)?,
         ];
         let match_id = match existing {
             Some(id) => {
@@ -306,7 +326,7 @@ impl Store {
                     "UPDATE matches SET demo_path = ?2, valve_match_id = ?3, map = ?4, rounds = ?5,
                          tickrate = ?6, duration_s = ?7, played_at = ?8, analyzed_at = unixepoch(),
                          analysis_version = ?9, timeline = ?10, failed_version = NULL, rank_kind = ?11,
-                         swing = ?12
+                         swing = ?12, recoil = ?13
                      WHERE demo_hash = ?1",
                     values,
                 )?;
@@ -316,8 +336,8 @@ impl Store {
             None => {
                 tx.execute(
                     "INSERT INTO matches (demo_hash, demo_path, valve_match_id, map, rounds, tickrate,
-                         duration_s, played_at, analyzed_at, analysis_version, timeline, rank_kind, swing)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9, ?10, ?11, ?12)",
+                         duration_s, played_at, analyzed_at, analysis_version, timeline, rank_kind, swing, recoil)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9, ?10, ?11, ?12, ?13)",
                     values,
                 )?;
                 tx.last_insert_rowid()
@@ -683,6 +703,7 @@ mod tests {
             metrics: PlayerMetrics::default(),
             insights: vec![],
             rank: None,
+            crosshair: None,
         }
     }
 
@@ -699,7 +720,21 @@ mod tests {
             players,
             timeline: Timeline::default(),
             swing: Vec::new(),
+            recoil: Vec::new(),
         }
+    }
+
+    #[test]
+    fn recoil_adds_up_over_matches() -> Result<()> {
+        use cs2_analysis::guns::{Trace, TracePoint};
+        let mut store = Store::open_in_memory()?;
+        let ak = |pitch: f32| Trace { weapon: "ak47".into(), bullets: vec![TracePoint { n: 1, pitch, yaw: 0.0 }] };
+        store.save("a", Path::new("a.dem"), &MatchReport { recoil: vec![ak(-1.0)], ..report(1, vec![player(1, "p", 0)]) })?;
+        store.save("b", Path::new("b.dem"), &MatchReport { recoil: vec![ak(-3.0)], ..report(2, vec![player(1, "p", 0)]) })?;
+        let all = store.recoil()?;
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].mean(0, 2), Some((-2.0, 0.0)));
+        Ok(())
     }
 
     #[test]

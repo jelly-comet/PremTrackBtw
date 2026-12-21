@@ -114,6 +114,10 @@ pub fn facts(
         "problems_found": notes(r, Verdict::Improve),
         "strengths_found": notes(r, Verdict::Strength),
     });
+    let sprays = spray_facts(&m.aim.spray_traces);
+    if !sprays.is_empty() {
+        json["spray_guides"] = Value::Array(sprays);
+    }
     let guide = knowledge::guide(&played.map);
     let timeline = store.timeline(played.match_id)?;
     match (depth, timeline) {
@@ -142,6 +146,30 @@ pub fn facts(
     // apart. When it leaves out none, the facts are the same and so is the key.
     let scope = if store.left_out(steamid)? > 0 { "premier/" } else { "" };
     Ok(Facts { player: r.name.clone(), compared: format!("{scope}lobbies/{last}"), played: played.clone(), json })
+}
+
+/// Sprays with a gun in a match before its guide is given.
+const MIN_SPRAYS_FOR_GUIDE: u32 = 3;
+/// Spray guides given, for the guns sprayed with most.
+const SPRAY_GUIDES: usize = 2;
+
+/// How the guns the player sprayed with most in the match kick, and how to
+/// control them, from the built-in spray guides.
+fn spray_facts(traces: &[cs2_analysis::guns::Trace]) -> Vec<Value> {
+    let mut used: Vec<_> = traces.iter().filter(|t| t.sprays() >= MIN_SPRAYS_FOR_GUIDE).collect();
+    used.sort_by(|a, b| b.sprays().cmp(&a.sprays()).then_with(|| a.weapon.cmp(&b.weapon)));
+    used.into_iter()
+        .filter_map(|t| {
+            let guide = knowledge::spray(&t.weapon)?;
+            Some(json!({
+                "gun": cs2_analysis::weapons::display_name(&t.weapon),
+                "sprays_this_match": t.sprays(),
+                "how_it_sprays": guide.pattern,
+                "how_to_control_it": guide.control,
+            }))
+        })
+        .take(SPRAY_GUIDES)
+        .collect()
 }
 
 /// "Mirage" for `de_mirage`: the model repeats the name as it is given.
@@ -610,6 +638,17 @@ mod tests {
             health: 100,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn spray_guides_follow_the_guns_sprayed_with_most() {
+        use cs2_analysis::guns::{Trace, TracePoint};
+        let trace = |weapon: &str, sprays| Trace { weapon: weapon.into(), bullets: vec![TracePoint { n: sprays, ..Default::default() }] };
+        let facts = spray_facts(&[trace("mp9", 3), trace("ak47", 9), trace("m4a1", 2), trace("famas", 4)]);
+        let guns: Vec<&str> = facts.iter().map(|f| f["gun"].as_str().unwrap()).collect();
+        assert_eq!(guns, ["AK-47", "FAMAS"], "most sprays first; too few for the M4A4");
+        assert_eq!(facts[0]["sprays_this_match"], 9);
+        assert!(facts[0]["how_to_control_it"].as_str().is_some_and(|t| !t.is_empty()));
     }
 
     #[test]

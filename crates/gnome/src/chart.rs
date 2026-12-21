@@ -74,11 +74,11 @@ impl Trend {
     }
 }
 
-fn set(cr: &cairo::Context, c: &gdk::RGBA, alpha: f32) {
+pub(crate) fn set(cr: &cairo::Context, c: &gdk::RGBA, alpha: f32) {
     cr.set_source_rgba(c.red() as f64, c.green() as f64, c.blue() as f64, (c.alpha() * alpha) as f64);
 }
 
-fn accent() -> gdk::RGBA {
+pub(crate) fn accent() -> gdk::RGBA {
     adw::StyleManager::default().accent_color_rgba()
 }
 
