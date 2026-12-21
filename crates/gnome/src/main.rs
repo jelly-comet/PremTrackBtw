@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use anyhow::{Result, anyhow};
+use cs2_analysis::Area;
 use cs2_cli::sync::{Step, Synced};
 use cs2_store::{KnownPlayer, Store};
 use gtk::{gio, glib};
@@ -42,22 +43,29 @@ const WATCH_EVERY: Duration = Duration::from_secs(1);
 
 type LocalFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 type Render = fn(Rc<App>) -> LocalFuture<Result<gtk::Widget>>;
+/// Something read from the database, and what it was read for.
+type Cached<K, V> = RefCell<Option<(K, Rc<V>)>>;
 
 /// The tabs, in the sidebar's order: name, title, icon and what renders it.
-/// The skill areas' tabs are in [`AREA_TABS`], under a heading.
+/// The skill areas' tabs sit together, under a heading.
 const TABS: [(&str, &str, &str, Render); 9] = [
     ("overview", "Overview", "go-home-symbolic", pages::overview::render),
     ("matches", "Matches", "view-list-symbolic", pages::matches::render),
     ("maps", "Maps", "mark-location-symbolic", pages::maps::render),
-    ("impact", "Impact", "prem-track-impact-symbolic", pages::areas::impact),
-    ("positioning", "Positioning", "prem-track-positioning-symbolic", pages::areas::positioning),
-    ("aim", "Aim", "prem-track-aim-symbolic", pages::areas::aim),
-    ("movement", "Movement", "prem-track-movement-symbolic", pages::areas::movement),
-    ("utility", "Utility", "prem-track-utility-symbolic", pages::areas::utility),
+    area_tab(Area::Impact, |app| pages::areas::render(app, Area::Impact)),
+    area_tab(Area::Positioning, |app| pages::areas::render(app, Area::Positioning)),
+    area_tab(Area::Aim, |app| pages::areas::render(app, Area::Aim)),
+    area_tab(Area::Movement, |app| pages::areas::render(app, Area::Movement)),
+    area_tab(Area::Utility, |app| pages::areas::render(app, Area::Utility)),
     ("compare", "Compare", "prem-track-compare-symbolic", pages::compare::render),
 ];
-/// Where in [`TABS`] the skill areas are.
-const AREA_TABS: std::ops::Range<usize> = 3..8;
+const fn area_tab(area: Area, render: Render) -> (&'static str, &'static str, &'static str, Render) {
+    (pages::areas::tab(area), ui::area_name(area), pages::areas::icon(area), render)
+}
+
+fn is_area_tab(i: usize) -> bool {
+    TABS.get(i).is_some_and(|t| ui::AREAS.iter().any(|&a| pages::areas::tab(a) == t.0))
+}
 
 fn main() -> glib::ExitCode {
     if let Err(e) = cs2_cli::local::move_old_folders() {
@@ -121,7 +129,11 @@ pub struct App {
     syncing: Cell<bool>,
     player_list: gtk::ListBox,
     pages: Vec<Page>,
-    summary: RefCell<Option<(u64, Rc<Summary>)>>,
+    summary: Cached<u64, Summary>,
+    /// The skills report per player and number of matches, read once per reload.
+    skills: Cached<(u64, usize), cs2_cli::skills::Report>,
+    /// The trend charts' reference line per player, read once per reload.
+    reference: Cached<u64, Option<data::Group>>,
     players: RefCell<Rc<Vec<KnownPlayer>>>,
     /// Model downloads running, by model name: they outlive the preferences.
     downloads: RefCell<std::collections::HashMap<&'static str, Arc<preferences::Download>>>,
@@ -162,13 +174,14 @@ impl App {
         // The skill areas under a heading, set apart from the tabs after them.
         sidebar_list.set_header_func(|row, _| {
             let i = row.index() as usize;
-            let header: Option<gtk::Widget> = if i == AREA_TABS.start {
+            let after_area = i > 0 && is_area_tab(i - 1);
+            let header: Option<gtk::Widget> = if is_area_tab(i) && !after_area {
                 let l = ui::styled("Skills", &["caption-heading", "dim-label"]);
                 l.set_margin_start(12);
                 l.set_margin_top(12);
                 l.set_margin_bottom(4);
                 Some(l.upcast())
-            } else if i == AREA_TABS.end {
+            } else if !is_area_tab(i) && after_area {
                 let s = gtk::Separator::new(gtk::Orientation::Horizontal);
                 s.set_margin_top(6);
                 s.set_margin_bottom(6);
@@ -292,6 +305,8 @@ impl App {
             player_list,
             pages,
             summary: RefCell::new(None),
+            skills: RefCell::new(None),
+            reference: RefCell::new(None),
             players: RefCell::new(Rc::new(Vec::new())),
             sync_button,
             sidebar_title,
@@ -653,6 +668,8 @@ impl App {
     /// Forget everything read from the database and render the visible tab again.
     pub fn reload(self: &Rc<Self>) {
         self.summary.replace(None);
+        self.skills.replace(None);
+        self.reference.replace(None);
         self.load_players();
         self.invalidate();
     }
@@ -743,6 +760,36 @@ impl App {
             self.set_player_label(&s.name);
         }
         Ok(s)
+    }
+
+    /// The selected player's last `last` matches ranked against the group,
+    /// read once per reload.
+    pub async fn skills(&self, last: usize) -> Result<Rc<cs2_cli::skills::Report>> {
+        let steamid = self.require_player()?;
+        if let Some((key, r)) = self.skills.borrow().as_ref()
+            && *key == (steamid, last)
+        {
+            return Ok(r.clone());
+        }
+        let db = self.db.clone();
+        let r = Rc::new(background(move || data::skills(&db, steamid, last)).await?);
+        self.skills.replace(Some(((steamid, last), r.clone())));
+        Ok(r)
+    }
+
+    /// The trend charts' reference line for the selected player, read once
+    /// per reload.
+    pub async fn reference(&self) -> Result<Rc<Option<data::Group>>> {
+        let steamid = self.require_player()?;
+        if let Some((id, g)) = self.reference.borrow().as_ref()
+            && *id == steamid
+        {
+            return Ok(g.clone());
+        }
+        let db = self.db.clone();
+        let g = Rc::new(background(move || data::reference(&db, steamid)).await?);
+        self.reference.replace(Some((steamid, g.clone())));
+        Ok(g)
     }
 
     pub fn players(&self) -> Rc<Vec<KnownPlayer>> {

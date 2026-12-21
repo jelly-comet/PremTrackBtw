@@ -12,7 +12,7 @@ use gtk::glib;
 use super::areas;
 use crate::data::{self, metric};
 use crate::ui::{self, date, map_name};
-use crate::{App, LocalFuture, background};
+use crate::{App, LocalFuture};
 
 /// Matches in the list at the bottom.
 const RECENT: usize = 10;
@@ -55,7 +55,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         let before = s.matches.len().saturating_sub(last).min(last);
         let (now, then) = (s.window(0, last), s.window(last, 2 * last));
         content.append(&ui::section_title(&format!("Your last {}", ui::plural(recent, "match", "matches"))));
-        content.append(&super::areas::last_row(&app));
+        content.append(&areas::last_row(&app));
         let tiles = ui::flow();
         tiles.set_margin_top(6);
         if let Some(tile) = premier_tile(&s) {
@@ -81,7 +81,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
 
         let focus = adw::Bin::new();
         content.append(&focus);
-        load_focus(&app, &focus, s.steamid, last);
+        load_focus(&app, &focus, last);
 
         let insights = &latest.m.report.insights;
         let pick = |v| insights.iter().filter(|i| i.verdict == v).collect::<Vec<_>>();
@@ -141,11 +141,12 @@ fn premier_tile(s: &data::Summary) -> Option<gtk::Box> {
 
 /// The three weakest focus areas, each with a way to its skill area's page,
 /// and the strongest.
-fn load_focus(app: &Rc<App>, bin: &adw::Bin, steamid: u64, last: usize) {
-    let db = app.db.clone();
+fn load_focus(app: &Rc<App>, bin: &adw::Bin, last: usize) {
     let (bin, weak) = (bin.clone(), Rc::downgrade(app));
     glib::spawn_future_local(async move {
-        let Ok(report) = background(move || data::skills(&db, steamid, last)).await else { return };
+        let Some(app) = weak.upgrade() else { return };
+        let Ok(report) = app.skills(last).await else { return };
+        drop(app);
         if report.families.is_empty() {
             return;
         }
@@ -161,20 +162,19 @@ fn load_focus(app: &Rc<App>, bin: &adw::Bin, steamid: u64, last: usize) {
             .take(3)
             .map(|f| {
                 let card = areas::focus_card(f);
-                if let Some(area) = areas::family_area(f) {
-                    let open = gtk::Button::builder()
-                        .label(format!("More on {}", ui::area_name(area)))
-                        .css_classes(["flat"])
-                        .halign(gtk::Align::End)
-                        .build();
-                    let weak = weak.clone();
-                    open.connect_clicked(move |_| {
-                        if let Some(app) = weak.upgrade() {
-                            app.show_tab(areas::tab(area));
-                        }
-                    });
-                    card.append(&open);
-                }
+                let area = f.family.area;
+                let open = gtk::Button::builder()
+                    .label(format!("More on {}", ui::area_name(area)))
+                    .css_classes(["flat"])
+                    .halign(gtk::Align::End)
+                    .build();
+                let weak = weak.clone();
+                open.connect_clicked(move |_| {
+                    if let Some(app) = weak.upgrade() {
+                        app.show_tab(areas::tab(area));
+                    }
+                });
+                card.append(&open);
                 card.upcast()
             })
             .collect();

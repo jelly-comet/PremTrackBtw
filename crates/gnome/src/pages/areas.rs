@@ -12,13 +12,13 @@ use cs2_cli::skills::{FamilyScore, Score, verdict};
 
 use crate::chart::{self, Point};
 use crate::ui::{self, date, fmt, map_name};
-use crate::{App, LocalFuture, background, data};
+use crate::{App, LocalFuture, data};
 
 /// The choices of how many recent matches the stats count.
 const LAST: [usize; 4] = [5, 10, 20, 30];
 
 /// The tab of each area, as the sidebar and the settings name it.
-pub fn tab(area: Area) -> &'static str {
+pub const fn tab(area: Area) -> &'static str {
     match area {
         Area::Impact => "impact",
         Area::Positioning => "positioning",
@@ -28,7 +28,7 @@ pub fn tab(area: Area) -> &'static str {
     }
 }
 
-pub fn icon(area: Area) -> &'static str {
+pub const fn icon(area: Area) -> &'static str {
     match area {
         Area::Impact => "prem-track-impact-symbolic",
         Area::Positioning => "prem-track-positioning-symbolic",
@@ -38,71 +38,46 @@ pub fn icon(area: Area) -> &'static str {
     }
 }
 
-pub fn impact(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
-    render(app, Area::Impact)
-}
-pub fn positioning(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
-    render(app, Area::Positioning)
-}
-pub fn aim(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
-    render(app, Area::Aim)
-}
-pub fn movement(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
-    render(app, Area::Movement)
-}
-pub fn utility(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
-    render(app, Area::Utility)
-}
-
-/// The area a focus area belongs to: that of its metrics.
-pub fn family_area(f: &FamilyScore) -> Option<Area> {
-    Some(data::metric(f.family.metrics.first()?)?.area)
-}
-
 /// "Your last N matches", the one choice the Overview and every area page
 /// share: picking it here changes it there too.
 pub fn last_row(app: &Rc<App>) -> gtk::ListBox {
     let last = app.settings.borrow().last;
-    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).margin_top(12).build();
-    list.add_css_class("boxed-list");
     let weak = Rc::downgrade(app);
     let lasts: Vec<String> = LAST.iter().map(|n| format!("{n} matches")).collect();
     let row = ui::combo_row("Your last", &lasts, LAST.iter().position(|&n| n == last).unwrap_or(1), move |i| {
         if let Some(app) = weak.upgrade() {
             app.settings.borrow_mut().last = LAST[i];
             app.settings.borrow().save();
-            app.refresh("overview");
-            for area in ui::AREAS {
-                app.refresh(tab(area));
-            }
+            app.invalidate();
         }
     });
     row.set_subtitle("What the stats and focus areas count");
-    list.append(&row);
+    let list = ui::single(&row);
+    list.set_margin_top(12);
     list
 }
 
-fn render(app: Rc<App>, area: Area) -> LocalFuture<Result<gtk::Widget>> {
+pub fn render(app: Rc<App>, area: Area) -> LocalFuture<Result<gtk::Widget>> {
     Box::pin(async move {
         let s = app.summary().await?;
         if s.matches.is_empty() {
             return Ok(super::no_matches(icon(area), s.other_modes));
         }
         let last = app.settings.borrow().last;
-        let (db, steamid) = (app.db.clone(), s.steamid);
-        let (r, reference) = background(move || -> Result<_> {
-            Ok((data::skills(&db, steamid, last)?, data::reference(&db, steamid)?))
-        })
-        .await?;
+        let r = app.skills(last).await?;
+        let reference = app.reference().await?;
 
         let content = ui::vbox(6);
         content.append(&ui::styled(ui::area_name(area), &["title-1"]));
         let mut about = format!(
-            "Your last {} matches against {}: {} player-matches from {} matches. “Better than” counts the group's single matches you beat",
-            r.recent, cs2_cli::skills::GROUP, r.group_players, r.group_matches
+            "Your last {} against {}: {} player-matches from {}. “Better than” counts the group's single matches you beat",
+            ui::plural(r.recent, "match", "matches"),
+            cs2_cli::skills::GROUP,
+            r.group_players,
+            ui::plural(r.group_matches as usize, "match", "matches"),
         );
         if r.previous > 0 {
-            about.push_str(&format!("; “before” is your {} matches before that", r.previous));
+            about.push_str(&format!("; “before” is your {} before that", ui::plural(r.previous, "match", "matches")));
         }
         about.push('.');
         content.append(&ui::styled(&about, &["dim-label"]));
@@ -112,7 +87,7 @@ fn render(app: Rc<App>, area: Area) -> LocalFuture<Result<gtk::Widget>> {
         if scores.iter().any(|s| s.percentile.is_some()) {
             // Weakest first, as on the Overview.
             let focus: Vec<gtk::Widget> =
-                r.families.iter().filter(|f| family_area(f) == Some(area)).map(|f| focus_card(f).upcast()).collect();
+                r.families.iter().filter(|f| f.family.area == area).map(|f| focus_card(f).upcast()).collect();
             if !focus.is_empty() {
                 content.append(&ui::section_title("Focus areas"));
                 content.append(&ui::styled("Weakest first, with what to practise.", &["dim-label"]));
@@ -136,32 +111,38 @@ fn render(app: Rc<App>, area: Area) -> LocalFuture<Result<gtk::Widget>> {
                 &format!("Trends need at least 2 matches; you have {}.", shown.len()),
                 &["dim-label"],
             ));
-            return Ok(ui::page(&content, 1300).upcast());
+        } else {
+            content.append(&trends(shown, area, reference.as_ref().as_ref()));
         }
-        // A point's average also counts the matches just before it, older
-        // ones included: the line starts at the first match shown.
-        let mut about = format!(
-            "Your last {} matches, oldest to newest. Lines are the average of {} matches up to each one; dots are single matches.",
-            shown.len(),
-            data::ROLLING
-        );
-        if reference.is_some() {
-            about.push_str(" The dashed line is the average of the other players in your matches.");
-        }
-        content.append(&ui::styled(&about, &["dim-label"]));
-        let charts = ui::flow();
-        for metric in METRICS.iter().filter(|m| m.area == area) {
-            ui::flow_add(&charts, &trend_card(&s, shown, metric, reference.as_ref()), 300);
-        }
-        content.append(&charts);
         Ok(ui::page(&content, 1300).upcast())
     })
+}
+
+/// A chart per metric of `area` over `shown`, newest first.
+fn trends(shown: &[data::MatchRow], area: Area, reference: Option<&data::Group>) -> gtk::Box {
+    let b = ui::vbox(6);
+    // A point's average also counts the matches just before it, older ones
+    // included: the line starts at the first match shown.
+    let mut about = format!(
+        "Your last {}, oldest to newest. Lines are the average of {} matches up to each one; dots are single matches.",
+        ui::plural(shown.len(), "match", "matches"),
+        data::ROLLING
+    );
+    if reference.is_some() {
+        about.push_str(" The dashed line is the average of the other players in your matches.");
+    }
+    b.append(&ui::styled(&about, &["dim-label"]));
+    let charts = ui::flow();
+    for metric in METRICS.iter().filter(|m| m.area == area) {
+        ui::flow_add(&charts, &trend_card(shown, metric, reference), 300);
+    }
+    b.append(&charts);
+    b
 }
 
 /// One metric's chart over `shown`, newest first; the headline is your
 /// latest value or the average of your last [`data::ROLLING`] matches.
 fn trend_card(
-    s: &data::Summary,
     shown: &[data::MatchRow],
     metric: &'static cs2_analysis::trends::Metric,
     reference: Option<&data::Group>,
@@ -172,9 +153,9 @@ fn trend_card(
     t.set_hexpand(true);
     head.append(&t);
     let headline = if metric.is_standing() {
-        s.matches.iter().find_map(|m| m.values.get(metric))
+        shown.iter().find_map(|m| m.values.get(metric))
     } else {
-        s.window(0, data::ROLLING).get(metric)
+        shown.first().and_then(|m| m.rolling.get(metric))
     };
     head.append(&ui::metric_label(metric, headline, &["metric-value"]));
     card.append(&head);
