@@ -1,0 +1,160 @@
+# How Counter-Strike 2 is played beyond any one map: the economy, the roles
+# players take in a team, and the tactics teams use. A full review gets all of
+# it as reference, ahead of the player's own notes.
+#
+# Each topic says what it is (`what`), then how to play it: `play` for both
+# sides, `t` and `ct` for one. The economy topics named "Pistol round",
+# "Eco", "Force buy" and "Full buy" are also the words each round's buy is
+# labelled with in the facts.
+#
+# No numbers anywhere: a review must take every number from the match. Prices
+# and money amounts change with patches, so the guide says what is cheaper or
+# dearer, not by how much.
+
+[economy."Pistol round"]
+what = "The first round of each half. Everyone starts with the same little money, so the round is decided by pistols, armour and a grenade or two, and the winner starts the half ahead in money."
+play = "Choose as a team: armour for most players, a better pistol or utility for the rest. Stay together and trade: pistol fights are decided at close range and by numbers. Winning it sets up the next rounds; losing it means a weak buy next round, so don't take a hopeless fight with the round already lost."
+t = "Hit one site together with a flash or smoke in front. Plant fast: the plant pays even if the round is lost."
+ct = "Don't hold alone far from the team. Play close to each other so every first contact can be traded, and retake together rather than one by one."
+
+[economy."Eco"]
+what = "A round where a team buys little or nothing to save money for a full buy later. Its players carry pistols, maybe armour, and the odds are against them."
+play = "Play the round for what it can still win: get close, fight together, and go for kills that take the enemy's rifles. Don't buy half a loadout each: saving is the point of the round. Pick up a dead enemy's rifle and survive with it if you can."
+t = "Rush or hit one site together, or take close angles where a pistol beats a rifle. Spread out, the rifles win the fights at range."
+ct = "Stack where the Ts are likely to come and hold close corners and off angles, so they reach you before your pistol is outranged. Kills that drop rifles are worth more than holding the site."
+
+[economy."Force buy"]
+what = "Buying the best weapons a team can afford when it cannot afford a full buy: armour with cheaper rifles, SMGs, shotguns or strong pistols. Also called a half buy."
+play = "Force when saving would not lead to a full buy next round anyway, when the enemy is weak or on a bad buy, or when the half or match is about to end and money will not carry over. Force all together: one or two players saving while the rest force loses the round and the money. Play close range, where the cheaper guns are at their best."
+t = "Fast hits and close fights suit SMGs and shotguns. Take the round to the enemy before they set up long angles."
+ct = "Play closer angles than usual and stack where you expect the Ts: a forced CT side loses long-range duels against rifles."
+
+[economy."Full buy"]
+what = "Every player with a rifle or AWP, full armour and a full set of grenades. The round the team saved for."
+play = "This is the round you must not throw away: don't take a lone fight early, use the grenades you bought, and stay where a teammate can trade you. If the round is lost, save your rifle rather than dying for nothing, so the next round is a full buy too."
+t = "Use the full set of utility in a planned hit, and keep some for after the plant."
+ct = "CT weapons and kits cost more, so a CT side breaks more easily. Losing your rifle hurts more than it does for a T."
+
+[economy."Against an eco"]
+what = "A full buy against a team on an eco or a weak force: the round you are expected to win, and an upset hands the enemy rifles and money."
+play = "Don't give away kills: avoid close corners where pistols and shotguns win, keep distance, and play together so a rush meets several of you. Don't push alone for kills. Expect a stack or a rush, and listen for where they are."
+t = "Take space slowly and safely. A CT eco stacks a site and holds close angles: clear them with utility rather than running into them."
+ct = "Hold angles from range and fall back rather than fighting in close. Losing your rifle to a pistol arms the Ts for the next round."
+
+[economy."Loss bonus"]
+what = "The money a team gets for losing a round. It grows with each round lost in a row up to a limit, and a won round lowers it a step rather than resetting it."
+play = "A team that has lost several rounds in a row can afford more than you think after one win: expect a buy, not an eco. A team that just won after a long losing run is still on a high loss bonus."
+t = "Ts who survive a round they lose on time get no money for it at all. Saving on the T side costs that round's money, so only save a weapon worth keeping."
+
+[economy."Saving"]
+what = "Giving up a lost round to keep weapons alive for the next: hiding, or leaving the fight, instead of dying for nothing."
+play = "Save when the round can't be won, such as one player against several on a defuse or a plant they can't stop, and when keeping a rifle saves the team a buy. Don't save the moment the odds turn: damage and a kill can still matter. Let the team know so it can plan the next buy."
+
+[economy."Buying for teammates"]
+what = "Dropping a weapon to a teammate who can't afford one, so the whole team buys together."
+play = "The team is only as strong as its weakest buy. If you have more than you need, drop a rifle to the teammate with least money before the round starts. Ask for a drop rather than forcing a bad buy alone."
+
+[economy."Kill rewards"]
+what = "The money a kill pays depends on the weapon: SMGs and shotguns pay more than rifles, the AWP pays least, and the knife pays most."
+play = "On a round the enemy is saving or forcing, SMGs earn more money and suit the close fights. Against a full buy, rifles win more fights; the money matters less than the round."
+
+[roles."Entry fragger"]
+what = "The first player into a site or contested area, who takes the round's first duel. Also called the opener."
+play = "The job is to make space and get information for the team, so an entry who dies first but is traded has done the work. Go in with a flash from a teammate, check the most likely angles first, and keep moving. The common mistake is entering without the second player close enough to trade."
+t = "Enter as the utility lands, not before and not long after. Swing to the corners the CTs usually hold on that site."
+ct = "On CT the opener plays an aggressive early position for a first kill or information. Pick a spot you can fall back from, and only take one fight from it."
+
+[roles."Second entry"]
+what = "The player right behind the entry fragger, whose job is to trade the entry and clear the angles the entry left."
+play = "Stay close enough that you can shoot the enemy who killed the entry before they can reset. Arriving late turns a traded entry into a lost player."
+
+[roles."Support"]
+what = "The player who throws utility for others: flashes for the entry, smokes for a hit, molotovs to clear corners, and the trades behind the entry."
+play = "A support's success shows in teammates' kills and trades rather than their own. Throw flashes that blind the enemy and not your team, and keep a grenade for after the plant or for a retake."
+
+[roles."AWPer"]
+what = "The player with the AWP, the team's most expensive weapon, who holds long angles and wins rounds with picks."
+play = "Take one shot from an angle and move after it, win or miss: the enemy knows where an AWP is after the first shot. Losing the AWP early costs the team a lot, so don't peek the same angle twice or take close fights with it. Keep a pistol you can switch to up close."
+t = "Pick the first CT who peeks to gather information, then let the rifles hit. Hold the flank or a long angle after the plant."
+ct = "Hold a long angle for the opening pick, then fall back to a safer angle once Ts know where you are. Don't rotate far with it in the middle of a hit."
+
+[roles."Lurker"]
+what = "A T who plays alone away from the team's hit, to catch rotating CTs, cut off retakes, or take a site the CTs left."
+play = "A lurk works on timing: wait until the CTs commit to the team's hit, then strike from behind or take the empty site. Stay quiet. A lurker dies untraded by design, so only die after getting information or a kill. The common mistake is being too far away to matter when the team hits."
+
+[roles."Anchor"]
+what = "The CT who holds a site, often alone or with one teammate, and must delay a hit until help arrives."
+play = "Survive and delay rather than win the site alone: a smoke or molotov on the Ts' way in, one shot from cover, then fall back to an angle the Ts have to clear. Dying in the first contact gives the site away. Call what you see, then play for the retake with your team."
+
+[roles."Rotator"]
+what = "The CT who plays between sites, such as mid, and moves to help whichever site is hit."
+play = "Rotate on real information, not on the first sound: Ts often fake a site to draw rotators. Move through safe routes and arrive with the team, not ahead of it."
+
+[roles."In-game leader"]
+what = "The player who calls the team's strategy: the buys, the plays each round, and the changes during it."
+play = "A clear call followed by everyone beats a better call followed by half the team. Call early, adjust from information, and keep calls short."
+
+[roles."Closer"]
+what = "The player who plays last on the T side or late in rounds, and often ends up in the clutches: one or a few players against more."
+play = "In a clutch, take one fight at a time: isolate enemies so you never face two at once, use the clock and the sound of the bomb, and don't rush when time is on your side. Play for the save when the round can't be won."
+
+[tactics."Default"]
+what = "A slow T-side opening that spreads players across the map to take space and gather information before deciding where to hit."
+t = "Take map control together with teammates in reach, use a little utility to take key areas, and look for an opening pick. Decide late, but leave enough time to hit with utility: a default that ends in a rushed late hit wastes the round."
+ct = "Don't give away free kills by peeking for information you can get with sound or utility. Hold your area, and expect the hit late."
+
+[tactics."Execute"]
+what = "A planned T hit on one site with a full set of smokes, flashes and molotovs thrown together, then the team going in at once."
+t = "Throw the utility together and go in as it lands: smokes cut off rotations and long angles, flashes blind the defenders, molotovs clear corners. Entering before or long after the utility wastes it. Clear the site's angles one at a time and trade each other."
+ct = "Against a full execute the site is often lost: delay with your own molotov or HE, fall back rather than dying in the smoke, and retake with your team."
+
+[tactics."Rush"]
+what = "Every T running fast at one site through the same way, before the CTs can rotate or set up."
+t = "Speed and numbers do the work: go together, flash in front, and plant fast. A rush that hits a stack, or meets molotovs in a narrow way in, is lost, so don't use it twice in a row against the same setup."
+ct = "Hear it early and call it. Molotovs and HE grenades in the way in stop a rush; fall back and wait for your team rather than holding alone."
+
+[tactics."Split"]
+what = "A T hit on one site from two directions at once, so the defenders can't watch both."
+t = "Time the two groups to arrive together: one group early lets the CTs fight them one after the other. Smoke off the angles between the two ways in."
+ct = "Fight one side at a time: fall back so both groups have to come to you, and don't stand where both entrances see you."
+
+[tactics."Fake"]
+what = "A T play that shows a hit on one site with noise and utility, then hits the other when the CTs rotate."
+t = "Make the fake convincing with real utility and sound, then move fast to the real site before the CTs can rotate back. A fake that costs players or all the team's utility leaves nothing for the real hit."
+ct = "Rotate only on what you see, such as several players or a plant, not on utility and sound alone."
+
+[tactics."Mid control"]
+what = "Taking or holding the middle of the map, which shortens rotations and lets a team hit either site."
+t = "Winning mid splits the CTs. Smoke the CTs' long angles into mid before you cross it, and take it together."
+ct = "Hold mid from cover with an angle you can leave, and don't fight a T push into mid alone."
+
+[tactics."Stack"]
+what = "A CT setup with more players than usual on one site, reading where the Ts will hit."
+ct = "Stack on information or a read of the Ts' habits, and stay quiet so they don't hear it. The other site is weak, so its player must survive and call rather than fight."
+t = "Seeing more CTs than usual on a site means the other is light: rotate or hit the other quickly."
+
+[tactics."Retake"]
+what = "CTs taking a site back after the bomb is planted."
+ct = "Wait to group with your team instead of going in one by one. Use smokes and flashes to clear the Ts' post-plant spots, come from two sides if you can, and trade each other. Know when the clock no longer allows a defuse, and save then."
+t = "Play post-plant positions that cover the bomb from cover instead of standing on it, in crossfires with teammates. Keep utility to stop the defuse, such as a molotov on the bomb."
+
+[tactics."Post-plant"]
+what = "How Ts play after planting: holding the site until the bomb explodes or the CTs give up."
+t = "The clock is on your side, so let the CTs come to you. Spread out on angles that watch the bomb and the ways in, and don't chase kills. Play the sound of the defuse, and keep a molotov or smoke for it."
+ct = "Gather, use utility to clear the Ts' spots, and go in together. A defuse is safest once the Ts who can see the bomb are dead or blinded."
+
+[tactics."Crossfire"]
+what = "Two players holding an area from different angles, so whoever comes in can't face both at once."
+play = "Hold far enough apart that the enemy can't see both of you from one spot, and close enough that one of you can always shoot whoever killed the other."
+
+[tactics."Trading"]
+what = "Killing the enemy who just killed your teammate, before they can reset. The most important team habit in the game."
+play = "Stay close enough to the teammate in front that you can see where they are fighting: dying untraded gives the enemy a free player. Swing right after your teammate is hit, while the enemy is still aiming at where they were."
+
+[tactics."Man advantage"]
+what = "Playing a round with more players alive than the enemy."
+play = "The team with more players wins by staying together and trading, not by chasing kills alone. Don't give the enemy one-on-one duels they can win: make them face several of you at once. With fewer players, isolate single enemies and use time and utility."
+
+[tactics."Utility"]
+what = "Smokes, flashes, HE grenades and molotovs: how teams take space, delay and win fights without risking a player."
+play = "Flash for the teammate who is peeking, or pop-flash yourself so it bursts as you swing. Smokes block a line of sight to cross or plant. Molotovs clear a corner or stop a rush or a defuse. HE grenades are best on enemies already hurt or bunched up. Dying with unused grenades is wasted money."

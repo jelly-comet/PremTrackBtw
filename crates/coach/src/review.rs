@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Bump when a prompt or the answer's shape changes, so cached reviews are redone.
-pub const PROMPT_VERSION: u32 = 4;
+pub const PROMPT_VERSION: u32 = 5;
 
 /// How much a review covers, which follows from the model writing it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,8 +177,8 @@ strong). A rank is not a value.
 - `problems_found` and `strengths_found`: notes from fixed rules. Treat them as hints; \
 where they disagree with a skill's rank, trust the rank.
 - `rounds`: every round the player played, with their side, the result, both teams' \
-equipment value (a low one is an eco or force buy), the player's kills and damage, and \
-whether they died.
+equipment value and what that buy is called (`team_buy`, `enemy_buy`: pistol round, \
+eco, force buy or full buy), the player's kills and damage, and whether they died.
 - `deaths`: every death of the player, with the round and time, where they stood, how \
 many were alive on each side just before (their team first, themselves included), \
 who killed them from where and how, and notes: whether a teammate traded the death \
@@ -207,7 +207,9 @@ advantage. A pattern needs at least two rounds; one death is an incident.
 - Tie the skills to the deaths where they explain each other (for example slow time to \
 damage and being seen first).
 - Weigh context: an untraded death in a 1v3 or after the round was decided costs \
-little; an opening death in a 5v5 on a full buy costs a lot.
+little; an opening death in a 5v5 on a full buy costs a lot. Look at the buys: rounds \
+lost on a full buy against an eco, deaths that gave away a rifle, and how the player \
+played on ecos and force buys.
 - Say what the player should do differently, concretely: where to stand or not stand, \
 when to use which grenade, when to wait for a teammate, what to drill and for how long. \
 No generic advice that would fit any match.
