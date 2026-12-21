@@ -7,7 +7,7 @@
 //! "better than 80%" is a real strength.
 
 use anyhow::Result;
-use cs2_analysis::PlayerReport;
+use cs2_analysis::{Area, PlayerReport};
 use cs2_analysis::trends::{Better, METRICS, Metric};
 use cs2_store::Store;
 
@@ -17,6 +17,8 @@ pub const MIN_GROUP_SAMPLES: usize = 20;
 /// A skill area to work on, made of related metrics.
 pub struct Family {
     pub key: &'static str,
+    /// The skill area all its metrics are in.
+    pub area: Area,
     pub title: &'static str,
     /// What it measures, in a sentence.
     pub what: &'static str,
@@ -27,6 +29,7 @@ pub struct Family {
 pub static FAMILIES: &[Family] = &[
     Family {
         key: "crosshair",
+        area: Area::Aim,
         title: "Crosshair placement",
         what: "How far your crosshair is from an enemy's head when they come into view.",
         metrics: &["crosshair", "crosshair_good"],
@@ -38,6 +41,7 @@ pub static FAMILIES: &[Family] = &[
     },
     Family {
         key: "reaction",
+        area: Area::Aim,
         title: "Reaction and time to damage",
         what: "How quickly you shoot and land damage after an enemy appears.",
         metrics: &["reaction", "ttd"],
@@ -49,6 +53,7 @@ pub static FAMILIES: &[Family] = &[
     },
     Family {
         key: "headshots",
+        area: Area::Aim,
         title: "Headshots",
         what: "How many of your hits and kills are headshots.",
         metrics: &["head_hits", "hs_kills"],
@@ -59,6 +64,7 @@ pub static FAMILIES: &[Family] = &[
     },
     Family {
         key: "first_bullet",
+        area: Area::Aim,
         title: "First-bullet accuracy",
         what: "How often your opening shots hit.",
         metrics: &["first_shot_accuracy", "spotted_accuracy", "accuracy"],
@@ -69,6 +75,7 @@ pub static FAMILIES: &[Family] = &[
     },
     Family {
         key: "spray",
+        area: Area::Aim,
         title: "Spray control",
         what: "How many bullets land after the third in a spray.",
         metrics: &["spray_accuracy"],
@@ -79,6 +86,7 @@ pub static FAMILIES: &[Family] = &[
     },
     Family {
         key: "counter_strafing",
+        area: Area::Movement,
         title: "Counter-strafing",
         what: "Whether you've stopped moving when you shoot.",
         metrics: &["moving_first_shots"],
@@ -89,6 +97,7 @@ pub static FAMILIES: &[Family] = &[
     },
     Family {
         key: "openings",
+        area: Area::Positioning,
         title: "Opening duels",
         what: "How often you win the first fight of a round.",
         metrics: &["opening_win"],
@@ -99,6 +108,7 @@ pub static FAMILIES: &[Family] = &[
     },
     Family {
         key: "trading",
+        area: Area::Positioning,
         title: "Trading",
         what: "Whether you and your teammates avenge each other's deaths.",
         metrics: &["traded_deaths", "trade_kills", "close_deaths_traded"],
@@ -109,6 +119,7 @@ pub static FAMILIES: &[Family] = &[
     },
     Family {
         key: "flashes",
+        area: Area::Utility,
         title: "Flashbangs",
         what: "Whether your flashes blind enemies and set up kills, not teammates.",
         metrics: &["flash_efficiency", "team_flashes", "flash_kills"],
@@ -119,6 +130,7 @@ pub static FAMILIES: &[Family] = &[
     },
     Family {
         key: "utility",
+        area: Area::Utility,
         title: "Utility usage",
         what: "Damage from grenades, and how much utility you die holding.",
         metrics: &["utility_damage", "unused_utility", "grenades_per_round"],
@@ -279,7 +291,9 @@ mod tests {
     fn families_name_real_metrics() {
         for family in FAMILIES {
             for key in family.metrics {
-                assert!(METRICS.iter().any(|m| m.key == *key), "{} uses unknown metric {key}", family.key);
+                let metric = METRICS.iter().find(|m| m.key == *key);
+                assert!(metric.is_some(), "{} uses unknown metric {key}", family.key);
+                assert!(metric.is_some_and(|m| m.area == family.area), "{} has {key} from another area", family.key);
             }
         }
     }

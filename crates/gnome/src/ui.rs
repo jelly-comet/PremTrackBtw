@@ -6,7 +6,7 @@ use cs2_analysis::{Area, Insight, MatchResult, Verdict};
 
 pub const AREAS: [Area; 5] = [Area::Impact, Area::Positioning, Area::Aim, Area::Movement, Area::Utility];
 
-pub fn area_name(a: Area) -> &'static str {
+pub const fn area_name(a: Area) -> &'static str {
     match a {
         Area::Impact => "Impact",
         Area::Positioning => "Positioning",

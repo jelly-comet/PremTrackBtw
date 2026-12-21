@@ -1,5 +1,6 @@
-//! Overview: headline numbers for your last 10 matches, focus areas,
-//! ratings, what your latest match flagged, and your recent matches.
+//! Overview: headline numbers and focus areas for your last matches (as many
+//! as the skill area pages count), ratings, what your latest match flagged,
+//! and your recent matches.
 
 use std::rc::Rc;
 
@@ -8,9 +9,13 @@ use anyhow::Result;
 use cs2_analysis::Verdict;
 use gtk::glib;
 
+use super::areas;
 use crate::data::{self, metric};
 use crate::ui::{self, date, map_name};
-use crate::{App, LocalFuture, background};
+use crate::{App, LocalFuture};
+
+/// Matches in the list at the bottom.
+const RECENT: usize = 10;
 
 const TILES: [&str; 11] = [
     "rating",
@@ -45,10 +50,14 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         }
         content.append(&ui::styled(&saved, &["dim-label"]));
 
-        let recent = s.matches.len().min(10);
-        let before = s.matches.len().saturating_sub(10).min(10);
-        content.append(&ui::section_title(&format!("Your last {recent} matches")));
+        let last = app.settings.borrow().last;
+        let recent = s.matches.len().min(last);
+        let before = s.matches.len().saturating_sub(last).min(last);
+        let (now, then) = (s.window(0, last), s.window(last, 2 * last));
+        content.append(&ui::section_title(&format!("Your last {}", ui::plural(recent, "match", "matches"))));
+        content.append(&areas::last_row(&app));
         let tiles = ui::flow();
+        tiles.set_margin_top(6);
         if let Some(tile) = premier_tile(&s) {
             ui::flow_add(&tiles, &tile, 170);
         }
@@ -61,18 +70,18 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
                 ui::styled("no earlier matches to compare", &["caption", "dim-label"]).upcast()
             } else {
                 let b = ui::hbox(4);
-                b.append(&ui::delta(m, s.last10.get(m), s.previous10.get(m)));
+                b.append(&ui::delta(m, now.get(m), then.get(m)));
                 b.append(&ui::styled(&format!("vs previous {before}"), &["caption", "dim-label"]));
                 b.upcast()
             };
-            let value = ui::metric_label(m, s.last10.get(m), &["value", "numeric"]);
+            let value = ui::metric_label(m, now.get(m), &["value", "numeric"]);
             ui::flow_add(&tiles, &ui::tile_with(m.label, &value, &note), 170);
         }
         content.append(&tiles);
 
         let focus = adw::Bin::new();
         content.append(&focus);
-        load_focus(&app, &focus, s.steamid);
+        load_focus(&app, &focus, last);
 
         let insights = &latest.m.report.insights;
         let pick = |v| insights.iter().filter(|i| i.verdict == v).collect::<Vec<_>>();
@@ -98,7 +107,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
             }
         }));
         let g = ui::group("", None);
-        g.add(&super::match_list(&s.matches[..recent]));
+        g.add(&super::match_list(&s.matches[..s.matches.len().min(RECENT)]));
         content.append(&g);
         Ok(ui::page(&content, 1100).upcast())
     })
@@ -130,27 +139,60 @@ fn premier_tile(s: &data::Summary) -> Option<gtk::Box> {
     Some(ui::tile_with("Premier rating", &badge, &note))
 }
 
-/// The three weakest skill areas.
-fn load_focus(app: &Rc<App>, bin: &adw::Bin, steamid: u64) {
-    let db = app.db.clone();
+/// The three weakest focus areas, each with a way to its skill area's page,
+/// and the strongest.
+fn load_focus(app: &Rc<App>, bin: &adw::Bin, last: usize) {
     let (bin, weak) = (bin.clone(), Rc::downgrade(app));
     glib::spawn_future_local(async move {
-        let Ok(report) = background(move || data::skills(&db, steamid, 10)).await else { return };
+        let Some(app) = weak.upgrade() else { return };
+        let Ok(report) = app.skills(last).await else { return };
+        drop(app);
         if report.families.is_empty() {
             return;
         }
         let b = ui::vbox(6);
-        b.append(&ui::section_header("Focus areas", "All skills", move || {
-            if let Some(app) = weak.upgrade() {
-                app.show_tab("skills");
-            }
-        }));
+        b.append(&ui::section_title("Focus areas"));
         b.append(&ui::styled(
-            &format!("Your last {} matches vs {}", report.recent, cs2_cli::skills::GROUP),
+            &format!("Your last {} vs {}", ui::plural(report.recent, "match", "matches"), cs2_cli::skills::GROUP),
             &["dim-label"],
         ));
-        let cards: Vec<gtk::Widget> = report.families.iter().take(3).map(|f| super::skills::focus_card(f).upcast()).collect();
+        let cards: Vec<gtk::Widget> = report
+            .families
+            .iter()
+            .take(3)
+            .map(|f| {
+                let card = areas::focus_card(f);
+                let area = f.family.area;
+                let open = gtk::Button::builder()
+                    .label(format!("More on {}", ui::area_name(area)))
+                    .css_classes(["flat"])
+                    .halign(gtk::Align::End)
+                    .build();
+                let weak = weak.clone();
+                open.connect_clicked(move |_| {
+                    if let Some(app) = weak.upgrade() {
+                        app.show_tab(areas::tab(area));
+                    }
+                });
+                card.append(&open);
+                card.upcast()
+            })
+            .collect();
         b.append(&crate::masonry::new(&cards, 3, 300));
+        let strengths: Vec<String> = report
+            .families
+            .iter()
+            .rev()
+            .filter(|f| f.percentile >= 50.0)
+            .take(3)
+            .map(|f| format!("<b>{}</b> (better than {:.0}%)", glib::markup_escape_text(f.family.title), f.percentile))
+            .collect();
+        if !strengths.is_empty() {
+            let l = ui::styled("", &["dim-label"]);
+            l.set_markup(&format!("Strengths: {}", strengths.join(" · ")));
+            l.set_margin_top(6);
+            b.append(&l);
+        }
         bin.set_child(Some(&b));
     });
 }
