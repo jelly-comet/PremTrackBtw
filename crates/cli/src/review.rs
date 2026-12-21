@@ -422,7 +422,8 @@ impl Engine {
     /// list` or a `.gguf` file), else the default from the AI settings, else
     /// the best installed model.
     pub fn resolve(model: Option<&str>) -> Result<Engine> {
-        Self::resolve_with(&ai::Config::load()?, &crate::local::models_dir()?, model)
+        let config = ai::Config::load()?;
+        Self::resolve_with(&config, &config.models_dir()?, model)
     }
 
     pub fn resolve_with(config: &ai::Config, dir: &std::path::Path, model: Option<&str>) -> Result<Engine> {
@@ -462,9 +463,8 @@ impl Engine {
         if !CAN_RUN_MODELS {
             return Vec::new();
         }
-        let (Ok(config), Ok(dir)) = (ai::Config::load(), crate::local::models_dir()) else {
-            return Vec::new();
-        };
+        let Ok(config) = ai::Config::load() else { return Vec::new() };
+        let Ok(dir) = config.models_dir() else { return Vec::new() };
         Self::choices_with(&config, &dir)
     }
 

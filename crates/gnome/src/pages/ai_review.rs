@@ -194,6 +194,13 @@ fn load(t: Target) {
 
 /// Have the engine write a review, showing how far it is.
 fn write(t: Target, engine: Engine) {
+    let Some(app) = t.app.upgrade() else { return };
+    // The model's file may be on its way to another folder.
+    if app.moving_models.get() {
+        failed(&t, &anyhow::anyhow!("the models are being moved to another folder: try again once they are there"));
+        return;
+    }
+    app.reviews.set(app.reviews.get() + 1);
     t.again.set_visible(false);
     t.set_busy(true);
     let row = adw::ActionRow::builder().title("Loading the model…").build();
@@ -221,6 +228,7 @@ fn write(t: Target, engine: Engine) {
     glib::spawn_future_local(async move {
         let result = background(move || data::write_review(&db, match_id, steamid, &engine, &written)).await;
         done.store(true, Ordering::Relaxed);
+        app.reviews.set(app.reviews.get().saturating_sub(1));
         t.set_busy(false);
         match result {
             Ok(written) => show(&t, &written),
