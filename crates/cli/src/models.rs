@@ -56,6 +56,18 @@ pub static MODELS: &[Model] = &[
         video_memory: 8,
         depth: Depth::Full,
     },
+    Model {
+        name: "gemma-e4b",
+        title: "Gemma 4 E4B (4-bit)",
+        note: "A small model; for graphics cards with 6 GB of video memory or less",
+        file: "gemma-4-E4B-it-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/\
+              bfc15c382204943c3a8fff0c750b94ae2364d7a3/gemma-4-E4B-it-Q4_K_M.gguf",
+        size: 4_977_171_584,
+        sha256: "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
+        video_memory: 6,
+        depth: Depth::Full,
+    },
 ];
 
 /// The known model to suggest for `gpu`: the best one its video memory
@@ -366,8 +378,9 @@ mod tests {
         assert_eq!(card(16 * GB), "gemma-12b");
         assert_eq!(card(12 * GB - (200 << 20)), "gemma-12b", "a 12 GB card reports a little less");
         assert_eq!(card(8 * GB), "gemma-12b-q3");
-        assert_eq!(card(6 * GB), "gemma-12b-q3", "nothing fits: the smallest");
-        assert_eq!(suggested(None).name, "gemma-12b-q3");
+        assert_eq!(card(6 * GB), "gemma-e4b");
+        assert_eq!(card(4 * GB), "gemma-e4b", "nothing fits: the smallest");
+        assert_eq!(suggested(None).name, "gemma-e4b");
     }
 
     #[test]

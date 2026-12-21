@@ -637,7 +637,7 @@ impl AiPage {
     fn suggested(self: &Rc<Self>, dir: &Path) -> adw::PreferencesGroup {
         let group = ui::group(
             "Suggested models",
-            Some("Both write full reviews: every round and death, rounds to rewatch and a plan."),
+            Some("All write full reviews: every round and death, rounds to rewatch and a plan."),
         );
         let gpu = self.gpu();
         let suggested = models::suggested(gpu.as_ref().and_then(Option::as_ref));
@@ -832,8 +832,8 @@ impl AiPage {
             "Your model files",
             Some(
                 "Any chat model in GGUF format. It writes a brief review (a summary, what to work \
-                 on, what went well) unless you turn on full reviews, which only models of about \
-                 12B parameters or more handle well.",
+                 on, what went well) unless you turn on full reviews, which only capable models, \
+                 such as Gemma 4 E4B or bigger, handle well.",
             ),
         );
         for path in models::own(dir, config) {

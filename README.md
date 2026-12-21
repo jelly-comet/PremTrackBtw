@@ -177,13 +177,14 @@ prem-track-btw review --model gemma-12b-q3   # another model, or the path of a .
 Other players appear as "Enemy 1" or "Teammate 2"; their names aren't in
 the facts. Numbers in a review that aren't in the facts are flagged below it.
 
-**Models.** Two are known to write full reviews, both Gemma 4 12B from
-unsloth on Hugging Face:
+**Models.** Three are known to write full reviews, all Gemma 4 from unsloth
+on Hugging Face:
 
 | Name | File | Suggested for | Video memory for a review |
 |---|---|---|---|
 | `gemma-12b` | 4-bit (QAT), 6.7 GB | 12 GB of video memory or more | about 7.4 GB; 7.9 GB with notes filling 32k |
 | `gemma-12b-q3` | 3-bit, 6.0 GB | 8 GB | about 6.6 GB; about 7 GB with notes filling 32k |
+| `gemma-e4b` | 4-bit, 5.0 GB | 6 GB or less | not measured yet |
 
 The 3-bit one finds the same patterns; its advice is a little more generic.
 A review takes about 25 seconds on an RTX 4080. The memory figures are
@@ -204,8 +205,8 @@ prem-track-btw model remove ~/models/some-model.gguf    # forget it (the file st
 
 A model file of your own writes a brief review (a summary, up to three things
 to work on and what went well, from the match's stats and a summary of where
-and how you died) unless it is added with `--full`: only models of about 12B
-parameters or more handle every round and death. `.gguf` files put in
+and how you died) unless it is added with `--full`: only capable models,
+such as Gemma 4 E4B or bigger, handle every round and death. `.gguf` files put in
 `~/.local/share/prem-track-btw/models` are found without adding them. These
 settings live in `~/.config/prem-track-btw/ai.toml`, shared with the app.
 
