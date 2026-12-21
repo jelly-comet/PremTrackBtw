@@ -13,6 +13,7 @@ use awpy::{EventDatasetSelection, Parser, Round};
 use serde::{Deserialize, Serialize};
 
 pub mod crosshair;
+pub mod duels;
 pub mod engagements;
 pub mod guns;
 pub mod impact;

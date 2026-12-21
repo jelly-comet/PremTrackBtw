@@ -319,13 +319,18 @@ pub fn error_page(e: &anyhow::Error) -> gtk::Widget {
 
 /// "▲ 1.2% better" comparing `mine` with `theirs`, coloured by which way is better.
 pub fn delta(metric: &Metric, mine: Option<f64>, theirs: Option<f64>) -> gtk::Label {
+    delta_in(metric.unit, metric.better, mine, theirs)
+}
+
+/// [`delta`] for a number that isn't one of the tracked metrics.
+pub fn delta_in(unit: Unit, better: Better, mine: Option<f64>, theirs: Option<f64>) -> gtk::Label {
     let (text, class) = match (mine, theirs) {
         (Some(mine), Some(theirs)) => {
             let diff = mine - theirs;
             if diff.abs() < 0.005 * theirs.abs().max(1.0) {
                 ("≈ same".to_string(), "dim-label")
             } else {
-                let better = match metric.better {
+                let better = match better {
                     Better::Higher => diff > 0.0,
                     Better::Lower => diff < 0.0,
                 };
@@ -333,7 +338,7 @@ pub fn delta(metric: &Metric, mine: Option<f64>, theirs: Option<f64>) -> gtk::La
                     format!(
                         "{} {} {}",
                         if diff > 0.0 { "▲" } else { "▼" },
-                        fmt(metric.unit, Some(diff.abs())),
+                        fmt(unit, Some(diff.abs())),
                         if better { "better" } else { "worse" }
                     ),
                     if better { "success" } else { "error" },

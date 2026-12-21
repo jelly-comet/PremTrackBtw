@@ -135,6 +135,9 @@ pub struct App {
     skills: Cached<(u64, usize), cs2_cli::skills::Report>,
     /// The trend charts' reference line per player, read once per reload.
     reference: Cached<u64, Option<data::Group>>,
+    /// Opening duels and clutches in each match of the summary they were
+    /// read for, read once per reload.
+    duels: RefCell<Option<(Rc<Summary>, Rc<Vec<cs2_analysis::duels::Duels>>)>>,
     /// Counts reloads: a read that began before the latest one isn't kept.
     reloads: Cell<u64>,
     players: RefCell<Rc<Vec<KnownPlayer>>>,
@@ -317,6 +320,7 @@ impl App {
             summary: RefCell::new(None),
             skills: RefCell::new(None),
             reference: RefCell::new(None),
+            duels: RefCell::new(None),
             reloads: Cell::new(0),
             players: RefCell::new(Rc::new(Vec::new())),
             sync_button,
@@ -684,6 +688,7 @@ impl App {
         self.summary.replace(None);
         self.skills.replace(None);
         self.reference.replace(None);
+        self.duels.replace(None);
         self.load_players();
         self.invalidate();
     }
@@ -811,6 +816,23 @@ impl App {
             self.reference.replace(Some((steamid, g.clone())));
         }
         Ok(g)
+    }
+
+    /// Opening duels and clutches in each of `summary`'s matches, in their
+    /// order, read once per reload.
+    pub async fn duels(&self, summary: &Rc<Summary>) -> Result<Rc<Vec<cs2_analysis::duels::Duels>>> {
+        if let Some((s, d)) = self.duels.borrow().as_ref()
+            && Rc::ptr_eq(s, summary)
+        {
+            return Ok(d.clone());
+        }
+        let (db, reloads, steamid) = (self.db.clone(), self.reloads.get(), summary.steamid);
+        let ids = summary.matches.iter().map(|r| r.m.match_id).collect();
+        let d = Rc::new(background(move || data::duels(&db, steamid, ids)).await?);
+        if self.reloads.get() == reloads {
+            self.duels.replace(Some((summary.clone(), d.clone())));
+        }
+        Ok(d)
     }
 
     pub fn players(&self) -> Rc<Vec<KnownPlayer>> {
