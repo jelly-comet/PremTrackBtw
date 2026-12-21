@@ -207,8 +207,16 @@ A model file of your own writes a brief review (a summary, up to three things
 to work on and what went well, from the match's stats and a summary of where
 and how you died) unless it is added with `--full`: only capable models,
 such as Gemma 4 E4B or bigger, handle every round and death. `.gguf` files put in
-`~/.local/share/prem-track-btw/models` are found without adding them. These
-settings live in `~/.config/prem-track-btw/ai.toml`, shared with the app.
+the models folder are found without adding them. These settings live in
+`~/.config/prem-track-btw/ai.toml`, shared with the app.
+
+**The models folder.** Models are downloaded to
+`~/.local/share/prem-track-btw/models` unless you pick another folder, on a
+bigger disk say: in the app under **Preferences → General**, which offers to
+move the model files there, or by hand with `models_dir = "/path/to/models"`
+in `ai.toml` (then move the files yourself). Model files of your own and the
+default follow the files the app moves; a file whose name the new folder
+already has stays where it is.
 
 **How you died, and where.** Fixed rules label each of your deaths with what
 it shows, such as "caught by an enemy who saw you first", "no teammate close
@@ -341,7 +349,11 @@ database. Matches added by `prem-track-btw fetch` or `prem-track-btw import` sho
 open app by themselves, a moment after they are saved. It reads `PREMTRACK_DB` like the CLI
 and remembers its choices in `~/.config/prem-track-btw/app.json`.
 
-**Preferences** (Ctrl+, or the main menu) has two pages. **Steam** holds the
+**Preferences** (Ctrl+, or the main menu) has three pages. **General** sets
+the style (as the system has it, light or dark), shows the demos folder and
+deletes the demos whose matches are saved (the matches keep their stats and
+reviews, but can't be replayed, watched in CS2 or analyzed again), and shows
+the models folder and moves it elsewhere. **Steam** holds the
 settings Sync needs, a check of them with Steam, and the Steam login (see
 "Fetching your demos"). **AI Models** shows your graphics card, downloads the
 model suggested for it (or the other one), tests model files with this
