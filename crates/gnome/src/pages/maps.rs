@@ -1,16 +1,20 @@
 //! Maps: your record and numbers on every map you have played, and for the
-//! one picked, a heatmap of where you got your kills and where you died.
+//! one picked, a briefing for your next match there, and a heatmap of where
+//! you got your kills and where you died.
 
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use adw::prelude::*;
 use anyhow::Result;
+use cs2_cli::{briefing, habits};
 use gtk::{cairo, glib};
 
 use crate::data::{self, EventKind, MapEvent, MapStats, Maps, Side, metric};
-use crate::ui::{self, date, fmt, map_name, plural};
+use crate::ui::{self, boxed_list, date, fmt, map_name, plural};
 use cs2_analysis::trends::Unit;
+use super::ai_panel::{MatchNames, Panel, Text, line, moment_row, paragraph};
 use super::replay::Level;
 use crate::{App, LocalFuture, background};
 
@@ -73,13 +77,14 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         let chosen = app.settings.borrow().maps_map.clone();
         let selected = maps.maps.iter().position(|m| Some(&m.map) == chosen.as_ref()).unwrap_or(0);
         let maps = Rc::new(maps);
+        let names = super::ai_panel::match_names(&s);
         let (weak, bin, all) = (Rc::downgrade(&app), detail.clone(), maps.clone());
         // Built once per map: the radar images take a moment to decode.
         let built: RefCell<std::collections::HashMap<usize, gtk::Widget>> = RefCell::default();
         list.connect_row_selected(move |_, row| {
             let Some(index) = row.map(|r| r.index() as usize).filter(|i| *i < all.maps.len()) else { return };
             let m = &all.maps[index];
-            let widget = built.borrow_mut().entry(index).or_insert_with(|| map_detail(&all, index)).clone();
+            let widget = built.borrow_mut().entry(index).or_insert_with(|| map_detail(&weak, steamid, &names, &all, index)).clone();
             bin.set_child(Some(&widget));
             if let Some(app) = weak.upgrade() {
                 let changed = app.settings.borrow().maps_map.as_deref() != Some(m.map.as_str());
@@ -132,8 +137,44 @@ fn map_row(m: &MapStats) -> gtk::ListBoxRow {
     ui::number_row(&title, &columns, &[&[1, 2], &[4, 5]], 150)
 }
 
-/// The picked map: its numbers, then the heatmap.
-fn map_detail(maps: &Rc<Maps>, index: usize) -> gtk::Widget {
+/// How to play the map next time, written by the model on request.
+fn briefing_group(app: &Rc<App>, steamid: u64, names: &MatchNames, map: &str) -> gtk::Widget {
+    let (weak, names) = (Rc::downgrade(app), names.clone());
+    let [read, since, write] = [map, map, map].map(String::from);
+    let text = Text {
+        key: format!("map/{steamid}/{map}"),
+        what: "briefing",
+        offer: format!("Get ready for {} from your matches there", map_name(map)),
+        button: "Write Briefing",
+        read: Arc::new(move |store, engine| briefing::saved(store, steamid, &read, engine)),
+        since: Some(Arc::new(move |store, written| habits::matches_since(store, steamid, Some(&since), written))),
+        write: Arc::new(move |store, engine, on_text| briefing::write(store, steamid, &write, engine, on_text)),
+        show: Box::new(move |written| {
+            let content = ui::vbox(12);
+            content.append(&paragraph(&written.answer.summary));
+            for (side, plan) in written.answer.sides() {
+                let list = boxed_list();
+                let focus = adw::ActionRow::builder().title(ui::escape(&plan.focus).as_str()).build();
+                focus.add_css_class("heading");
+                let word = ui::styled(side.short(), &["heading"]);
+                word.set_width_chars(3);
+                focus.add_prefix(&word);
+                list.append(&focus);
+                plan.dos.iter().for_each(|text| list.append(&line(text, "object-select-symbolic", "success")));
+                plan.avoid.iter().for_each(|text| list.append(&line(text, "dialog-warning-symbolic", "warning")));
+                plan.rewatch.iter().for_each(|m| list.append(&moment_row(&weak, steamid, &names, m)));
+                content.append(&list);
+            }
+            content.upcast()
+        }),
+    };
+    let group = Panel::group(app, "Briefing", Some("How to play both sides here, for your next match"), text);
+    group.set_margin_top(18);
+    group.upcast()
+}
+
+/// The picked map: its numbers, a briefing, then the heatmap.
+fn map_detail(app: &Weak<App>, steamid: u64, names: &MatchNames, maps: &Rc<Maps>, index: usize) -> gtk::Widget {
     let m = &maps.maps[index];
     let radar_error = maps.radar_error.as_deref();
     let content = ui::vbox(6);
@@ -151,6 +192,9 @@ fn map_detail(maps: &Rc<Maps>, index: usize) -> gtk::Widget {
         ui::flow_add(&tiles, &ui::tile_with(label, &value(m, key, tile_value), &note("all matches here")), 150);
     }
     content.append(&tiles);
+    if let Some(app) = app.upgrade() {
+        content.append(&briefing_group(&app, steamid, names, &m.map));
+    }
 
     content.append(&ui::section_title("Kills and deaths"));
     if m.events.is_empty() {

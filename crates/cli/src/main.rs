@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use cs2_analysis::ANALYSIS_VERSION;
 use cs2_store::{Saved, Store};
-use cs2_cli::{ai, compare, deaths, history, local, maps, models, report, review, skills, sync};
+use cs2_cli::{ai, ask, briefing, coach, compare, deaths, explain, goals, habits, history, local, maps, models, report, review, skills, sync, texts};
 
 #[derive(Parser)]
 #[command(name = "prem-track-btw", about = "CS2 demo analyzer", version)]
@@ -143,6 +143,67 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// An AI coach's report on your last matches together: what to work on,
+    /// with rounds that show it.
+    Coach {
+        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        /// How many of your recent matches it covers.
+        #[arg(short, long, default_value_t = coach::DEFAULT_MATCHES)]
+        last: usize,
+        #[command(flatten)]
+        ask: AskArgs,
+    },
+    /// An AI coach's explanation of one round: what happened, what decided
+    /// it and what you could have done. Reads the match's demo.
+    Explain {
+        /// The round, from 1.
+        round: i32,
+        /// Which match: 1 is your newest, in the order `prem-track-btw history` lists them.
+        #[arg(default_value_t = 1)]
+        nth: usize,
+        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        #[command(flatten)]
+        ask: AskArgs,
+    },
+    /// An AI coach's briefing on a map for your next match there: how to play
+    /// both sides, from your matches on it.
+    Brief {
+        /// The map, as in `mirage`.
+        map: String,
+        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        #[command(flatten)]
+        ask: AskArgs,
+    },
+    /// Ask an AI coach something about your matches, as in
+    /// `prem-track-btw ask "why do I lose my T sides on Mirage?"`.
+    Ask {
+        /// The question.
+        #[arg(required = true, num_args = 1..)]
+        question: Vec<String>,
+        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        /// Who answers: a model from `prem-track-btw model list`, or a .gguf file.
+        #[arg(short, long, env = "PREMTRACK_MODEL")]
+        model: Option<String>,
+        /// Print the answer as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// What you are working on, and whether it is getting better.
+    Goals {
+        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        #[arg(short, long)]
+        player: Option<String>,
+        #[command(subcommand)]
+        action: Option<GoalAction>,
+    },
     /// Models for `prem-track-btw review`: download, add, test, pick and remove them.
     Model {
         #[command(subcommand)]
@@ -153,6 +214,45 @@ enum Command {
     Maps {
         #[command(subcommand)]
         action: MapsAction,
+    },
+}
+
+/// How a command asks the model.
+#[derive(clap::Args)]
+struct AskArgs {
+    /// Who writes it: a model from `prem-track-btw model list`, or a .gguf file.
+    /// Defaults to the one set with `prem-track-btw model default`, else the best
+    /// installed model.
+    #[arg(short, long, env = "PREMTRACK_MODEL")]
+    model: Option<String>,
+    /// Write a new one even if one is saved.
+    #[arg(long)]
+    fresh: bool,
+    /// Print the facts the model would be given, and stop.
+    #[arg(long)]
+    facts: bool,
+    /// Print the answer as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum GoalAction {
+    /// Track a priority of your saved coach report as a goal.
+    Track {
+        /// Its number in the report.
+        priority: usize,
+        /// The report over this many matches.
+        #[arg(short, long, default_value_t = coach::DEFAULT_MATCHES)]
+        last: usize,
+        /// The model that wrote the report, if not the default one.
+        #[arg(short, long, env = "PREMTRACK_MODEL")]
+        model: Option<String>,
+    },
+    /// Stop working on a goal: you reached it, or want to work on something else.
+    Close {
+        /// Its number in `prem-track-btw goals`.
+        goal: usize,
     },
 }
 
@@ -369,7 +469,103 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&f.json)?);
                 return Ok(());
             }
-            write_review(&store, &f, &engine, fresh, json)?;
+            let saved = if fresh { None } else { review::saved(&store, &f, &engine)? };
+            let print = |r: &cs2_coach::Review| print_review(&f, r);
+            show_text(saved, "review", &engine, json, print, |on_text| review::write(&store, &f, &engine, on_text))?;
+        }
+        Command::Coach { player, last, ask } => {
+            let store = open_store()?;
+            let steamid = resolve_player(&store, player)?;
+            coach_text(
+                "report",
+                &ask,
+                || coach::facts(&store, steamid, last),
+                |engine| coach::saved(&store, steamid, last, engine),
+                |written| habits::matches_since(&store, steamid, None, written),
+                coach::print,
+                |engine, on_text| coach::write(&store, steamid, last, engine, on_text),
+            )?;
+        }
+        Command::Explain { round, nth, player, ask } => {
+            let store = open_store()?;
+            let steamid = resolve_player(&store, player)?;
+            let (matches, i) = review::Which::Nth(nth).find(&store, steamid)?;
+            let id = matches[i].match_id;
+            let facts = || explain::facts(&store, steamid, id, round);
+            coach_text(
+                "explanation",
+                &ask,
+                facts,
+                |engine| explain::saved(&store, steamid, id, round, engine),
+                // New matches don't change it.
+                |_| Ok(0),
+                explain::print,
+                |engine, on_text| explain::write(&store, steamid, id, round, &facts()?, engine, on_text),
+            )?;
+        }
+        Command::Brief { map, player, ask } => {
+            let store = open_store()?;
+            let steamid = resolve_player(&store, player)?;
+            let map = briefing::find_map(&store, steamid, &map)?;
+            coach_text(
+                "briefing",
+                &ask,
+                || briefing::facts(&store, steamid, &map),
+                |engine| briefing::saved(&store, steamid, &map, engine),
+                |written| habits::matches_since(&store, steamid, Some(&map), written),
+                briefing::print,
+                |engine, on_text| briefing::write(&store, steamid, &map, engine, on_text),
+            )?;
+        }
+        Command::Ask { question, player, model, json } => {
+            use std::io::IsTerminal;
+
+            let store = open_store()?;
+            let steamid = resolve_player(&store, player)?;
+            let engine = review::Engine::resolve(model.as_deref())?;
+            let progress = std::io::stderr().is_terminal();
+            let started = std::time::Instant::now();
+            let reply = ask::ask(&store, steamid, &engine, &question.join(" "), &[], |stage| {
+                if progress {
+                    eprint!("\r\x1b[K{}", stage.text());
+                }
+            });
+            if progress {
+                eprint!("\r\x1b[K");
+            }
+            let reply = reply?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&reply)?);
+            } else {
+                ask::print(&reply);
+            }
+            eprintln!();
+            reply.looked_at.iter().for_each(|what| eprintln!("Looked at {what}"));
+            eprintln!("Answered by {} in {:.0} s", engine.title(), started.elapsed().as_secs_f32());
+        }
+        Command::Goals { player, action } => {
+            let store = open_store()?;
+            let steamid = resolve_player(&store, player)?;
+            match action {
+                Some(GoalAction::Track { priority, last, model }) => {
+                    let engine = review::Engine::resolve(model.as_deref())?;
+                    let report = coach::saved(&store, steamid, last, &engine)?
+                        .context("no report to take a goal from; `prem-track-btw coach` writes one")?;
+                    let priorities = &report.answer.priorities;
+                    let p = priority.checked_sub(1).and_then(|i| priorities.get(i));
+                    let p = p.with_context(|| format!("the report has {} priorities", priorities.len()))?;
+                    goals::add(&store, steamid, &p.measure, &p.title, &p.advice)?;
+                }
+                Some(GoalAction::Close { goal }) => {
+                    // The list `prem-track-btw goals` prints, so that the number means the same goal.
+                    let goals = goals::progress(&store, steamid)?;
+                    let g = goal.checked_sub(1).and_then(|i| goals.get(i)).context("no goal with that number")?;
+                    store.close_goal(steamid, g.goal.id)?;
+                    println!("Closed: {}\n", g.goal.title);
+                }
+                None => {}
+            }
+            print_goals(&goals::progress(&store, steamid)?);
         }
         Command::Model { action } => {
             let mut config = ai::Config::load()?;
@@ -470,45 +666,102 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Print the review of a match: the saved one if this engine already wrote
-/// one, else a new one, which is then saved.
-fn write_review(store: &Store, facts: &review::Facts, engine: &review::Engine, fresh: bool, json: bool) -> Result<()> {
-    use std::io::{IsTerminal, Write};
-
-    if !fresh && let Some(saved) = review::saved(store, facts, engine)? {
-        print_review(facts, &saved, json)?;
-        eprintln!("\nWritten {} by {}; `--fresh` writes a new one", history::date(saved.created_at), engine.title());
+/// Print one of the coach's texts the way `ask` says: only its `facts`, the
+/// `saved` one with how many matches were played `since`, or a new one.
+fn coach_text<T: texts::Answer>(
+    what: &str,
+    ask: &AskArgs,
+    facts: impl FnOnce() -> Result<serde_json::Value>,
+    saved: impl FnOnce(&review::Engine) -> Result<Option<texts::Written<T>>>,
+    since: impl FnOnce(i64) -> Result<usize>,
+    print: impl FnOnce(&T),
+    write: impl FnOnce(&review::Engine, &mut dyn FnMut(&str)) -> Result<texts::Written<T>>,
+) -> Result<()> {
+    if ask.facts {
+        println!("{}", serde_json::to_string_pretty(&facts()?)?);
         return Ok(());
     }
+    let engine = review::Engine::resolve(ask.model.as_deref())?;
+    let saved = if ask.fresh { None } else { saved(&engine)? };
+    if let Some(saved) = &saved {
+        let newer = since(saved.known_until)?;
+        if newer > 0 {
+            eprintln!("Matches played since this {what} was written: {newer}\n");
+        }
+    }
+    show_text(saved, what, &engine, ask.json, print, |on_text| write(&engine, on_text))
+}
+
+/// Run `write`, showing on the terminal how much of the `what` is written.
+fn with_progress<T>(what: &str, write: impl FnOnce(&mut dyn FnMut(&str)) -> Result<T>) -> Result<T> {
+    use std::io::{IsTerminal, Write};
 
     let progress = std::io::stderr().is_terminal();
     if progress {
         eprint!("Loading the model…");
     }
-    let started = std::time::Instant::now();
     let mut pieces = 0;
-    let written = review::write(store, facts, engine, |_| {
+    let written = write(&mut |_| {
         pieces += 1;
         if progress {
-            eprint!("\r\x1b[KWriting the review… {pieces} tokens");
+            eprint!("\r\x1b[KWriting the {what}… {pieces} tokens");
             let _ = std::io::stderr().flush();
         }
     });
     if progress {
         eprint!("\r\x1b[K");
     }
-    let written = written?;
-    print_review(facts, &written, json)?;
-    eprintln!("\nWritten by {} in {:.0} s", engine.title(), started.elapsed().as_secs_f32());
+    written
+}
+
+/// Print a text of the model's: the `saved` one, else the one `write` has it write now.
+fn show_text<T: texts::Answer>(
+    saved: Option<texts::Written<T>>,
+    what: &str,
+    engine: &review::Engine,
+    json: bool,
+    print: impl FnOnce(&T),
+    write: impl FnOnce(&mut dyn FnMut(&str)) -> Result<texts::Written<T>>,
+) -> Result<()> {
+    let started = std::time::Instant::now();
+    let (written, note) = match saved {
+        Some(saved) => {
+            let note = format!("Written {} by {}; `--fresh` writes a new one", history::date(saved.created_at), engine.title());
+            (saved, note)
+        }
+        None => {
+            let written = with_progress(what, write)?;
+            (written, format!("Written by {} in {:.0} s", engine.title(), started.elapsed().as_secs_f32()))
+        }
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&written.answer)?);
+    } else {
+        print(&written.answer);
+        if !written.unsupported.is_empty() {
+            println!("\nnote: it has numbers that aren't in the facts, so check them: {}", written.unsupported.join(", "));
+        }
+    }
+    eprintln!("\n{note}");
     Ok(())
 }
 
-fn print_review(facts: &review::Facts, written: &review::Written, json: bool) -> Result<()> {
-    let review = &written.review;
-    if json {
-        println!("{}", serde_json::to_string_pretty(review)?);
-        return Ok(());
+fn print_goals(goals: &[goals::Progress]) {
+    if goals.is_empty() {
+        println!("No goals. `prem-track-btw goals track 1` tracks the first priority of your coach report.");
     }
+    for (i, g) in goals.iter().enumerate() {
+        println!("{}. {}", i + 1, g.goal.title);
+        println!("   {}: {}", g.measure.label(), g.values());
+        let more = match g.verdict {
+            goals::Verdict::TooEarly => format!(" ({} of {} matches)", g.matches.min(goals::ENOUGH), goals::ENOUGH),
+            _ => String::new(),
+        };
+        println!("   {}{more}", g.verdict.word());
+    }
+}
+
+fn print_review(facts: &review::Facts, review: &cs2_coach::Review) {
     let p = &facts.played;
     println!(
         "{} · {} · {} · {}-{}\n",
@@ -548,13 +801,6 @@ fn print_review(facts: &review::Facts, written: &review::Written, json: bool) ->
             println!("  {}. {step}", i + 1);
         }
     }
-    if !written.unsupported.is_empty() {
-        println!(
-            "\nnote: the review has numbers that aren't in the match facts, so check them: {}",
-            written.unsupported.join(", ")
-        );
-    }
-    Ok(())
 }
 
 fn list_models(dir: &Path, config: &ai::Config) {

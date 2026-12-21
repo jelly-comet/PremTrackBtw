@@ -453,8 +453,7 @@ pub fn number(text: &str, classes: &[&str]) -> gtk::Label {
 
 /// Insights as a boxed list, or a placeholder row when there are none.
 pub fn insights_list(list: &[&Insight], empty: &str) -> gtk::ListBox {
-    let lb = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-    lb.add_css_class("boxed-list");
+    let lb = boxed_list();
     if list.is_empty() {
         lb.append(&adw::ActionRow::builder().title(empty).css_classes(["dim-label"]).build());
     }
@@ -479,10 +478,16 @@ pub fn escape(text: &str) -> gtk::glib::GString {
     gtk::glib::markup_escape_text(text)
 }
 
-/// A boxed list holding one row.
-pub fn single(row: &impl IsA<gtk::Widget>) -> gtk::ListBox {
+/// An empty list drawn as a card, whose rows aren't selected.
+pub fn boxed_list() -> gtk::ListBox {
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
     list.add_css_class("boxed-list");
+    list
+}
+
+/// A boxed list holding one row.
+pub fn single(row: &impl IsA<gtk::Widget>) -> gtk::ListBox {
+    let list = boxed_list();
     list.append(row);
     list
 }

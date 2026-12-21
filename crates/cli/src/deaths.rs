@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use cs2_analysis::timeline::{Death, Timeline};
 #[cfg(test)]
 use cs2_analysis::timeline::Grenades;
@@ -43,16 +43,8 @@ impl MatchDeaths {
 
 /// One of a player's matches with its rounds and deaths.
 pub fn load(store: &Store, steamid: u64, which: Which) -> Result<MatchDeaths> {
-    let mine = store.player_matches(steamid, None)?;
-    if mine.is_empty() {
-        bail!("no saved matches for {steamid}; run `prem-track-btw fetch` or `prem-track-btw import` first");
-    }
-    let played = match which {
-        Which::Nth(nth) => nth.checked_sub(1).and_then(|i| mine.get(i)),
-        Which::Id(id) => mine.iter().find(|m| m.match_id == id),
-    }
-    .with_context(|| format!("no such match; you have {} saved", mine.len()))?
-    .clone();
+    let (mut mine, index) = which.find(store, steamid)?;
+    let played = mine.swap_remove(index);
     let timeline = store.timeline(played.match_id)?.with_context(|| {
         "this match was analyzed before deaths were recorded; run `prem-track-btw import` to analyze your demos again"
     })?;
@@ -195,6 +187,33 @@ pub enum Lesson {
 }
 
 impl Lesson {
+    pub const ALL: [Lesson; 9] = [
+        Lesson::CaughtOffGuard,
+        Lesson::LostAfterSeeingFirst,
+        Lesson::NoTrade,
+        Lesson::Outnumbered,
+        Lesson::Running,
+        Lesson::Hurt,
+        Lesson::Blind,
+        Lesson::Reloading,
+        Lesson::UtilityUnused,
+    ];
+
+    /// The name goals are saved under.
+    pub fn key(self) -> &'static str {
+        match self {
+            Lesson::CaughtOffGuard => "caught_off_guard",
+            Lesson::LostAfterSeeingFirst => "lost_after_seeing_first",
+            Lesson::NoTrade => "no_trade",
+            Lesson::Outnumbered => "outnumbered",
+            Lesson::Running => "running",
+            Lesson::Hurt => "hurt",
+            Lesson::Blind => "blind",
+            Lesson::Reloading => "reloading",
+            Lesson::UtilityUnused => "utility_unused",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Lesson::CaughtOffGuard => "caught by an enemy who saw you first",

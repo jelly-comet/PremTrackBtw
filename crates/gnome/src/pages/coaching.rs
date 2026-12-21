@@ -1,4 +1,5 @@
-//! Coaching: your profile as a form (your role, where you play each map,
+//! Coaching: the coach's report and your questions (see [`super::coach`]),
+//! and your profile as a form (your role, where you play each map,
 //! what you are working on, your strengths, other notes), which full AI
 //! reviews read as `my-profile.md` next to the match. Your stats fill in
 //! what is empty, and a local model can suggest your role and focus.
@@ -16,12 +17,15 @@ use cs2_cli::profile::{self, MAX_LINES, MapNotes, Profile, Queue, Saved, Stats};
 use cs2_cli::{knowledge, local};
 use gtk::glib;
 
+use super::coach;
 use crate::ui;
 use crate::{App, LocalFuture, background, data};
 
 /// What the page keeps while it is built again (a sync builds every tab
 /// again) and while you look at other tabs.
 struct Session {
+    /// The view that is open, by name.
+    view: &'static str,
     /// The answers being edited; `None` before the page is first shown.
     profile: Option<Profile>,
     /// Why the model suggested the roles it did.
@@ -36,8 +40,11 @@ struct Session {
 
 thread_local! {
     static SESSION: RefCell<Session> =
-        const { RefCell::new(Session { profile: None, why: None, drafting: false, prefill: None }) };
+        const { RefCell::new(Session { view: VIEWS[0].0, profile: None, why: None, drafting: false, prefill: None }) };
 }
+
+/// The page's views, by name, with their titles.
+const VIEWS: [(&str, &str); 3] = [("report", "Report"), ("ask", "Ask"), ("profile", "Profile")];
 
 /// The answers being edited.
 fn current() -> Profile {
@@ -66,7 +73,31 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         let db = app.db.clone();
         // Answers that can't be read don't stand in the way of the page.
         let (stats, saved) = background(move || Ok((data::coaching_stats(&db, steamid, areas)?, Profile::load()))).await?;
-        Ok(Editor::page(&app, steamid, stats, saved))
+        let names = super::ai_panel::match_names(&*app.summary().await?);
+
+        let content = ui::vbox(6);
+        content.append(&ui::styled("Coaching", &["title-1"]));
+        let toggles = adw::ToggleGroup::builder().halign(gtk::Align::Start).margin_top(6).margin_bottom(12).build();
+        // Each view as wide as it needs: the Profile form is wider than a narrow window.
+        let stack = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).build();
+        let views =
+            [coach::report_view(&app, steamid, names.clone()), coach::ask_view(&app, steamid, names), Editor::view(&app, steamid, stats, saved)];
+        for ((name, title), view) in VIEWS.into_iter().zip(views) {
+            toggles.add(adw::Toggle::builder().name(name).label(title).build());
+            stack.add_named(&view, Some(name));
+        }
+        let open = SESSION.with_borrow(|s| s.view);
+        toggles.set_active_name(Some(open));
+        stack.set_visible_child_name(open);
+        let shown = stack.clone();
+        toggles.connect_active_name_notify(move |t| {
+            let Some((name, _)) = VIEWS.into_iter().find(|(name, _)| t.active_name().is_some_and(|n| n == *name)) else { return };
+            SESSION.with_borrow_mut(|s| s.view = name);
+            shown.set_visible_child_name(name);
+        });
+        content.append(&toggles);
+        content.append(&stack);
+        Ok(ui::page(&content, 760).upcast())
     })
 }
 
@@ -87,8 +118,8 @@ struct Editor {
 }
 
 impl Editor {
-    /// The page, holding its editor.
-    fn page(app: &Rc<App>, steamid: u64, stats: Stats, saved: Result<Option<Profile>>) -> gtk::Widget {
+    /// The Profile view, holding its editor.
+    fn view(app: &Rc<App>, steamid: u64, stats: Stats, saved: Result<Option<Profile>>) -> gtk::Widget {
         let (saved, unreadable) = match saved {
             Ok(saved) => (saved, None),
             Err(e) => (None, Some(e)),
@@ -118,7 +149,6 @@ impl Editor {
         });
 
         let content = ui::vbox(6);
-        content.append(&ui::styled("Coaching", &["title-1"]));
         let intro = ui::styled(
             "What full AI reviews know about you. Saving writes my-profile.md to your notes folder, which every full review reads next to the match.",
             &["dim-label"],
@@ -212,12 +242,11 @@ impl Editor {
             editor.note("Filled in from your stats. Check it, change what isn't right, then save.");
         }
 
-        let page = ui::page(&content, 760);
         // The page holds the editor; the editor holds none of the page's
         // ancestors, so both go when the page does.
         let held = RefCell::new(Some(editor));
-        page.connect_destroy(move |_| drop(held.take()));
-        page.upcast()
+        content.connect_destroy(move |_| drop(held.take()));
+        content.upcast()
     }
 
     fn toast(&self, text: &str) {

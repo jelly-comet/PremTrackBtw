@@ -329,6 +329,10 @@ impl Demo {
         Ok(Demo { parser, map, tickrate, rounds, round_seconds, bomb_seconds, events, projectiles })
     }
 
+    pub(crate) fn parser(&self) -> &Parser {
+        &self.parser
+    }
+
     /// The map's name, as in `de_inferno`.
     pub fn map(&self) -> &str {
         &self.map

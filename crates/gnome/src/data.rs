@@ -2,6 +2,7 @@
 //! thread. Nothing here touches GTK, so it can all be sent between threads.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result, bail};
 use cs2_analysis::PlayerReport;
@@ -218,26 +219,29 @@ pub fn review_engine(model: Option<&str>) -> Result<cs2_cli::review::Engine> {
     model.and_then(|m| Engine::resolve(Some(m)).ok()).map_or_else(|| Engine::resolve(None), Ok)
 }
 
-pub fn review_state(db: &Path, match_id: i64, steamid: u64, model: Option<&str>) -> Result<ReviewState> {
+/// The engine to write with, or for the player why there is none.
+pub fn engine_or_why(model: Option<&str>) -> std::result::Result<cs2_cli::review::Engine, String> {
     if !cs2_cli::review::CAN_RUN_MODELS {
-        return Ok(ReviewState::NoEngine(
-            "This build of PremTrackBtw can't run models. Install it with the default features, which \
-             include llama.cpp on the graphics card (Vulkan)."
-                .into(),
-        ));
+        return Err("This build of PremTrackBtw can't run models. Install it with the default features, which \
+                    include llama.cpp on the graphics card (Vulkan)."
+            .into());
     }
-    let engine = match review_engine(model) {
-        Ok(engine) => engine,
-        Err(e) => {
-            // Nothing installed is the usual reason; anything else (settings
-            // that don't read, several model files and no default) is said as it is.
-            let nothing_installed = cs2_cli::ai::Config::load().is_ok() && cs2_cli::review::Engine::choices().is_empty();
-            return Ok(ReviewState::NoEngine(if nothing_installed {
-                "No model installed yet. Download one under Preferences → AI models (Ctrl+,).".into()
-            } else {
-                format!("{e:#}")
-            }));
+    review_engine(model).map_err(|e| {
+        // Nothing installed is the usual reason; anything else (settings
+        // that don't read, several model files and no default) is said as it is.
+        let nothing_installed = cs2_cli::ai::Config::load().is_ok() && cs2_cli::review::Engine::choices().is_empty();
+        if nothing_installed {
+            "No model installed yet. Download one under Preferences → AI models (Ctrl+,).".into()
+        } else {
+            format!("{e:#}")
         }
+    })
+}
+
+pub fn review_state(db: &Path, match_id: i64, steamid: u64, model: Option<&str>) -> Result<ReviewState> {
+    let engine = match engine_or_why(model) {
+        Ok(engine) => engine,
+        Err(why) => return Ok(ReviewState::NoEngine(why)),
     };
     let store = open(db)?;
     let facts = review_facts(&store, match_id, steamid, &engine)?;
@@ -263,6 +267,70 @@ pub fn write_review(
     })
 }
 
+/// What a panel of the coach's has to show (see `pages::ai_panel`).
+pub enum TextState<T> {
+    NoEngine(String),
+    /// None written yet; the engine would write it.
+    Ready(cs2_cli::review::Engine),
+    /// And how many matches were played since.
+    Saved(cs2_cli::texts::Written<T>, usize),
+}
+
+pub type ReadText<T> = dyn Fn(&Store, &cs2_cli::review::Engine) -> Result<Option<cs2_cli::texts::Written<T>>> + Send + Sync;
+pub type WriteText<T> =
+    dyn Fn(&Store, &cs2_cli::review::Engine, &mut dyn FnMut(&str)) -> Result<cs2_cli::texts::Written<T>> + Send + Sync;
+pub type Since = dyn Fn(&Store, i64) -> Result<usize> + Send + Sync;
+
+pub fn text_state<T>(db: &Path, read: &ReadText<T>, since: Option<&Since>) -> Result<TextState<T>> {
+    let engine = match engine_or_why(None) {
+        Ok(engine) => engine,
+        Err(why) => return Ok(TextState::NoEngine(why)),
+    };
+    let store = open(db)?;
+    Ok(match read(&store, &engine)? {
+        Some(written) => {
+            let newer = since.map_or(Ok(0), |since| since(&store, written.known_until))?;
+            TextState::Saved(written, newer)
+        }
+        None => TextState::Ready(engine),
+    })
+}
+
+/// Write and save a text, counting the pieces the model has written in `progress`.
+pub fn write_text<T>(
+    db: &Path,
+    engine: &cs2_cli::review::Engine,
+    write: &WriteText<T>,
+    progress: &std::sync::atomic::AtomicUsize,
+) -> Result<cs2_cli::texts::Written<T>> {
+    write(&open(db)?, engine, &mut |_| {
+        progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    })
+}
+
+pub fn ask(
+    db: &Path,
+    steamid: u64,
+    engine: &cs2_cli::review::Engine,
+    question: &str,
+    before: &[cs2_cli::ask::Exchange],
+    on_stage: impl FnMut(cs2_cli::ask::Stage),
+) -> Result<cs2_cli::ask::Reply> {
+    cs2_cli::ask::ask(&open(db)?, steamid, engine, question, before, on_stage)
+}
+
+pub fn goals(db: &Path, steamid: u64) -> Result<Vec<cs2_cli::goals::Progress>> {
+    cs2_cli::goals::progress(&open(db)?, steamid)
+}
+
+pub fn add_goal(db: &Path, steamid: u64, p: &cs2_cli::coach::Priority) -> Result<()> {
+    cs2_cli::goals::add(&open(db)?, steamid, &p.measure, &p.title, &p.advice).map(|_| ())
+}
+
+pub fn close_goal(db: &Path, steamid: u64, id: i64) -> Result<()> {
+    open(db)?.close_goal(steamid, id).map(|_| ())
+}
+
 /// One round of a match's demo, ready to replay on the map's radar.
 pub struct ReplayData {
     pub replay: cs2_analysis::replay::Replay,
@@ -279,6 +347,10 @@ pub struct ReplayDemo {
 }
 
 impl ReplayDemo {
+    pub fn demo(&self) -> &cs2_analysis::replay::Demo {
+        &self.demo
+    }
+
     /// How many rounds the demo has, not counting a knife round.
     pub fn rounds(&self) -> usize {
         self.demo.rounds()
@@ -289,9 +361,21 @@ impl ReplayDemo {
     }
 }
 
+/// A match's demo, opened by whichever gets here first and kept for the
+/// others, who wait for that.
+pub type OpenDemo = Mutex<Option<Arc<ReplayDemo>>>;
+
+pub fn opened(slot: &OpenDemo, db: &Path, match_id: i64) -> Result<Arc<ReplayDemo>> {
+    let mut opened = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    Ok(match &*opened {
+        Some(demo) => demo.clone(),
+        None => opened.insert(Arc::new(replay_demo(db, match_id)?)).clone(),
+    })
+}
+
 /// Open a stored match's demo for replays, downloading the radar images
 /// the first time.
-pub fn replay_demo(db: &Path, match_id: i64) -> Result<ReplayDemo> {
+fn replay_demo(db: &Path, match_id: i64) -> Result<ReplayDemo> {
     let path = open(db)?.demo_path(match_id)?.context("this match is no longer saved")?;
     let path = PathBuf::from(path);
     if !path.exists() {

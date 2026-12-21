@@ -14,6 +14,7 @@ use cs2_cli::review::{Engine, Written, model_title};
 use gtk::glib;
 
 use crate::{App, background};
+use crate::pages::ai_panel::{caption, failed_row, focus_row, line, no_engine_row, show_progress};
 use crate::pages::replay;
 use crate::data::{self, ReviewState};
 use crate::ui;
@@ -140,11 +141,8 @@ fn fill(
 }
 
 fn failed(t: &Target, e: &anyhow::Error) {
-    let row = ui::error_row("Couldn't write the review", e);
-    let retry = gtk::Button::builder().label("Try again").valign(gtk::Align::Center).build();
     let again = t.clone();
-    retry.connect_clicked(move |_| load(again.clone()));
-    row.add_suffix(&retry);
+    let row = failed_row("review", e, move || load(again.clone()));
     t.body.set_child(Some(&ui::single(&row)));
 }
 
@@ -168,19 +166,7 @@ fn load(t: Target) {
                 t.body.set_child(Some(&ui::single(&row)));
             }
             Ok(ReviewState::NoEngine(why)) => {
-                let row = adw::ActionRow::builder()
-                    .title("Nothing to write a review with")
-                    .subtitle(ui::escape(&why).as_str())
-                    .build();
-                if cs2_cli::review::CAN_RUN_MODELS {
-                    let open = gtk::Button::builder()
-                        .label("Get a model")
-                        .valign(gtk::Align::Center)
-                        .action_name("app.preferences-page")
-                        .action_target(&"ai".to_variant())
-                        .build();
-                    row.add_suffix(&open);
-                }
+                let row = no_engine_row("review", &why);
                 t.body.set_child(Some(&ui::single(&row)));
             }
             Err(e) => failed(&t, &e),
@@ -212,9 +198,7 @@ fn write(t: Target, engine: Engine) {
         }
         let n = count.load(Ordering::Relaxed);
         if n > 0 {
-            progress.set_title("Writing the review…");
-            // A piece is most of a word; round so the number doesn't flicker.
-            progress.set_subtitle(&format!("About {} words so far", (n * 7 / 10).div_ceil(10) * 10));
+            show_progress(&progress, "review", n);
         }
         glib::ControlFlow::Continue
     });
@@ -226,30 +210,28 @@ fn write(t: Target, engine: Engine) {
         drop(in_use);
         t.set_busy(false);
         match result {
-            Ok(written) => show(&t, &written),
+            Ok(written) => {
+                if let Some(app) = t.app.upgrade() {
+                    app.wrote();
+                }
+                show(&t, &written)
+            }
             Err(e) => failed(&t, &e),
         }
     });
 }
 
 fn show(t: &Target, written: &Written) {
-    let review = &written.review;
+    let review = &written.answer;
     let content = ui::vbox(12);
 
     let summary = ui::styled(&review.summary, &["body"]);
     summary.set_xalign(0.0);
     content.append(&summary);
 
-    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-    list.add_css_class("boxed-list");
+    let list = ui::boxed_list();
     for focus in &review.focus {
-        let row = adw::ActionRow::builder()
-            .title(ui::escape(&focus.title).as_str())
-            .subtitle(format!("{}\n<b>Try:</b> {}", ui::escape(&focus.evidence), ui::escape(&focus.advice)).as_str())
-            .build();
-        let icon = gtk::Image::from_icon_name("dialog-warning-symbolic");
-        icon.add_css_class("warning");
-        row.add_prefix(&icon);
+        let row = focus_row(&focus.title, &focus.evidence, &focus.advice);
         let rounds = match focus.rounds.as_slice() {
             [] => String::new(),
             [one] => format!(" · round {one}"),
@@ -266,18 +248,13 @@ fn show(t: &Target, written: &Written) {
         list.append(&row);
     }
     for strength in &review.strengths {
-        let row = adw::ActionRow::builder().title(ui::escape(strength).as_str()).build();
-        let icon = gtk::Image::from_icon_name("object-select-symbolic");
-        icon.add_css_class("success");
-        row.add_prefix(&icon);
-        list.append(&row);
+        list.append(&line(strength, "object-select-symbolic", "success"));
     }
     content.append(&list);
 
     if !review.rewatch.is_empty() {
         content.append(&ui::styled("Rewatch in the demo", &["heading"]));
-        let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-        list.add_css_class("boxed-list");
+        let list = ui::boxed_list();
         for r in &review.rewatch {
             let row = adw::ActionRow::builder()
                 .title(ui::escape(&format!("Round {} at {}", r.round, r.time)).as_str())
@@ -300,8 +277,7 @@ fn show(t: &Target, written: &Written) {
     }
     if !review.plan.is_empty() {
         content.append(&ui::styled("Next match", &["heading"]));
-        let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-        list.add_css_class("boxed-list");
+        let list = ui::boxed_list();
         for (i, step) in review.plan.iter().enumerate() {
             let row = adw::ActionRow::builder().title(ui::escape(step).as_str()).build();
             row.add_prefix(&ui::styled(&(i + 1).to_string(), &["heading", "numeric", "dim-label"]));
@@ -317,9 +293,7 @@ fn show(t: &Target, written: &Written) {
             written.unsupported.join(", ")
         ));
     }
-    let note = ui::styled(&note, &["caption", "dim-label"]);
-    note.set_xalign(0.0);
-    content.append(&note);
+    content.append(&caption(&note));
     t.body.set_child(Some(&content));
 
     t.again.set_visible(true);

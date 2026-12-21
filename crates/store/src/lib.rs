@@ -106,6 +106,41 @@ const MIGRATIONS: &[&str] = &[r#"
     -- Each automatic gun's recoil per bullet in the match (JSON), from every
     -- hit. NULL when analyzed before it was kept (version 13).
     ALTER TABLE matches ADD COLUMN recoil TEXT;
+"#, r#"
+    -- What a model wrote besides match reviews (reports over several
+    -- matches, explained rounds, map briefings), kept so it is only written
+    -- once. `subject` says what of its kind it is about.
+    CREATE TABLE ai_texts (
+        kind       TEXT    NOT NULL,
+        steamid    INTEGER NOT NULL,
+        subject    TEXT    NOT NULL,
+        model      TEXT    NOT NULL,
+        version    TEXT    NOT NULL,
+        match_id   INTEGER REFERENCES matches(id) ON DELETE CASCADE,
+        answer     TEXT    NOT NULL,
+        facts      TEXT    NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, steamid, subject, model)
+    );
+    -- What a player is working on, and what it is measured by.
+    CREATE TABLE goals (
+        id         INTEGER PRIMARY KEY,
+        steamid    INTEGER NOT NULL,
+        measure    TEXT    NOT NULL,
+        title      TEXT    NOT NULL,
+        advice     TEXT    NOT NULL,
+        -- When the newest match was played when it was set: later ones count.
+        since      INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        -- When it was reached or given up; NULL while it is worked on.
+        closed_at  INTEGER
+    );
+    CREATE INDEX goals_steamid ON goals(steamid);
+"#, r#"
+    -- When the newest match a text was written from was played: matches
+    -- after it are new to the text. NULL for a text that matches don't
+    -- change, and for one saved before this was kept.
+    ALTER TABLE ai_texts ADD COLUMN known_until INTEGER;
 "#];
 
 pub struct Store {
@@ -154,6 +189,39 @@ pub struct SavedReview {
     /// The facts the model was given.
     pub facts: String,
     pub created_at: i64,
+}
+
+/// A saved text of a model's that isn't a match review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedText {
+    pub saved: SavedReview,
+    /// When the newest match it was written from was played; `None` for one
+    /// that matches don't change, or saved before this was kept.
+    pub known_until: Option<i64>,
+}
+
+/// Which text a model wrote: of what kind, about whom and what, by which model.
+#[derive(Debug, Clone, Copy)]
+pub struct TextKey<'a> {
+    pub kind: &'a str,
+    pub steamid: u64,
+    /// What of its kind it is about (a map, a round, a number of matches).
+    pub subject: &'a str,
+    /// The model's file name.
+    pub model: &'a str,
+    /// Version of the prompt and facts; texts of another aren't returned.
+    pub version: &'a str,
+}
+
+/// Something a player is working on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goal {
+    pub id: i64,
+    /// What it is measured by, as the caller names it.
+    pub measure: String,
+    pub title: String,
+    /// Matches played after this moment count towards it.
+    pub since: i64,
 }
 
 /// One stored match with every player's report.
@@ -465,10 +533,7 @@ impl Store {
             return Ok(None);
         };
         let (mut m, swing) = m;
-        // Unreadable events count as missing: the rest of the match still shows.
-        m.swing = swing.and_then(|json| {
-            serde_json::from_str(&json).inspect_err(|e| eprintln!("prem-track-btw: the swing events of match {id}: {e}")).ok()
-        });
+        m.swing = read_swing(id, swing);
         let mut stmt =
             self.conn.prepare("SELECT report FROM player_matches WHERE match_id = ?1 ORDER BY kills DESC")?;
         for json in stmt.query_map([id], |r| r.get::<_, String>(0))? {
@@ -567,6 +632,17 @@ impl Store {
             .transpose()
     }
 
+    /// What moved each player's win probability in a match: `None` if it was
+    /// analyzed before these were kept, or they can't be read.
+    pub fn swing(&self, match_id: i64) -> Result<Option<Vec<cs2_analysis::impact::SwingEvent>>> {
+        let json: Option<String> = self
+            .conn
+            .query_row("SELECT swing FROM matches WHERE id = ?1", [match_id], |r| r.get(0))
+            .optional()?
+            .flatten();
+        Ok(read_swing(match_id, json))
+    }
+
     /// The saved review for `key`, unless it was written under another version.
     pub fn review(&self, key: ReviewKey) -> Result<Option<SavedReview>> {
         Ok(self
@@ -589,6 +665,84 @@ impl Store {
             params![key.match_id, key.steamid as i64, key.model, key.compared, key.version, review, facts],
         )?;
         Ok(())
+    }
+
+    /// The saved text for `key`, unless it was written under another version.
+    pub fn text(&self, key: TextKey) -> Result<Option<SavedText>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT answer, facts, created_at, known_until FROM ai_texts
+                 WHERE kind = ?1 AND steamid = ?2 AND subject = ?3 AND model = ?4 AND version = ?5",
+                params![key.kind, key.steamid as i64, key.subject, key.model, key.version],
+                |r| {
+                    let saved = SavedReview { review: r.get(0)?, facts: r.get(1)?, created_at: r.get(2)? };
+                    Ok(SavedText { saved, known_until: r.get(3)? })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Save a text, replacing an earlier one for the same key. One about a
+    /// single match goes when that match does. `known_until` is when the
+    /// newest match it was written from was played, if matches change it.
+    pub fn save_text(
+        &self,
+        key: TextKey,
+        match_id: Option<i64>,
+        known_until: Option<i64>,
+        answer: &str,
+        facts: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO ai_texts
+                 (kind, steamid, subject, model, version, match_id, known_until, answer, facts, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, unixepoch())",
+            params![key.kind, key.steamid as i64, key.subject, key.model, key.version, match_id, known_until, answer, facts],
+        )?;
+        Ok(())
+    }
+
+    /// The IDs of a player's matches, newest first, as [`Store::player_matches`] orders them.
+    pub fn match_ids(&self, steamid: u64) -> Result<Vec<i64>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT m.id FROM player_matches p JOIN matches m ON m.id = p.match_id
+             WHERE p.steamid = ?1 AND {}
+             ORDER BY m.played_at DESC, m.id DESC",
+            self.only("p.match_id"),
+        ))?;
+        let rows = stmt.query_map([steamid as i64], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The goals a player still works on, oldest first.
+    pub fn goals(&self, steamid: u64) -> Result<Vec<Goal>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, measure, title, since FROM goals
+             WHERE steamid = ?1 AND closed_at IS NULL ORDER BY created_at, id",
+        )?;
+        let rows = stmt.query_map([steamid as i64], |r| {
+            Ok(Goal { id: r.get(0)?, measure: r.get(1)?, title: r.get(2)?, since: r.get(3)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Start a goal that matches played after `since` count towards. Gives its ID.
+    pub fn add_goal(&self, steamid: u64, measure: &str, title: &str, advice: &str, since: i64) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO goals (steamid, measure, title, advice, since, created_at) VALUES (?1, ?2, ?3, ?4, ?5, unixepoch())",
+            params![steamid as i64, measure, title, advice, since],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Stop working on one of `steamid`'s goals. Says whether it was one.
+    pub fn close_goal(&self, steamid: u64, id: i64) -> Result<bool> {
+        let closed = self.conn.execute(
+            "UPDATE goals SET closed_at = unixepoch() WHERE id = ?1 AND steamid = ?2 AND closed_at IS NULL",
+            params![id, steamid as i64],
+        )?;
+        Ok(closed > 0)
     }
 
     /// Where every stored match's demo was when it was saved.
@@ -647,6 +801,12 @@ impl Store {
     pub fn match_count(&self) -> Result<i64> {
         Ok(self.conn.query_row("SELECT count(*) FROM matches", [], |r| r.get(0))?)
     }
+}
+
+/// A match's stored swing events. Unreadable ones count as missing: the
+/// rest of the match still shows.
+fn read_swing(id: i64, json: Option<String>) -> Option<Vec<cs2_analysis::impact::SwingEvent>> {
+    serde_json::from_str(&json?).inspect_err(|e| eprintln!("prem-track-btw: the swing events of match {id}: {e}")).ok()
 }
 
 /// The game's rank type of a match, from its players' ranks: 0 for a demo
@@ -983,6 +1143,44 @@ mod tests {
         };
         assert_eq!(same_id, id);
         assert!(store.review(key)?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn texts_are_kept_per_subject_and_go_with_their_match() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let Saved::Inserted(id) = store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "p", 3)]))? else {
+            panic!("expected an insert")
+        };
+        let round = TextKey { kind: "round", steamid: 1, subject: "1/3", model: "big.gguf", version: "1" };
+        let map = TextKey { kind: "briefing", subject: "de_nuke", ..round };
+        store.save_text(round, Some(id), None, "{\"v\":1}", "{}")?;
+        store.save_text(round, Some(id), None, "{\"v\":2}", "{}")?;
+        store.save_text(map, None, Some(500), "{}", "{}")?;
+        assert_eq!(store.text(round)?.map(|t| t.saved.review).as_deref(), Some("{\"v\":2}"));
+        assert_eq!(store.text(map)?.and_then(|t| t.known_until), Some(500));
+        assert_eq!(store.match_ids(1)?, [id]);
+        assert_eq!(store.text(TextKey { subject: "1/4", ..round })?, None);
+        assert_eq!(store.text(TextKey { version: "2", ..round })?, None);
+        store.conn.execute("DELETE FROM matches", [])?;
+        assert_eq!(store.text(round)?, None);
+        assert!(store.text(map)?.is_some(), "about no one match");
+        Ok(())
+    }
+
+    #[test]
+    fn goals_are_the_players_own_until_closed() -> Result<()> {
+        let store = Store::open_in_memory()?;
+        let id = store.add_goal(1, "lesson:no_trade", "Stay close", "Move up together", 500)?;
+        store.add_goal(2, "metric:adr", "Theirs", "", 0)?;
+        let mine = store.goals(1)?;
+        assert_eq!(mine.iter().map(|g| (g.id, g.since, g.title.as_str())).collect::<Vec<_>>(), [(id, 500, "Stay close")]);
+        assert!(!store.close_goal(2, id)?, "not theirs to close");
+        assert!(store.close_goal(1, id)?);
+        assert!(!store.close_goal(1, id)?, "already closed");
+        assert!(store.goals(1)?.is_empty());
+        let kept: i64 = store.conn.query_row("SELECT count(*) FROM goals WHERE closed_at IS NOT NULL", [], |r| r.get(0))?;
+        assert_eq!(kept, 1, "closed, not deleted");
         Ok(())
     }
 

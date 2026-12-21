@@ -1,9 +1,15 @@
 //! The CLI's building blocks, shared with the GNOME app (`crates/gnome`).
 
 pub mod ai;
+pub mod ask;
+pub mod briefing;
+pub mod coach;
 pub mod compare;
 pub mod cs2;
 pub mod deaths;
+pub mod explain;
+pub mod goals;
+pub mod habits;
 pub mod history;
 pub mod knowledge;
 pub mod local;
@@ -14,3 +20,4 @@ pub mod report;
 pub mod review;
 pub mod skills;
 pub mod sync;
+pub mod texts;

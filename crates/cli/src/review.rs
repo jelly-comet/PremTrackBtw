@@ -9,10 +9,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use cs2_analysis::economy;
+use cs2_analysis::impact::{SwingEvent, SwingKind, t_win_probability};
+use cs2_analysis::{duels, economy};
 use cs2_analysis::timeline::{Death, Timeline};
+use cs2_analysis::replay::Side;
 use cs2_analysis::trends::Better;
-use cs2_analysis::{MatchResult, PlayerReport, Verdict};
+use cs2_analysis::{PlayerReport, Verdict};
 use cs2_coach::{Depth, Review};
 use cs2_store::{PlayerMatch, Store};
 use serde_json::{Value, json};
@@ -21,7 +23,9 @@ use crate::history::{area_name, date, fmt};
 use crate::skills::{self, Score};
 use crate::deaths::Lesson;
 use crate::knowledge::{self, MapGuide};
-use crate::{ai, deaths, models};
+use crate::goals::Measure;
+use crate::texts::{self, Answer, Request};
+use crate::{ai, deaths, habits, models};
 
 /// A skill resting on fewer events than this in one match (say, two opening
 /// duels) is left out: it is noise, and the model would read it as a weakness.
@@ -30,7 +34,7 @@ const MIN_EVENTS: f64 = 5.0;
 const SAME_WITHIN: f64 = 0.05;
 
 /// Bump when the facts change shape or meaning, so saved reviews are redone.
-pub const FACTS_VERSION: u32 = 6;
+pub const FACTS_VERSION: u32 = 7;
 
 pub struct Facts {
     pub player: String,
@@ -51,6 +55,24 @@ pub enum Which {
     Id(i64),
 }
 
+impl Which {
+    /// The player's matches, newest first, and where this one is among them.
+    pub fn find(self, store: &Store, steamid: u64) -> Result<(Vec<PlayerMatch>, usize)> {
+        let mine = store.player_matches(steamid, None)?;
+        if mine.is_empty() {
+            bail!("no saved matches for {steamid}; run `prem-track-btw fetch` or `prem-track-btw import` first");
+        }
+        let index = match self {
+            Which::Nth(nth) => nth.checked_sub(1).context("matches are numbered from 1 (your newest)")?,
+            Which::Id(id) => mine.iter().position(|m| m.match_id == id).context("that player isn't in this match")?,
+        };
+        if index >= mine.len() {
+            bail!("there is no match {}; you have {} saved", index + 1, mine.len());
+        }
+        Ok((mine, index))
+    }
+}
+
 /// Facts for one of a player's matches, compared with the `last` matches
 /// before it and ranked against the other players in their matches. A full
 /// review also gets every round
@@ -62,15 +84,8 @@ pub fn facts(
     last: usize,
     depth: Depth,
 ) -> Result<Facts> {
-    let mine = store.player_matches(steamid, None)?;
-    if mine.is_empty() {
-        bail!("no saved matches for {steamid}; run `prem-track-btw fetch` or `prem-track-btw import` first");
-    }
-    let index = match which {
-        Which::Nth(nth) => nth.checked_sub(1).context("matches are numbered from 1 (your newest)")?,
-        Which::Id(id) => mine.iter().position(|m| m.match_id == id).context("that player isn't in this match")?,
-    };
-    let played = mine.get(index).with_context(|| format!("you only have {} saved matches", mine.len()))?;
+    let (mine, index) = which.find(store, steamid)?;
+    let played = &mine[index];
     let earlier: Vec<&PlayerReport> = mine[index + 1..].iter().take(last).map(|m| &m.report).collect();
     let others = store.lobby_reports(steamid)?;
     let scores = skills::scores(&[&played.report], &earlier, &others.reports);
@@ -81,11 +96,7 @@ pub fn facts(
         "match": {
             "map": map_name(&played.map),
             "date": date(played.played_at),
-            "result": match r.result {
-                MatchResult::Win => "win",
-                MatchResult::Loss => "loss",
-                MatchResult::Tie => "tie",
-            },
+            "result": habits::result(r),
             "score": format!("{}-{}", r.rounds_won, r.rounds_lost),
             "rounds_played": s.rounds_played,
             "kills": s.kills,
@@ -110,7 +121,7 @@ pub fn facts(
         },
         "skills": scores.iter()
             .filter(|s| s.metric.volume([&played.report]) >= MIN_EVENTS)
-            .filter_map(|s| skill(s, skills::GROUP))
+            .filter_map(|s| skill(s, "this_match", "your_average"))
             .collect::<Vec<_>>(),
         "problems_found": notes(r, Verdict::Improve),
         "strengths_found": notes(r, Verdict::Strength),
@@ -119,6 +130,10 @@ pub fn facts(
     if !sprays.is_empty() {
         json["spray_guides"] = Value::Array(sprays);
     }
+    let goals = crate::goals::in_match(store, &mine, index)?;
+    if !goals.is_empty() {
+        json["goals"] = goals.into();
+    }
     let guide = knowledge::guide(&played.map);
     let timeline = store.timeline(played.match_id)?;
     match (depth, timeline) {
@@ -126,9 +141,19 @@ pub fn facts(
             "this match was analyzed before rounds and deaths were recorded; run `prem-track-btw import` to analyze your demos again"
         ),
         (Depth::Full, Some(timeline)) => {
-            let (rounds, deaths) = timeline_facts(&timeline, steamid, guide.as_ref());
+            let mut swing = store.swing(played.match_id)?.unwrap_or_default();
+            swing.retain(|e| e.player == steamid);
+            let (rounds, deaths) = timeline_facts(&timeline, steamid, guide.as_ref(), &swing);
             json["rounds"] = rounds;
             json["deaths"] = deaths;
+            let best = best_moments(&swing);
+            if !best.is_empty() {
+                json["best_moments"] = best.into();
+            }
+            let clutches = duels::clutches(&timeline, steamid);
+            if !clutches.is_empty() {
+                json["clutches"] = clutches.iter().map(clutch).collect();
+            }
             if let Some(guide) = &guide {
                 json["map_guide"] = guide_facts(guide, timeline.deaths.iter().filter(|d| d.victim == steamid));
             }
@@ -145,8 +170,8 @@ pub fn facts(
     // A store that leaves out some of the player's matches (the app's)
     // compares with other ones than `prem-track-btw review` does: that review is kept
     // apart. When it leaves out none, the facts are the same and so is the key.
-    let scope = if store.left_out(steamid)? > 0 { "premier/" } else { "" };
-    Ok(Facts { player: r.name.clone(), compared: format!("{scope}lobbies/{last}"), played: played.clone(), json })
+    let compared = texts::scoped(store, steamid, &format!("lobbies/{last}"))?;
+    Ok(Facts { player: r.name.clone(), compared, played: played.clone(), json })
 }
 
 /// Sprays with a gun in a match before its guide is given.
@@ -180,23 +205,39 @@ pub fn map_name(map: &str) -> String {
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
-fn skill(score: &Score, group: &str) -> Option<Value> {
+/// Every skill over several matches, for a report on them: `now` against
+/// `before`, and what tracks it when it is one to work on.
+pub fn skill_facts(scores: &[Score]) -> Vec<Value> {
+    scores
+        .iter()
+        .filter_map(|s| {
+            let mut out = skill(s, "now", "before")?;
+            if skills::FAMILIES.iter().any(|f| f.metrics.contains(&s.metric.key)) {
+                out["measure"] = Measure::Metric(s.metric).key().into();
+            }
+            Some(out)
+        })
+        .collect()
+}
+
+/// A skill's value under the name `now`, against the one before it under `before`.
+fn skill(score: &Score, now: &str, before: &str) -> Option<Value> {
     let metric = score.metric;
     let you = score.you?;
     let mut out = json!({
         "skill": metric.label,
         "area": area_name(metric.area).to_lowercase(),
-        "this_match": fmt(metric, you),
+        now: fmt(metric, you),
         "better_is": match metric.better {
             Better::Higher => "higher",
             Better::Lower => "lower",
         },
     });
-    if let Some(before) = score.previous {
-        out["your_average"] = fmt(metric, before).into();
-        out["vs_your_average"] = if (you - before).abs() <= SAME_WITHIN * before.abs() {
+    if let Some(previous) = score.previous {
+        out[before] = fmt(metric, previous).into();
+        out[format!("vs_{before}")] = if (you - previous).abs() <= SAME_WITHIN * previous.abs() {
             "about the same"
-        } else if metric.improved(before, you) {
+        } else if metric.improved(previous, you) {
             "better"
         } else {
             "worse"
@@ -205,7 +246,7 @@ fn skill(score: &Score, group: &str) -> Option<Value> {
     }
     // In words: a bare "percentile: 98" gets quoted back as "98% of your shots".
     if let Some(p) = score.percentile {
-        out["rank"] = format!("{}: better than {:.0}% of {group}", skills::verdict(p).to_lowercase(), p).into();
+        out["rank"] = format!("{}: better than {:.0}% of {}", skills::verdict(p).to_lowercase(), p, skills::GROUP).into();
     }
     Some(out)
 }
@@ -214,14 +255,85 @@ fn notes(report: &PlayerReport, verdict: Verdict) -> Vec<&str> {
     report.insights.iter().filter(|i| i.verdict == verdict).map(|i| i.message.as_str()).collect()
 }
 
+/// Kills and plants worth naming, and from how many points of win
+/// probability on.
+const BEST_MOMENTS: usize = 4;
+const BEST_MOMENT_POINTS: f32 = 0.15;
+
+/// A death that takes this much win probability cost the team a lot; one
+/// that takes less than the other hardly mattered.
+const COSTLY: f64 = 0.18;
+const CHEAP: f64 = 0.08;
+
+/// A change to the team's chance of winning the round, before and after it,
+/// and in words how much that is: the model misjudges the bare numbers.
+/// A kill counts as a whole here, however the damage was shared.
+pub fn win_chance(e: &SwingEvent, side: Option<Side>) -> Option<String> {
+    let before = side_win_probability(side?, e.alive, e.planted);
+    let whole = if e.share > 0.0 { e.change / e.share } else { e.change };
+    let after = (before + f64::from(whole)).clamp(0.0, 1.0);
+    let size = match (after - before).abs() {
+        x if x >= COSTLY => "mattered a lot",
+        x if x < CHEAP => "hardly mattered",
+        _ => "mattered",
+    };
+    Some(format!("{:.0}% before, {:.0}% after: {size}", 100.0 * before, 100.0 * after))
+}
+
+/// The chance that `side` wins a round with `alive` players of its own and
+/// of the enemy's left.
+pub fn side_win_probability(side: Side, alive: (u32, u32), planted: bool) -> f64 {
+    match side {
+        Side::T => t_win_probability(alive.0, alive.1, planted),
+        Side::Ct => 1.0 - t_win_probability(alive.1, alive.0, planted),
+    }
+}
+
+/// The player's kills and plants that helped win a round the most.
+fn best_moments(swing: &[SwingEvent]) -> Vec<Value> {
+    let mut best: Vec<&SwingEvent> = swing
+        .iter()
+        .filter(|e| e.change >= BEST_MOMENT_POINTS && (e.kind == SwingKind::Plant || (e.kind == SwingKind::Kill && e.killed)))
+        .collect();
+    best.sort_by(|a, b| b.change.total_cmp(&a.change));
+    best.into_iter()
+        .take(BEST_MOMENTS)
+        .map(|e| {
+            json!({
+                "round": e.round,
+                "time": deaths::clock(e.seconds),
+                "what": if e.kind == SwingKind::Plant { "planted the bomb" } else { "got a kill" },
+                "alive": format!("{}v{}", e.alive.0, e.alive.1),
+                "raised_win_chance_by": format!("{:.0} points", 100.0 * e.change),
+            })
+        })
+        .collect()
+}
+
+fn clutch(c: &duels::Clutch) -> Value {
+    json!({
+        "round": c.round,
+        "situation": format!("1v{}", c.opponents),
+        "result": if c.won { "won" } else if c.saved { "lost, but saved the weapons" } else { "lost" },
+        "kills": c.kills,
+    })
+}
+
+/// The player's own death among `swing` that `d` is.
+pub fn swing_of<'a>(d: &Death, swing: &'a [SwingEvent]) -> Option<&'a SwingEvent> {
+    // Both times come from the same tick of the demo.
+    swing.iter().find(|e| e.kind == SwingKind::Death && e.round == d.round && (e.seconds - d.seconds).abs() < 0.05)
+}
+
 /// The player's rounds and deaths, with everyone else called "Enemy 1" or
 /// "Teammate 2": names are of no use to a review, and need not leave this
 /// computer.
-fn timeline_facts(timeline: &Timeline, me: u64, guide: Option<&MapGuide>) -> (Value, Value) {
+fn timeline_facts(timeline: &Timeline, me: u64, guide: Option<&MapGuide>, swing: &[SwingEvent]) -> (Value, Value) {
     let mut labels: HashMap<u64, String> = HashMap::new();
     let (mut teammates, mut enemies) = (0, 0);
     let mut rounds = Vec::new();
     let format = economy::Format::of(timeline);
+    let buys = economy::rounds(timeline, me).unwrap_or_default();
     for round in &timeline.rounds {
         let Some(mine) = round.players.iter().find(|p| p.steamid == me) else {
             continue;
@@ -253,6 +365,15 @@ fn timeline_facts(timeline: &Timeline, me: u64, guide: Option<&MapGuide>) -> (Va
         if let Some(seconds) = round.bomb_planted {
             entry["bomb_planted_at"] = deaths::clock(seconds).into();
         }
+        if !swing.is_empty() {
+            let points: f32 = swing.iter().filter(|e| e.round == round.number).map(|e| 100.0 * e.change).sum();
+            entry["your_swing"] = (points.round() as i32).into();
+        }
+        let mistakes = buys.iter().filter(|b| b.number == round.number).flat_map(|b| &b.mistakes);
+        let mistakes: Vec<&str> = mistakes.map(|m| m.detail.as_str()).collect();
+        if !mistakes.is_empty() {
+            entry["buy_mistakes"] = mistakes.into();
+        }
         rounds.push(entry);
     }
     let deaths: Vec<Value> = timeline
@@ -277,6 +398,9 @@ fn timeline_facts(timeline: &Timeline, me: u64, guide: Option<&MapGuide>) -> (Va
                 }
                 None => entry["killed_by"] = d.weapon.as_str().into(),
             }
+            if let Some(chance) = swing_of(d, swing).and_then(|e| win_chance(e, Side::from_short(&d.victim_side))) {
+                entry["win_chance"] = chance.into();
+            }
             entry["notes"] = deaths::notes(d).into();
             let lessons: Vec<&str> = deaths::lessons(d).into_iter().map(Lesson::label).collect();
             if !lessons.is_empty() {
@@ -292,7 +416,7 @@ fn timeline_facts(timeline: &Timeline, me: u64, guide: Option<&MapGuide>) -> (Va
 }
 
 /// The guide's note on the line of fire a death came from.
-fn angle<'a>(d: &Death, guide: Option<&'a MapGuide>) -> Option<&'a str> {
+pub fn angle<'a>(d: &Death, guide: Option<&'a MapGuide>) -> Option<&'a str> {
     guide?.angle(d.killer_place.as_deref()?, d.place.as_deref()?)
 }
 
@@ -336,7 +460,7 @@ fn counted<'a>(deaths: &[&'a Death]) -> impl Iterator<Item = &'a Death> {
 }
 
 /// `(item, count)`, most common first, ties in the order first met.
-fn tally<T: PartialEq>(items: impl Iterator<Item = T>) -> Vec<(T, usize)> {
+pub(crate) fn tally<T: PartialEq>(items: impl Iterator<Item = T>) -> Vec<(T, usize)> {
     let mut out: Vec<(T, usize)> = Vec::new();
     for item in items {
         match out.iter_mut().find(|(t, _)| *t == item) {
@@ -386,20 +510,27 @@ fn where_you_died(deaths: &[&Death], guide: Option<&MapGuide>) -> Value {
                 .collect::<Vec<_>>(),
         });
         if let Some(guide) = guide {
-            if let Some(about) = guide.places.get(place) {
-                entry["about"] = about.what.as_str().into();
-            }
-            if let Some(advice) = guide.advice(place, side) {
-                entry["advice"] = advice.into();
-            }
-            let usual = from.first().filter(|(_, n)| *n >= PATTERN_DEATHS);
-            if let Some(angle) = usual.and_then(|(from, _)| guide.angle(from, place)) {
-                entry["angle"] = angle.into();
-            }
+            add_guide_notes(&mut entry, guide, place, side, &from);
         }
         entry
     });
     spots.collect::<Vec<_>>().into()
+}
+
+/// Add what the map guide says about `place` to an entry on the deaths
+/// there: what it is, how to play it on `side`, and the line of fire most of
+/// them came through (`from`: where the killers stood, most first).
+pub fn add_guide_notes(entry: &mut Value, guide: &MapGuide, place: &str, side: &str, from: &[(&str, usize)]) {
+    if let Some(about) = guide.places.get(place) {
+        entry["about"] = about.what.as_str().into();
+    }
+    if let Some(advice) = guide.advice(place, side) {
+        entry["advice"] = advice.into();
+    }
+    let usual = from.first().filter(|(_, n)| *n >= PATTERN_DEATHS);
+    if let Some(angle) = usual.and_then(|(from, _)| guide.angle(from, place)) {
+        entry["angle"] = angle.into();
+    }
 }
 
 /// What writes a review: a model file run on this computer with llama.cpp
@@ -510,14 +641,15 @@ pub fn model_title(key: &str) -> String {
 }
 
 /// A review and where it came from.
-pub struct Written {
-    pub review: Review,
-    /// The name it is saved under; see [`model_title`].
-    pub model: String,
-    /// Unix seconds.
-    pub created_at: i64,
-    /// Numbers in the review that aren't in the facts it was written from.
-    pub unsupported: Vec<String>,
+pub type Written = texts::Written<Review>;
+
+impl Answer for Review {
+    fn texts(&self) -> Vec<&str> {
+        let focus = self.focus.iter().flat_map(|f| [&f.title, &f.evidence, &f.advice]);
+        let rewatch = self.rewatch.iter().map(|r| &r.why);
+        let all = [&self.summary].into_iter().chain(focus).chain(&self.strengths).chain(rewatch).chain(&self.plan);
+        all.map(String::as_str).collect()
+    }
 }
 
 fn key<'a>(facts: &'a Facts, model: &'a str, version: &'a str) -> cs2_store::ReviewKey<'a> {
@@ -544,49 +676,25 @@ fn version(engine: &Engine) -> String {
 /// The review `engine` already wrote for these facts, if it is saved.
 pub fn saved(store: &Store, facts: &Facts, engine: &Engine) -> Result<Option<Written>> {
     let name = engine.key();
-    let Some(saved) = store.review(key(facts, &name, &version(engine)))? else {
-        return Ok(None);
-    };
-    let review: Review = serde_json::from_str(&saved.review).context("reading the saved review")?;
-    // Check against the facts it was written from: ranks shift as matches are added.
-    let written_from: Value = serde_json::from_str(&saved.facts).context("reading the saved review's facts")?;
-    let unsupported = cs2_coach::unsupported_numbers(&review, &written_from);
-    Ok(Some(Written { review, model: name, created_at: saved.created_at, unsupported }))
+    let saved = store.review(key(facts, &name, &version(engine)))?;
+    saved.map(|s| Written::read(&s, name, "review")).transpose()
 }
 
 /// Have `engine` write a review of these facts, and save it. `facts` must be
 /// of the engine's [`Engine::depth`]. `on_text` is called with each piece of
 /// the answer as the model writes it.
 pub fn write(store: &Store, facts: &Facts, engine: &Engine, on_text: impl FnMut(&str)) -> Result<Written> {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let reference = match engine.depth {
-        Depth::Full => Some(knowledge::reference(&crate::local::knowledge_dir()?)),
-        Depth::Brief => None,
+    let request = Request {
+        instructions: cs2_coach::instructions(engine.depth),
+        facts: &facts.json,
+        schema: cs2_coach::schema(engine.depth),
+        max_tokens: cs2_coach::max_tokens(engine.depth),
+        knowledge: true,
     };
-    let review = local_review(engine, facts, reference.as_deref(), now.subsec_nanos(), on_text)?;
+    let review: Review = texts::ask(engine, &request, on_text)?;
     let name = engine.key();
     store.save_review(key(facts, &name, &version(engine)), &serde_json::to_string(&review)?, &facts.json.to_string())?;
-    let unsupported = cs2_coach::unsupported_numbers(&review, &facts.json);
-    Ok(Written { review, model: name, created_at: now.as_secs() as i64, unsupported })
-}
-
-/// The model is loaded for this one review and unloaded again, which frees
-/// its memory. A new `seed` each time gives a different review of the same facts.
-#[cfg(feature = "ai")]
-fn local_review(
-    engine: &Engine,
-    facts: &Facts,
-    notes: Option<&str>,
-    seed: u32,
-    on_text: impl FnMut(&str),
-) -> Result<Review> {
-    let options = cs2_coach::Options { seed, context: engine.context, ..Default::default() };
-    cs2_coach::Coach::load(&engine.path, options)?.review(&facts.json, engine.depth, notes, on_text)
-}
-
-#[cfg(not(feature = "ai"))]
-fn local_review(_: &Engine, _: &Facts, _: Option<&str>, _: u32, _: impl FnMut(&str)) -> Result<Review> {
-    bail!("{NO_LLAMA}")
+    Ok(Written::new(review, name, &facts.json))
 }
 
 #[cfg(test)]
@@ -619,7 +727,7 @@ mod tests {
                 Death { round: 2, victim: 2, killer: Some(3), ..Default::default() },
             ],
         };
-        let (rounds, deaths) = timeline_facts(&timeline, 1, None);
+        let (rounds, deaths) = timeline_facts(&timeline, 1, None, &[]);
         assert_eq!(rounds.as_array().map(Vec::len), Some(1));
         assert_eq!(rounds[0]["result"], "lost");
         assert_eq!((rounds[0]["team_equipment"].as_i64(), rounds[0]["enemy_equipment"].as_i64()), (Some(1500), Some(4000)));
@@ -629,6 +737,25 @@ mod tests {
         assert_eq!((deaths[0]["killed_by"].as_str(), deaths[0]["time"].as_str()), (Some("Enemy 1"), Some("0:42")));
         assert_eq!(deaths[0]["alive"], "2v1");
         assert!(deaths[0]["notes"].as_array().is_some_and(|n| n.iter().any(|x| x == "not traded")));
+    }
+
+    #[test]
+    fn deaths_say_what_they_cost() {
+        let death = Death { round: 2, seconds: 42.4, victim: 1, victim_side: "CT".into(), killer: Some(3), ..Default::default() };
+        let timeline = Timeline {
+            rounds: vec![RoundInfo { number: 2, players: vec![player(1, "CT", 800), player(3, "T", 800)], ..Default::default() }],
+            deaths: vec![death.clone()],
+        };
+        let change = |kind, seconds, change| SwingEvent { player: 1, round: 2, seconds, kind, alive: (2, 2), change, killed: true, ..Default::default() };
+        let swing = [change(SwingKind::Kill, 10.0, 0.25), change(SwingKind::Death, 42.4, -0.30), change(SwingKind::Kill, 50.0, 0.05)];
+        let (rounds, deaths) = timeline_facts(&timeline, 1, None, &swing);
+        assert_eq!(rounds[0]["your_swing"], 0);
+        // An even 2v2 is a little better than even for CT.
+        assert_eq!(deaths[0]["win_chance"], "51% before, 21% after: mattered a lot");
+        assert!(swing_of(&Death { seconds: 41.0, ..death }, &swing).is_none(), "another death");
+        let best = best_moments(&swing);
+        assert_eq!(best.len(), 1, "small ones aren't worth naming");
+        assert_eq!((best[0]["time"].as_str(), best[0]["raised_win_chance_by"].as_str()), (Some("0:10"), Some("25 points")));
     }
 
     #[test]
@@ -650,7 +777,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let (rounds, _) = timeline_facts(&timeline, 1, None);
+        let (rounds, _) = timeline_facts(&timeline, 1, None, &[]);
         let buys: Vec<(&str, &str)> =
             rounds.as_array().unwrap().iter().map(|r| (r["team_buy"].as_str().unwrap(), r["enemy_buy"].as_str().unwrap())).collect();
         assert_eq!(
@@ -698,7 +825,7 @@ mod tests {
     fn deaths_get_lessons_and_the_guides_angle() {
         let mirage = knowledge::guide("de_mirage").unwrap();
         let timeline = Timeline { deaths: vec![on_a(3)], ..Default::default() };
-        let (_, deaths) = timeline_facts(&timeline, 1, Some(&mirage));
+        let (_, deaths) = timeline_facts(&timeline, 1, Some(&mirage), &[]);
         assert_eq!(deaths[0]["lessons"], json!(["no teammate close enough to trade you"]));
         assert_eq!(deaths[0]["angle"].as_str(), mirage.angle("Palace Interior", "Bombsite A"));
         let guide = guide_facts(&mirage, timeline.deaths.iter());
@@ -728,6 +855,17 @@ mod tests {
         assert_eq!(spots[0]["advice"].as_str(), mirage.advice("Bombsite A", "CT"));
         assert!(spots[0]["angle"].is_string());
         assert!(where_you_died(&mine, None)[0]["advice"].is_null(), "no guide, no notes");
+    }
+
+    #[test]
+    fn every_text_of_a_review_is_checked() -> Result<()> {
+        let review: Review = serde_json::from_value(json!({
+            "summary": "1", "strengths": ["5"], "plan": ["7"],
+            "focus": [{ "area": "aim", "title": "2", "evidence": "3", "advice": "4" }],
+            "rewatch": [{ "round": 8, "time": "0:09", "why": "6" }],
+        }))?;
+        assert_eq!(review.texts(), ["1", "2", "3", "4", "5", "6", "7"]);
+        Ok(())
     }
 
     #[test]

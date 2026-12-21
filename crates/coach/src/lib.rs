@@ -11,7 +11,7 @@ mod review;
 
 #[cfg(feature = "local")]
 pub use engine::{Coach, Options};
-pub use review::{Depth, Focus, PROMPT_VERSION, Review, Rewatch, prompt, schema, unsupported_numbers};
+pub use review::{Depth, Focus, PROMPT_VERSION, Review, Rewatch, instructions, max_tokens, prompt, schema, unsupported};
 
 /// The longest prompt and answer together, in tokens, unless set otherwise.
 /// A full review's prompt comes to 7,000 tokens for a short match and 12,700

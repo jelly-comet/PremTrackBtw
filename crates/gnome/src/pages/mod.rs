@@ -1,7 +1,9 @@
 //! The main window's tabs, plus the match page pushed on top of them.
 
+mod ai_panel;
 mod ai_review;
 pub mod areas;
+mod coach;
 pub mod coaching;
 pub mod compare;
 pub mod crosshair;

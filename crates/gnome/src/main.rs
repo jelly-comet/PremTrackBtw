@@ -149,6 +149,8 @@ pub struct App {
     /// sync's progress whatever the window's width.
     match_banners: RefCell<Vec<glib::WeakRef<adw::Banner>>>,
     syncing: Cell<bool>,
+    /// The app itself wrote something the pages already show (see [`App::wrote`]).
+    own_write: Cell<bool>,
     player_list: gtk::ListBox,
     pages: Vec<Page>,
     summary: Cached<u64, Summary>,
@@ -351,6 +353,7 @@ impl App {
             sync_step: Cell::new(None),
             match_banners: RefCell::default(),
             syncing: Cell::new(false),
+            own_write: Cell::new(false),
             downloads: RefCell::default(),
             models_in_use: Cell::new(0),
             moving_models: Cell::new(false),
@@ -687,9 +690,17 @@ impl App {
                         continue;
                     }
                 };
+                let own_write = app.own_write.take();
                 if app.syncing.get() {
                     // Start counting again once the sync is done.
                     (seen, changed) = (None, false);
+                    continue;
+                }
+                if own_write {
+                    // Its own write is no change to show. One from outside
+                    // that was seen before it still is: `changed` stays, and
+                    // the next round reloads for it.
+                    seen = None;
                     continue;
                 }
                 if seen.is_some_and(|s| s != version) {
@@ -701,6 +712,12 @@ impl App {
                 seen = Some(version);
             }
         });
+    }
+
+    /// The app wrote something to the database that no other page shows, a
+    /// coach's text or a goal: that is no reason to build every tab again.
+    pub fn wrote(&self) {
+        self.own_write.set(true);
     }
 
     /// Forget everything read from the database and render the visible tab again.

@@ -33,6 +33,11 @@ prem-track-btw skills                      # percentile per skill and your focus
 prem-track-btw compare                     # vs the other players in your own matches
 prem-track-btw deaths                      # how you died in your newest match, death by death
 prem-track-btw review                      # an AI coach's review of your newest match (see "AI review")
+prem-track-btw coach                       # what to work on, from your last matches together
+prem-track-btw goals                       # what you track from that report, and whether it gets better
+prem-track-btw explain 12                  # what decided round 12 of your newest match
+prem-track-btw brief mirage                # how to play your next match on a map
+prem-track-btw ask "why do I lose my T sides?"   # a question about your matches
 prem-track-btw model pull                  # the AI model suggested for your graphics card
 prem-track-btw compare --vs donk           # vs one player's stored matches
 
@@ -157,7 +162,9 @@ third-newest). The model runs on this computer with
 [llama.cpp](https://github.com/ggml-org/llama.cpp), so nothing leaves it. It
 gets the match's stats, every skill against your earlier matches (`--last`)
 and its rank among the players in your matches (as in `prem-track-btw skills`), every
-round, and every one of your deaths as `prem-track-btw deaths` shows them. It writes:
+round, and every one of your deaths as `prem-track-btw deaths` shows them, with how far
+each moved your team's chance of winning the round, your buy mistakes, your
+clutches and your best moments. It writes:
 
 - a summary of how the match went;
 - two to four things to work on, each with the rounds it showed in, the facts
@@ -176,6 +183,31 @@ prem-track-btw review --model gemma-12b-q3   # another model, or the path of a .
 
 Other players appear as "Enemy 1" or "Teammate 2"; their names aren't in
 the facts. Numbers in a review that aren't in the facts are flagged below it.
+
+**Beyond one match.** The same model does four more things. Like a review,
+each is written from facts the program counts, which `--facts` prints; the
+model only picks what matters and puts it into words. All but answers are
+saved, and `--fresh` writes a new one.
+
+- `prem-track-btw coach` looks for what repeats over your last 10 matches
+  (`--last`): up to three things to work on, each with rounds that show it.
+- `prem-track-btw goals track 1` makes the report's first priority a goal. It
+  is measured by one number, such as the share of your deaths with nobody
+  close enough to trade you. After 5 more matches the program (not the model)
+  says whether it got better, against your 10 matches before. Reviews and reports
+  take your goals into account. Up to 3 at a time; `goals close 1` ends one.
+- `prem-track-btw explain 12 3` explains round 12 of your third-newest match from
+  its demo: what happened, the moment that moved the win chance most, and
+  what you could have done with what you could know then.
+- `prem-track-btw brief mirage` is a short plan for both sides of a map, from
+  your matches there, your spots in the profile and the map guide.
+- `prem-track-btw ask "…"` answers a question. The model first picks up to three
+  lookups from a fixed list (how or where you die, your buys, one round, …),
+  the program runs them, and the model answers from what they give. It says
+  below the answer what was looked at.
+
+A small model can still misread its facts: check a claim against the rounds
+it names.
 
 **Models.** Three are known to write full reviews, all Gemma 4 from unsloth
 on Hugging Face:
@@ -270,7 +302,10 @@ cargo install --path crates/cli --no-default-features            # no AI reviews
 Reviews are saved in the match database per model and comparison, so asking
 again shows the saved one at once.
 
-The desktop app shows the same on a match's page, in an **AI review** group
+The desktop app has the report, your goals and questions on its **Coaching**
+tab, a briefing under each map on **Maps**, and **Explain** in the 2D replay.
+Nothing is written until you ask for it, since it uses the graphics card.
+It shows reviews on a match's page, in an **AI review** group
 for the player picked: the saved review, or a button to write one. A dropdown
 in the group's header picks another installed model for that match; each
 model keeps its own review of a match. Downloading models, adding your own,
@@ -305,7 +340,8 @@ a bottom tab bar in narrow windows. Its tabs:
   Pick a map for a heatmap of where you got your kills and where you died,
   filterable by side (and by level on Nuke, Train and Vertigo), with the
   places you die and kill in most. Matches saved before positions were
-  recorded get them at the next sync.
+  recorded get them at the next sync. A **briefing** for your next match on
+  the map is written on request.
 - **Weapons:** every gun you used, over all your matches: kills, headshot
   kills, accuracy, damage, and where your hits landed (head, chest, stomach,
   arms, legs). Under it, **recoil control**: for the automatic guns you pick,
@@ -334,6 +370,10 @@ a bottom tab bar in narrow windows. Its tabs:
   dashed line is the average of the other players in your matches.
 - **Compare:** your recent matches next to the players in your matches, or
   one player, with a dot per baseline on each row.
+- **Coaching:** the coach's **report** with your goals (**Track** makes a
+  priority one), questions to **ask** about your matches, and your
+  **profile**, which full reviews read. Rounds the coach names open in the
+  2D replay.
 
 On a match page, each round an AI review says to rewatch opens a **2D replay**
 of that round on the map's radar, starting at the review's time. It shows
@@ -343,7 +383,9 @@ scrolling zooms, dragging pans and a double-click shows the whole map. On Nuke,
 Train and Vertigo it shows the level you are on. **Copy for CS2** copies a
 console command (`playdemo <demo> start=<tick>`) to paste into CS2's console;
 the button then copies `spec_player "<you>"`, to paste once the demo plays, so
-you watch the same moment through your own eyes.
+you watch the same moment through your own eyes. **Explain** has the model
+tell what happened in the round, under the map; clicking the turning point or
+a piece of advice jumps to it.
 Radar images come from awpy-data (`images.zip`, ~3 MB) and are downloaded the
 first time you open a replay, or with `prem-track-btw maps update`.
 
