@@ -1,7 +1,6 @@
 //! One page per skill area (Impact, Positioning, Aim, Movement, Utility):
 //! its focus areas with what to practise, a percentile per metric against a
-//! group of players over your last matches, and a chart per metric over every
-//! saved match.
+//! group of players and a chart per metric, both over your last matches.
 
 use std::rc::Rc;
 
@@ -130,16 +129,20 @@ fn render(app: Rc<App>, area: Area) -> LocalFuture<Result<gtk::Widget>> {
         }
 
         content.append(&ui::section_title("Trends"));
-        if s.matches.len() < 2 {
+        // As many matches as the stats count, newest first.
+        let shown = &s.matches[..s.matches.len().min(last)];
+        if shown.len() < 2 {
             content.append(&ui::styled(
-                &format!("Trends need at least 2 matches; you have {}.", s.matches.len()),
+                &format!("Trends need at least 2 matches; you have {}.", shown.len()),
                 &["dim-label"],
             ));
             return Ok(ui::page(&content, 1300).upcast());
         }
+        // A point's average also counts the matches just before it, older
+        // ones included: the line starts at the first match shown.
         let mut about = format!(
-            "All {} matches, oldest to newest. Lines are the average of {} matches; dots are single matches.",
-            s.matches.len(),
+            "Your last {} matches, oldest to newest. Lines are the average of {} matches up to each one; dots are single matches.",
+            shown.len(),
             data::ROLLING
         );
         if reference.is_some() {
@@ -148,14 +151,21 @@ fn render(app: Rc<App>, area: Area) -> LocalFuture<Result<gtk::Widget>> {
         content.append(&ui::styled(&about, &["dim-label"]));
         let charts = ui::flow();
         for metric in METRICS.iter().filter(|m| m.area == area) {
-            ui::flow_add(&charts, &trend_card(&s, metric, reference.as_ref()), 300);
+            ui::flow_add(&charts, &trend_card(&s, shown, metric, reference.as_ref()), 300);
         }
         content.append(&charts);
         Ok(ui::page(&content, 1300).upcast())
     })
 }
 
-fn trend_card(s: &data::Summary, metric: &'static cs2_analysis::trends::Metric, reference: Option<&data::Group>) -> gtk::Box {
+/// One metric's chart over `shown`, newest first; the headline is your
+/// latest value or the average of your last [`data::ROLLING`] matches.
+fn trend_card(
+    s: &data::Summary,
+    shown: &[data::MatchRow],
+    metric: &'static cs2_analysis::trends::Metric,
+    reference: Option<&data::Group>,
+) -> gtk::Box {
     let card = ui::card();
     let head = ui::hbox(8);
     let t = ui::styled(metric.label, &["heading"]);
@@ -173,8 +183,7 @@ fn trend_card(s: &data::Summary, metric: &'static cs2_analysis::trends::Metric, 
         &["caption", "dim-label"],
     ));
     // Oldest first.
-    let points: Vec<Point> = s
-        .matches
+    let points: Vec<Point> = shown
         .iter()
         .rev()
         .map(|m| Point {

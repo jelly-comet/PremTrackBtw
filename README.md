@@ -282,9 +282,9 @@ a bottom tab bar in narrow windows. Its six tabs:
   recorded get them at the next sync.
 - **Impact, Positioning, Aim, Movement, Utility:** a page per skill area.
   Each has that area's focus areas with practice advice (weakest first), a
-  percentile for each of its skills against the players in your matches over
-  your last matches, and a trend chart per skill over every saved match: the
-  line is the average of the last 5 matches at each point, dots are single
+  percentile for each of its skills against the players in your matches, and
+  a trend chart per skill, both over your last matches: the line is the
+  average of the last 5 matches at each point, dots are single
   matches (win rate has a win/loss strip). Hover for a match's values. The
   dashed line is the average of the other players in your matches.
 - **Compare:** your recent matches next to the players in your matches, or
