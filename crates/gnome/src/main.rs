@@ -46,26 +46,47 @@ type Render = fn(Rc<App>) -> LocalFuture<Result<gtk::Widget>>;
 /// Something read from the database, and what it was read for.
 type Cached<K, V> = RefCell<Option<(K, Rc<V>)>>;
 
-/// The tabs, in the sidebar's order: name, title, icon and what renders it.
-/// The skill areas' tabs sit together, under a heading.
-const TABS: [(&str, &str, &str, Render); 10] = [
-    ("overview", "Overview", "go-home-symbolic", pages::overview::render),
-    ("matches", "Matches", "view-list-symbolic", pages::matches::render),
-    ("maps", "Maps", "mark-location-symbolic", pages::maps::render),
-    ("weapons", "Weapons", "prem-track-weapons-symbolic", pages::weapons::render),
-    ("crosshair", "Crosshair", "prem-track-crosshair-symbolic", pages::crosshair::render),
+/// A sidebar tab: its name (as the settings save it), title, icon and what
+/// renders it.
+struct Tab {
+    name: &'static str,
+    title: &'static str,
+    icon: &'static str,
+    render: Render,
+    /// Under the sidebar's Skills heading.
+    skill: bool,
+}
+
+const fn tab(name: &'static str, title: &'static str, icon: &'static str, render: Render) -> Tab {
+    Tab { name, title, icon, render, skill: false }
+}
+
+const fn skill_tab(name: &'static str, title: &'static str, icon: &'static str, render: Render) -> Tab {
+    Tab { skill: true, ..tab(name, title, icon, render) }
+}
+
+const fn area_tab(page: SkillPage, render: Render) -> Tab {
+    skill_tab(page.tab(), page.title(), page.icon(), render)
+}
+
+/// The tabs, in the sidebar's order. The skill tabs sit together, under a heading.
+const TABS: [Tab; 11] = [
+    tab("overview", "Overview", "go-home-symbolic", pages::overview::render),
+    tab("matches", "Matches", "view-list-symbolic", pages::matches::render),
+    tab("maps", "Maps", "mark-location-symbolic", pages::maps::render),
+    tab("weapons", "Weapons", "prem-track-weapons-symbolic", pages::weapons::render),
+    tab("crosshair", "Crosshair", "prem-track-crosshair-symbolic", pages::crosshair::render),
     area_tab(SkillPage::Impact, |app| pages::areas::render(app, SkillPage::Impact)),
     area_tab(SkillPage::Aim, |app| pages::areas::render(app, SkillPage::Aim)),
     area_tab(SkillPage::Utility, |app| pages::areas::render(app, SkillPage::Utility)),
-    ("compare", "Compare", "prem-track-compare-symbolic", pages::compare::render),
-    ("coaching", "Coaching", "document-edit-symbolic", pages::coaching::render),
+    skill_tab("economy", "Economy", pages::economy::ICON, pages::economy::render),
+    tab("compare", "Compare", "prem-track-compare-symbolic", pages::compare::render),
+    tab("coaching", "Coaching", "document-edit-symbolic", pages::coaching::render),
 ];
-const fn area_tab(page: SkillPage, render: Render) -> (&'static str, &'static str, &'static str, Render) {
-    (page.tab(), page.title(), page.icon(), render)
-}
 
-fn is_area_tab(i: usize) -> bool {
-    TABS.get(i).is_some_and(|t| pages::areas::PAGES.iter().any(|p| p.tab() == t.0))
+/// Whether tab `i` is under the Skills heading.
+fn is_skill_tab(i: usize) -> bool {
+    TABS.get(i).is_some_and(|t| t.skill)
 }
 
 fn main() -> glib::ExitCode {
@@ -170,8 +191,8 @@ impl App {
 
         let stack = adw::ViewStack::builder().vexpand(true).build();
         let pages = TABS
-            .into_iter()
-            .map(|(name, _, _, render)| {
+            .iter()
+            .map(|&Tab { name, render, .. }| {
                 let bin = adw::Bin::new();
                 stack.add_named(&bin, Some(name));
                 Page { name, bin, render, dirty: Cell::new(true), generation: Cell::new(0) }
@@ -181,20 +202,20 @@ impl App {
         // The tabs in a sidebar, as GNOME Settings has them.
         let sidebar_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
         sidebar_list.add_css_class("navigation-sidebar");
-        for (_, title, icon, _) in TABS {
-            sidebar_list.append(&sidebar_row(title, icon, 16));
+        for t in &TABS {
+            sidebar_list.append(&sidebar_row(t.title, t.icon, 16));
         }
-        // The skill areas under a heading, set apart from the tabs after them.
+        // The skill tabs under a heading, set apart from the tabs after them.
         sidebar_list.set_header_func(|row, _| {
             let i = row.index() as usize;
-            let after_area = i > 0 && is_area_tab(i - 1);
-            let header: Option<gtk::Widget> = if is_area_tab(i) && !after_area {
+            let after_skill = i > 0 && is_skill_tab(i - 1);
+            let header: Option<gtk::Widget> = if is_skill_tab(i) && !after_skill {
                 let l = ui::styled("Skills", &["caption-heading", "dim-label"]);
                 l.set_margin_start(12);
                 l.set_margin_top(12);
                 l.set_margin_bottom(4);
                 Some(l.upcast())
-            } else if !is_area_tab(i) && after_area {
+            } else if !is_skill_tab(i) && after_skill {
                 let s = gtk::Separator::new(gtk::Orientation::Horizontal);
                 s.set_margin_top(6);
                 s.set_margin_bottom(6);
@@ -345,8 +366,8 @@ impl App {
             content_page,
             move |stack: &adw::ViewStack| {
                 let name = stack.visible_child_name();
-                let Some(i) = TABS.iter().position(|t| Some(t.0) == name.as_deref()) else { return };
-                content_page.set_title(TABS[i].1);
+                let Some(i) = TABS.iter().position(|t| Some(t.name) == name.as_deref()) else { return };
+                content_page.set_title(TABS[i].title);
                 sidebar_list.select_row(sidebar_list.row_at_index(i as i32).as_ref());
             }
         );
@@ -371,8 +392,8 @@ impl App {
             #[weak(rename_to = split)]
             app.split,
             move |_, row| {
-                if let Some((name, ..)) = TABS.get(row.index() as usize) {
-                    stack.set_visible_child_name(name);
+                if let Some(t) = TABS.get(row.index() as usize) {
+                    stack.set_visible_child_name(t.name);
                 }
                 split.set_show_content(true);
             }

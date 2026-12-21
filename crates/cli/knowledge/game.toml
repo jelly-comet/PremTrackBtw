@@ -4,8 +4,8 @@
 #
 # Each topic says what it is (`what`), then how to play it: `play` for both
 # sides, `t` and `ct` for one. The economy topics named "Pistol round",
-# "Eco", "Force buy" and "Full buy" are also the words each round's buy is
-# labelled with in the facts.
+# "Eco", "Semi-eco", "Force buy" and "Full buy" are also the words each
+# round's buy is labelled with in the facts (`cs2_analysis::economy::Buy`).
 #
 # No numbers anywhere: a review must take every number from the match. Prices
 # and money amounts change with patches, so the guide says what is cheaper or
@@ -22,6 +22,12 @@ what = "A round where a team buys little or nothing to save money for a full buy
 play = "Play the round for what it can still win: get close, fight together, and go for kills that take the enemy's rifles. Don't buy half a loadout each: saving is the point of the round. Pick up a dead enemy's rifle and survive with it if you can."
 t = "Rush or hit one site together, or take close angles where a pistol beats a rifle. Spread out, the rifles win the fights at range."
 ct = "Stack where the Ts are likely to come and hold close corners and off angles, so they reach you before your pistol is outranged. Kills that drop rifles are worth more than holding the site."
+
+[economy."Semi-eco"]
+what = "A cheap buy short of a force: armour with a better pistol, or a cheap SMG, while most of the money is kept for the next round. Also called a half eco."
+play = "Spend only what still leaves a full buy for the next round. Armour and a pistol upgrade make an eco dangerous up close: play it like an eco, together and at close range, and pick up what the enemy drops."
+t = "Hit one site fast with pistols and armour, or take close fights where the rifles can't use their range."
+ct = "Stack close angles together and use the armour to win the first fights before the rifles reach you."
 
 [economy."Force buy"]
 what = "Buying the best weapons a team can afford when it cannot afford a full buy: armour with cheaper rifles, SMGs, shotguns or strong pistols. Also called a half buy."

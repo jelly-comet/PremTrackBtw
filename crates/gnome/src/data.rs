@@ -102,30 +102,7 @@ pub fn summary(db: &Path, steamid: u64) -> Result<Summary> {
     })
 }
 
-/// A stored match, and which of its two teams (0 or 1) each player was on
-/// (empty for matches analyzed before rounds were recorded).
-pub fn stored_match(db: &Path, id: i64) -> Result<(StoredMatch, Teams)> {
-    let store = open(db)?;
-    let m = store.stored_match(id)?.with_context(|| format!("no match {id}"))?;
-    let teams = store.timeline(id)?.map(|t| teams(&t)).unwrap_or_default();
-    Ok((m, teams))
-}
-
 pub type Teams = std::collections::HashMap<u64, u8>;
-
-/// Teams swap sides at half time, so follow the players: whoever shares a
-/// side with a player already placed is on that player's team.
-fn teams(timeline: &cs2_analysis::timeline::Timeline) -> Teams {
-    let mut teams = Teams::new();
-    for round in &timeline.rounds {
-        let anchor = round.players.iter().find_map(|p| Some((p.side.as_str(), *teams.get(&p.steamid)?)));
-        let (side, team) = anchor.unwrap_or(("T", 0));
-        for p in &round.players {
-            teams.entry(p.steamid).or_insert(if p.side == side { team } else { 1 - team });
-        }
-    }
-    teams
-}
 
 pub fn players(db: &Path) -> Result<Vec<KnownPlayer>> {
     open(db)?.players("", 200)
@@ -603,6 +580,63 @@ pub fn weapons(db: &Path, steamid: u64) -> Result<Weapons> {
         patterns: store.recoil()?,
         missing: Missing::of(&store, matches.iter().filter(|m| before_weapons(m)))?,
     })
+}
+
+/// One match's rounds, by what you bought in them.
+pub struct EconomyMatch {
+    pub match_id: i64,
+    pub map: String,
+    pub played_at: i64,
+    pub rounds: Vec<cs2_analysis::economy::RoundBuy>,
+}
+
+pub struct Economy {
+    /// Your matches with buys recorded, newest first: as many as the page
+    /// shows and compares with.
+    pub matches: Vec<EconomyMatch>,
+    /// How many of them are your last ones; the rest are only compared with.
+    pub recent: usize,
+    pub baseline: Option<skills::Baseline>,
+    /// Of the matches read for those, the ones without buys.
+    pub missing: Missing,
+}
+
+impl Economy {
+    pub fn recent(&self) -> &[EconomyMatch] {
+        &self.matches[..self.recent]
+    }
+
+    /// What the last matches are compared with, as the Overview does.
+    pub fn compared(&self) -> Option<&[EconomyMatch]> {
+        self.baseline.map(|b| &self.matches[b.range()])
+    }
+}
+
+/// Your last `last` matches with buys and what they're compared with. Reads
+/// timelines newest first, only until it has those.
+pub fn economy(db: &Path, steamid: u64, last: usize) -> Result<Economy> {
+    let store = open(db)?;
+    let mut matches = Vec::new();
+    let mut without = Vec::new();
+    for m in store.player_matches(steamid, None)? {
+        if matches.len() == 2 * last {
+            break;
+        }
+        match store.timeline(m.match_id)?.and_then(|t| cs2_analysis::economy::rounds(&t, steamid)) {
+            Some(rounds) => matches.push(EconomyMatch { match_id: m.match_id, map: m.map, played_at: m.played_at, rounds }),
+            None => without.push(m),
+        }
+    }
+    let baseline = skills::Baseline::of(matches.len(), last);
+    Ok(Economy { recent: matches.len().min(last), baseline, matches, missing: Missing::of(&store, &without)? })
+}
+
+/// A stored match and its rounds (`None` for matches analyzed before rounds
+/// were recorded).
+pub fn stored_match(db: &Path, id: i64) -> Result<(StoredMatch, Option<cs2_analysis::timeline::Timeline>)> {
+    let store = open(db)?;
+    let m = store.stored_match(id)?.with_context(|| format!("no match {id}"))?;
+    Ok((m, store.timeline(id)?))
 }
 
 #[cfg(test)]

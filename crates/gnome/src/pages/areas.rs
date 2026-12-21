@@ -26,8 +26,6 @@ pub enum SkillPage {
     Utility,
 }
 
-pub const PAGES: [SkillPage; 3] = [SkillPage::Impact, SkillPage::Aim, SkillPage::Utility];
-
 impl SkillPage {
     /// The page that shows `area`.
     pub const fn of(area: Area) -> Self {

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod crosshair;
 pub mod duels;
+pub mod economy;
 pub mod engagements;
 pub mod guns;
 pub mod impact;
@@ -32,7 +33,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 14;
+pub const ANALYSIS_VERSION: i32 = 15;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -183,9 +184,11 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     let stats = parser.player_stats_from(events, inputs.rounds(), true);
 
     // A second pass reads player state at every shot, just before every
-    // death, and at the start of every round (to know each player's side).
+    // death, and when every round goes live (to know each player's side and
+    // buy) and starts (their cash before buying).
     let mut ticks = metrics::snapshot_ticks(&events.shots, &events.kills);
     ticks.extend(rounds.iter().map(|r| timeline::live_tick(r)));
+    ticks.extend(rounds.iter().filter_map(|r| r.start_tick));
     let snapshots: HashMap<(i32, u64), awpy::PlayerState> = parser
         .snapshots_query(None, &ticks, 0, i32::MAX)
         .context("reading player snapshots")?

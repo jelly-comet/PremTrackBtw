@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
+use cs2_analysis::economy;
 use cs2_analysis::timeline::{Death, Timeline};
 use cs2_analysis::trends::Better;
 use cs2_analysis::{MatchResult, PlayerReport, Verdict};
@@ -19,7 +20,7 @@ use serde_json::{Value, json};
 use crate::history::{area_name, date, fmt};
 use crate::skills::{self, Score};
 use crate::deaths::Lesson;
-use crate::knowledge::{self, ECO, FORCE_BUY, FULL_BUY, MapGuide, PISTOL_ROUND};
+use crate::knowledge::{self, MapGuide};
 use crate::{ai, deaths, models};
 
 /// A skill resting on fewer events than this in one match (say, two opening
@@ -220,24 +221,14 @@ fn timeline_facts(timeline: &Timeline, me: u64, guide: Option<&MapGuide>) -> (Va
     let mut labels: HashMap<u64, String> = HashMap::new();
     let (mut teammates, mut enemies) = (0, 0);
     let mut rounds = Vec::new();
-    let mut previous_side = None;
+    let format = economy::Format::of(timeline);
     for round in &timeline.rounds {
         let Some(mine) = round.players.iter().find(|p| p.steamid == me) else {
             continue;
         };
-        // Each team's equipment, all told, and its buy.
-        let team = |same_side: bool| {
-            let players = round.players.iter().filter(|p| (p.side == mine.side) == same_side);
-            let (total, count) = players.fold((0, 0), |(total, n), p| (total + p.equipment, n + 1));
-            (total, buy(total, count))
-        };
-        // The first round on a side, of the match or after the switch, when
-        // nobody has more than the starting money.
-        let first_on_side = previous_side != Some(&mine.side);
-        previous_side = Some(&mine.side);
-        let pistol = first_on_side && round.players.iter().all(|p| p.equipment <= PISTOL_ROUND_MOST);
-        let ((team_equipment, team_buy), (enemy_equipment, enemy_buy)) = (team(true), team(false));
-        let (team_buy, enemy_buy) = if pistol { (PISTOL_ROUND, PISTOL_ROUND) } else { (team_buy, enemy_buy) };
+        // Each team's equipment, all told, and its buy, as the Economy page names it.
+        let equipment = |ours: bool| round.players.iter().filter(|p| (p.side == mine.side) == ours).map(|p| p.equipment).sum::<i32>();
+        let (team_buy, enemy_buy) = economy::team_buys(round, &mine.side, format);
         for p in round.players.iter().filter(|p| p.steamid != me) {
             labels.entry(p.steamid).or_insert_with(|| {
                 let (word, n) = if p.side == mine.side { ("Teammate", &mut teammates) } else { ("Enemy", &mut enemies) };
@@ -251,10 +242,10 @@ fn timeline_facts(timeline: &Timeline, me: u64, guide: Option<&MapGuide>) -> (Va
             "result": if round.winner == mine.side { "won" } else { "lost" },
             "ended_by": round.reason,
             "your_equipment": mine.equipment,
-            "team_equipment": team_equipment,
-            "enemy_equipment": enemy_equipment,
-            "team_buy": team_buy,
-            "enemy_buy": enemy_buy,
+            "team_equipment": equipment(true),
+            "enemy_equipment": equipment(false),
+            "team_buy": team_buy.name(),
+            "enemy_buy": enemy_buy.name(),
             "kills": mine.kills,
             "damage": mine.damage,
             "died": mine.died,
@@ -298,28 +289,6 @@ fn timeline_facts(timeline: &Timeline, me: u64, guide: Option<&MapGuide>) -> (Va
         })
         .collect();
     (rounds.into(), deaths.into())
-}
-
-/// Nobody carries more than this on a pistol round: the starting money and
-/// the default pistol. A later first round on a side (overtime) starts richer.
-const PISTOL_ROUND_MOST: i32 = 1000;
-/// A team's average equipment value below which its buy is an eco, and from
-/// which it is a full buy (a rifle and armour, roughly): in between it is a
-/// force buy.
-const ECO_BELOW: i32 = 2000;
-const FULL_BUY_FROM: i32 = 3500;
-
-/// What a team's buy is called, past the pistol round, by the `total` value
-/// its `players` carried when the round went live.
-fn buy(total: i32, players: i32) -> &'static str {
-    let average = total / players.max(1);
-    if average < ECO_BELOW {
-        ECO
-    } else if average < FULL_BUY_FROM {
-        FORCE_BUY
-    } else {
-        FULL_BUY
-    }
 }
 
 /// The guide's note on the line of fire a death came from.
@@ -635,7 +604,7 @@ mod tests {
         let timeline = Timeline {
             rounds: vec![
                 RoundInfo {
-                    number: 1,
+                    number: 2,
                     winner: "CT".into(),
                     reason: "ct_win".into(),
                     bomb_planted: Some(75.0),
@@ -643,11 +612,11 @@ mod tests {
                     ..Default::default()
                 },
                 // The player wasn't in this round.
-                RoundInfo { number: 2, players: vec![player(2, "T", 700), player(3, "CT", 4000)], ..Default::default() },
+                RoundInfo { number: 3, players: vec![player(2, "T", 700), player(3, "CT", 4000)], ..Default::default() },
             ],
             deaths: vec![
-                Death { round: 1, seconds: 42.4, victim: 1, victim_side: "T".into(), killer: Some(3), weapon: "ak47".into(), place: Some("Ramp".into()), alive_team: 2, alive_enemies: 1, ..Default::default() },
-                Death { round: 1, victim: 2, killer: Some(3), ..Default::default() },
+                Death { round: 2, seconds: 42.4, victim: 1, victim_side: "T".into(), killer: Some(3), weapon: "ak47".into(), place: Some("Ramp".into()), alive_team: 2, alive_enemies: 1, ..Default::default() },
+                Death { round: 2, victim: 2, killer: Some(3), ..Default::default() },
             ],
         };
         let (rounds, deaths) = timeline_facts(&timeline, 1, None);
@@ -674,6 +643,7 @@ mod tests {
                 round(1, "T", 1000, 850),
                 round(2, "T", 900, 700),
                 round(3, "T", 3000, 4500),
+                round(4, "T", 1500, 3700),
                 // After the switch, and in overtime: first on a side, but rich.
                 round(13, "CT", 1000, 1000),
                 round(25, "T", 5000, 5000),
@@ -689,6 +659,7 @@ mod tests {
                 ("Pistol round", "Pistol round"),
                 ("Eco", "Eco"),
                 ("Force buy", "Full buy"),
+                ("Semi-eco", "Full buy"),
                 ("Pistol round", "Pistol round"),
                 ("Full buy", "Full buy"),
             ]
