@@ -270,24 +270,44 @@ pub struct ReplayData {
     pub demo: PathBuf,
 }
 
-/// Read round `round` of a stored match from its demo, downloading the radar
-/// images the first time.
-pub fn replay(db: &Path, match_id: i64, round: i32) -> Result<ReplayData> {
-    let demo = open(db)?.demo_path(match_id)?.context("this match is no longer saved")?;
-    let demo = PathBuf::from(demo);
-    if !demo.exists() {
-        bail!("the demo file is gone: {}", demo.display());
+/// A stored match's demo opened for replays, with its map's radar: reading
+/// one of its rounds then takes a tenth of opening it.
+pub struct ReplayDemo {
+    demo: cs2_analysis::replay::Demo,
+    radar: cs2_cli::maps::Radar,
+    path: PathBuf,
+}
+
+impl ReplayDemo {
+    pub fn round(&self, round: i32) -> Result<ReplayData> {
+        Ok(ReplayData { replay: self.demo.round(round)?, radar: self.radar.clone(), demo: self.path.clone() })
+    }
+}
+
+/// Open a stored match's demo for replays, downloading the radar images
+/// the first time.
+pub fn replay_demo(db: &Path, match_id: i64) -> Result<ReplayDemo> {
+    let path = open(db)?.demo_path(match_id)?.context("this match is no longer saved")?;
+    let path = PathBuf::from(path);
+    if !path.exists() {
+        bail!("the demo file is gone: {}", path.display());
     }
     let maps = cs2_cli::maps::default_dir()?;
     let radars = std::thread::spawn({
         let maps = maps.clone();
         move || cs2_cli::maps::ensure_radars(&maps)
     });
-    let replay = cs2_analysis::replay::load(&demo, round)?;
+    let demo = cs2_analysis::replay::Demo::open(&path)?;
     radars.join().map_err(|_| anyhow::anyhow!("downloading radar images crashed"))?.context("downloading radar images")?;
-    let radar = cs2_cli::maps::radar(&maps, &replay.map)
-        .with_context(|| format!("there is no radar image for {}", replay.map))?;
-    Ok(ReplayData { replay, radar, demo })
+    let radar = cs2_cli::maps::radar(&maps, demo.map())
+        .with_context(|| format!("there is no radar image for {}", demo.map()))?;
+    Ok(ReplayDemo { demo, radar, path })
+}
+
+/// Read round `round` of a stored match from its demo.
+#[cfg(test)]
+pub fn replay(db: &Path, match_id: i64, round: i32) -> Result<ReplayData> {
+    replay_demo(db, match_id)?.round(round)
 }
 
 /// A stored match's share code, when it is a Valve match whose demo is still there.

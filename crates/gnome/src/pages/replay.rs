@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use adw::prelude::*;
 use anyhow::{Context, Result};
@@ -98,6 +99,8 @@ struct Shell {
     /// one, instead of copying console commands.
     share_code: Option<String>,
     viewer: RefCell<Option<Rc<Viewer>>>,
+    /// The demo, opened once for every round.
+    demo: RefCell<Option<Arc<data::ReplayDemo>>>,
     /// The map's radar images, decoded once for every round.
     level: RefCell<Option<Rc<Level>>>,
     /// Counts the rounds asked for: only the last one is loaded and shown.
@@ -138,6 +141,7 @@ impl Shell {
             rounds,
             share_code,
             viewer: RefCell::new(None),
+            demo: RefCell::new(None),
             level: RefCell::new(None),
             loads: Cell::new(0),
             follow: Cell::new(false),
@@ -171,11 +175,26 @@ impl Shell {
         glib::spawn_future_local(async move {
             // Paging through rounds only reads the one it stops at.
             glib::timeout_future(LOAD_DELAY).await;
-            if s.upgrade().is_none_or(|s| s.loads.get() != load) {
+            let Some(demo) = s.upgrade().filter(|s| s.loads.get() == load).map(|s| s.demo.borrow().clone()) else {
+                return;
+            };
+            let loaded = background(move || {
+                let demo = match demo {
+                    Some(demo) => demo,
+                    None => Arc::new(data::replay_demo(&db, match_id)?),
+                };
+                let round = demo.round(round);
+                Ok((demo, round))
+            })
+            .await;
+            let Some(s) = s.upgrade() else { return };
+            let loaded = loaded.and_then(|(demo, round)| {
+                s.demo.replace(Some(demo));
+                round
+            });
+            if s.loads.get() != load {
                 return;
             }
-            let loaded = background(move || data::replay(&db, match_id, round)).await;
-            let Some(s) = s.upgrade().filter(|s| s.loads.get() == load) else { return };
             let level = s.level.borrow().clone();
             match loaded.and_then(|d| Viewer::new(d, level, s.steamid, &time)) {
                 Ok(viewer) => {
