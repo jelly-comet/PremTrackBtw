@@ -159,6 +159,18 @@ pub fn record(wins: usize, losses: usize, ties: usize) -> String {
     parts.join(" · ")
 }
 
+/// A size for people: "12 kB", "450 MB", "3.4 GB".
+pub fn size(bytes: u64) -> String {
+    match bytes as f64 {
+        // From where the step below would read "1000".
+        b if b >= 999.5e6 => format!("{:.1} GB", b / 1e9),
+        b if b >= 999.5e3 => format!("{:.0} MB", b / 1e6),
+        // Something is there, however little.
+        b if b > 0.0 => format!("{:.0} kB", (b / 1e3).max(1.0)),
+        _ => "0 kB".into(),
+    }
+}
+
 pub fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -451,13 +463,23 @@ pub fn single(row: &impl IsA<gtk::Widget>) -> gtk::ListBox {
     list
 }
 
-/// A flat button showing only an icon, for the end of a row.
 /// Open `uri` with the desktop's handler for it, over `widget`'s window.
 pub fn launch_uri(widget: &impl IsA<gtk::Widget>, uri: &str, done: impl FnOnce(Result<(), gtk::glib::Error>) + 'static) {
     let window = widget.root().and_downcast::<gtk::Window>();
     gtk::UriLauncher::new(uri).launch(window.as_ref(), gtk::gio::Cancellable::NONE, done);
 }
 
+/// Open `dir` in the file manager, over `widget`'s window, creating it if need be.
+pub fn open_folder(widget: &impl IsA<gtk::Widget>, dir: &std::path::Path) -> anyhow::Result<()> {
+    use anyhow::Context;
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let window = widget.root().and_downcast::<gtk::Window>();
+    let folder = gtk::gio::File::for_path(dir);
+    gtk::FileLauncher::new(Some(&folder)).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
+    Ok(())
+}
+
+/// A flat button showing only an icon, for the end of a row.
 pub fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
     let button = gtk::Button::builder().icon_name(icon).tooltip_text(tooltip).valign(gtk::Align::Center).build();
     button.add_css_class("flat");
@@ -541,6 +563,12 @@ mod tests {
         drop(widget);
         manager.set_color_scheme(adw::ColorScheme::ForceDark);
         assert_eq!((calls.get(), Rc::strong_count(&calls)), (2, 1));
+    }
+
+    #[test]
+    fn sizes_are_for_people() {
+        let sizes = [0, 300, 12_400, 450_000_000, 999_600_000, 3_400_000_000].map(size);
+        assert_eq!(sizes, ["0 kB", "1 kB", "12 kB", "450 MB", "1.0 GB", "3.4 GB"]);
     }
 
     #[test]

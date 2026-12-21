@@ -372,8 +372,8 @@ fn main() -> Result<()> {
             write_review(&store, &f, &engine, fresh, json)?;
         }
         Command::Model { action } => {
-            let dir = local::models_dir()?;
             let mut config = ai::Config::load()?;
+            let dir = config.models_dir()?;
             match action {
                 ModelAction::List => list_models(&dir, &config),
                 ModelAction::Pull { name } => {

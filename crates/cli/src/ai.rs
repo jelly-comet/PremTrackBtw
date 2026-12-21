@@ -24,6 +24,10 @@ pub struct Config {
     /// is written. Unset: [`DEFAULT_CONTEXT`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<u32>,
+    /// Where known models are downloaded to and model files are looked for.
+    /// Unset: [`crate::local::default_models_dir`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models_dir: Option<PathBuf>,
     /// Model files of your own, wherever they are.
     #[serde(rename = "model", skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<CustomModel>,
@@ -67,6 +71,32 @@ impl Config {
             toml::to_string(self)?
         );
         cs2_fetch::config::write_private(path, text.as_bytes())
+    }
+
+    /// The models folder: the one set, else the default.
+    pub fn models_dir(&self) -> Result<PathBuf> {
+        match &self.models_dir {
+            Some(dir) => Ok(dir.clone()),
+            None => crate::local::default_models_dir(),
+        }
+    }
+
+    /// Use `dir` as the models folder; the default one is left unset. Model
+    /// files that were added by hand, or set as the default, and are among
+    /// `moved` (where each file was, and where it is now) are pointed at
+    /// where they are now. A file that wasn't moved keeps its path.
+    pub fn set_models_dir(&mut self, dir: &Path, moved: &[(PathBuf, PathBuf)]) {
+        let default = crate::local::default_models_dir().ok();
+        self.models_dir = (default.as_deref() != Some(dir)).then(|| dir.to_path_buf());
+        let now = |path: &Path| moved.iter().find(|(was, _)| was == path).map(|(_, now)| now.clone());
+        for model in &mut self.models {
+            if let Some(path) = now(&model.path) {
+                model.path = path;
+            }
+        }
+        if let Some(path) = self.default_model.as_deref().and_then(|d| now(Path::new(d))) {
+            self.default_model = Some(path.to_string_lossy().into_owned());
+        }
     }
 
     pub fn context(&self) -> u32 {
@@ -128,6 +158,26 @@ mod tests {
         config.remove_model(Path::new("/models/mine.gguf"));
         assert_eq!((config.models.len(), config.default_model), (1, None), "no longer the default either");
         std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_moved_models_folder_takes_its_files_along() -> Result<()> {
+        let default = crate::local::default_models_dir()?;
+        let mut config = Config { default_model: Some("/old/mine.gguf".into()), ..Default::default() };
+        config.add_model("/old/mine.gguf".into(), true);
+        config.add_model("/old/stayed.gguf".into(), false);
+        config.add_model("/elsewhere/theirs.gguf".into(), false);
+        config.set_models_dir(Path::new("/new"), &[("/old/mine.gguf".into(), "/new/mine.gguf".into())]);
+        assert_eq!(config.models_dir()?, PathBuf::from("/new"));
+        assert_eq!(config.default_model.as_deref(), Some("/new/mine.gguf"));
+        let paths: Vec<_> = config.models.iter().map(|m| m.path.clone()).collect();
+        let expected = ["/new/mine.gguf", "/old/stayed.gguf", "/elsewhere/theirs.gguf"].map(PathBuf::from);
+        assert_eq!(paths, expected, "a file that wasn't moved keeps its path");
+
+        config.set_models_dir(&default, &[]);
+        assert_eq!(config.models_dir, None, "the default is left unset");
+        assert_eq!(config.models_dir()?, default);
         Ok(())
     }
 }

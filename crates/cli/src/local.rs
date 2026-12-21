@@ -120,6 +120,20 @@ fn move_old_folders_in(data: &Path, config: &Path) -> Result<()> {
     Ok(())
 }
 
+/// How much the files in `dir` take up, in bytes, at any depth; links
+/// aren't followed. 0 for a folder that isn't there.
+pub fn folder_size(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .filter_map(|e| e.ok())
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => folder_size(&e.path()),
+            Ok(m) if m.is_file() => m.len(),
+            _ => 0,
+        })
+        .sum()
+}
+
 /// Where `prem-track-btw fetch` saves demos.
 pub fn fetched_demos_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("demos"))
@@ -157,8 +171,14 @@ pub fn knowledge_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("knowledge"))
 }
 
-/// Where models for `prem-track-btw review` live.
+/// Where models for `prem-track-btw review` live: the folder set in the AI
+/// settings, else [`default_models_dir`]. Unreadable settings leave the default.
 pub fn models_dir() -> Result<PathBuf> {
+    crate::ai::Config::load().unwrap_or_default().models_dir()
+}
+
+/// The models folder unless another is set: `~/.local/share/prem-track-btw/models`.
+pub fn default_models_dir() -> Result<PathBuf> {
     Ok(data_dir().context("pass --model")?.join("models"))
 }
 
@@ -245,6 +265,18 @@ fn steamids_in_vdf(text: &str) -> Result<String, ()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_size_counts_files_at_any_depth() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("cs2-folder-size-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("inner"))?;
+        std::fs::write(dir.join("a.dem"), [0; 300])?;
+        std::fs::write(dir.join("inner/b.dem.info"), [0; 20])?;
+        assert_eq!(folder_size(&dir), 320);
+        assert_eq!(folder_size(&dir.join("missing")), 0);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
 
     #[test]
     fn reads_single_steamid_from_vdf() {

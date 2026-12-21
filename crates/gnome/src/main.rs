@@ -139,6 +139,11 @@ pub struct App {
     players: RefCell<Rc<Vec<KnownPlayer>>>,
     /// Model downloads running, by model name: they outlive the preferences.
     downloads: RefCell<std::collections::HashMap<&'static str, Arc<preferences::Download>>>,
+    /// How many AI reviews are being written: their models stay where they are.
+    reviews: Cell<usize>,
+    /// The models are being moved to another folder: no review starts until
+    /// they are there.
+    moving_models: Cell<bool>,
     /// The graphics card, once the preferences have looked it up.
     gpu: std::cell::OnceCell<Option<cs2_cli::local::Gpu>>,
     /// Called when the installed models or the AI settings may have changed;
@@ -153,6 +158,7 @@ impl App {
             None => cs2_cli::local::default_db_path()?,
         };
         let mut settings = Settings::load();
+        settings.style.apply();
         if settings.player.is_none() {
             settings.player = cs2_cli::local::local_steamid().and_then(|s| s.parse().ok());
         }
@@ -319,6 +325,8 @@ impl App {
             match_banners: RefCell::default(),
             syncing: Cell::new(false),
             downloads: RefCell::default(),
+            reviews: Cell::new(0),
+            moving_models: Cell::new(false),
             gpu: Default::default(),
             models_changed: RefCell::default(),
         });
@@ -479,7 +487,7 @@ impl App {
         self.window.add_action_entries([pick, about, open_match, sync]);
 
         // On the application, as GNOME apps have it: `app.preferences`, and
-        // `app.preferences-page` with "steam" or "ai" for one page.
+        // `app.preferences-page` with "general", "steam" or "ai" for one page.
         let weak = Rc::downgrade(self);
         let preferences = gio::ActionEntry::builder("preferences")
             .activate(move |_: &adw::Application, _, _| {

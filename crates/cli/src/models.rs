@@ -307,6 +307,79 @@ pub fn remove(dir: &Path, model: &Model) -> Result<u64> {
     Ok(freed)
 }
 
+/// The model files in `dir` that go along when the models folder moves:
+/// every `.gguf` file, mmproj files and unfinished downloads included.
+/// Returns them with their sizes.
+pub fn files_to_move(dir: &Path) -> Vec<(PathBuf, u64)> {
+    let mut found: Vec<(PathBuf, u64)> = std::fs::read_dir(dir)
+        .map(|d| {
+            d.filter_map(|e| {
+                let e = e.ok()?;
+                let name = e.file_name().to_string_lossy().into_owned();
+                let meta = e.metadata().ok().filter(|m| m.is_file())?;
+                (name.ends_with(".gguf") || name.ends_with(".gguf.part")).then(|| (e.path(), meta.len()))
+            })
+            .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found
+}
+
+/// What [`move_files`] did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Moved {
+    /// The files moved: where each was, and where it is now.
+    pub moved: Vec<(PathBuf, PathBuf)>,
+    /// The files left where they were: one of the same name was there already.
+    pub left: Vec<PathBuf>,
+}
+
+/// Move the model files in `from` ([`files_to_move`]) to `to`, which is
+/// created if need be. A file of the same name already in `to` is left
+/// where it is. Should one fail to move, those already moved are moved
+/// back.
+pub fn move_files(from: &Path, to: &Path) -> Result<Moved> {
+    std::fs::create_dir_all(to).with_context(|| format!("creating {}", to.display()))?;
+    let mut done = Moved::default();
+    for (source, _) in files_to_move(from) {
+        let Some(name) = source.file_name() else { continue };
+        let target = to.join(name);
+        if target.exists() {
+            done.left.push(source);
+            continue;
+        }
+        if let Err(e) = move_file(&source, &target) {
+            move_back(&done.moved);
+            return Err(e);
+        }
+        done.moved.push((source, target));
+    }
+    Ok(done)
+}
+
+/// Undo [`move_files`]: put the `moved` files back where they were, as far
+/// as that works.
+pub fn move_back(moved: &[(PathBuf, PathBuf)]) {
+    for (source, target) in moved.iter().rev() {
+        let _ = move_file(target, source);
+    }
+}
+
+/// Rename `from` to `to`, or copy it and delete it when they are on
+/// different file systems.
+fn move_file(from: &Path, to: &Path) -> Result<()> {
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    let copied = std::fs::copy(from, to).and_then(|_| std::fs::remove_file(from));
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(to);
+        return Err(e).with_context(|| format!("moving {} to {}", from.display(), to.display()));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,5 +463,31 @@ mod tests {
             assert!(m.url.ends_with(m.file), "{}", m.name);
             assert!(!m.url.contains(' '), "{}: line continuation left a space in the URL", m.name);
         }
+    }
+
+    #[test]
+    fn moves_model_files_and_leaves_the_rest() -> Result<()> {
+        let (from, to) = (temp_dir("move-from"), temp_dir("move-to").join("models"));
+        std::fs::write(from.join("mine.gguf"), b"model")?;
+        std::fs::write(from.join("mmproj-mine.gguf"), b"vision")?;
+        std::fs::write(from.join("big.gguf.part"), b"half")?;
+        std::fs::write(from.join("notes.txt"), b"not a model")?;
+        let sizes: Vec<u64> = files_to_move(&from).into_iter().map(|(_, size)| size).collect();
+        assert_eq!(sizes, [4, 5, 6], "sorted by name, the text file left out");
+
+        std::fs::create_dir_all(&to)?;
+        std::fs::write(to.join("mine.gguf"), b"already here")?;
+        let done = move_files(&from, &to)?;
+        assert_eq!(done.moved.len(), 2);
+        assert_eq!(done.left, [from.join("mine.gguf")], "the file already there isn't moved over");
+        assert_eq!(std::fs::read(to.join("mine.gguf"))?, b"already here");
+        assert!(from.join("mine.gguf").exists() && from.join("notes.txt").exists());
+        assert_eq!(std::fs::read(to.join("big.gguf.part"))?, b"half");
+        assert!(!from.join("big.gguf.part").exists() && !from.join("mmproj-mine.gguf").exists());
+        move_back(&done.moved);
+        assert!(from.join("big.gguf.part").exists() && !to.join("big.gguf.part").exists());
+        std::fs::remove_dir_all(from)?;
+        std::fs::remove_dir_all(to.parent().unwrap())?;
+        Ok(())
     }
 }

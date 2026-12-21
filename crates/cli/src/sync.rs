@@ -2,9 +2,10 @@
 //! button does: download your new matchmaking demos (like `prem-track-btw fetch`),
 //! and analyze them.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use cs2_analysis::MatchReport;
 use cs2_store::{Saved, Store};
 
@@ -73,14 +74,82 @@ fn unsaved_demos(store: &Store, downloaded: Vec<PathBuf>) -> Result<Vec<PathBuf>
     if dir.is_dir() {
         let saved = store.demo_paths()?;
         for demo in local::find_demos(std::slice::from_ref(&dir))? {
-            let is_saved = demo.canonicalize().is_ok_and(|p| saved.contains(p.to_string_lossy().as_ref()));
             // The same demo may be saved from another folder: its contents decide.
-            if !is_saved && !demos.contains(&demo) && store.analysis_version(&cs2_store::demo_hash(&demo)?)?.is_none() {
+            if !is_saved(&demo, &saved) && !demos.contains(&demo) && store.analysis_version(&cs2_store::demo_hash(&demo)?)?.is_none() {
                 demos.push(demo);
             }
         }
     }
     Ok(demos)
+}
+
+/// Whether `demo` is the file a saved match was analyzed from, going by the
+/// paths matches were saved from (`saved`, from [`Store::demo_paths`]).
+fn is_saved(demo: &Path, saved: &HashSet<String>) -> bool {
+    demo.canonicalize().is_ok_and(|p| saved.contains(p.to_string_lossy().as_ref()))
+}
+
+/// The demos in a download folder, by whether their matches are saved.
+#[derive(Debug, Default, PartialEq)]
+pub struct Downloaded {
+    /// Demos whose matches are saved, with their sizes: they can go, and
+    /// the matches stay without them.
+    pub analyzed: Vec<(PathBuf, u64)>,
+    /// How many aren't analyzed yet: they are kept for the next sync.
+    pub unanalyzed: usize,
+}
+
+impl Downloaded {
+    /// The demos in `dir`, at any depth, with the matches in `store`.
+    pub fn find(dir: &Path, store: &Store) -> Result<Downloaded> {
+        let saved = store.demo_paths()?;
+        Self::find_with(dir, &saved, |demo| Ok(store.analysis_version(&cs2_store::demo_hash(demo)?)?.is_some()))
+    }
+
+    /// The demos in `dir`, at any depth; `saved` as for [`is_saved`]. A demo
+    /// saved from another folder counts as analyzed too, as a sync has it:
+    /// `known` tells by its contents.
+    pub fn find_with(dir: &Path, saved: &HashSet<String>, known: impl Fn(&Path) -> Result<bool>) -> Result<Downloaded> {
+        let mut found = Downloaded::default();
+        if !dir.is_dir() {
+            return Ok(found);
+        }
+        for demo in local::find_demos(&[dir.to_path_buf()])? {
+            if is_saved(&demo, saved) || known(&demo)? {
+                let size = demo.metadata().map_or(0, |m| m.len());
+                found.analyzed.push((demo, size));
+            } else {
+                found.unanalyzed += 1;
+            }
+        }
+        Ok(found)
+    }
+
+    /// The analyzed demos' size in bytes.
+    pub fn analyzed_size(&self) -> u64 {
+        self.analyzed.iter().map(|(_, size)| size).sum()
+    }
+}
+
+/// Delete `demos` (from [`Downloaded::analyzed`]), each with its `.dem.info`
+/// file; one that is gone already is skipped. Returns how many demos were
+/// deleted and the bytes freed.
+pub fn remove_demos(demos: &[(PathBuf, u64)]) -> Result<(usize, u64)> {
+    let (mut count, mut bytes) = (0, 0);
+    for (demo, size) in demos {
+        match std::fs::remove_file(demo) {
+            Ok(()) => (count, bytes) = (count + 1, bytes + size),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("deleting {}", demo.display())),
+        }
+        // The match info is of no use without its demo.
+        let info = cs2_fetch::download::info_path(demo);
+        let info_size = info.metadata().map_or(0, |m| m.len());
+        if std::fs::remove_file(&info).is_ok() {
+            bytes += info_size;
+        }
+    }
+    Ok((count, bytes))
 }
 
 /// The demos of saved matches that an older version of the analysis wrote,
@@ -212,4 +281,36 @@ pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced
         synced.failed.extend(failed);
     }
     Ok(synced)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_analyzed_demos_can_go() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("cs2-sync-demos-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("older"))?;
+        std::fs::write(dir.join("saved.dem"), b"demo")?;
+        std::fs::write(dir.join("older/saved.dem"), b"old demo")?;
+        std::fs::write(dir.join("saved.dem.info"), b"info")?;
+        std::fs::write(dir.join("new.dem"), b"not analyzed")?;
+        std::fs::write(dir.join("copy.dem"), b"saved from elsewhere")?;
+        let saved = [dir.join("saved.dem"), dir.join("older/saved.dem")]
+            .iter()
+            .map(|p| p.canonicalize().map(|p| p.to_string_lossy().into_owned()))
+            .collect::<std::io::Result<_>>()?;
+        let known = |demo: &Path| Ok(demo.ends_with("copy.dem"));
+        let found = Downloaded::find_with(&dir, &saved, known)?;
+        assert_eq!(found.analyzed, [(dir.join("copy.dem"), 20), (dir.join("older/saved.dem"), 8), (dir.join("saved.dem"), 4)]);
+        assert_eq!((found.unanalyzed, found.analyzed_size()), (1, 32));
+        assert_eq!(Downloaded::find_with(&dir.join("missing"), &saved, known)?, Downloaded::default(), "no folder, nothing to delete");
+
+        assert_eq!(remove_demos(&found.analyzed)?, (3, 36), "the match info goes with its demo");
+        assert!(!dir.join("saved.dem.info").exists());
+        assert_eq!(remove_demos(&found.analyzed)?, (0, 0), "gone already");
+        assert!(dir.join("new.dem").exists(), "the demo not analyzed yet is kept");
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
 }
