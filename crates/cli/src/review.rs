@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::history::{area_name, date, fmt};
 use crate::skills::{self, Score};
 use crate::deaths::Lesson;
-use crate::knowledge::{self, MapGuide};
+use crate::knowledge::{self, ECO, FORCE_BUY, FULL_BUY, MapGuide, PISTOL_ROUND};
 use crate::{ai, deaths, models};
 
 /// A skill resting on fewer events than this in one match (say, two opening
@@ -29,7 +29,7 @@ const MIN_EVENTS: f64 = 5.0;
 const SAME_WITHIN: f64 = 0.05;
 
 /// Bump when the facts change shape or meaning, so saved reviews are redone.
-pub const FACTS_VERSION: u32 = 5;
+pub const FACTS_VERSION: u32 = 6;
 
 pub struct Facts {
     pub player: String,
@@ -220,13 +220,24 @@ fn timeline_facts(timeline: &Timeline, me: u64, guide: Option<&MapGuide>) -> (Va
     let mut labels: HashMap<u64, String> = HashMap::new();
     let (mut teammates, mut enemies) = (0, 0);
     let mut rounds = Vec::new();
+    let mut previous_side = None;
     for round in &timeline.rounds {
         let Some(mine) = round.players.iter().find(|p| p.steamid == me) else {
             continue;
         };
-        let equipment = |same_side: bool| {
-            round.players.iter().filter(|p| (p.side == mine.side) == same_side).map(|p| p.equipment).sum::<i32>()
+        // Each team's equipment, all told, and its buy.
+        let team = |same_side: bool| {
+            let players = round.players.iter().filter(|p| (p.side == mine.side) == same_side);
+            let (total, count) = players.fold((0, 0), |(total, n), p| (total + p.equipment, n + 1));
+            (total, buy(total, count))
         };
+        // The first round on a side, of the match or after the switch, when
+        // nobody has more than the starting money.
+        let first_on_side = previous_side != Some(&mine.side);
+        previous_side = Some(&mine.side);
+        let pistol = first_on_side && round.players.iter().all(|p| p.equipment <= PISTOL_ROUND_MOST);
+        let ((team_equipment, team_buy), (enemy_equipment, enemy_buy)) = (team(true), team(false));
+        let (team_buy, enemy_buy) = if pistol { (PISTOL_ROUND, PISTOL_ROUND) } else { (team_buy, enemy_buy) };
         for p in round.players.iter().filter(|p| p.steamid != me) {
             labels.entry(p.steamid).or_insert_with(|| {
                 let (word, n) = if p.side == mine.side { ("Teammate", &mut teammates) } else { ("Enemy", &mut enemies) };
@@ -240,8 +251,10 @@ fn timeline_facts(timeline: &Timeline, me: u64, guide: Option<&MapGuide>) -> (Va
             "result": if round.winner == mine.side { "won" } else { "lost" },
             "ended_by": round.reason,
             "your_equipment": mine.equipment,
-            "team_equipment": equipment(true),
-            "enemy_equipment": equipment(false),
+            "team_equipment": team_equipment,
+            "enemy_equipment": enemy_equipment,
+            "team_buy": team_buy,
+            "enemy_buy": enemy_buy,
             "kills": mine.kills,
             "damage": mine.damage,
             "died": mine.died,
@@ -285,6 +298,28 @@ fn timeline_facts(timeline: &Timeline, me: u64, guide: Option<&MapGuide>) -> (Va
         })
         .collect();
     (rounds.into(), deaths.into())
+}
+
+/// Nobody carries more than this on a pistol round: the starting money and
+/// the default pistol. A later first round on a side (overtime) starts richer.
+const PISTOL_ROUND_MOST: i32 = 1000;
+/// A team's average equipment value below which its buy is an eco, and from
+/// which it is a full buy (a rifle and armour, roughly): in between it is a
+/// force buy.
+const ECO_BELOW: i32 = 2000;
+const FULL_BUY_FROM: i32 = 3500;
+
+/// What a team's buy is called, past the pistol round, by the `total` value
+/// its `players` carried when the round went live.
+fn buy(total: i32, players: i32) -> &'static str {
+    let average = total / players.max(1);
+    if average < ECO_BELOW {
+        ECO
+    } else if average < FULL_BUY_FROM {
+        FORCE_BUY
+    } else {
+        FULL_BUY
+    }
 }
 
 /// The guide's note on the line of fire a death came from.
@@ -555,11 +590,11 @@ pub fn saved(store: &Store, facts: &Facts, engine: &Engine) -> Result<Option<Wri
 /// the answer as the model writes it.
 pub fn write(store: &Store, facts: &Facts, engine: &Engine, on_text: impl FnMut(&str)) -> Result<Written> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let notes = match engine.depth {
-        Depth::Full => knowledge::notes(&crate::local::knowledge_dir()?),
+    let reference = match engine.depth {
+        Depth::Full => Some(knowledge::reference(&crate::local::knowledge_dir()?)),
         Depth::Brief => None,
     };
-    let review = local_review(engine, facts, notes.as_deref(), now.subsec_nanos(), on_text)?;
+    let review = local_review(engine, facts, reference.as_deref(), now.subsec_nanos(), on_text)?;
     let name = engine.key();
     store.save_review(key(facts, &name, &version(engine)), &serde_json::to_string(&review)?, &facts.json.to_string())?;
     let unsupported = cs2_coach::unsupported_numbers(&review, &facts.json);
@@ -591,9 +626,12 @@ mod tests {
     use cs2_analysis::timeline::{Death, RoundInfo, RoundPlayer};
     use std::fs::File;
 
+    fn player(steamid: u64, side: &str, equipment: i32) -> RoundPlayer {
+        RoundPlayer { steamid, side: side.into(), equipment, ..Default::default() }
+    }
+
     #[test]
     fn timeline_facts_leave_names_out_and_follow_the_player() {
-        let player = |steamid, side: &str, equipment| RoundPlayer { steamid, side: side.into(), equipment, ..Default::default() };
         let timeline = Timeline {
             rounds: vec![
                 RoundInfo {
@@ -617,10 +655,44 @@ mod tests {
         assert_eq!(rounds[0]["result"], "lost");
         assert_eq!((rounds[0]["team_equipment"].as_i64(), rounds[0]["enemy_equipment"].as_i64()), (Some(1500), Some(4000)));
         assert_eq!(rounds[0]["bomb_planted_at"], "1:15");
+        assert_eq!((rounds[0]["team_buy"].as_str(), rounds[0]["enemy_buy"].as_str()), (Some("Eco"), Some("Full buy")));
         assert_eq!(deaths.as_array().map(Vec::len), Some(1), "only the player's own deaths");
         assert_eq!((deaths[0]["killed_by"].as_str(), deaths[0]["time"].as_str()), (Some("Enemy 1"), Some("0:42")));
         assert_eq!(deaths[0]["alive"], "2v1");
         assert!(deaths[0]["notes"].as_array().is_some_and(|n| n.iter().any(|x| x == "not traded")));
+    }
+
+    #[test]
+    fn rounds_name_each_teams_buy() {
+        let round = |number, side: &str, mine, enemy| RoundInfo {
+            number,
+            players: vec![player(1, side, mine), player(2, if side == "T" { "CT" } else { "T" }, enemy)],
+            ..Default::default()
+        };
+        let timeline = Timeline {
+            rounds: vec![
+                round(1, "T", 1000, 850),
+                round(2, "T", 900, 700),
+                round(3, "T", 3000, 4500),
+                // After the switch, and in overtime: first on a side, but rich.
+                round(13, "CT", 1000, 1000),
+                round(25, "T", 5000, 5000),
+            ],
+            ..Default::default()
+        };
+        let (rounds, _) = timeline_facts(&timeline, 1, None);
+        let buys: Vec<(&str, &str)> =
+            rounds.as_array().unwrap().iter().map(|r| (r["team_buy"].as_str().unwrap(), r["enemy_buy"].as_str().unwrap())).collect();
+        assert_eq!(
+            buys,
+            [
+                ("Pistol round", "Pistol round"),
+                ("Eco", "Eco"),
+                ("Force buy", "Full buy"),
+                ("Pistol round", "Pistol round"),
+                ("Full buy", "Full buy"),
+            ]
+        );
     }
 
     /// A CT on Mirage's A site, shot from Palace with nobody near to trade.

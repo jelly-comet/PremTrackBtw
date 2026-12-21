@@ -231,6 +231,16 @@ how to control it (`knowledge/sprays.toml`, every automatic gun, written from
 Valve's weapon data and training guides and checked against the recoil
 measured in the demos).
 
+**Economy, roles and tactics.** Each round in a full review is labelled with
+both teams' buy (pistol round, eco, force buy or full buy, from what they
+carried when the round went live), and the review reads a guide to the game
+as a whole (`knowledge/game.toml`): how to play each kind of buy, playing
+against an eco, the loss bonus, saving and dropping weapons; the roles (entry
+fragger or opener, second entry, support, AWPer, lurker, anchor, rotator,
+in-game leader, closer); and tactics such as defaults, executes, rushes,
+splits, fakes, stacks, retakes, post-plants, crossfires and trading. It takes
+about 3,500 tokens of the context, ahead of your own notes.
+
 **Coaching notes.** Every `.md` or `.txt` file in
 `~/.local/share/prem-track-btw/knowledge/` is given to the model with each full
 review, as reference to explain what it sees and choose advice from: map

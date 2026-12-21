@@ -2,10 +2,12 @@
 //! usually plays them, and the angles that cover them. Keyed by the map's own
 //! place names (`m_szLastPlaceName`), the names demos give for where a player
 //! stood, so a death looks its place up exactly. And about each automatic
-//! gun: how its spray moves and how to control it.
+//! gun: how its spray moves and how to control it. And about the game as a
+//! whole: the economy, the roles in a team, and tactics.
 //!
-//! The guides are written by hand in `knowledge/<map>.toml` and
-//! `knowledge/sprays.toml` and built into the binary. They hold no numbers, so a review can't quote one that isn't in the
+//! The guides are written by hand in `knowledge/<map>.toml`,
+//! `knowledge/sprays.toml` and `knowledge/game.toml` and built into the
+//! binary. They hold no numbers, so a review can't quote one that isn't in the
 //! match's facts. To find a new map's place names and where each one is, run
 //! `cargo run --release -p cs2-analysis --example places -- --map de_<map> <demos>`.
 
@@ -51,6 +53,93 @@ fn spray_guides() -> SprayGuides {
 /// The spray guide for `weapon` (a short name, as `ak47` or `m4a1_silencer`).
 pub fn spray(weapon: &str) -> Option<SprayGuide> {
     spray_guides().guns.remove(weapon)
+}
+
+/// How the game is played beyond any one map: the economy, the roles in a
+/// team, and tactics.
+const GAME: &str = include_str!("../knowledge/game.toml");
+
+/// What each round's buy is called in the facts. Each is also a topic in the
+/// economy guide.
+pub const PISTOL_ROUND: &str = "Pistol round";
+pub const ECO: &str = "Eco";
+pub const FORCE_BUY: &str = "Force buy";
+pub const FULL_BUY: &str = "Full buy";
+#[cfg(test)]
+const BUYS: [&str; 4] = [PISTOL_ROUND, ECO, FORCE_BUY, FULL_BUY];
+
+/// One topic of the game guide: what it is, and how to play it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Topic {
+    what: String,
+    /// For both sides.
+    play: Option<String>,
+    t: Option<String>,
+    ct: Option<String>,
+}
+
+impl Topic {
+    /// How to play it, each with what it is for: both sides, then each side.
+    fn advice(&self) -> impl Iterator<Item = (&'static str, &String)> {
+        [("Playing it", &self.play), ("As T", &self.t), ("As CT", &self.ct)]
+            .into_iter()
+            .filter_map(|(label, text)| Some((label, text.as_ref()?)))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GameGuide {
+    economy: BTreeMap<String, Topic>,
+    roles: BTreeMap<String, Topic>,
+    tactics: BTreeMap<String, Topic>,
+}
+
+impl GameGuide {
+    /// Each part's heading and topics, in reading order.
+    fn parts(&self) -> [(&'static str, &BTreeMap<String, Topic>); 3] {
+        [("Economy", &self.economy), ("Roles", &self.roles), ("Tactics", &self.tactics)]
+    }
+}
+
+fn game_guide() -> GameGuide {
+    toml::from_str(GAME).expect("the built-in game guide is checked by the tests")
+}
+
+/// Says what the game guide is for, ahead of it: it goes and stays with the guide.
+const GAME_INTRO: &str = "How the game is played in general: the economy, the roles players take and \
+the tactics teams use. Use it for advice, but name a role or tactic for this match only where the \
+facts show it (an entry fragger takes many opening duels, an AWPer gets AWP kills): you can't know \
+what the team called or who played where.";
+
+/// The game guide as text for the model to read, a heading per part and a
+/// paragraph per topic.
+fn game_text() -> String {
+    let mut out = format!("{GAME_INTRO}\n\n");
+    for (heading, topics) in game_guide().parts() {
+        out.push_str(&format!("## {heading}\n\n"));
+        for (name, topic) in topics {
+            out.push_str(&format!("{name}: {}", topic.what));
+            for (label, text) in topic.advice() {
+                out.push_str(&format!(" {label}: {text}"));
+            }
+            out.push_str("\n\n");
+        }
+    }
+    out
+}
+
+/// What a full review reads next to the match: the game guide, then the
+/// player's own [`notes`] in `dir`. The guide comes first: it is short, and
+/// a cut to fit the context then falls on the notes.
+pub fn reference(dir: &Path) -> String {
+    let mut out = game_text();
+    if let Some(notes) = notes(dir) {
+        out.push_str("# Your own notes\n\n");
+        out.push_str(&notes);
+    }
+    out
 }
 
 #[derive(Debug, Deserialize)]
@@ -125,7 +214,7 @@ pub fn note_files(dir: &Path) -> Vec<PathBuf> {
 
 /// The [`note_files`] in `dir` as one text, which the model reads next to
 /// the match. `None` if there is none.
-pub fn notes(dir: &Path) -> Option<String> {
+fn notes(dir: &Path) -> Option<String> {
     let mut out = String::new();
     for file in note_files(dir) {
         let Ok(text) = std::fs::read_to_string(&file) else { continue };
@@ -176,15 +265,13 @@ mod tests {
         }
     }
 
-    /// A number in a guide would pass the review's check for made-up numbers
-    /// only if the match happened to contain it, and would mislead either way.
     #[test]
     fn guides_hold_no_numbers() {
         for (map, guide) in all() {
             let place_texts = guide.places.values().flat_map(|p| [Some(&p.what), p.t.as_ref(), p.ct.as_ref()]).flatten();
             let texts = [&guide.summary].into_iter().chain(place_texts).chain(guide.angles.iter().map(|a| &a.note));
             for text in texts {
-                assert!(!text.chars().any(|c| c.is_ascii_digit()), "{map}: number in {text:?}");
+                assert_no_number(map, text);
             }
         }
     }
@@ -198,11 +285,47 @@ mod tests {
             for text in [&g.pattern, &g.control] {
                 // Gun names may hold digits: a review's facts name the gun too.
                 let words = AUTOMATIC.iter().fold(text.clone(), |t, gun| t.replace(&display_name(gun), ""));
-                assert!(!words.chars().any(|c| c.is_ascii_digit()), "{gun}: number in {text:?}");
+                assert_no_number(gun, &words);
             }
         }
         assert!(guides.guns.keys().all(|gun| cs2_analysis::weapons::is_automatic(gun)), "a guide for a gun that doesn't spray");
         assert!(spray("ak47").is_some() && spray("awp").is_none());
+    }
+
+    /// A number in a guide would pass the review's check for made-up numbers
+    /// only if the match happened to contain it, and would mislead either way.
+    fn assert_no_number(guide: &str, text: &str) {
+        assert!(!text.chars().any(|c| c.is_ascii_digit()), "{guide}: number in {text:?}");
+    }
+
+    #[test]
+    fn game_guide_names_every_buy_and_holds_no_numbers() {
+        let guide = game_guide();
+        for buy in BUYS {
+            assert!(guide.economy.contains_key(buy), "no economy topic for the buy {buy:?}");
+        }
+        for (part, topics) in guide.parts() {
+            assert!(!topics.is_empty(), "{part} is empty");
+            for (name, topic) in topics {
+                assert!(topic.advice().next().is_some(), "{part}/{name}: no advice");
+            }
+        }
+        // Everything the guide says, names and the intro included.
+        let text = game_text();
+        assert_no_number("the game guide", &text);
+        assert!(text.contains("## Economy") && text.contains("Anchor: ") && text.contains(" As CT: "));
+    }
+
+    #[test]
+    fn reference_puts_the_game_guide_before_your_notes() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("cs2-reference-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        assert_eq!(reference(&dir), game_text(), "no notes, the guide alone");
+        std::fs::write(dir.join("role.md"), "I play the AWP.")?;
+        let text = reference(&dir);
+        assert!(text.find("## Tactics").unwrap() < text.find("I play the AWP.").unwrap());
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]
