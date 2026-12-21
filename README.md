@@ -245,7 +245,10 @@ about 3,500 tokens of the context, ahead of your own notes.
 `~/.local/share/prem-track-btw/knowledge/` is given to the model with each full
 review, as reference to explain what it sees and choose advice from: map
 callouts and default setups, utility line-ups, your role, what you are
-working on. What doesn't fit the context next to the match is cut off. The
+working on. The app's Coaching tab writes one of them, `my-profile.md`, from a
+form: your role, where you play each map, what you are working on and your
+strengths, filled in from your stats or suggested by the local model.
+What doesn't fit the context next to the match is cut off. The
 context is 32,768 tokens unless set otherwise (`context` in `ai.toml`, or the
 app's preferences); a 30-round match takes about 13,000 of them with the
 answer, so the rest is room for notes. More context takes more video

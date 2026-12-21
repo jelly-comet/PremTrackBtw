@@ -188,6 +188,11 @@ pub fn skills(db: &Path, steamid: u64, last: usize) -> Result<skills::Report> {
     skills::report(&open(db)?, steamid, last)
 }
 
+/// What the player's saved matches say about them, for the Coaching page.
+pub fn coaching_stats(db: &Path, steamid: u64, areas: Vec<skills::FamilyScore>) -> Result<cs2_cli::profile::Stats> {
+    cs2_cli::profile::stats(&open(db)?, steamid, areas)
+}
+
 /// What the match page's "AI review" group has to show.
 pub enum ReviewState {
     /// There is nothing to write one with: no model, or a build without llama.cpp.
@@ -350,25 +355,7 @@ pub struct MapEvent {
     pub played_at: i64,
 }
 
-/// Rounds won and played on one side.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SideRounds {
-    pub won: u32,
-    pub played: u32,
-}
-
-impl SideRounds {
-    pub fn win_rate(self) -> Option<f64> {
-        (self.played > 0).then(|| 100.0 * f64::from(self.won) / f64::from(self.played))
-    }
-}
-
-impl std::ops::AddAssign for SideRounds {
-    fn add_assign(&mut self, other: SideRounds) {
-        self.won += other.won;
-        self.played += other.played;
-    }
-}
+pub use cs2_analysis::timeline::SideRounds;
 
 /// Everything the player did on one map.
 pub struct MapStats {
@@ -401,30 +388,13 @@ pub struct Maps {
 /// The player's side of a match: rounds per side, and kills and deaths that
 /// have a position.
 fn map_events(timeline: &cs2_analysis::timeline::Timeline, steamid: u64, played_at: i64) -> (SideRounds, SideRounds, Vec<MapEvent>) {
-    let (mut t, mut ct) = (SideRounds::default(), SideRounds::default());
-    for round in &timeline.rounds {
-        let Some(me) = round.players.iter().find(|p| p.steamid == steamid) else { continue };
-        let rounds = match Side::from_short(&me.side) {
-            Some(Side::T) => &mut t,
-            Some(Side::Ct) => &mut ct,
-            None => continue,
-        };
-        rounds.played += 1;
-        rounds.won += u32::from(round.winner == me.side);
-    }
+    let (t, ct) = timeline.side_rounds(steamid);
     let events = timeline
-        .deaths
-        .iter()
-        .filter_map(|d| {
-            let victim_side = Side::from_short(&d.victim_side)?;
-            let (kind, at, side, place) = if d.victim == steamid {
-                (EventKind::Death, d.position?, victim_side, &d.place)
-            } else if d.killer == Some(steamid) && !d.teamkill {
-                (EventKind::Kill, d.killer_position?, victim_side.other(), &d.killer_place)
-            } else {
-                return None;
-            };
-            Some(MapEvent { kind, at, side, place: place.clone(), weapon: d.weapon.clone(), round: d.round, played_at })
+        .own(steamid)
+        .filter_map(|own| {
+            let kind = if own.kill { EventKind::Kill } else { EventKind::Death };
+            let d = own.death;
+            Some(MapEvent { kind, at: own.position()?, side: own.side, place: own.place().map(String::from), weapon: d.weapon.clone(), round: d.round, played_at })
         })
         .collect();
     (t, ct, events)

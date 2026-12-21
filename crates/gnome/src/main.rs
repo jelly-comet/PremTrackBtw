@@ -48,7 +48,7 @@ type Cached<K, V> = RefCell<Option<(K, Rc<V>)>>;
 
 /// The tabs, in the sidebar's order: name, title, icon and what renders it.
 /// The skill areas' tabs sit together, under a heading.
-const TABS: [(&str, &str, &str, Render); 9] = [
+const TABS: [(&str, &str, &str, Render); 10] = [
     ("overview", "Overview", "go-home-symbolic", pages::overview::render),
     ("matches", "Matches", "view-list-symbolic", pages::matches::render),
     ("maps", "Maps", "mark-location-symbolic", pages::maps::render),
@@ -58,6 +58,7 @@ const TABS: [(&str, &str, &str, Render); 9] = [
     area_tab(SkillPage::Aim, |app| pages::areas::render(app, SkillPage::Aim)),
     area_tab(SkillPage::Utility, |app| pages::areas::render(app, SkillPage::Utility)),
     ("compare", "Compare", "prem-track-compare-symbolic", pages::compare::render),
+    ("coaching", "Coaching", "document-edit-symbolic", pages::coaching::render),
 ];
 const fn area_tab(page: SkillPage, render: Render) -> (&'static str, &'static str, &'static str, Render) {
     (page.tab(), page.title(), page.icon(), render)
@@ -139,9 +140,10 @@ pub struct App {
     players: RefCell<Rc<Vec<KnownPlayer>>>,
     /// Model downloads running, by model name: they outlive the preferences.
     downloads: RefCell<std::collections::HashMap<&'static str, Arc<preferences::Download>>>,
-    /// How many AI reviews are being written: their models stay where they are.
-    reviews: Cell<usize>,
-    /// The models are being moved to another folder: no review starts until
+    /// How many model files are in use (a review or suggestions being
+    /// written; see [`App::use_model`]): the models stay where they are.
+    models_in_use: Cell<usize>,
+    /// The models are being moved to another folder: no model is run until
     /// they are there.
     moving_models: Cell<bool>,
     /// The graphics card, once the preferences have looked it up.
@@ -325,7 +327,7 @@ impl App {
             match_banners: RefCell::default(),
             syncing: Cell::new(false),
             downloads: RefCell::default(),
-            reviews: Cell::new(0),
+            models_in_use: Cell::new(0),
             moving_models: Cell::new(false),
             gpu: Default::default(),
             models_changed: RefCell::default(),
@@ -859,9 +861,30 @@ impl App {
         self.models_changed.replace(handlers);
     }
 
+    /// Mark a model file as in use until the guard is dropped, so the models
+    /// aren't moved meanwhile; an error while they are being moved.
+    pub fn use_model(self: &Rc<Self>) -> Result<ModelInUse> {
+        if self.moving_models.get() {
+            return Err(anyhow!("the models are being moved to another folder: try again once they are there"));
+        }
+        self.models_in_use.set(self.models_in_use.get() + 1);
+        Ok(ModelInUse(Rc::downgrade(self)))
+    }
+
     pub fn open_match(self: &Rc<Self>, id: i64) {
         let page = pages::match_detail::page(self.clone(), id);
         self.nav.push(&page);
+    }
+}
+
+/// A model file in use, from [`App::use_model`].
+pub struct ModelInUse(std::rc::Weak<App>);
+
+impl Drop for ModelInUse {
+    fn drop(&mut self) {
+        if let Some(app) = self.0.upgrade() {
+            app.models_in_use.set(app.models_in_use.get().saturating_sub(1));
+        }
     }
 }
 

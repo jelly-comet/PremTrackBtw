@@ -103,8 +103,27 @@ impl GameGuide {
     }
 }
 
-fn game_guide() -> GameGuide {
-    toml::from_str(GAME).expect("the built-in game guide is checked by the tests")
+/// The roles players take in a team, as the game guide names them, each with
+/// what it is: for picking yours.
+pub fn roles() -> impl Iterator<Item = (&'static str, &'static str)> {
+    game_guide().roles.iter().map(|(name, topic)| (name.as_str(), topic.what.as_str()))
+}
+
+/// The names of the [`roles`].
+pub fn role_names() -> impl Iterator<Item = &'static str> {
+    roles().map(|(name, _)| name)
+}
+
+/// The maps with a guide, as demos name them (`de_mirage`).
+pub fn guide_maps() -> impl Iterator<Item = &'static str> {
+    GUIDES.iter().map(|(map, _)| *map)
+}
+
+/// The game guide, read once.
+fn game_guide() -> &'static GameGuide {
+    static GUIDE: std::sync::LazyLock<GameGuide> =
+        std::sync::LazyLock::new(|| toml::from_str(GAME).expect("the built-in game guide is checked by the tests"));
+    &GUIDE
 }
 
 /// Says what the game guide is for, ahead of it: it goes and stays with the guide.
@@ -216,7 +235,10 @@ pub fn note_files(dir: &Path) -> Vec<PathBuf> {
 /// the match. `None` if there is none.
 fn notes(dir: &Path) -> Option<String> {
     let mut out = String::new();
-    for file in note_files(dir) {
+    // The profile first: a cut to fit then falls on the other notes.
+    let mut files = note_files(dir);
+    files.sort_by_key(|f| f.file_name().is_none_or(|n| n != crate::profile::FILE_NAME));
+    for file in files {
         let Ok(text) = std::fs::read_to_string(&file) else { continue };
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         out.push_str(&format!("## {name}\n\n{}\n\n", text.trim()));
@@ -243,6 +265,10 @@ mod tests {
         let text = notes(&dir).expect("notes");
         assert!(text.find("a-trading.md").unwrap() < text.find("b-utility.md").unwrap());
         assert!(text.contains("Flash before you peek.") && !text.contains("notes.json"));
+        // The profile comes before the rest, whatever its name.
+        std::fs::write(dir.join(crate::profile::FILE_NAME), "I play as: AWPer.")?;
+        let text = notes(&dir).expect("notes");
+        assert!(text.find("I play as: AWPer.").unwrap() < text.find("a-trading.md").unwrap());
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

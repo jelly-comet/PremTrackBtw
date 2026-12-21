@@ -17,7 +17,7 @@ use adw::prelude::*;
 use anyhow::{Context, Result};
 use cs2_cli::local::{self, Gpu};
 use cs2_cli::review::{CAN_RUN_MODELS, Engine};
-use cs2_cli::{ai, knowledge, models, sync};
+use cs2_cli::{ai, models, sync};
 use cs2_fetch::config::Config as SteamConfig;
 use cs2_fetch::gc::{self, CodeSender, CodeWanted, LoginFiles, SavedLoginInfo};
 use gtk::{gio, glib};
@@ -129,15 +129,7 @@ impl FolderSize {
 /// A dialog asking whether to delete something, answered with "delete" or
 /// cancelled. The caller connects its response and presents it.
 fn delete_dialog(heading: &str, body: &str) -> adw::AlertDialog {
-    let ask = adw::AlertDialog::builder()
-        .heading(heading)
-        .body(body)
-        .default_response("cancel")
-        .close_response("cancel")
-        .build();
-    ask.add_responses(&[("cancel", "_Cancel"), ("delete", "_Delete")]);
-    ask.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-    ask
+    ui::confirm_dialog(heading, body, "delete", "_Delete")
 }
 
 fn link_button(uri: &'static str, tooltip: &str) -> gtk::Button {
@@ -431,9 +423,9 @@ impl General {
             self.toast("Wait until the model downloads are done, or stop them");
             return;
         }
-        // A review reads its model's file, and its page keeps the file's path.
-        if self.app.upgrade().is_some_and(|app| app.reviews.get() > 0) {
-            self.toast("Wait until the review is written");
+        // A review or suggestions read their model's file, and keep its path.
+        if self.app.upgrade().is_some_and(|app| app.models_in_use.get() > 0) {
+            self.toast("Wait until the model is done writing");
             return;
         }
         let files = models::files_to_move(&from);
@@ -978,7 +970,7 @@ impl AiPage {
                 group.add(&row);
                 vec![self.computer(), group]
             }
-            Ok(dir) => vec![self.computer(), self.defaults(&config, &dir), self.suggested(&dir), self.own(&config, &dir), self.notes()],
+            Ok(dir) => vec![self.computer(), self.defaults(&config, &dir), self.suggested(&dir), self.own(&config, &dir)],
             Err(e) => {
                 let group = ui::group("AI models", None);
                 group.add(&adw::ActionRow::builder().title(escape(&format!("{e:#}")).as_str()).build());
@@ -1402,29 +1394,5 @@ impl AiPage {
                 ai.test(path);
             }
         });
-    }
-
-    fn notes(self: &Rc<Self>) -> adw::PreferencesGroup {
-        let group = ui::group("Coaching notes", None);
-        let Ok(dir) = local::knowledge_dir() else { return group };
-        let subtitle = match knowledge::note_files(&dir).len() {
-            0 => format!(
-                "Put .md or .txt files in {}: map callouts, line-ups, your role, what you are \
-                 working on. Full reviews read them next to the match.",
-                dir.display()
-            ),
-            n => format!("{} in {}. Full reviews read them next to the match.", ui::plural(n, "file", "files"), dir.display()),
-        };
-        let row = adw::ActionRow::builder().title("Your notes").subtitle(escape(&subtitle).as_str()).build();
-        let open = gtk::Button::builder().label("Open Folder").valign(gtk::Align::Center).build();
-        let weak = Rc::downgrade(self);
-        open.connect_clicked(move |button| {
-            if let (Some(ai), Err(e)) = (weak.upgrade(), ui::open_folder(button, &dir)) {
-                ai.toast(&format!("Couldn't open it: {e:#}"));
-            }
-        });
-        row.add_suffix(&open);
-        group.add(&row);
-        group
     }
 }
