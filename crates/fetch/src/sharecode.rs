@@ -5,9 +5,13 @@
 //! (reservation) ID and token in that order, each little-endian.
 
 use std::fmt;
+use std::path::Path;
 
 use anyhow::{Result, bail};
 use num_bigint::BigUint;
+use steam_vent_proto::protobuf::Message;
+
+use crate::gc::MatchInfo;
 
 const DICTIONARY: &[u8] = b"ABCDEFGHJKLMNOPQRSTUVWXYZabcdefhijkmnopqrstuvwxyz23456789";
 const DIGITS: usize = 25;
@@ -42,6 +46,23 @@ impl ShareCode {
         let outcome_id = low64(&(&n >> 16u32)).swap_bytes();
         let token = (low64(&n) as u16).swap_bytes();
         Ok(Self { match_id, outcome_id, token })
+    }
+
+    /// The code of a match, from its info: the match ID, the last round's
+    /// reservation ID and the GOTV port's low 16 bits (the port is really a
+    /// 32-bit token: the number at the end of the demo's file name).
+    pub fn of_match(info: &MatchInfo) -> Option<Self> {
+        let outcome_id = info.roundstatsall.iter().rev().find_map(|r| r.reservationid)?;
+        let token = info.watchablematchinfo.as_ref()?.tv_port? as u16;
+        Some(Self { match_id: info.matchid?, outcome_id, token })
+    }
+
+    /// The code of a downloaded Valve demo, from the `<demo>.info` saved
+    /// next to it; `None` for demos without one (FACEIT, your own).
+    pub fn of_demo(demo: &Path) -> Option<Self> {
+        let mut info = demo.as_os_str().to_owned();
+        info.push(".info");
+        Self::of_match(&MatchInfo::parse_from_bytes(&std::fs::read(info).ok()?).ok()?)
     }
 }
 
@@ -84,6 +105,24 @@ mod tests {
         assert_eq!(ShareCode::parse(EXAMPLE).unwrap().to_string(), EXAMPLE);
         let ids = ShareCode { match_id: 3842710995680100754, outcome_id: 3842714680762040845, token: 273 };
         assert_eq!(ShareCode::parse(&ids.to_string()).unwrap(), ids);
+    }
+
+    #[test]
+    fn builds_the_code_from_match_info() {
+        use steam_vent_proto::csgo::cstrike15_gcmessages::CMsgGCCStrike15_v2_MatchmakingServerRoundStats as Round;
+        // A real match: its demo is match730_003860560725143453705_0468679672.dem.
+        let mut info = MatchInfo::new();
+        info.set_matchid(3860555865387958474);
+        for reservation in [1, 3860560725143453705] {
+            let mut round = Round::new();
+            round.set_reservationid(reservation);
+            info.roundstatsall.push(round);
+        }
+        info.watchablematchinfo.mut_or_insert_default().set_tv_port(468679672);
+        let code = ShareCode::of_match(&info).unwrap();
+        assert_eq!(code.to_string(), "CSGO-yLax9-MsLw5-L2ed5-cMxVZ-NP7rN");
+        info.watchablematchinfo.clear();
+        assert_eq!(ShareCode::of_match(&info), None);
     }
 
     #[test]

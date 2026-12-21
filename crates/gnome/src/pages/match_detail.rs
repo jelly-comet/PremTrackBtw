@@ -10,12 +10,19 @@ use cs2_store::StoredMatch;
 use gtk::glib;
 
 use crate::data::{self, Summary, Teams, Values, metric};
+use crate::pages::replay;
 use crate::ui::{self, AREAS, date, map_name};
 use crate::{App, background};
 
 pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
     let title = adw::WindowTitle::new("Match", "");
     let header = adw::HeaderBar::builder().title_widget(&title).build();
+    let watch = gtk::Button::builder()
+        .child(&adw::ButtonContent::builder().icon_name("media-playback-start-symbolic").label("Watch").build())
+        .tooltip_text("Watch the match round by round on the map")
+        .sensitive(false)
+        .build();
+    header.pack_end(&watch);
     let bin = adw::Bin::builder().child(&ui::spinner_page()).build();
     let toolbar = adw::ToolbarView::builder().content(&bin).build();
     toolbar.add_top_bar(&header);
@@ -42,6 +49,14 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
                     m.rounds,
                     (m.duration_s / 60.0).round()
                 ));
+                // You are drawn larger, if you played.
+                let me = s.as_ref().map(|s| s.steamid).filter(|me| m.players.iter().any(|p| p.steamid == *me));
+                let (rounds, a) = (m.rounds, app.clone());
+                watch.connect_clicked(move |button| {
+                    let m = replay::Match { match_id: id, steamid: me, rounds, title: name.clone() };
+                    replay::open_match(&a, button, m);
+                });
+                watch.set_sensitive(true);
                 bin.set_child(Some(&content(m, &sides, s, &app)));
             }
             Err(e) => bin.set_child(Some(&ui::error_page(&e))),

@@ -268,6 +268,8 @@ pub struct ReplayData {
     pub replay: cs2_analysis::replay::Replay,
     pub radar: cs2_cli::maps::Radar,
     pub demo: PathBuf,
+    /// The match's share code, for a Valve match demo.
+    pub share_code: Option<String>,
 }
 
 /// Read round `round` of a stored match from its demo, downloading the radar
@@ -287,7 +289,8 @@ pub fn replay(db: &Path, match_id: i64, round: i32) -> Result<ReplayData> {
     radars.join().map_err(|_| anyhow::anyhow!("downloading radar images crashed"))?.context("downloading radar images")?;
     let radar = cs2_cli::maps::radar(&maps, &replay.map)
         .with_context(|| format!("there is no radar image for {}", replay.map))?;
-    Ok(ReplayData { replay, radar, demo })
+    let share_code = cs2_fetch::sharecode::ShareCode::of_demo(&demo).map(|c| c.to_string());
+    Ok(ReplayData { replay, radar, demo, share_code })
 }
 
 pub use cs2_analysis::replay::Side;
