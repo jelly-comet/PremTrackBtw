@@ -316,6 +316,13 @@ fn player_panel(r: &PlayerReport, m: &StoredMatch, timeline: Option<&Timeline>, 
         let per_match = |m: &&cs2_analysis::trends::Metric| m.key != "win_rate" && !m.is_standing();
         for metric in METRICS.iter().filter(|m| m.area == area).filter(per_match) {
             let row = adw::ActionRow::builder().title(metric.label).build();
+            if metric.key == "impact"
+                && let Some(button) = super::swing::impact_button(r, m)
+            {
+                // Before the numbers, which stay in line with the other rows'.
+                row.add_suffix(&button);
+                row.set_activatable_widget(Some(&button));
+            }
             if let Some(s) = mine {
                 let d = ui::delta(metric, values.get(metric), s.all.get(metric));
                 d.set_tooltip_text(Some("vs your average"));
