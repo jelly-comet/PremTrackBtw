@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use cs2_analysis::PlayerReport;
+use cs2_analysis::duels::Duels;
 use cs2_analysis::trends::{METRICS, Metric};
 use cs2_cli::compare::{self, Mode};
 use cs2_cli::skills;
@@ -182,6 +183,23 @@ pub fn comparison(db: &Path, steamid: u64, mode: Mode, last: usize) -> Result<Co
 /// matches, once there are enough of them.
 pub fn reference(db: &Path, steamid: u64) -> Result<Option<Group>> {
     Ok(Some(comparison(db, steamid, Mode::Lobbies, 1)?.group).filter(|g| g.enough))
+}
+
+/// `steamid`'s opening duels and clutches in each of `matches`, from their
+/// timelines: none for matches saved without one, or with one that can't be
+/// read.
+pub fn duels(db: &Path, steamid: u64, matches: Vec<i64>) -> Result<Vec<Duels>> {
+    let store = open(db)?;
+    Ok(matches
+        .into_iter()
+        .map(|id| match store.timeline(id) {
+            Ok(t) => t.map(|t| Duels::of(&t, steamid)).unwrap_or_default(),
+            Err(e) => {
+                eprintln!("prem-track-gui: {e:#}");
+                Duels::default()
+            }
+        })
+        .collect())
 }
 
 pub fn skills(db: &Path, steamid: u64, last: usize) -> Result<skills::Report> {

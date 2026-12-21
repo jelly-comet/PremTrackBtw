@@ -7,7 +7,9 @@ use std::rc::Rc;
 use adw::prelude::*;
 use anyhow::Result;
 use cs2_analysis::Verdict;
+use cs2_analysis::duels::{CLUTCH_SIZES, Clutches, Duels};
 use cs2_analysis::rank::Rank;
+use cs2_analysis::trends::{Better, Unit};
 use cs2_cli::skills::Baseline;
 use gtk::glib;
 
@@ -55,15 +57,8 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         let last = app.settings.borrow().last;
         let total = s.matches.len();
         let recent = total.min(last);
-        let previous;
-        let baseline = match Baseline::of(total, last) {
-            None => None,
-            Some(b @ Baseline::Previous(n)) => {
-                previous = s.window(n, 2 * n);
-                Some((&previous, b.label()))
-            }
-            Some(b @ Baseline::All(_)) => Some((&s.all, b.label())),
-        };
+        let baseline = Baseline::of(total, last);
+        let then = baseline.map(|b| (s.window(b.range().start, b.range().end), b.label()));
         let now = s.window(0, last);
         content.append(&ui::section_title(&format!("Your last {}", ui::plural(recent, "match", "matches"))));
         content.append(&areas::last_row(&app));
@@ -77,7 +72,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
             if s.all.get(m).is_none() {
                 continue;
             }
-            let note: gtk::Widget = match &baseline {
+            let note: gtk::Widget = match &then {
                 None => ui::styled("no earlier matches to compare", &["caption", "dim-label"]).upcast(),
                 Some((then, against)) => {
                     let b = ui::hbox(4);
@@ -94,6 +89,10 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         let focus = adw::Bin::new();
         content.append(&focus);
         load_focus(&app, &focus, last);
+
+        let duels = adw::Bin::new();
+        content.append(&duels);
+        load_duels(&app, &duels, &s, recent, baseline);
 
         let insights = &latest.m.report.insights;
         let pick = |v| insights.iter().filter(|i| i.verdict == v).collect::<Vec<_>>();
@@ -225,6 +224,167 @@ fn load_focus(app: &Rc<App>, bin: &adw::Bin, last: usize) {
         }
         bin.set_child(Some(&b));
     });
+}
+
+/// Multikills, opening duels and clutches over your `recent` last matches,
+/// next to the matches the tiles compare them with.
+fn load_duels(app: &Rc<App>, bin: &adw::Bin, s: &Rc<data::Summary>, recent: usize, baseline: Option<Baseline>) {
+    let (bin, weak, s) = (bin.downgrade(), Rc::downgrade(app), s.clone());
+    glib::spawn_future_local(async move {
+        let Some(app) = weak.upgrade() else { return };
+        let read = app.duels(&s).await;
+        drop(app);
+        let Some(bin) = bin.upgrade() else { return };
+        // Multikills come from the reports: they show without the timelines.
+        let (per_match, failed) = match read {
+            Ok(d) => (d, None),
+            Err(e) => (Rc::new(Vec::new()), Some(e)),
+        };
+        let now = Window::of(&s, &per_match, 0..recent);
+        let then = baseline.map(|b| Window::of(&s, &per_match, b.range()));
+
+        let b = ui::vbox(6);
+        b.append(&ui::section_title("Duels and clutches"));
+        let mut caption = format!("Your last {}", ui::plural(recent, "match", "matches"));
+        if let Some(baseline) = baseline {
+            caption.push_str(&format!(", {}", baseline.label()));
+        }
+        b.append(&ui::styled(&caption, &["dim-label"]));
+        if let Some(e) = failed {
+            b.append(&ui::styled(&format!("Couldn't read your opening duels and clutches: {e:#}"), &["error"]));
+        }
+        let mut groups = vec![multikills(&now, then.as_ref()).upcast::<gtk::Widget>()];
+        if now.duels.rounds > 0 {
+            let then = then.as_ref().map(|w| &w.duels);
+            groups.push(openings(&now.duels, then).upcast());
+            groups.push(clutches(&now.duels, then).upcast());
+        }
+        b.append(&crate::masonry::new(&groups, 3, 300));
+        bin.set_child(Some(&b));
+    });
+}
+
+/// A run of matches: their multikills, from the reports, and their opening
+/// duels and clutches, from the timelines.
+struct Window {
+    rounds: u32,
+    /// Rounds with 2, 3, 4 and 5 kills.
+    multikills: [u32; 4],
+    duels: Duels,
+}
+
+impl Window {
+    /// The matches `range` of the summary's, with `per_match` lined up with
+    /// them (or empty, when it couldn't be read).
+    fn of(s: &data::Summary, per_match: &[Duels], range: std::ops::Range<usize>) -> Self {
+        let (mut rounds, mut multikills) = (0, [0; 4]);
+        for st in s.matches[range.clone()].iter().map(|r| &r.m.report.stats) {
+            rounds += st.rounds_played as u32;
+            for (n, k) in multikills.iter_mut().zip([st.multikill_2k, st.multikill_3k, st.multikill_4k, st.multikill_5k]) {
+                *n += k as u32;
+            }
+        }
+        Window { rounds, multikills, duels: per_match.get(range).unwrap_or_default().iter().sum() }
+    }
+}
+
+/// `part` as a share of `of`, 0–100.
+fn share(part: u32, of: u32) -> Option<f64> {
+    (of > 0).then(|| 100.0 * f64::from(part) / f64::from(of))
+}
+
+/// A row with `value` of `now` at the end and, under it, how it moved from `then`.
+fn stat_row<T>(
+    title: &str,
+    subtitle: &str,
+    unit: Unit,
+    now: &T,
+    then: Option<&T>,
+    value: impl Fn(&T) -> Option<f64>,
+) -> adw::ActionRow {
+    let row = adw::ActionRow::builder().title(ui::escape(title).as_str()).subtitle(ui::escape(subtitle).as_str()).build();
+    let end = ui::vbox(0);
+    end.set_valign(gtk::Align::Center);
+    end.append(&ui::number(&ui::fmt(unit, value(now)), &["metric-value"]));
+    if let Some(then) = then {
+        let d = ui::delta_in(unit, Better::Higher, value(now), value(then));
+        d.set_xalign(1.0);
+        end.append(&d);
+    }
+    row.add_suffix(&end);
+    row
+}
+
+fn multikills(now: &Window, then: Option<&Window>) -> adw::PreferencesGroup {
+    let g = ui::group("Multikills", Some("Share of your rounds with that many kills"));
+    for (i, name) in ["2 kills", "3 kills", "4 kills", "Aces"].into_iter().enumerate() {
+        let subtitle = ui::plural(now.multikills[i] as usize, "round", "rounds");
+        g.add(&stat_row(name, &subtitle, Unit::Percent, now, then, |w| share(w.multikills[i], w.rounds)));
+    }
+    let any = |w: &Window| w.multikills.iter().sum::<u32>();
+    let subtitle = format!("{} of {}", ui::plural(any(now) as usize, "round", "rounds"), now.rounds);
+    g.add(&stat_row("2 or more", &subtitle, Unit::Percent, now, then, |w| share(any(w), w.rounds)));
+    g
+}
+
+fn openings(now: &Duels, then: Option<&Duels>) -> adw::PreferencesGroup {
+    let g = ui::group("Opening duels", Some("The first kill of each round"));
+    type Part = fn(&Duels) -> (u32, u32);
+    let rows: [(&str, &str, Part); 5] = [
+        ("In the opening duel", "rounds", |d| (d.opening_kills + d.opening_deaths, d.rounds)),
+        ("Won", "opening duels", |d| (d.opening_kills, d.opening_kills + d.opening_deaths)),
+        ("Traded when you die first", "opening deaths", |d| (d.opening_deaths_traded, d.opening_deaths)),
+        ("Round won after your opening kill", "opening kills", |d| (d.won_after_opening_kill, d.opening_kills)),
+        ("Round won after you die first", "opening deaths", |d| (d.won_after_opening_death, d.opening_deaths)),
+    ];
+    for (title, of, part) in rows {
+        let (n, d) = part(now);
+        g.add(&stat_row(title, &format!("{n} of {d} {of}"), Unit::Percent, now, then, |x| {
+            let (n, d) = part(x);
+            share(n, d)
+        }));
+    }
+    g
+}
+
+fn clutches(now: &Duels, then: Option<&Duels>) -> adw::PreferencesGroup {
+    let g = ui::group("Clutches", Some("Rounds you were the last one alive"));
+    let toggles = adw::ToggleGroup::builder().halign(gtk::Align::Start).margin_bottom(6).build();
+    let stack = gtk::Stack::builder().vhomogeneous(false).build();
+    let sizes = (1..=CLUTCH_SIZES).map(|size| {
+        let label = if size == CLUTCH_SIZES { format!("1v{size}+") } else { format!("1v{size}") };
+        (label, now.clutches[size - 1], then.map(|t| t.clutches[size - 1]))
+    });
+    let all = ("All".to_string(), now.all_clutches(), then.map(Duels::all_clutches));
+    for (label, now, then) in std::iter::once(all).chain(sizes) {
+        let tooltip = ui::plural(now.played as usize, "clutch", "clutches");
+        toggles.add(adw::Toggle::builder().name(&label).label(&label).tooltip(tooltip).build());
+        stack.add_named(&clutch_list(now, then), Some(&label));
+    }
+    let shown = stack.clone();
+    toggles.connect_active_name_notify(move |t| {
+        if let Some(name) = t.active_name() {
+            shown.set_visible_child_name(&name);
+        }
+    });
+    g.add(&toggles);
+    g.add(&stack);
+    g
+}
+
+fn clutch_list(now: Clutches, then: Option<Clutches>) -> gtk::ListBox {
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+    list.add_css_class("boxed-list");
+    let then = then.as_ref();
+    let won = format!("{} of {}", now.won, ui::plural(now.played as usize, "clutch", "clutches"));
+    list.append(&stat_row("Won", &won, Unit::Percent, &now, then, |c| share(c.won, c.played)));
+    let saved = format!("Lived through {} of {} lost", now.saved, now.lost());
+    list.append(&stat_row("Saved", &saved, Unit::Percent, &now, then, |c| share(c.saved, c.lost())));
+    let kills = ui::plural(now.kills as usize, "kill", "kills");
+    list.append(&stat_row("Kills per clutch", &kills, Unit::Number, &now, then, |c| {
+        (c.played > 0).then(|| f64::from(c.kills) / f64::from(c.played))
+    }));
+    list
 }
 
 #[cfg(test)]
