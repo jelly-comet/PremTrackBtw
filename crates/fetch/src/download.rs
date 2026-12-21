@@ -59,10 +59,15 @@ pub fn download(url: &str, info: &MatchInfo, dir: &Path) -> Result<PathBuf> {
     unpack(reader, &part).with_context(|| format!("unpacking {url}"))?;
     std::fs::rename(&part, &path)?;
 
-    let mut info_path = path.clone().into_os_string();
-    info_path.push(".info");
-    std::fs::write(info_path, info.write_to_bytes()?)?;
+    std::fs::write(info_path(&path), info.write_to_bytes()?)?;
     Ok(path)
+}
+
+/// Where a downloaded demo's match info is: `<demo>.info`.
+pub fn info_path(demo: &Path) -> PathBuf {
+    let mut info = demo.as_os_str().to_owned();
+    info.push(".info");
+    info.into()
 }
 
 fn unpack(compressed: impl Read, to: &Path) -> Result<u64> {

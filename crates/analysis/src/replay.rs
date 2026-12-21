@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use awpy::datasets::{EventDatasets, Projectiles};
 use awpy::{EventDatasetSelection, Parser, Round};
 
 /// Sample player states every this many ticks (2 ticks ≈ 31 ms at 64 tick).
@@ -278,173 +279,212 @@ fn window(rounds: &[Round], number: i32, tickrate: f32) -> Option<(i32, i32)> {
 
 /// Read round `round` of the demo at `path`.
 pub fn load(path: &Path, round: i32) -> Result<Replay> {
-    let parser = Parser::from_file(path).with_context(|| format!("opening demo {}", path.display()))?;
-    parser.verify().context("not a CS2 demo")?;
-    let map = parser.file_header().context("reading demo header")?.map_name.unwrap_or_default();
-    let tickrate = parser.tickrate();
-    let rounds = parser.rounds().context("reading rounds")?;
-    let convars = parser.convars().context("reading the server settings")?;
-    // A setting can change after warmup: the last value counts.
-    let setting = |names: &[&str]| {
-        names
-            .iter()
-            .find_map(|name| convars.iter().rev().find(|(k, _)| k == name))
-            .and_then(|(_, v)| v.trim().parse::<f32>().ok())
-            .filter(|v| *v > 0.0)
-    };
-    let round_seconds = setting(&["mp_roundtime_defuse", "mp_roundtime"]).map_or(DEFAULT_ROUND_SECONDS, |m| m * 60.0);
-    let bomb_seconds = setting(&["mp_c4timer"]).unwrap_or(DEFAULT_BOMB_SECONDS);
-    let Some((first_tick, last_tick)) = window(&rounds, round, tickrate) else {
-        bail!("the demo has no round {round}");
-    };
+    Demo::open(path)?.round(round)
+}
 
-    let (snapshots, events, projectiles) = std::thread::scope(|scope| {
-        let projectiles = scope.spawn(|| parser.projectiles());
-        let events = scope.spawn(|| {
-            let selection = EventDatasetSelection { kills: true, shots: true, bomb: true, ..Default::default() };
-            parser.event_datasets_selected(selection)
-        });
-        let snapshots = parser.snapshots_query(Some(TICK_STEP), &Default::default(), first_tick, last_tick);
-        let join = |name: &str| anyhow::anyhow!("reading {name} panicked");
-        anyhow::Ok((
-            snapshots.context("reading positions")?,
-            events.join().map_err(|_| join("events"))?.context("reading events")?,
-            projectiles.join().map_err(|_| join("grenades"))?.context("reading grenades")?,
-        ))
-    })?;
-    let in_window = |tick: i32| tick >= first_tick && tick <= last_tick;
+/// A demo opened for replays: what every round needs (the rounds, the
+/// server settings, kills, shots, the bomb and grenades) is read once, so
+/// [`Demo::round`] only reads that round's positions.
+pub struct Demo {
+    parser: Parser,
+    map: String,
+    tickrate: f32,
+    rounds: Vec<Round>,
+    round_seconds: f32,
+    bomb_seconds: f32,
+    events: EventDatasets,
+    projectiles: Projectiles,
+}
 
-    let mut players: Vec<Player> = Vec::new();
-    let mut index: HashMap<u64, u8> = HashMap::new();
-    let mut frames: Vec<Frame> = Vec::new();
-    for s in &snapshots {
-        let (Some(steamid), Some(side), Some(x), Some(y), Some(z)) = (s.steamid, side(s.side), s.x, s.y, s.z) else {
-            continue;
+impl Demo {
+    pub fn open(path: &Path) -> Result<Demo> {
+        let parser = Parser::from_file(path).with_context(|| format!("opening demo {}", path.display()))?;
+        parser.verify().context("not a CS2 demo")?;
+        let map = parser.file_header().context("reading demo header")?.map_name.unwrap_or_default();
+        let tickrate = parser.tickrate();
+        let (rounds, convars, events, projectiles) = std::thread::scope(|scope| {
+            let rounds = scope.spawn(|| parser.rounds());
+            let convars = scope.spawn(|| parser.convars());
+            let events = scope.spawn(|| {
+                let selection = EventDatasetSelection { kills: true, shots: true, bomb: true, ..Default::default() };
+                parser.event_datasets_selected(selection)
+            });
+            let projectiles = parser.projectiles();
+            let join = |name: &str| anyhow::anyhow!("reading {name} panicked");
+            anyhow::Ok((
+                rounds.join().map_err(|_| join("rounds"))?.context("reading rounds")?,
+                convars.join().map_err(|_| join("the server settings"))?.context("reading the server settings")?,
+                events.join().map_err(|_| join("events"))?.context("reading events")?,
+                projectiles.context("reading grenades")?,
+            ))
+        })?;
+        // A setting can change after warmup: the last value counts.
+        let setting = |names: &[&str]| {
+            names
+                .iter()
+                .find_map(|name| convars.iter().rev().find(|(k, _)| k == name))
+                .and_then(|(_, v)| v.trim().parse::<f32>().ok())
+                .filter(|v| *v > 0.0)
         };
-        let player = *index.entry(steamid).or_insert_with(|| {
-            players.push(Player { steamid, name: s.name.clone().unwrap_or_default(), side });
-            (players.len() - 1) as u8
-        });
-        if s.health <= 0 {
-            continue;
+        let round_seconds = setting(&["mp_roundtime_defuse", "mp_roundtime"]).map_or(DEFAULT_ROUND_SECONDS, |m| m * 60.0);
+        let bomb_seconds = setting(&["mp_c4timer"]).unwrap_or(DEFAULT_BOMB_SECONDS);
+        Ok(Demo { parser, map, tickrate, rounds, round_seconds, bomb_seconds, events, projectiles })
+    }
+
+    /// The map's name, as in `de_inferno`.
+    pub fn map(&self) -> &str {
+        &self.map
+    }
+
+    /// How many rounds there are to read, not counting a knife round.
+    pub fn rounds(&self) -> usize {
+        self.rounds.iter().filter(|r| !r.is_knife_round).count()
+    }
+
+    /// Read round `round`, from 1, not counting a knife round.
+    pub fn round(&self, round: i32) -> Result<Replay> {
+        let Demo { parser, map, tickrate, rounds, round_seconds, bomb_seconds, events, projectiles } = self;
+        let (tickrate, round_seconds, bomb_seconds) = (*tickrate, *round_seconds, *bomb_seconds);
+        let Some((first_tick, last_tick)) = window(rounds, round, tickrate) else {
+            bail!("the demo has no round {round}");
+        };
+        let snapshots = parser
+            .snapshots_query(Some(TICK_STEP), &Default::default(), first_tick, last_tick)
+            .context("reading positions")?;
+        let in_window = |tick: i32| tick >= first_tick && tick <= last_tick;
+
+        let mut players: Vec<Player> = Vec::new();
+        let mut index: HashMap<u64, u8> = HashMap::new();
+        let mut frames: Vec<Frame> = Vec::new();
+        for s in &snapshots {
+            let (Some(steamid), Some(side), Some(x), Some(y), Some(z)) = (s.steamid, side(s.side), s.x, s.y, s.z) else {
+                continue;
+            };
+            let player = *index.entry(steamid).or_insert_with(|| {
+                players.push(Player { steamid, name: s.name.clone().unwrap_or_default(), side });
+                (players.len() - 1) as u8
+            });
+            if s.health <= 0 {
+                continue;
+            }
+            if frames.last().is_none_or(|f| f.tick != s.tick) {
+                frames.push(Frame { tick: s.tick, states: Vec::with_capacity(10) });
+            }
+            let state = State {
+                player,
+                x,
+                y,
+                z,
+                yaw: s.yaw,
+                health: s.health,
+                blinded: s.is_blinded,
+                weapon: s.active_weapon,
+            };
+            frames.last_mut().expect("pushed above").states.push(state);
         }
-        if frames.last().is_none_or(|f| f.tick != s.tick) {
-            frames.push(Frame { tick: s.tick, states: Vec::with_capacity(10) });
+        if frames.is_empty() {
+            bail!("no player positions in round {round}");
         }
-        let state = State {
-            player,
+        let player = |steamid: Option<u64>| steamid.and_then(|s| index.get(&s).copied());
+
+        let shots = events
+            .shots
+            .iter()
+            .filter(|s| in_window(s.tick))
+            .filter_map(|s| Some(Shot { tick: s.tick, player: player(s.steamid)? }))
+            .collect();
+        let kills = events
+            .kills
+            .iter()
+            .filter(|k| in_window(k.tick))
+            .filter_map(|k| {
+                Some(Kill {
+                    tick: k.tick,
+                    killer: player(k.attacker_steamid),
+                    victim: player(k.victim_steamid)?,
+                    weapon: k.weapon.clone(),
+                    headshot: k.headshot,
+                    x: k.victim_x?,
+                    y: k.victim_y?,
+                    z: k.victim_z?,
+                })
+            })
+            .collect();
+        let bomb = events
+            .bomb
+            .iter()
+            .filter(|b| in_window(b.tick))
+            .filter_map(|b| {
+                let action = match b.event.as_str() {
+                    "finish_plant" => BombAction::Planted,
+                    "defuse" => BombAction::Defused,
+                    _ => return None,
+                };
+                Some(Bomb { tick: b.tick, action, x: b.x?, y: b.y? })
+            })
+            .collect();
+
+        // One row per grenade per tick; group them into flights.
+        let mut flights: HashMap<(i32, u32, i32), Grenade> = HashMap::new();
+        for g in projectiles.grenades.iter().filter(|g| g.end_tick >= first_tick && g.start_tick <= last_tick) {
+            let Some(kind) = grenade_kind(&g.grenade_type) else { continue };
+            flights
+                .entry((g.entity_id, g.entity_serial, g.start_tick))
+                .or_insert_with(|| Grenade { kind, thrower: player(g.thrower_steamid), path: Vec::new() })
+                .path
+                .push((g.tick, g.x, g.y, g.z));
+        }
+        let mut grenades: Vec<Grenade> = flights.into_values().collect();
+        for g in &mut grenades {
+            g.path.sort_by_key(|p| p.0);
+            // A grenade lying still is drawn as the smoke or fire it became, not as itself.
+            while g.path.len() > 2 && g.path[g.path.len() - 2].1 == g.path[g.path.len() - 1].1
+                && g.path[g.path.len() - 2].2 == g.path[g.path.len() - 1].2
+            {
+                g.path.pop();
+            }
+        }
+        grenades.sort_by_key(|g| g.path.first().map_or(0, |p| p.0));
+        let area = |start: i32, end: i32, x: f32, y: f32, z: f32, thrower: Option<&str>| Area {
+            start,
+            end,
             x,
             y,
             z,
-            yaw: s.yaw,
-            health: s.health,
-            blinded: s.is_blinded,
-            weapon: s.active_weapon,
+            side: side(thrower),
         };
-        frames.last_mut().expect("pushed above").states.push(state);
-    }
-    if frames.is_empty() {
-        bail!("no player positions in round {round}");
-    }
-    let player = |steamid: Option<u64>| steamid.and_then(|s| index.get(&s).copied());
+        let smokes = projectiles
+            .smokes
+            .iter()
+            .filter(|s| s.end_tick >= first_tick && s.start_tick <= last_tick)
+            .map(|s| area(s.start_tick, s.end_tick, s.x, s.y, s.z, s.thrower_side.as_deref()))
+            .collect();
+        let fires = projectiles
+            .fires
+            .iter()
+            .filter(|f| f.end_tick >= first_tick && f.start_tick <= last_tick)
+            .map(|f| area(f.start_tick, f.end_tick, f.x, f.y, f.z, f.thrower_side.as_deref()))
+            .collect();
 
-    let shots = events
-        .shots
-        .iter()
-        .filter(|s| in_window(s.tick))
-        .filter_map(|s| Some(Shot { tick: s.tick, player: player(s.steamid)? }))
-        .collect();
-    let kills = events
-        .kills
-        .iter()
-        .filter(|k| in_window(k.tick))
-        .filter_map(|k| {
-            Some(Kill {
-                tick: k.tick,
-                killer: player(k.attacker_steamid),
-                victim: player(k.victim_steamid)?,
-                weapon: k.weapon.clone(),
-                headshot: k.headshot,
-                x: k.victim_x?,
-                y: k.victim_y?,
-                z: k.victim_z?,
-            })
+        Ok(Replay {
+            map: map.clone(),
+            tickrate,
+            round,
+            live_tick: first_tick,
+            round_seconds,
+            bomb_seconds,
+            first_tick,
+            last_tick,
+            players,
+            frames,
+            shots,
+            kills,
+            grenades,
+            smokes,
+            fires,
+            bomb,
         })
-        .collect();
-    let bomb = events
-        .bomb
-        .iter()
-        .filter(|b| in_window(b.tick))
-        .filter_map(|b| {
-            let action = match b.event.as_str() {
-                "finish_plant" => BombAction::Planted,
-                "defuse" => BombAction::Defused,
-                _ => return None,
-            };
-            Some(Bomb { tick: b.tick, action, x: b.x?, y: b.y? })
-        })
-        .collect();
-
-    // One row per grenade per tick; group them into flights.
-    let mut flights: HashMap<(i32, u32, i32), Grenade> = HashMap::new();
-    for g in projectiles.grenades.iter().filter(|g| g.end_tick >= first_tick && g.start_tick <= last_tick) {
-        let Some(kind) = grenade_kind(&g.grenade_type) else { continue };
-        flights
-            .entry((g.entity_id, g.entity_serial, g.start_tick))
-            .or_insert_with(|| Grenade { kind, thrower: player(g.thrower_steamid), path: Vec::new() })
-            .path
-            .push((g.tick, g.x, g.y, g.z));
     }
-    let mut grenades: Vec<Grenade> = flights.into_values().collect();
-    for g in &mut grenades {
-        g.path.sort_by_key(|p| p.0);
-        // A grenade lying still is drawn as the smoke or fire it became, not as itself.
-        while g.path.len() > 2 && g.path[g.path.len() - 2].1 == g.path[g.path.len() - 1].1
-            && g.path[g.path.len() - 2].2 == g.path[g.path.len() - 1].2
-        {
-            g.path.pop();
-        }
-    }
-    grenades.sort_by_key(|g| g.path.first().map_or(0, |p| p.0));
-    let area = |start: i32, end: i32, x: f32, y: f32, z: f32, thrower: Option<&str>| Area {
-        start,
-        end,
-        x,
-        y,
-        z,
-        side: side(thrower),
-    };
-    let smokes = projectiles
-        .smokes
-        .iter()
-        .filter(|s| s.end_tick >= first_tick && s.start_tick <= last_tick)
-        .map(|s| area(s.start_tick, s.end_tick, s.x, s.y, s.z, s.thrower_side.as_deref()))
-        .collect();
-    let fires = projectiles
-        .fires
-        .iter()
-        .filter(|f| f.end_tick >= first_tick && f.start_tick <= last_tick)
-        .map(|f| area(f.start_tick, f.end_tick, f.x, f.y, f.z, f.thrower_side.as_deref()))
-        .collect();
-
-    Ok(Replay {
-        map,
-        tickrate,
-        round,
-        live_tick: first_tick,
-        round_seconds,
-        bomb_seconds,
-        first_tick,
-        last_tick,
-        players,
-        frames,
-        shots,
-        kills,
-        grenades,
-        smokes,
-        fires,
-        bomb,
-    })
 }
 
 #[cfg(test)]

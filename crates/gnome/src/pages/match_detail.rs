@@ -10,12 +10,19 @@ use cs2_store::StoredMatch;
 use gtk::glib;
 
 use crate::data::{self, Summary, Teams, Values, metric};
+use crate::pages::replay;
 use crate::ui::{self, AREAS, date, map_name};
 use crate::{App, background};
 
 pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
     let title = adw::WindowTitle::new("Match", "");
     let header = adw::HeaderBar::builder().title_widget(&title).build();
+    let watch = gtk::Button::builder()
+        .child(&adw::ButtonContent::builder().icon_name("media-playback-start-symbolic").label("Watch").build())
+        .tooltip_text("Watch the match round by round on the map")
+        .sensitive(false)
+        .build();
+    header.pack_end(&watch);
     let bin = adw::Bin::builder().child(&ui::spinner_page()).build();
     let toolbar = adw::ToolbarView::builder().content(&bin).build();
     toolbar.add_top_bar(&header);
@@ -27,11 +34,12 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
     glib::spawn_future_local(async move {
         let loaded = async {
             let s = app.summary().await.ok();
-            let m = background(move || data::stored_match(&db, id)).await?;
-            Ok::<_, anyhow::Error>((s, m))
+            let read = move || Ok((data::stored_match(&db, id)?, data::has_demo(&db, id), data::share_code(&db, id)));
+            let (m, has_demo, code) = background(read).await?;
+            Ok::<_, anyhow::Error>((s, m, has_demo, code))
         };
         match loaded.await {
-            Ok((s, (m, sides))) => {
+            Ok((s, (m, sides), has_demo, share_code)) => {
                 let score = teams(&m, &sides).iter().map(|t| t.0.to_string()).collect::<Vec<_>>().join(" : ");
                 let name = format!("{} · {score}", map_name(&m.map));
                 title.set_title(&name);
@@ -42,6 +50,16 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
                     m.rounds,
                     (m.duration_s / 60.0).round()
                 ));
+                let (me, rounds, a) = (s.as_ref().map_or(0, |s| s.steamid), m.rounds, app.clone());
+                watch.connect_clicked(move |button| {
+                    let (title, share_code) = (name.clone(), share_code.clone());
+                    replay::open_match(&a, button, replay::Match { match_id: id, steamid: me, rounds, title, share_code });
+                });
+                if has_demo {
+                    watch.set_sensitive(true);
+                } else {
+                    watch.set_tooltip_text(Some("This match's demo is no longer saved, so it can't be watched"));
+                }
                 bin.set_child(Some(&content(m, &sides, s, &app)));
             }
             Err(e) => bin.set_child(Some(&ui::error_page(&e))),

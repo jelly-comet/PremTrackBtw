@@ -1,12 +1,16 @@
-//! A 2D replay of one round on the map's radar, opened from a review's
-//! "Rewatch in the demo" list: everyone's position and view, shots, grenades,
-//! smokes, fires, kills and the bomb, with play, pause and a timeline. It can
-//! also copy console commands that play the same moment in CS2.
+//! A 2D replay of one round on the map's radar: everyone's position and
+//! view, shots, grenades, smokes, fires, kills and the bomb, with play, pause
+//! and a timeline. Opened from a review's "Rewatch in the demo" list, at a
+//! moment, or from a match page, round by round. It can copy console
+//! commands that play the same moment in CS2 and, for a Valve match opened
+//! from its page, open the match in CS2 from its share code.
 
 use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use adw::prelude::*;
 use anyhow::{Context, Result};
@@ -30,6 +34,8 @@ const POP_SECONDS: f64 = 0.4;
 /// Jump this far with the arrow keys, in seconds.
 const STEP_SECONDS: f64 = 5.0;
 const MAX_ZOOM: f64 = 8.0;
+/// Wait this long before reading a round, in case another is picked.
+const LOAD_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// What a "Rewatch" row asks to see.
 pub struct Moment {
@@ -42,71 +48,282 @@ pub struct Moment {
     pub why: String,
 }
 
-pub fn open(app: &App, parent: &impl IsA<gtk::Widget>, moment: Moment) {
-    let title = adw::WindowTitle::new(&format!("Round {}", moment.round), "Loading the demo…");
-    let header = adw::HeaderBar::builder().title_widget(&title).build();
-    let cs2 = gtk::Button::builder()
-        .child(&adw::ButtonContent::builder().icon_name("edit-copy-symbolic").label("Copy for CS2").build())
-        .tooltip_text("Copy console commands that play the demo in CS2 from where the replay is, through this player's eyes")
-        .sensitive(false)
-        .build();
-    header.pack_end(&cs2);
-    let bin = adw::Bin::builder().child(&ui::spinner_page()).build();
-    let toolbar = adw::ToolbarView::builder().content(&bin).build();
-    toolbar.add_top_bar(&header);
-    let dialog = adw::Dialog::builder()
-        .title(format!("Round {}", moment.round))
-        .content_width(960)
-        .content_height(1000)
-        .child(&toolbar)
-        .build();
-    dialog.present(Some(parent));
+/// A whole match, to watch round by round.
+pub struct Match {
+    pub match_id: i64,
+    /// Who is drawn larger, with their deaths marked: you.
+    pub steamid: u64,
+    /// How many rounds the match is saved with: the demo's own count
+    /// replaces it once the demo is open.
+    pub rounds: i32,
+    /// The match page's title: map and score.
+    pub title: String,
+    /// For a Valve match: CS2 can download and play it from this.
+    pub share_code: Option<String>,
+}
 
-    let (db, match_id, round) = (app.db.clone(), moment.match_id, moment.round);
-    glib::spawn_future_local(async move {
-        let loaded = background(move || data::replay(&db, match_id, round)).await;
-        let viewer = loaded.and_then(|d| Viewer::new(d, &moment));
-        match viewer {
-            Ok(viewer) => {
-                // The review counts time from the round start; the title shows the game's clock.
-                title.set_title(&format!("Round {} at {}", moment.round, round_clock(&viewer.replay, viewer.tick.get())));
-                title.set_subtitle(&ui::map_name(&viewer.replay.map));
-                bin.set_child(Some(&viewer.widget(&moment.why)));
-                cs2.set_sensitive(true);
-                let v = viewer.clone();
-                // First click: the demo from here. Second: follow the player, once it plays.
-                let follow = Cell::new(false);
-                cs2.connect_clicked(move |button| {
-                    let name = v.focus.map(|i| v.replay.players[usize::from(i)].name.clone());
-                    let (command, note) = match (&name, follow.get()) {
-                        (Some(name), true) => (
-                            cs2_cli::cs2::follow_command(name),
-                            format!("Copied: paste it while the demo plays to watch {name}"),
-                        ),
-                        _ => {
-                            let lead_in = f64::from(cs2_cli::cs2::LEAD_IN_SECONDS * v.replay.tickrate);
-                            let tick = (v.tick.get() - lead_in) as i32;
-                            let note = match &name {
-                                Some(_) => "Copied: paste it into CS2's console (~), then copy the follow command",
-                                None => "Copied: paste it into CS2's console (~)",
-                            };
-                            (cs2_cli::cs2::play_command(&v.demo, tick), note.to_string())
-                        }
-                    };
-                    button.clipboard().set_text(&command);
-                    title.set_subtitle(&note);
-                    follow.set(name.is_some() && !follow.get());
-                    let label = if follow.get() { "Copy follow command" } else { "Copy for CS2" };
-                    button.set_child(Some(&adw::ButtonContent::builder().icon_name("edit-copy-symbolic").label(label).build()));
-                });
-                viewer.keys(&dialog);
-            }
-            Err(e) => {
-                title.set_subtitle("");
-                bin.set_child(Some(&ui::error_page(&e)));
-            }
+/// Open the replay at a review's moment.
+pub fn open(app: &App, parent: &impl IsA<gtk::Widget>, moment: Moment) {
+    let title = format!("Round {}", moment.round);
+    let shell = Shell::open(app, parent, moment.match_id, moment.steamid, &title, None, None);
+    shell.title.set_subtitle("Loading the demo…");
+    shell.load(moment.round, &moment.time, &moment.why);
+}
+
+/// Open the replay of a match at its first round, with a round picker and,
+/// for a Valve match, a button that watches it in CS2.
+pub fn open_match(app: &App, parent: &impl IsA<gtk::Widget>, m: Match) {
+    let names: Vec<String> = (1..=m.rounds.max(1)).map(|r| format!("Round {r}")).collect();
+    let rounds = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    rounds.set_tooltip_text(Some("Round to watch (Page Up, Page Down)"));
+    rounds.set_valign(gtk::Align::Center);
+    let shell = Shell::open(app, parent, m.match_id, m.steamid, &m.title, Some(rounds.clone()), m.share_code);
+    let s = Rc::downgrade(&shell);
+    rounds.connect_selected_notify(move |d| {
+        if let Some(s) = s.upgrade() {
+            s.load(d.selected() as i32 + 1, "0:00", "");
         }
     });
+    shell.load(1, "0:00", "");
+}
+
+/// The dialog around the viewer, which changes with the round shown. It
+/// holds no strong reference to the dialog, which holds it (see [`Shell::keys`]).
+struct Shell {
+    db: PathBuf,
+    match_id: i64,
+    steamid: u64,
+    title: adw::WindowTitle,
+    bin: adw::Bin,
+    /// Copies console commands that play the demo in CS2.
+    cs2: gtk::Button,
+    /// The match page's round picker; a review's moment has none.
+    rounds: Option<gtk::DropDown>,
+    viewer: RefCell<Option<Rc<Viewer>>>,
+    /// The demo, opened once for every round: whichever load gets here
+    /// first opens it, and the others wait for that.
+    demo: Arc<Mutex<Option<Arc<data::ReplayDemo>>>>,
+    /// The map's radar images, decoded once for every round.
+    level: RefCell<Option<Rc<Level>>>,
+    /// Counts the rounds asked for: only the last one is loaded and shown.
+    loads: Arc<AtomicU32>,
+    /// The next copy is the command that follows the player.
+    follow: Cell<bool>,
+}
+
+impl Shell {
+    /// Present the dialog over `parent`, empty until a round is loaded.
+    fn open(
+        app: &App,
+        parent: &impl IsA<gtk::Widget>,
+        match_id: i64,
+        steamid: u64,
+        title: &str,
+        rounds: Option<gtk::DropDown>,
+        share_code: Option<String>,
+    ) -> Rc<Self> {
+        let window_title = adw::WindowTitle::new(title, "");
+        let header = adw::HeaderBar::builder().title_widget(&window_title).build();
+        if let Some(rounds) = &rounds {
+            header.pack_start(rounds);
+        }
+        let cs2 = gtk::Button::builder().sensitive(false).build();
+        header.pack_end(&cs2);
+        if let Some(code) = share_code {
+            // Needs nothing from the demo here, so it works whatever a round's load does.
+            let watch = gtk::Button::builder()
+                .child(&adw::ButtonContent::builder().icon_name("media-playback-start-symbolic").label("Watch in CS2").build())
+                .tooltip_text("Open CS2, which downloads this match and plays it from the start")
+                .build();
+            let title = window_title.clone();
+            watch.connect_clicked(move |button| {
+                let title = title.clone();
+                ui::launch_uri(button, &cs2_cli::cs2::watch_link(&code), move |r| {
+                    title.set_subtitle(match r {
+                        Ok(()) => "Opening CS2: it downloads the match, then plays it",
+                        Err(_) => "Couldn't open Steam: is it installed?",
+                    });
+                });
+            });
+            header.pack_end(&watch);
+        }
+        let bin = adw::Bin::new();
+        let toolbar = adw::ToolbarView::builder().content(&bin).build();
+        toolbar.add_top_bar(&header);
+        let dialog = adw::Dialog::builder().title(title).content_width(960).content_height(1000).child(&toolbar).build();
+        let shell = Rc::new(Shell {
+            db: app.db.clone(),
+            match_id,
+            steamid,
+            title: window_title,
+            bin,
+            cs2,
+            rounds,
+            viewer: RefCell::new(None),
+            demo: Arc::default(),
+            level: RefCell::new(None),
+            loads: Arc::default(),
+            follow: Cell::new(false),
+        });
+        shell.set_cs2_button();
+        let s = Rc::downgrade(&shell);
+        shell.cs2.connect_clicked(move |button| {
+            if let Some(s) = s.upgrade() {
+                s.cs2_clicked(button);
+            }
+        });
+        shell.keys(&dialog);
+        dialog.present(Some(parent));
+        shell
+    }
+
+    /// Show round `round` from `time` into it, with the note `why` above it.
+    fn load(self: &Rc<Self>, round: i32, time: &str, why: &str) {
+        let load = self.loads.fetch_add(1, Ordering::Relaxed) + 1;
+        self.viewer.replace(None);
+        self.bin.set_child(Some(&ui::spinner_page()));
+        self.cs2.set_sensitive(false);
+        if self.rounds.is_some() {
+            self.title.set_subtitle(&format!("Loading round {round}…"));
+        }
+        let (db, match_id) = (self.db.clone(), self.match_id);
+        let (time, why) = (time.to_string(), why.to_string());
+        // Weak: closing the dialog while a round loads drops the shell.
+        let s = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            // Paging through rounds only reads the one it stops at.
+            glib::timeout_future(LOAD_DELAY).await;
+            let latest = |s: &Shell| s.loads.load(Ordering::Relaxed) == load;
+            let Some((demo, loads)) = s.upgrade().filter(|s| latest(s)).map(|s| (s.demo.clone(), s.loads.clone())) else {
+                return;
+            };
+            let loaded = background(move || {
+                let demo = {
+                    let mut opened = demo.lock().unwrap_or_else(PoisonError::into_inner);
+                    match &*opened {
+                        Some(demo) => demo.clone(),
+                        None => opened.insert(Arc::new(data::replay_demo(&db, match_id)?)).clone(),
+                    }
+                };
+                // Another round was picked while the demo opened: leave this one unread.
+                let data = (loads.load(Ordering::Relaxed) == load).then(|| demo.round(round));
+                Ok((demo.rounds(), data))
+            })
+            .await;
+            let Some(s) = s.upgrade() else { return };
+            let loaded = loaded.map(|(rounds, data)| {
+                s.set_rounds(rounds);
+                data
+            });
+            // After `set_rounds`, which picks another round if this one isn't in the demo.
+            if !latest(&s) {
+                return;
+            }
+            let Some(loaded) = loaded.transpose() else { return };
+            let loaded = loaded.and_then(|round| round);
+            let level = s.level.borrow().clone();
+            match loaded.and_then(|d| Viewer::new(d, level, s.steamid, &time)) {
+                Ok(viewer) => {
+                    if s.rounds.is_none() {
+                        // The review counts time from the round start; the title shows the game's clock.
+                        s.title.set_title(&format!("Round {round} at {}", round_clock(&viewer.replay, viewer.tick.get())));
+                    }
+                    s.title.set_subtitle(&ui::map_name(&viewer.replay.map));
+                    s.bin.set_child(Some(&viewer.widget(&why)));
+                    s.follow.set(false);
+                    s.set_cs2_button();
+                    s.cs2.set_sensitive(true);
+                    viewer.area.grab_focus();
+                    s.level.replace(Some(viewer.level.clone()));
+                    s.viewer.replace(Some(viewer));
+                }
+                Err(e) => {
+                    s.title.set_subtitle("");
+                    s.bin.set_child(Some(&ui::error_page(&e)));
+                }
+            }
+        });
+    }
+
+    /// Make the round picker list the `count` rounds the demo has, which
+    /// the count the match is saved with can differ from.
+    fn set_rounds(&self, count: usize) {
+        let Some(names) = self.rounds.as_ref().and_then(|r| r.model()).and_downcast::<gtk::StringList>() else {
+            return;
+        };
+        let (had, count) = (names.n_items(), u32::try_from(count).unwrap_or(u32::MAX).max(1));
+        if count < had {
+            names.splice(count, had - count, &[]);
+        }
+        for round in had + 1..=count {
+            names.append(&format!("Round {round}"));
+        }
+    }
+
+    /// Label the copy button for what its next click does.
+    fn set_cs2_button(&self) {
+        let (label, tooltip) = if self.follow.get() {
+            ("Copy follow command", "Copy the command that watches this player")
+        } else {
+            (
+                "Copy for CS2",
+                "Copy console commands that play the demo in CS2 from where the replay is, through this player's eyes",
+            )
+        };
+        self.cs2.set_child(Some(&adw::ButtonContent::builder().icon_name("edit-copy-symbolic").label(label).build()));
+        self.cs2.set_tooltip_text(Some(tooltip));
+    }
+
+    fn cs2_clicked(&self, button: &gtk::Button) {
+        let Some(v) = self.viewer.borrow().clone() else { return };
+        // First click: the demo from here. Second: follow the player, once it plays.
+        let name = v.focus.map(|i| v.replay.players[usize::from(i)].name.clone());
+        let (command, note) = match (&name, self.follow.get()) {
+            (Some(name), true) => {
+                (cs2_cli::cs2::follow_command(name), format!("Copied: paste it while the demo plays to watch {name}"))
+            }
+            _ => {
+                let lead_in = f64::from(cs2_cli::cs2::LEAD_IN_SECONDS * v.replay.tickrate);
+                let tick = (v.tick.get() - lead_in) as i32;
+                let note = match &name {
+                    Some(_) => "Copied: paste it into CS2's console (~), then copy the follow command",
+                    None => "Copied: paste it into CS2's console (~)",
+                };
+                (cs2_cli::cs2::play_command(&v.demo, tick), note.to_string())
+            }
+        };
+        button.clipboard().set_text(&command);
+        self.title.set_subtitle(&note);
+        self.follow.set(name.is_some() && !self.follow.get());
+        self.set_cs2_button();
+    }
+
+    /// Space plays and pauses, the arrow keys jump, Page Up and Page Down
+    /// change the round. The only strong hold on the shell: the dialog
+    /// drops it, and with it the viewer, once closed.
+    fn keys(self: &Rc<Self>, dialog: &adw::Dialog) {
+        let keys = gtk::EventControllerKey::new();
+        let s = self.clone();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if let (Some(rounds), gdk::Key::Page_Up | gdk::Key::Page_Down) = (&s.rounds, key) {
+                let last = rounds.model().map_or(1, |m| m.n_items()).saturating_sub(1);
+                let at = rounds.selected();
+                let to = if key == gdk::Key::Page_Up { at.saturating_sub(1) } else { (at + 1).min(last) };
+                rounds.set_selected(to);
+                return glib::Propagation::Stop;
+            }
+            let Some(v) = s.viewer.borrow().clone() else { return glib::Propagation::Proceed };
+            let step = STEP_SECONDS * f64::from(v.replay.tickrate);
+            match key {
+                gdk::Key::space => v.toggle(),
+                gdk::Key::Left => v.seek(v.tick.get() - step),
+                gdk::Key::Right => v.seek(v.tick.get() + step),
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        });
+        dialog.add_controller(keys);
+    }
 }
 
 /// "0:25" → 25 seconds.
@@ -168,7 +385,7 @@ impl Level {
 struct Viewer {
     replay: Replay,
     radar: Radar,
-    level: Level,
+    level: Rc<Level>,
     demo: PathBuf,
     focus: Option<u8>,
     /// Where playback is, in ticks.
@@ -205,15 +422,20 @@ fn surface(path: &Path) -> Result<cairo::ImageSurface> {
 }
 
 impl Viewer {
-    fn new(data: ReplayData, moment: &Moment) -> Result<Rc<Self>> {
+    /// The viewer of a loaded round, at `time` into it, with `steamid`
+    /// drawn larger. `level`: the map's radar images, if already decoded.
+    fn new(data: ReplayData, level: Option<Rc<Level>>, steamid: u64, time: &str) -> Result<Rc<Self>> {
         let ReplayData { replay, radar, demo } = data;
-        let level = Level::load(&radar)?;
-        let start = f64::from(replay.tick_at(parse_clock(&moment.time).unwrap_or(0.0)));
+        let level = match level {
+            Some(level) => level,
+            None => Rc::new(Level::load(&radar)?),
+        };
+        let start = f64::from(replay.tick_at(parse_clock(time).unwrap_or(0.0)));
         let length = replay.seconds_at(f64::from(replay.last_tick));
         let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, length.max(1.0), 0.1);
         scale.set_hexpand(true);
         scale.set_draw_value(false);
-        let focus = replay.player_index(moment.steamid);
+        let focus = replay.player_index(steamid);
         for k in &replay.kills {
             let at = replay.seconds_at(f64::from(k.tick));
             let mine = Some(k.victim) == focus;
@@ -248,13 +470,15 @@ impl Viewer {
 
     fn widget(self: &Rc<Self>, why: &str) -> gtk::Widget {
         let content = ui::vbox(0);
-        let note = ui::styled(why, &["dim-label"]);
-        note.set_wrap(true);
-        note.set_xalign(0.0);
-        note.set_margin_start(16);
-        note.set_margin_end(16);
-        note.set_margin_bottom(8);
-        content.append(&note);
+        if !why.is_empty() {
+            let note = ui::styled(why, &["dim-label"]);
+            note.set_wrap(true);
+            note.set_xalign(0.0);
+            note.set_margin_start(16);
+            note.set_margin_end(16);
+            note.set_margin_bottom(8);
+            content.append(&note);
+        }
 
         // Weak in every handler on a widget the viewer owns: a strong one
         // would keep the viewer, its frames and its radar images alive for good.
@@ -315,24 +539,6 @@ impl Viewer {
         bar.append(&speeds);
         content.append(&bar);
         content.upcast()
-    }
-
-    /// Space plays and pauses, the arrow keys jump.
-    fn keys(self: &Rc<Self>, dialog: &adw::Dialog) {
-        let keys = gtk::EventControllerKey::new();
-        let v = self.clone();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            let step = STEP_SECONDS * f64::from(v.replay.tickrate);
-            match key {
-                gdk::Key::space => v.toggle(),
-                gdk::Key::Left => v.seek(v.tick.get() - step),
-                gdk::Key::Right => v.seek(v.tick.get() + step),
-                _ => return glib::Propagation::Proceed,
-            }
-            glib::Propagation::Stop
-        });
-        dialog.add_controller(keys);
-        self.area.grab_focus();
     }
 
     /// Drag to pan, scroll to zoom at the pointer, double-click to see the whole map.
@@ -763,7 +969,7 @@ mod tests {
             time: time.into(),
             why: String::new(),
         };
-        let viewer = Viewer::new(data::replay(Path::new(db), moment.match_id, moment.round)?, &moment)?;
+        let viewer = Viewer::new(data::replay(Path::new(db), moment.match_id, moment.round)?, None, moment.steamid, &moment.time)?;
         let (w, h) = (900, 900);
         let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h)?;
         {

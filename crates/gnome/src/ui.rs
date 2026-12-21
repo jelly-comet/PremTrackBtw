@@ -443,6 +443,12 @@ pub fn single(row: &impl IsA<gtk::Widget>) -> gtk::ListBox {
 }
 
 /// A flat button showing only an icon, for the end of a row.
+/// Open `uri` with the desktop's handler for it, over `widget`'s window.
+pub fn launch_uri(widget: &impl IsA<gtk::Widget>, uri: &str, done: impl FnOnce(Result<(), gtk::glib::Error>) + 'static) {
+    let window = widget.root().and_downcast::<gtk::Window>();
+    gtk::UriLauncher::new(uri).launch(window.as_ref(), gtk::gio::Cancellable::NONE, done);
+}
+
 pub fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
     let button = gtk::Button::builder().icon_name(icon).tooltip_text(tooltip).valign(gtk::Align::Center).build();
     button.add_css_class("flat");
