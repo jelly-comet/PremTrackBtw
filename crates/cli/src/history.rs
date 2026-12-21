@@ -216,8 +216,16 @@ pub fn print_skills(r: &crate::skills::Report) {
         println!("Not enough matches yet (under {MIN_GROUP_SAMPLES} player-matches).");
         return;
     }
-    println!("Percentile = the share of the group's single matches you beat.\n");
-    println!("  {:<36} {:>9} {:>9}  {:>14}  Before", "", "You", "Group", "Better than");
+    println!("Percentile = the share of the group's single matches you beat.");
+    // "Before" only when the baseline is older matches: all your matches
+    // include the last ones.
+    let earlier = r.baseline.is_none_or(|b| b.is_earlier());
+    let column = if earlier { "Before" } else { "Average" };
+    if let Some(b) = r.baseline {
+        println!("{column} = the same over {}.", b.describe());
+    }
+    println!();
+    println!("  {:<36} {:>9} {:>9}  {:>14}  {column}", "", "You", "Group", "Better than");
     let mut area = None;
     for s in &r.scores {
         if area != Some(s.metric.area) {
@@ -227,7 +235,12 @@ pub fn print_skills(r: &crate::skills::Report) {
         let pct = s.percentile.map_or("–".into(), |p| format!("{p:.0}% {}", verdict(p)));
         let before = match (s.percentile, s.previous_percentile) {
             (Some(now), Some(then)) if (now - then).abs() >= 5.0 => {
-                format!("{} from {then:.0}%", if now > then { "▲" } else { "▼" })
+                let arrow = if now > then { "▲" } else { "▼" };
+                match (earlier, now > then) {
+                    (true, _) => format!("{arrow} from {then:.0}%"),
+                    (false, true) => format!("{arrow} above {then:.0}%"),
+                    (false, false) => format!("{arrow} below {then:.0}%"),
+                }
             }
             (Some(_), Some(_)) => "≈ same".into(),
             _ => String::new(),
