@@ -152,7 +152,9 @@ When the facts have them: `how_you_died` counts the ways of dying that fixed rul
 found in several of the player's deaths. `where_you_died` lists the places the player \
 died most, with their side, the rounds, where the killers stood, what those deaths had \
 in common, and a coach's notes on the place (`about`, `advice`, `angle`). A positioning \
-focus should come from these, with its advice taken from the place's notes. Give that \
+focus should come from these, with its advice taken from the place's notes. \
+`spray_guides` says how the guns the player sprayed with most kick and how to control \
+them: a spray control focus should take its advice from these. Give that \
 advice as your own, without mentioning notes or rules.
 
 Rules: use only numbers that appear in the facts, copied exactly. Never invent rounds, \
@@ -192,6 +194,9 @@ map, not this match. Use it to explain the deaths and for advice on where to sta
 and where it differs from what you remember of the map, follow the guide. Give its \
 advice, the lessons and the angle notes as your own: never mention a guide, notes, \
 lessons or rules to the player.
+- `spray_guides` (when the player sprayed enough): for the guns they sprayed with most \
+in this match, how many sprays, how the gun's spray moves and how to control it. Use \
+it for advice on spray control and recoil, as your own.
 
 How to review:
 - Look for patterns across the deaths before looking at totals: the same place or the \

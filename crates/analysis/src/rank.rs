@@ -1,5 +1,6 @@
 //! Each player's matchmaking rank, which the game writes into the demo: the
 //! rating going into the match, and what a win, a loss or a tie will make it.
+//! The same pass reads each player's crosshair code.
 
 use std::collections::{HashMap, HashSet};
 
@@ -65,12 +66,21 @@ impl Networked {
     }
 }
 
-/// Every player's rank by SteamID64: the last one the demo shows, leaving
-/// out players without a rank type (bots, and demos of unranked modes).
-pub fn read(parser: &Parser) -> Result<HashMap<u64, Networked>> {
+/// What the demo's player controllers say about each player, by SteamID64.
+#[derive(Debug, Clone, Default)]
+pub struct Controllers {
+    /// The last rank the demo shows, leaving out players without a rank
+    /// type (bots, and demos of unranked modes).
+    pub ranks: HashMap<u64, Networked>,
+    /// The crosshair share code the player had last in the match.
+    pub crosshairs: HashMap<u64, String>,
+}
+
+/// Read every player's rank and crosshair code from their controller.
+pub fn read(parser: &Parser) -> Result<Controllers> {
     let classes: HashSet<&str> = [CONTROLLER].into();
     let mut keys = None;
-    let mut out = HashMap::new();
+    let mut out = Controllers::default();
     parser.run_to_end_filtered(&classes, |ctx| {
         let k = keys.get_or_insert_with(|| {
             let key = |name: &str| ctx.serializers().get(CONTROLLER).and_then(|s| s.resolve_field_key(name));
@@ -82,6 +92,7 @@ pub fn read(parser: &Parser) -> Result<HashMap<u64, Networked>> {
                 key("m_iCompetitiveRankingPredicted_Win"),
                 key("m_iCompetitiveRankingPredicted_Loss"),
                 key("m_iCompetitiveRankingPredicted_Tie"),
+                key("m_szCrosshairCodes"),
             ]
         });
         for (_, e) in ctx.entities().iter() {
@@ -91,7 +102,12 @@ pub fn read(parser: &Parser) -> Result<HashMap<u64, Networked>> {
             let Some(steamid) = e.get_u64(k[0]).filter(|id| *id != 0) else { continue };
             let n = |i: usize| e.get_i64(k[i]) as i32;
             if n(1) > 0 {
-                out.insert(steamid, Networked { kind: n(1), rank: n(2), wins: n(3), predicted: [n(4), n(5), n(6)] });
+                out.ranks.insert(steamid, Networked { kind: n(1), rank: n(2), wins: n(3), predicted: [n(4), n(5), n(6)] });
+            }
+            if let Some(code) = e.get_str(k[7]).ok().flatten().filter(|c| !c.is_empty())
+                && out.crosshairs.get(&steamid).is_none_or(|c| c != code)
+            {
+                out.crosshairs.insert(steamid, code.to_string());
             }
         }
     })?;

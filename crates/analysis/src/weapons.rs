@@ -1,9 +1,11 @@
 //! Weapon names, categories and movement speeds.
 
-/// Strip the `weapon_` prefix that `weapon_fire` events carry, so shot,
-/// damage and kill rows all use the same short name (`ak47`, `hegrenade`).
+/// Strip the `weapon_` prefix that `weapon_fire` events carry, and the
+/// `_off` of a silencer taken off, so shot, damage and kill rows all use the
+/// same short name (`ak47`, `hegrenade`, `m4a1_silencer`).
 pub fn short_name(weapon: &str) -> &str {
-    weapon.strip_prefix("weapon_").unwrap_or(weapon)
+    let w = weapon.strip_prefix("weapon_").unwrap_or(weapon);
+    w.strip_suffix("_off").unwrap_or(w)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,13 +38,72 @@ pub fn kind(weapon: &str) -> Kind {
     }
 }
 
-/// Full-auto weapons, where recoil control over a spray matters.
+/// The name the game shows for a gun's short name (`m4a1_silencer` → `M4A1-S`).
+pub fn display_name(weapon: &str) -> String {
+    let name = match short_name(weapon) {
+        "ak47" => "AK-47",
+        "m4a1" => "M4A4",
+        "m4a1_silencer" => "M4A1-S",
+        "galilar" => "Galil AR",
+        "famas" => "FAMAS",
+        "aug" => "AUG",
+        "sg556" => "SG 553",
+        "awp" => "AWP",
+        "ssg08" => "SSG 08",
+        "g3sg1" => "G3SG1",
+        "scar20" => "SCAR-20",
+        "mp9" => "MP9",
+        "mac10" => "MAC-10",
+        "mp7" => "MP7",
+        "mp5sd" => "MP5-SD",
+        "ump45" => "UMP-45",
+        "p90" => "P90",
+        "bizon" => "PP-Bizon",
+        "m249" => "M249",
+        "negev" => "Negev",
+        "nova" => "Nova",
+        "xm1014" => "XM1014",
+        "mag7" => "MAG-7",
+        "sawedoff" => "Sawed-Off",
+        "glock" => "Glock-18",
+        "hkp2000" => "P2000",
+        "usp_silencer" => "USP-S",
+        "p250" => "P250",
+        "elite" => "Dual Berettas",
+        "fiveseven" => "Five-SeveN",
+        "tec9" => "Tec-9",
+        "cz75a" => "CZ75-Auto",
+        "deagle" => "Desert Eagle",
+        "revolver" => "R8 Revolver",
+        other => return other.to_uppercase(),
+    };
+    name.to_string()
+}
+
+/// Full-auto weapons, where recoil control over a spray matters, by short name.
+pub const AUTOMATIC: [&str; 17] = [
+    "ak47", "m4a1", "m4a1_silencer", "galilar", "famas", "aug", "sg556", "mp9", "mac10", "mp7", "mp5sd", "ump45", "p90",
+    "bizon", "m249", "negev", "cz75a",
+];
+
 pub fn is_automatic(weapon: &str) -> bool {
-    matches!(
-        short_name(weapon),
-        "ak47" | "m4a1" | "m4a1_silencer" | "galilar" | "famas" | "aug" | "sg556" | "mp9"
-            | "mac10" | "mp7" | "mp5sd" | "ump45" | "p90" | "bizon" | "m249" | "negev" | "cz75a"
-    )
+    AUTOMATIC.contains(&short_name(weapon))
+}
+
+/// Bullets in a full magazine of an automatic gun, the longest spray it has;
+/// 30 for one this doesn't know.
+pub fn magazine(weapon: &str) -> usize {
+    match short_name(weapon) {
+        "cz75a" => 12,
+        "m4a1_silencer" => 20,
+        "famas" | "ump45" => 25,
+        "galilar" => 35,
+        "p90" => 50,
+        "bizon" => 64,
+        "m249" => 100,
+        "negev" => 150,
+        _ => 30,
+    }
 }
 
 /// Maximum running speed with the weapon held, in units per second.
@@ -95,6 +156,15 @@ mod tests {
         assert_eq!(kind("inferno"), Kind::Grenade(Grenade::Fire));
         assert_eq!(kind("weapon_incgrenade"), Kind::Grenade(Grenade::Fire));
         assert_eq!(kind("weapon_taser"), Kind::Other);
+        assert_eq!(short_name("weapon_m4a1_silencer_off"), "m4a1_silencer");
+        assert!(is_automatic("weapon_m4a1_silencer_off"), "with its silencer off, still a rifle");
+    }
+
+    #[test]
+    fn magazines_follow_the_gun() {
+        assert_eq!(magazine("weapon_ak47"), 30);
+        assert_eq!(magazine("m4a1_silencer"), 20);
+        assert_eq!(magazine("weapon_galilar"), 35);
     }
 
     #[test]

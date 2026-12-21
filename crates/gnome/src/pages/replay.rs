@@ -882,17 +882,15 @@ fn grenade_color(kind: GrenadeKind) -> (f64, f64, f64) {
     }
 }
 
-/// "m4a1_silencer" → "M4A1-S", others as the game's short name.
+/// The name the game shows ("m4a1_silencer" → "M4A1-S"), with short
+/// names for grenades and knives.
 pub(super) fn weapon_name(weapon: &str) -> String {
     match weapon {
-        "m4a1_silencer" => "M4A1-S".into(),
-        "usp_silencer" => "USP-S".into(),
-        "hkp2000" => "P2000".into(),
         "inferno" => "Fire".into(),
         "hegrenade" => "HE".into(),
         "knife" | "knife_t" | "bayonet" => "Knife".into(),
         w if w.starts_with("knife") => "Knife".into(),
-        w => w.to_uppercase(),
+        w => cs2_analysis::weapons::display_name(w),
     }
 }
 

@@ -499,6 +499,124 @@ pub fn maps(db: &Path, steamid: u64) -> Result<Maps> {
     Ok(Maps { maps, unplaced, lost, radar_error })
 }
 
+/// A player's matches saved without something an older analysis didn't
+/// record: those a sync analyzes again, and those whose demo is gone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Missing {
+    pub readable: usize,
+    pub lost: usize,
+}
+
+impl Missing {
+    fn of<'a>(store: &Store, without: impl IntoIterator<Item = &'a PlayerMatch>) -> Result<Missing> {
+        let outdated: std::collections::HashSet<String> = store.outdated()?.into_iter().collect();
+        let mut missing = Missing::default();
+        // A demo a sync couldn't read again is no longer outdated: it is lost too.
+        for m in without {
+            if outdated.contains(&m.demo_path) && Path::new(&m.demo_path).exists() {
+                missing.readable += 1;
+            } else {
+                missing.lost += 1;
+            }
+        }
+        Ok(missing)
+    }
+}
+
+/// Analyzed before weapons and crosshairs were recorded (version 13).
+fn before_weapons(m: &PlayerMatch) -> bool {
+    m.report.crosshair.is_none() && m.report.metrics.aim.weapons.is_empty()
+}
+
+/// One crosshair and the matches played with it.
+pub struct CrosshairUse {
+    pub code: String,
+    /// `None` for a code this app can't read.
+    pub crosshair: Option<cs2_analysis::crosshair::Crosshair>,
+    pub matches: usize,
+    pub wins: usize,
+    pub losses: usize,
+    pub ties: usize,
+    pub first_used: i64,
+    pub last_used: i64,
+    pub values: Values,
+}
+
+pub struct Crosshairs {
+    /// Most recently used first: the first is the current one.
+    pub uses: Vec<CrosshairUse>,
+    pub missing: Missing,
+}
+
+pub fn crosshairs(db: &Path, steamid: u64) -> Result<Crosshairs> {
+    let store = open(db)?;
+    let matches = store.player_matches(steamid, None)?;
+    Ok(Crosshairs { uses: crosshair_uses(&matches), missing: Missing::of(&store, matches.iter().filter(|m| before_weapons(m)))? })
+}
+
+/// `matches` (newest first) grouped by the crosshair they were played with.
+fn crosshair_uses(matches: &[PlayerMatch]) -> Vec<CrosshairUse> {
+    use cs2_analysis::MatchResult;
+    let mut groups: Vec<(&str, Vec<&PlayerMatch>)> = Vec::new();
+    for m in matches {
+        let Some(code) = m.report.crosshair.as_deref() else { continue };
+        match groups.iter_mut().find(|(c, _)| *c == code) {
+            Some((_, played)) => played.push(m),
+            None => groups.push((code, vec![m])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(code, played)| {
+            let count = |r: MatchResult| played.iter().filter(|m| m.report.result == r).count();
+            CrosshairUse {
+                code: code.to_string(),
+                crosshair: cs2_analysis::crosshair::Crosshair::decode(code),
+                matches: played.len(),
+                wins: count(MatchResult::Win),
+                losses: count(MatchResult::Loss),
+                ties: count(MatchResult::Tie),
+                first_used: played.iter().map(|m| m.played_at).min().unwrap_or_default(),
+                last_used: played.iter().map(|m| m.played_at).max().unwrap_or_default(),
+                values: Values::of(played.iter().map(|m| &m.report)),
+            }
+        })
+        .collect()
+}
+
+pub struct Weapons {
+    /// Matches with weapons recorded.
+    pub matches: usize,
+    /// Every gun used, added up over those matches; most kills first.
+    pub weapons: Vec<cs2_analysis::guns::WeaponStats>,
+    /// How your aim moved through your sprays, per automatic gun.
+    pub sprays: Vec<cs2_analysis::guns::Trace>,
+    /// Each automatic gun's recoil per bullet, from every hit in every match saved.
+    pub patterns: Vec<cs2_analysis::guns::Trace>,
+    pub missing: Missing,
+}
+
+pub fn weapons(db: &Path, steamid: u64) -> Result<Weapons> {
+    use cs2_analysis::guns::{Trace, WeaponStats};
+    let store = open(db)?;
+    let matches = store.player_matches(steamid, None)?;
+    let (mut weapons, mut sprays): (Vec<WeaponStats>, Vec<Trace>) = Default::default();
+    for m in &matches {
+        let aim = &m.report.metrics.aim;
+        WeaponStats::merge(&mut weapons, &aim.weapons);
+        Trace::merge(&mut sprays, &aim.spray_traces);
+    }
+    WeaponStats::sort(&mut weapons);
+    sprays.sort_by_key(|t| std::cmp::Reverse(t.sprays()));
+    Ok(Weapons {
+        matches: matches.iter().filter(|m| !before_weapons(m)).count(),
+        weapons,
+        sprays,
+        patterns: store.recoil()?,
+        missing: Missing::of(&store, matches.iter().filter(|m| before_weapons(m)))?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,5 +660,42 @@ mod tests {
         let old = Timeline { deaths: vec![Death { position: None, killer_position: None, ..death(me, 1, "T") }], ..Default::default() };
         assert!(!has_positions(Some(&old)), "saved before positions were recorded");
         assert!(!has_positions(None), "saved before timelines were");
+    }
+
+    #[test]
+    fn crosshairs_group_matches_newest_first() {
+        use cs2_analysis::{MatchResult, PlayerReport, PlayerStats};
+        let played = |at: i64, code: Option<&str>, result: MatchResult| PlayerMatch {
+            match_id: at,
+            map: "de_mirage".into(),
+            rounds: 24,
+            played_at: at,
+            demo_path: String::new(),
+            report: PlayerReport {
+                steamid: 1,
+                name: "p".into(),
+                rounds_won: 0,
+                rounds_lost: 0,
+                result,
+                stats: PlayerStats::default(),
+                metrics: Default::default(),
+                insights: vec![],
+                rank: None,
+                crosshair: code.map(str::to_string),
+            },
+        };
+        let green = "CSWJXMhDkQRUEnQ8JjbtaTfoOWaKxQKeqxRSTSVxFah6qi";
+        let matches = [
+            played(5, Some(green), MatchResult::Win),
+            played(4, Some("CSnot-a-code"), MatchResult::Loss),
+            played(3, None, MatchResult::Win),
+            played(2, Some(green), MatchResult::Tie),
+        ];
+        let uses = crosshair_uses(&matches);
+        assert_eq!(uses.len(), 2);
+        assert_eq!((uses[0].matches, uses[0].wins, uses[0].ties, uses[0].first_used, uses[0].last_used), (2, 1, 1, 2, 5));
+        assert_eq!(uses[0].crosshair.as_ref().map(|c| c.style), Some(4));
+        assert!(uses[1].crosshair.is_none(), "kept, though it can't be drawn");
+        assert_eq!(uses[1].losses, 1);
     }
 }

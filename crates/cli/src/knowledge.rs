@@ -1,10 +1,11 @@
 //! What a coach knows about each map: what its places are, how each side
 //! usually plays them, and the angles that cover them. Keyed by the map's own
 //! place names (`m_szLastPlaceName`), the names demos give for where a player
-//! stood, so a death looks its place up exactly.
+//! stood, so a death looks its place up exactly. And about each automatic
+//! gun: how its spray moves and how to control it.
 //!
-//! The guides are written by hand in `knowledge/<map>.toml` and built into the
-//! binary. They hold no numbers, so a review can't quote one that isn't in the
+//! The guides are written by hand in `knowledge/<map>.toml` and
+//! `knowledge/sprays.toml` and built into the binary. They hold no numbers, so a review can't quote one that isn't in the
 //! match's facts. To find a new map's place names and where each one is, run
 //! `cargo run --release -p cs2-analysis --example places -- --map de_<map> <demos>`.
 
@@ -23,6 +24,34 @@ const GUIDES: &[(&str, &str)] = &[
     ("de_mirage", include_str!("../knowledge/de_mirage.toml")),
     ("de_nuke", include_str!("../knowledge/de_nuke.toml")),
 ];
+
+/// How each automatic gun sprays, by the game's short weapon name (`ak47`).
+const SPRAYS: &str = include_str!("../knowledge/sprays.toml");
+
+/// How one gun's spray moves and how to control it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SprayGuide {
+    /// Where the bullets go over a full magazine, as they would hit a wall.
+    pub pattern: String,
+    /// The mouse movement that holds the spray on target, and when to stop.
+    pub control: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SprayGuides {
+    guns: BTreeMap<String, SprayGuide>,
+}
+
+fn spray_guides() -> SprayGuides {
+    toml::from_str(SPRAYS).expect("the built-in spray guides are checked by the tests")
+}
+
+/// The spray guide for `weapon` (a short name, as `ak47` or `m4a1_silencer`).
+pub fn spray(weapon: &str) -> Option<SprayGuide> {
+    spray_guides().guns.remove(weapon)
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -158,6 +187,22 @@ mod tests {
                 assert!(!text.chars().any(|c| c.is_ascii_digit()), "{map}: number in {text:?}");
             }
         }
+    }
+
+    #[test]
+    fn every_automatic_gun_has_a_spray_guide_without_numbers() {
+        use cs2_analysis::weapons::{AUTOMATIC, display_name};
+        let guides = spray_guides();
+        for gun in AUTOMATIC {
+            let g = guides.guns.get(gun).unwrap_or_else(|| panic!("no spray guide for {gun}"));
+            for text in [&g.pattern, &g.control] {
+                // Gun names may hold digits: a review's facts name the gun too.
+                let words = AUTOMATIC.iter().fold(text.clone(), |t, gun| t.replace(&display_name(gun), ""));
+                assert!(!words.chars().any(|c| c.is_ascii_digit()), "{gun}: number in {text:?}");
+            }
+        }
+        assert!(guides.guns.keys().all(|gun| cs2_analysis::weapons::is_automatic(gun)), "a guide for a gun that doesn't spray");
+        assert!(spray("ak47").is_some() && spray("awp").is_none());
     }
 
     #[test]

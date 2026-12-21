@@ -7,6 +7,7 @@ use awpy::{Blind, Damage, Kill, PlayerState, Shot};
 use serde::{Deserialize, Serialize};
 
 use crate::engagements::Sighting;
+use crate::guns;
 use crate::timeline;
 use crate::weapons::{self, Grenade, Kind};
 
@@ -60,6 +61,10 @@ pub struct AimStats {
     pub spotted_accuracy_pct: f32,
     /// Kills per weapon, most-used first.
     pub kills_by_weapon: Vec<(String, u32)>,
+    /// Numbers per gun, most kills first (analysis version 13 on).
+    pub weapons: Vec<guns::WeaponStats>,
+    /// How the aim moved through sprays with each automatic gun.
+    pub spray_traces: Vec<guns::Trace>,
 }
 
 /// What happens when an enemy comes into view (see [`crate::engagements`]).
@@ -340,10 +345,15 @@ fn aim_and_movement(inp: &Inputs, steamid: u64, m: &mut PlayerMetrics) {
 
     // Mark each shot that a bullet damage event lands on.
     let mut hit = vec![false; shots.len()];
+    let mut by_gun: HashMap<&str, guns::WeaponStats> = HashMap::new();
     let (aim, mv) = (&mut m.aim, &mut m.movement);
     for d in inp.damages.iter().filter(|d| {
         d.attacker_steamid == Some(steamid) && weapons::kind(&d.weapon) == Kind::Gun
     }) {
+        let gun = by_gun.entry(weapons::short_name(&d.weapon)).or_default();
+        // The event's damage isn't capped at the health the victim had left.
+        gun.damage += d.dmg_health.min(d.health_pre).max(0) as u32;
+        gun.body.add_hit(&d.hitgroup_name);
         aim.bullet_hits += 1;
         if d.hitgroup_name == "head" {
             aim.head_hits += 1;
@@ -373,6 +383,9 @@ fn aim_and_movement(inp: &Inputs, steamid: u64, m: &mut PlayerMetrics) {
         }
         aim.shots_fired += 1;
         aim.shots_hit += u32::from(hit[i]);
+        let gun = by_gun.entry(weapons::short_name(&shot.weapon)).or_default();
+        gun.shots += 1;
+        gun.hits += u32::from(hit[i]);
         if in_view.iter().any(|&(from, until)| shot.tick >= from && shot.tick <= until) {
             aim.spotted_shots += 1;
             aim.spotted_hits += u32::from(hit[i]);
@@ -422,6 +435,9 @@ fn aim_and_movement(inp: &Inputs, steamid: u64, m: &mut PlayerMetrics) {
         if weapons::kind(&k.weapon) != Kind::Gun {
             continue;
         }
+        let gun = by_gun.entry(weapons::short_name(&k.weapon)).or_default();
+        gun.kills += 1;
+        gun.headshot_kills += u32::from(k.headshot);
         if let (Some(ax), Some(ay), Some(az), Some(vx), Some(vy), Some(vz)) = (
             k.attacker_x, k.attacker_y, k.attacker_z, k.victim_x, k.victim_y, k.victim_z,
         ) {
@@ -432,6 +448,12 @@ fn aim_and_movement(inp: &Inputs, steamid: u64, m: &mut PlayerMetrics) {
     aim.avg_kill_distance = ratio(distance_sum, distance_n as f32);
     aim.kills_by_weapon = by_weapon.into_iter().collect();
     aim.kills_by_weapon.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    aim.weapons = by_gun
+        .into_iter()
+        .map(|(weapon, stats)| guns::WeaponStats { weapon: weapon.to_string(), ..stats })
+        .collect();
+    guns::WeaponStats::sort(&mut aim.weapons);
+    aim.spray_traces = guns::sprays(&shots, spray_gap);
 }
 
 fn utility(inp: &Inputs, steamid: u64, rounds_played: i32, u: &mut UtilityStats) {

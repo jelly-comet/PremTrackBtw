@@ -244,9 +244,7 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-fn wrap_degrees(a: f32) -> f32 {
-    (a + 180.0).rem_euclid(360.0) - 180.0
-}
+use crate::engagements::wrap_degrees;
 
 fn side(name: Option<&str>) -> Option<Side> {
     match name? {

@@ -150,6 +150,15 @@ fn premier_tier(rating: i32) -> i32 {
     (rating / 5_000).clamp(0, 6)
 }
 
+/// "12 W · 9 L", with the ties when there are any.
+pub fn record(wins: usize, losses: usize, ties: usize) -> String {
+    let mut parts = vec![format!("{wins} W"), format!("{losses} L")];
+    if ties > 0 {
+        parts.push(format!("{ties} T"));
+    }
+    parts.join(" · ")
+}
+
 pub fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }

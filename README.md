@@ -216,7 +216,11 @@ deaths` prints them too. On the Active Duty maps (Ancient, Anubis, Cache,
 Dust II, Inferno, Mirage and Nuke) a full review also gets what each place in
 your deaths is, how to play it on the side you were on, and notes on the
 angles you were shot from. The guides are keyed by the game's own place names
-and live in `crates/cli/knowledge/`.
+and live in `crates/cli/knowledge/`. Every review also gets, for the one or
+two guns you sprayed with most in the match, how that gun's spray moves and
+how to control it (`knowledge/sprays.toml`, every automatic gun, written from
+Valve's weapon data and training guides and checked against the recoil
+measured in the demos).
 
 **Coaching notes.** Every `.md` or `.txt` file in
 `~/.local/share/prem-track-btw/knowledge/` is given to the model with each full
@@ -280,6 +284,24 @@ a bottom tab bar in narrow windows. Its tabs:
   filterable by side (and by level on Nuke, Train and Vertigo), with the
   places you die and kill in most. Matches saved before positions were
   recorded get them at the next sync.
+- **Weapons:** every gun you used, over all your matches: kills, headshot
+  kills, accuracy, damage, and where your hits landed (head, chest, stomach,
+  arms, legs). Under it, **recoil control**: for the automatic guns you pick,
+  your average spray drawn over the gun's recoil pattern, bullet by bullet
+  to the end of the magazine, with how far off it you were on average. Both
+  are drawn as mouse movement from the first bullet at the top: the pattern
+  is the movement that cancels the recoil, measured from every hit in your
+  saved matches (anyone's), since the game reports how far recoil pushed
+  each bullet that hits; yours is how your aim moved through each spray. A
+  perfect spray covers the pattern. The late bullets of a spray seldom hit,
+  so the end of a pattern rests on few hits and fills in as matches add up.
+- **Crosshair:** the crosshair you played each match with, read from the
+  demo, and how you did with each: win rate, rating, headshot kills, K/D,
+  ADR, spray accuracy and crosshair placement. The current one is drawn
+  with its settings and code (a button copies the code for the game); pick
+  any earlier one to see its numbers. Codes are CS2's own since
+  30 September 2026 (`CS` and 44 characters); the preview is drawn from the
+  code's settings at rest, so a dynamic crosshair opens up in game.
 - **Impact, Aim, Utility:** a page per skill area; Impact includes
   positioning and Aim includes movement. Each has its focus areas with
   practice advice (weakest first), a
@@ -376,6 +398,8 @@ bullet). Run one with `cargo run --release -p cs2-analysis --example <name> -- �
 ## Metrics
 
 - **Aim:** accuracy, accuracy with an enemy in view, first-bullet accuracy (first shot after a 0.5 s pause), spray accuracy (bullets 4+ of a full-auto spray), headshot share of hits, kill distance, kills by weapon
+- **Weapons:** per gun, kills, headshot kills, shots, hits, damage and hits per body part; per automatic gun, how the aim moved through each spray of 4 bullets or more (cut where it jumps more than 8° between two bullets, a switch to another target), and the gun's recoil per bullet from every hit in the match (`guns.rs`)
+- **Crosshair:** each player's crosshair code, read from their controller (`crosshair.rs` decodes it)
 - **When an enemy appears:** crosshair distance from their head (median, share within 5°, and whether it sits low), reaction time to your first shot, time to damage
 - **Movement:** shots fired above 34% of the weapon's max speed (missed counter-strafe), mid-air and crouched shots, speed at shot
 - **Utility:** grenades thrown, enemies and teammates flashed, blind seconds, flash assists, flashes that blinded an enemy your team killed while blind, HE and fire damage, grenade value still held at death
