@@ -55,8 +55,13 @@ This repo builds two programs: `prem-track-btw` (the CLI, `crates/cli`) and `pre
      its Sync, `prem-track-btw fetch` or `prem-track-btw import` has run. The Steam settings and
      login for Sync are in the app's Preferences (Ctrl+,); the README's
      "Fetching your demos" section covers them.
-   - No `.gguf` in `~/.local/share/prem-track-btw/models`: AI reviews need a model,
-     downloaded under Preferences → AI Models or with `prem-track-btw model pull`.
+   - No `.gguf` in the models folder: AI reviews need a model, downloaded
+     under Preferences → AI Models or with `prem-track-btw model pull`. The
+     folder is `models_dir` in `~/.config/prem-track-btw/ai.toml` when that
+     is set (`grep ^models_dir ~/.config/prem-track-btw/ai.toml`), else
+     `~/.local/share/prem-track-btw/models`; it is changed under
+     Preferences → General. Don't suggest a download because the default
+     folder is empty while another one is set.
 
 ## Why the script does what it does
 
