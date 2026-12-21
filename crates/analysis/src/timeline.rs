@@ -80,6 +80,40 @@ impl Timeline {
         (t, ct)
     }
 
+    /// Which of the two teams (0 or 1) each player was on. Teams swap sides
+    /// at half time, so this follows the players: whoever shares a side with
+    /// a player already placed is on that player's team.
+    pub fn teams(&self) -> HashMap<u64, u8> {
+        let mut teams = HashMap::new();
+        for round in &self.rounds {
+            let anchor = round.players.iter().find_map(|p| Some((p.side.as_str(), *teams.get(&p.steamid)?)));
+            let (side, team) = anchor.unwrap_or(("T", 0));
+            for p in &round.players {
+                teams.entry(p.steamid).or_insert(if p.side == side { team } else { 1 - team });
+            }
+        }
+        teams
+    }
+
+    /// Each team's rounds won going into each round, indexed by the teams
+    /// [`Timeline::teams`] gives.
+    pub fn scores(&self, teams: &HashMap<u64, u8>) -> Vec<[i32; 2]> {
+        let mut score = [0; 2];
+        self.rounds
+            .iter()
+            .map(|round| {
+                let before = score;
+                let placed = round.players.iter().find_map(|p| Some((p.side.as_str(), usize::from(*teams.get(&p.steamid)?))));
+                if let Some((side, team)) = placed
+                    && !round.winner.is_empty()
+                {
+                    score[if round.winner == side { team } else { 1 - team }] += 1;
+                }
+                before
+            })
+            .collect()
+    }
+
     /// `steamid`'s own kills and deaths, in the order they happened.
     pub fn own(&self, steamid: u64) -> impl Iterator<Item = Own<'_>> {
         self.deaths.iter().filter_map(move |d| {
@@ -123,6 +157,43 @@ pub struct RoundPlayer {
     /// Damage to enemies, capped at their remaining health.
     pub damage: i32,
     pub died: bool,
+    /// What the player bought and had going into the round: `None` in
+    /// timelines saved before it was recorded (analysis version 15), and in
+    /// rounds whose freeze time end isn't known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loadout: Option<Loadout>,
+}
+
+/// A player's buy: their cash before and after it, and what they carried
+/// when the round went live.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Loadout {
+    /// Cash when freeze time began, before buying: `None` when the player
+    /// wasn't in the server yet.
+    pub money_start: Option<i32>,
+    /// Cash left when the round went live.
+    pub money_left: i32,
+    pub armor: bool,
+    pub kit: bool,
+    /// Short name of the primary weapon, if any.
+    pub primary: Option<String>,
+    pub grenades: i32,
+}
+
+impl Loadout {
+    /// What the player carried at `live`, with their cash at `start` (the
+    /// start of freeze time).
+    pub fn of(live: &PlayerState, start: Option<&PlayerState>) -> Loadout {
+        Loadout {
+            money_start: start.map(|s| s.money),
+            money_left: live.money,
+            armor: live.armor > 0,
+            kit: live.has_defuser,
+            primary: live.primary_weapon.map(str::to_string),
+            grenades: live.fire_grenades + live.smoke_grenades + live.he_grenades + live.flashbangs + live.decoy_grenades,
+        }
+    }
 }
 
 /// Grenades still carried.
@@ -450,6 +521,11 @@ pub fn build(inp: &Inputs) -> Timeline {
                         .map(dealt)
                         .sum(),
                     died: inp.kills.iter().any(|k| in_round(k.tick) && k.victim_steamid == Some(*steamid)),
+                    // Without the end of freeze time, the state above is from
+                    // before buying: no buy to tell.
+                    loadout: r
+                        .freeze_end_tick
+                        .map(|_| Loadout::of(s, r.start_tick.and_then(|t| inp.snapshots.get(&(t, *steamid))))),
                 })
                 .collect();
             players.sort_by(|a, b| a.side.cmp(&b.side).then(a.steamid.cmp(&b.steamid)));
@@ -527,6 +603,27 @@ mod tests {
         assert_eq!(built.deaths[0].position, Some([1.0, 2.0, 3.0]));
         assert_eq!(built.deaths[0].killer_position, Some([4.0, 5.0, 6.0]));
         assert_eq!(built.deaths[1].killer_position, None, "nobody killed them");
+    }
+
+    #[test]
+    fn no_buy_is_told_without_the_end_of_freeze_time() {
+        // Live is then the start of freeze time: what the player had before buying.
+        let round = Round { round_num: 1, start_tick: Some(0), end_tick: 1000, ..Default::default() };
+        let snapshots: HashMap<(i32, u64), PlayerState> =
+            [((0, 1), PlayerState { tick: 0, steamid: Some(1), side: Some(T), money: 4300, ..Default::default() })].into();
+        let built = build(&Inputs {
+            tickrate: 64.0,
+            rounds: &[&round],
+            kills: &[],
+            damages: &[],
+            bomb: &[],
+            snapshots: &snapshots,
+            sightings: &[],
+            frames: &[],
+            places: &[],
+        });
+        let p = &built.rounds[0].players[0];
+        assert_eq!((p.steamid, p.loadout.as_ref()), (1, None));
 
     }
 
@@ -566,6 +663,12 @@ mod tests {
             state(1099, 1, T, 0, 0.0), state(1099, 2, T, 100, 0.0), state(1099, 3, CT, 0, 0.0), state(1099, 4, CT, 100, 0.0),
         ]
         .into();
+        let mut snapshots = snapshots;
+        // 4 starts the round with $4,750 and buys into an M4 and a kit, keeping $250.
+        snapshots.insert((0, 4), PlayerState { tick: 0, steamid: Some(4), side: Some(CT), money: 4750, ..Default::default() });
+        let bought = snapshots.get_mut(&(100, 4)).expect("4 when the round goes live");
+        (bought.money, bought.armor, bought.has_defuser) = (250, 100, true);
+        bought.primary_weapon = Some("m4a1");
         // 3 had 1 in view a second before the kill; 1 only saw 3 half a second before.
         let sight = |tick, observer, target| Sighting { tick, until: tick, observer, target, angle: 0.0, pitch_below: 0.0, yaw_off: 0.0, distance: 0.0 };
         let sightings = vec![sight(356, 3, 1), sight(388, 1, 3)];
@@ -623,5 +726,10 @@ mod tests {
         assert_eq!((p(1).side.as_str(), p(1).kills, p(1).damage, p(1).died), ("T", 0, 30, true));
         assert_eq!((p(3).kills, p(3).damage, p(3).died), (1, 100, true), "damage capped at health left");
         assert_eq!((p(4).kills, p(4).died, p(4).equipment), (1, false, 4000));
+        let buy = p(4).loadout.as_ref().expect("a loadout");
+        assert_eq!((buy.money_start, buy.money_left), (Some(4750), 250));
+        assert!(buy.armor && buy.kit);
+        assert_eq!((buy.primary.as_deref(), buy.grenades), (Some("m4a1"), 2));
+        assert_eq!(p(1).loadout.as_ref().and_then(|l| l.money_start), None, "not seen when freeze time began");
     }
 }

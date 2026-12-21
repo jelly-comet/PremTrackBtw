@@ -86,13 +86,9 @@ fn pct(part: u32, whole: u32) -> String {
 /// One gun: its kills and shots, then how they landed. A narrow list drops
 /// where the bullets hit first, then damage.
 fn gun_row(g: &WeaponStats) -> gtk::ListBoxRow {
-    let title = ui::vbox(2);
-    title.set_valign(gtk::Align::Center);
-    title.append(&ui::label(&display_name(&g.weapon)));
-    title.append(&ui::styled(&format!("{} shots · {} hits", g.shots, g.hits), &["caption", "dim-label"]));
+    let title = ui::row_title(&display_name(&g.weapon), &format!("{} shots · {} hits", g.shots, g.hits));
     let body = g.body.total();
-    let mut columns = Vec::new();
-    for (label, number) in [
+    let columns = [
         ("Kills", g.kills.to_string()),
         ("HS kills", pct(g.headshot_kills, g.kills)),
         ("Accuracy", pct(g.hits, g.shots)),
@@ -102,17 +98,8 @@ fn gun_row(g: &WeaponStats) -> gtk::ListBoxRow {
         ("Stomach", pct(g.body.stomach, body)),
         ("Arms", pct(g.body.arms, body)),
         ("Legs", pct(g.body.legs, body)),
-    ] {
-        let column = ui::vbox(0);
-        column.set_valign(gtk::Align::Center);
-        column.set_size_request(58, -1);
-        for l in [ui::number(&number, &["metric-value"]), ui::styled(label, &["caption", "dim-label"])] {
-            l.set_xalign(1.0);
-            l.set_wrap(false);
-            column.append(&l);
-        }
-        columns.push(column);
-    }
+    ]
+    .map(|(label, number)| ui::number_column(&ui::number(&number, &["metric-value"]), label, 58));
     ui::number_row(&title, &columns, &[&[5, 6, 7, 8], &[4], &[3]], 120)
 }
 

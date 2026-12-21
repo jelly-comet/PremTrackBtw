@@ -6,6 +6,7 @@ use adw::prelude::*;
 use cs2_analysis::rating::Part;
 use cs2_analysis::trends::METRICS;
 use cs2_analysis::PlayerReport;
+use cs2_analysis::timeline::Timeline;
 use cs2_store::StoredMatch;
 use gtk::glib;
 
@@ -39,7 +40,8 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
             Ok::<_, anyhow::Error>((s, m, has_demo, code))
         };
         match loaded.await {
-            Ok((s, (m, sides), has_demo, share_code)) => {
+            Ok((s, (m, timeline), has_demo, share_code)) => {
+                let sides = timeline.as_ref().map(Timeline::teams).unwrap_or_default();
                 let score = teams(&m, &sides).iter().map(|t| t.0.to_string()).collect::<Vec<_>>().join(" : ");
                 let name = format!("{} · {score}", map_name(&m.map));
                 title.set_title(&name);
@@ -60,7 +62,7 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
                 } else {
                     watch.set_tooltip_text(Some("This match's demo is no longer saved, so it can't be watched"));
                 }
-                bin.set_child(Some(&content(m, &sides, s, &app)));
+                bin.set_child(Some(&content(m, &sides, timeline, s, &app)));
             }
             Err(e) => bin.set_child(Some(&ui::error_page(&e))),
         }
@@ -110,7 +112,7 @@ fn average_rating<'a>(players: impl IntoIterator<Item = &'a PlayerReport>) -> Op
     (!ratings.is_empty()).then(|| (ratings.iter().map(|r| f64::from(*r)).sum::<f64>() / ratings.len() as f64).round() as i32)
 }
 
-fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>) -> gtk::Widget {
+fn content(m: StoredMatch, sides: &Teams, timeline: Option<Timeline>, s: Option<Rc<Summary>>, app: &Rc<App>) -> gtk::Widget {
     let me = s.as_ref().map(|s| s.steamid);
     let match_average = average_rating(&m.players);
     let mut columns = COLUMNS.to_vec();
@@ -122,6 +124,7 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
     let root = ui::vbox(12);
     let panel = adw::Bin::new();
     let m = Rc::new(m);
+    let timeline = timeline.map(Rc::new);
 
     if let Some(average) = match_average {
         root.append(&ui::labelled_premier(
@@ -222,13 +225,13 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
             list.append(&row);
         }
         // Weak: the list lives in the window, which the app owns.
-        let (panel, m, s, weak) = (panel.clone(), m.clone(), s.clone(), Rc::downgrade(app));
+        let (panel, m, timeline, s, weak) = (panel.clone(), m.clone(), timeline.clone(), s.clone(), Rc::downgrade(app));
         let ids: Vec<u64> = players.iter().map(|p| p.steamid).collect();
         list.connect_row_activated(move |_, row| {
             if let Some(p) = ids.get(row.index() as usize).and_then(|id| m.players.iter().find(|p| p.steamid == *id))
                 && let Some(app) = weak.upgrade()
             {
-                panel.set_child(Some(&player_panel(p, &m, s.as_deref(), &app)));
+                panel.set_child(Some(&player_panel(p, &m, timeline.as_deref(), s.as_deref(), &app)));
             }
         });
         b.append(&list);
@@ -239,14 +242,14 @@ fn content(m: StoredMatch, sides: &Teams, s: Option<Rc<Summary>>, app: &Rc<App>)
     root.append(&ui::styled("Pick a player to see their breakdown.", &["dim-label", "caption"]));
     let focus = m.players.iter().find(|p| Some(p.steamid) == me).or(m.players.first());
     if let Some(p) = focus {
-        panel.set_child(Some(&player_panel(p, &m, s.as_deref(), app)));
+        panel.set_child(Some(&player_panel(p, &m, timeline.as_deref(), s.as_deref(), app)));
     }
     root.append(&panel);
     ui::page(&root, 1200).upcast()
 }
 
 /// `r` is one of `m`'s players.
-fn player_panel(r: &PlayerReport, m: &StoredMatch, s: Option<&Summary>, app: &Rc<App>) -> gtk::Widget {
+fn player_panel(r: &PlayerReport, m: &StoredMatch, timeline: Option<&Timeline>, s: Option<&Summary>, app: &Rc<App>) -> gtk::Widget {
     let mine = s.filter(|s| s.steamid == r.steamid && s.matches.len() > 1);
     let values = Values::of([r]);
     let b = ui::vbox(12);
@@ -294,6 +297,15 @@ fn player_panel(r: &PlayerReport, m: &StoredMatch, s: Option<&Summary>, app: &Rc
     let g = ui::group("Insights", None);
     g.add(&ui::insights_list(&r.insights.iter().collect::<Vec<_>>(), "No insights."));
     b.append(&g);
+    match timeline.and_then(|t| cs2_analysis::economy::rounds(t, r.steamid)) {
+        Some(rounds) => b.append(&super::economy::match_section(&rounds)),
+        None if m.can_reanalyze => b.append(&super::resync_row(
+            app,
+            "Buys weren't recorded for this match",
+            "It was saved before they were. A sync reads its demo again.",
+        )),
+        None => {}
+    }
 
     let mut groups = Vec::new();
     for area in AREAS {
@@ -317,7 +329,35 @@ fn player_panel(r: &PlayerReport, m: &StoredMatch, s: Option<&Summary>, app: &Rc
         g.add(&list);
         groups.push(g.upcast());
     }
+    if let Some(t) = timeline {
+        groups.push(clutches(&cs2_analysis::duels::clutches(t, r.steamid)).upcast());
+    }
     let areas = crate::masonry::new(&groups, 3, 340);
     b.append(&areas);
     b.upcast()
+}
+
+/// The rounds the player was left alone in: how many they won, then each.
+fn clutches(clutches: &[cs2_analysis::duels::Clutch]) -> adw::PreferencesGroup {
+    use cs2_analysis::MatchResult;
+    let g = ui::group("Clutches", None);
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+    list.add_css_class("boxed-list");
+    let won = clutches.iter().filter(|c| c.won).count();
+    let row = adw::ActionRow::builder().title("Clutches won").subtitle("Rounds you were the last one alive").build();
+    row.add_suffix(&ui::number(&format!("{won} of {}", clutches.len()), &["metric-value"]));
+    list.append(&row);
+    for c in clutches {
+        let row = adw::ActionRow::builder().title(format!("Round {} · 1v{}", c.round, c.opponents)).build();
+        let (word, result) = match (c.won, c.saved) {
+            (true, _) => ("Won", MatchResult::Win),
+            (false, true) => ("Saved", MatchResult::Tie),
+            (false, false) => ("Lost", MatchResult::Loss),
+        };
+        row.add_suffix(&ui::number(&ui::plural(c.kills as usize, "kill", "kills"), &["caption", "dim-label"]));
+        row.add_suffix(&ui::number(word, &[ui::result_class(result)]));
+        list.append(&row);
+    }
+    g.add(&list);
+    g
 }

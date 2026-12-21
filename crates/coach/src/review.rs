@@ -178,7 +178,7 @@ strong). A rank is not a value.
 where they disagree with a skill's rank, trust the rank.
 - `rounds`: every round the player played, with their side, the result, both teams' \
 equipment value and what that buy is called (`team_buy`, `enemy_buy`: pistol round, \
-eco, force buy or full buy), the player's kills and damage, and whether they died.
+eco, semi-eco, force buy or full buy), the player's kills and damage, and whether they died.
 - `deaths`: every death of the player, with the round and time, where they stood, how \
 many were alive on each side just before (their team first, themselves included), \
 who killed them from where and how, and notes: whether a teammate traded the death \

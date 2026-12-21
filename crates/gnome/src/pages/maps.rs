@@ -116,31 +116,18 @@ fn hex((r, g, b): (f64, f64, f64)) -> String {
 /// One map in the list: its record, and a few numbers in columns. A narrow
 /// list drops the CT and T columns first, then K/D and ADR.
 fn map_row(m: &MapStats) -> gtk::ListBoxRow {
-    let title = ui::vbox(2);
-    title.set_valign(gtk::Align::Center);
-    title.append(&ui::label(&map_name(&m.map)));
     let played = format!("{} · {} · last played {}", plural(m.matches, "match", "matches"), record(m), date(m.last_played));
-    title.append(&ui::styled(&played, &["caption", "dim-label"]));
+    let title = ui::row_title(&map_name(&m.map), &played);
     let column = &["metric-value"];
-    let mut columns = Vec::new();
-    for (label, number) in [
+    let columns = [
         ("Win rate", value(m, "win_rate", column)),
         ("CT rounds", ui::styled(&percent(m.ct.win_rate()), column)),
         ("T rounds", ui::styled(&percent(m.t.win_rate()), column)),
         ("Rating", value(m, "rating", column)),
         ("K/D", value(m, "kd", column)),
         ("ADR", value(m, "adr", column)),
-    ] {
-        let column = ui::vbox(0);
-        column.set_valign(gtk::Align::Center);
-        column.set_size_request(64, -1);
-        for l in [number, ui::styled(label, &["caption", "dim-label"])] {
-            l.set_xalign(1.0);
-            l.set_wrap(false);
-            column.append(&l);
-        }
-        columns.push(column);
-    }
+    ]
+    .map(|(label, number)| ui::number_column(&number, label, 64));
     // By index in the columns above: CT and T rounds, then K/D and ADR.
     ui::number_row(&title, &columns, &[&[1, 2], &[4, 5]], 150)
 }

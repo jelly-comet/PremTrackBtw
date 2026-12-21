@@ -3,7 +3,7 @@
 
 use std::ops::AddAssign;
 
-use crate::timeline::Timeline;
+use crate::timeline::{Death, RoundInfo, RoundPlayer, Timeline};
 
 /// Clutches grouped by how many opponents were left: 1v1 … 1v5 (5 or more).
 pub const CLUTCH_SIZES: usize = 5;
@@ -33,6 +33,76 @@ impl AddAssign for Clutches {
         self.saved += o.saved;
         self.kills += o.kills;
     }
+}
+
+/// One round a player was left as the last alive on their side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clutch {
+    pub round: i32,
+    /// Opponents alive when the player was left alone.
+    pub opponents: usize,
+    pub won: bool,
+    /// Lost, but the player lived through the round.
+    pub saved: bool,
+    /// Kills from being left alone to the round being decided.
+    pub kills: u32,
+}
+
+/// `steamid`'s clutches in a match, round by round (see [`Duels::of`]).
+pub fn clutches(timeline: &Timeline, steamid: u64) -> Vec<Clutch> {
+    timeline
+        .rounds
+        .iter()
+        .filter_map(|round| {
+            let me = round.players.iter().find(|p| p.steamid == steamid)?;
+            clutch_in(round, me, &deaths_in(timeline, round))
+        })
+        .collect()
+}
+
+/// The deaths of `round`, in the order they happened.
+fn deaths_in<'a>(timeline: &'a Timeline, round: &RoundInfo) -> Vec<&'a Death> {
+    timeline.deaths.iter().filter(|x| x.round == round.number).collect()
+}
+
+/// The clutch `me` played in `round`, if they were left alone in it.
+fn clutch_in(round: &RoundInfo, me: &RoundPlayer, deaths: &[&Death]) -> Option<Clutch> {
+    let steamid = me.steamid;
+    // The teammate's death that left the player alone, before they died.
+    // Deaths at the same moment count together: a death's own `alive_team`
+    // doesn't know of the others.
+    let mut mine = round.players.iter().filter(|p| p.side == me.side).count();
+    let mut opponents = round.players.len() - mine;
+    let mut from = 0;
+    while from < deaths.len() {
+        let to = from + deaths[from..].iter().take_while(|x| x.seconds == deaths[from].seconds).count();
+        let mut teammate_died = false;
+        for x in &deaths[from..to] {
+            if x.after_round_end || x.victim == steamid {
+                return None;
+            }
+            if x.victim_side == me.side {
+                mine = mine.saturating_sub(1);
+                teammate_died = true;
+            } else {
+                opponents = opponents.saturating_sub(1);
+            }
+        }
+        if teammate_died && mine == 1 {
+            if opponents == 0 {
+                return None;
+            }
+            let won = round.winner == me.side;
+            let kills = deaths[to..]
+                .iter()
+                .take_while(|x| !x.after_round_end)
+                .filter(|x| x.killer == Some(steamid) && !x.teamkill)
+                .count() as u32;
+            return Some(Clutch { round: round.number, opponents, won, saved: !won && !me.died, kills });
+        }
+        from = to;
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -65,7 +135,7 @@ impl Duels {
             let Some(me) = round.players.iter().find(|p| p.steamid == steamid) else { continue };
             d.rounds += 1;
             let won = round.winner == me.side;
-            let deaths: Vec<_> = timeline.deaths.iter().filter(|x| x.round == round.number).collect();
+            let deaths = deaths_in(timeline, round);
 
             if let Some(first) = deaths.iter().find(|x| x.opening).filter(|x| x.killer.is_some() && !x.teamkill) {
                 if first.victim == steamid {
@@ -78,43 +148,12 @@ impl Duels {
                 }
             }
 
-            // The teammate's death that left the player alone, before they
-            // died. Deaths at the same moment count together: a death's own
-            // `alive_team` doesn't know of the others.
-            let mut mine = round.players.iter().filter(|p| p.side == me.side).count();
-            let mut opponents = round.players.len() - mine;
-            let mut clutch = None;
-            let mut from = 0;
-            'moments: while from < deaths.len() {
-                let to = from + deaths[from..].iter().take_while(|x| x.seconds == deaths[from].seconds).count();
-                let mut teammate_died = false;
-                for x in &deaths[from..to] {
-                    if x.after_round_end || x.victim == steamid {
-                        break 'moments;
-                    }
-                    if x.victim_side == me.side {
-                        mine = mine.saturating_sub(1);
-                        teammate_died = true;
-                    } else {
-                        opponents = opponents.saturating_sub(1);
-                    }
-                }
-                if teammate_died && mine == 1 {
-                    clutch = (opponents > 0).then_some((to, opponents));
-                    break;
-                }
-                from = to;
-            }
-            let Some((after, opponents)) = clutch else { continue };
-            let c = &mut d.clutches[opponents.min(CLUTCH_SIZES) - 1];
+            let Some(clutch) = clutch_in(round, me, &deaths) else { continue };
+            let c = &mut d.clutches[clutch.opponents.min(CLUTCH_SIZES) - 1];
             c.played += 1;
-            c.won += u32::from(won);
-            c.saved += u32::from(!won && !me.died);
-            c.kills += deaths[after..]
-                .iter()
-                .take_while(|x| !x.after_round_end)
-                .filter(|x| x.killer == Some(steamid) && !x.teamkill)
-                .count() as u32;
+            c.won += u32::from(clutch.won);
+            c.saved += u32::from(clutch.saved);
+            c.kills += clutch.kills;
         }
         d
     }
@@ -209,6 +248,14 @@ mod tests {
         assert_eq!(d.clutches[1], Clutches { played: 1, won: 1, saved: 0, kills: 2 });
         assert_eq!(d.clutches[0], Clutches { played: 1, won: 0, saved: 1, kills: 0 });
         assert_eq!(d.all_clutches(), Clutches { played: 2, won: 1, saved: 1, kills: 2 });
+        assert_eq!(
+            clutches(&t, 1),
+            [
+                Clutch { round: 1, opponents: 2, won: true, saved: false, kills: 2 },
+                Clutch { round: 2, opponents: 1, won: false, saved: true, kills: 0 },
+            ],
+            "round by round, as the totals count them"
+        );
         assert_eq!((d.opening_kills, d.won_after_opening_kill), (1, 0));
         assert_eq!((d.opening_deaths, d.opening_deaths_traded, d.won_after_opening_death), (1, 1, 0));
         // The teammate died first in round 1; round 4's death came after it ended.

@@ -5,6 +5,7 @@ pub mod areas;
 pub mod coaching;
 pub mod compare;
 pub mod crosshair;
+pub mod economy;
 pub mod match_detail;
 pub mod maps;
 pub mod matches;

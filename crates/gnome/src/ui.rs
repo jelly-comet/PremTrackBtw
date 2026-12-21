@@ -20,7 +20,7 @@ pub fn fmt(unit: Unit, v: Option<f64>) -> String {
     let Some(v) = v.filter(|v| v.is_finite()) else { return "–".into() };
     match unit {
         Unit::Percent => format!("{v:.1}%"),
-        Unit::Money => format!("${v:.0}"),
+        Unit::Money => cs2_analysis::economy::money(v.round() as i32),
         Unit::Degrees => format!("{v:.1}°"),
         Unit::Millis => format!("{v:.0} ms"),
         Unit::Number if v.abs() >= 20.0 => format!("{v:.0}"),
@@ -269,6 +269,29 @@ pub fn number_row(
     let content = crate::layout::columns(title, columns, drop, title_min, 6);
     content.add_css_class("number-row");
     gtk::ListBoxRow::builder().child(&content).build()
+}
+
+/// A list row's title over a dim caption.
+pub fn row_title(title: &str, subtitle: &str) -> gtk::Box {
+    let t = vbox(2);
+    t.set_valign(gtk::Align::Center);
+    t.append(&label(title));
+    t.append(&styled(subtitle, &["caption", "dim-label"]));
+    t
+}
+
+/// A column of [`number_row`]: `value` over its caption, right-aligned and
+/// at least `width` wide.
+pub fn number_column(value: &gtk::Label, caption: &str, width: i32) -> gtk::Box {
+    let column = vbox(0);
+    column.set_valign(gtk::Align::Center);
+    column.set_size_request(width, -1);
+    for l in [value, &styled(caption, &["caption", "dim-label"])] {
+        l.set_xalign(1.0);
+        l.set_wrap(false);
+        column.append(l);
+    }
+    column
 }
 
 pub fn section_title(text: &str) -> gtk::Label {

@@ -59,14 +59,6 @@ pub fn spray(weapon: &str) -> Option<SprayGuide> {
 /// team, and tactics.
 const GAME: &str = include_str!("../knowledge/game.toml");
 
-/// What each round's buy is called in the facts. Each is also a topic in the
-/// economy guide.
-pub const PISTOL_ROUND: &str = "Pistol round";
-pub const ECO: &str = "Eco";
-pub const FORCE_BUY: &str = "Force buy";
-pub const FULL_BUY: &str = "Full buy";
-#[cfg(test)]
-const BUYS: [&str; 4] = [PISTOL_ROUND, ECO, FORCE_BUY, FULL_BUY];
 
 /// One topic of the game guide: what it is, and how to play it.
 #[derive(Debug, Deserialize)]
@@ -327,7 +319,8 @@ mod tests {
     #[test]
     fn game_guide_names_every_buy_and_holds_no_numbers() {
         let guide = game_guide();
-        for buy in BUYS {
+        // Each round's buy is called by its name in the facts.
+        for buy in cs2_analysis::economy::Buy::ALL.map(cs2_analysis::economy::Buy::name) {
             assert!(guide.economy.contains_key(buy), "no economy topic for the buy {buy:?}");
         }
         for (part, topics) in guide.parts() {
