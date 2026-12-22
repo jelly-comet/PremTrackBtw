@@ -1,14 +1,14 @@
 //! Downloading a Valve demo (`.dem.bz2`) and saving it with its match info.
 
 use std::fs::File;
-use std::io::{BufWriter, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use bzip2::read::MultiBzDecoder;
 use steam_vent_proto::protobuf::Message;
 
 use crate::gc::MatchInfo;
+use crate::unbzip;
 
 /// Demos are 100–300 MB unpacked; refuse anything absurdly large.
 const MAX_DEMO_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -71,13 +71,9 @@ pub fn info_path(demo: &Path) -> PathBuf {
 }
 
 fn unpack(compressed: impl Read, to: &Path) -> Result<u64> {
-    let mut decoder = MultiBzDecoder::new(compressed).take(MAX_DEMO_BYTES);
-    let mut out = BufWriter::new(File::create(to)?);
-    let n = std::io::copy(&mut decoder, &mut out)?;
-    out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-    if n == MAX_DEMO_BYTES {
-        bail!("demo is larger than {MAX_DEMO_BYTES} bytes");
-    }
+    let mut out = File::create(to)?;
+    let n = unbzip::unpack(compressed, &mut out, MAX_DEMO_BYTES)?;
+    out.sync_all()?;
     Ok(n)
 }
 
