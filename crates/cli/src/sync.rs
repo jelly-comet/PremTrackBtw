@@ -219,7 +219,7 @@ fn analyze_all<'a>(
         return Ok(analyzed);
     }
     progress(0, total);
-    // Analysis already uses a few threads per demo and holds the map's mesh.
+    // Analysis already splits a demo over the cores and holds the map's mesh.
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 3);
     let next = AtomicUsize::new(0);
     let (send, receive) = std::sync::mpsc::channel();

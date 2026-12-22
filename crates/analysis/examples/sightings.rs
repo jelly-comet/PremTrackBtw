@@ -16,8 +16,9 @@ fn main() -> anyhow::Result<()> {
     let t = Instant::now();
     let (frames, _) = engagements::frames(&p)?;
     println!("{} frames in {:.2?}", frames.len(), t.elapsed());
-    let smokes = p.smokes()?;
     let rounds = p.rounds()?;
+    let starts: Vec<i32> = rounds.iter().filter_map(|r| r.start_tick).collect();
+    let smokes = engagements::smokes(&p.events_shared()?, &starts);
     let live: Vec<(i32, i32)> = rounds.iter().map(|r| (r.freeze_end_tick.unwrap_or(r.end_tick), r.end_tick)).collect();
     let t = Instant::now();
     let s = engagements::sightings(&engagements::lines(&frames, &mesh, &smokes, &live), p.tickrate());
