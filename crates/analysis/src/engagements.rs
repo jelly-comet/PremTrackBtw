@@ -13,12 +13,12 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use awpy::geometry::VisibilityMesh;
-use awpy::{Entity, GameEvent, Parser, cell_to_world};
+use awpy::{Entity, GameEvent, Parser, Serializer, cell_to_world};
 use serde::{Deserialize, Serialize};
 
 use crate::rank;
 
-const PAWN: &str = "CCSPlayerPawn";
+pub(crate) const PAWN: &str = "CCSPlayerPawn";
 pub(crate) const CONTROLLER: &str = "CCSPlayerController";
 const ORIGIN: &str = "CBodyComponent.m_skeletonInstance.m_vecOrigin";
 /// Eye height above the origin, standing and crouched.
@@ -95,6 +95,38 @@ pub fn load_mesh(maps_dir: &Path, map: &str) -> Result<Option<VisibilityMesh>> {
         .with_context(|| format!("loading map mesh {}", path.display()))
 }
 
+/// Where the fields with an entity's position are.
+#[derive(Default)]
+pub(crate) struct Origin {
+    cell: [Option<u64>; 3],
+    offset: [Option<u64>; 3],
+}
+
+impl Origin {
+    /// The names of the fields.
+    pub(crate) fn fields() -> [String; 6] {
+        ["m_cellX", "m_cellY", "m_cellZ", "m_vecX", "m_vecY", "m_vecZ"].map(|axis| format!("{ORIGIN}.{axis}"))
+    }
+
+    /// For the class with these `fields`.
+    pub(crate) fn resolve(fields: &Serializer) -> Self {
+        let [cx, cy, cz, x, y, z] = Self::fields().map(|name| fields.resolve_field_key(&name));
+        Self { cell: [cx, cy, cz], offset: [x, y, z] }
+    }
+
+    /// The position of `e`, if it has one.
+    pub(crate) fn of(&self, e: &Entity) -> Option<[f32; 3]> {
+        if !self.offset[0].is_some_and(|k| e.fields.contains_key(&k)) {
+            return None;
+        }
+        let axis = |i: usize| {
+            let cell = i32::try_from(e.get_i64(self.cell[i])).ok()?;
+            Some(cell_to_world(cell, e.get_f32(self.offset[i])))
+        };
+        Some([axis(0)?, axis(1)?, axis(2)?])
+    }
+}
+
 struct Keys {
     controller: Option<u64>,
     team: Option<u64>,
@@ -102,8 +134,7 @@ struct Keys {
     life_state: Option<u64>,
     angles: Option<u64>,
     ducked: Option<u64>,
-    cell: [Option<u64>; 3],
-    offset: [Option<u64>; 3],
+    origin: Origin,
     steamid: Option<u64>,
     place: Option<u64>,
 }
@@ -121,22 +152,10 @@ impl Keys {
             life_state: pawn("m_lifeState"),
             angles: pawn("m_angEyeAngles"),
             ducked: pawn("m_pMovementServices.m_bDucked"),
-            cell: ["m_cellX", "m_cellY", "m_cellZ"].map(|a| pawn(&format!("{ORIGIN}.{a}"))),
-            offset: ["m_vecX", "m_vecY", "m_vecZ"].map(|a| pawn(&format!("{ORIGIN}.{a}"))),
+            origin: ctx.serializers().get(PAWN).map(Origin::resolve).unwrap_or_default(),
             steamid: ctrl("m_steamID"),
             place: pawn("m_szLastPlaceName"),
         }
-    }
-
-    fn position(&self, e: &Entity) -> Option<[f32; 3]> {
-        if !self.offset[0].is_some_and(|k| e.fields.contains_key(&k)) {
-            return None;
-        }
-        let axis = |i: usize| {
-            let cell = i32::try_from(e.get_i64(self.cell[i])).ok()?;
-            Some(cell_to_world(cell, e.get_f32(self.offset[i])))
-        };
-        Some([axis(0)?, axis(1)?, axis(2)?])
     }
 }
 
@@ -238,7 +257,7 @@ fn positions_in(parser: &Parser, segment: Option<(Option<usize>, i32)>) -> awpy:
             else {
                 continue;
             };
-            let (Some(steamid), Some(pos)) = (ctrl.get_u64(k.steamid), k.position(e)) else {
+            let (Some(steamid), Some(pos)) = (ctrl.get_u64(k.steamid), k.origin.of(e)) else {
                 continue;
             };
             let eye_height = if e.get_bool(k.ducked) { EYE_CROUCHED } else { EYE_STANDING };
@@ -270,6 +289,11 @@ fn positions_in(parser: &Parser, segment: Option<(Option<usize>, i32)>) -> awpy:
     Ok(Positions { frames: out, places, controllers: controllers.out })
 }
 
+/// The value an event has under `name`.
+pub(crate) fn event_value<T: std::str::FromStr>(e: &GameEvent, name: &str) -> Option<T> {
+    e.keys.iter().find(|(n, _)| n == name)?.1.parse().ok()
+}
+
 /// A smoke cloud: where its grenade went off, and the ticks it was there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Smoke {
@@ -283,19 +307,16 @@ pub struct Smoke {
 /// `round_starts` are the ticks rounds start at, in order: that clears the
 /// clouds still there, which then never expire.
 pub fn smokes(events: &[GameEvent], round_starts: &[i32]) -> Vec<Smoke> {
-    fn key<T: std::str::FromStr>(e: &GameEvent, name: &str) -> Option<T> {
-        e.keys.iter().find(|(n, _)| n == name)?.1.parse().ok()
-    }
     // The game's entities, which the rest of the positions come from, are
     // placed in steps of 1/32 of a unit.
-    let axis = |e: &GameEvent, name: &str| key::<f32>(e, name).map(|v| (v * 32.0).round() / 32.0);
+    let axis = |e: &GameEvent, name: &str| event_value::<f32>(e, name).map(|v| (v * 32.0).round() / 32.0);
     let mut out: Vec<Smoke> = Vec::new();
     // Where in `out` the cloud of each grenade is, by its entity.
     let mut active: HashMap<i32, usize> = HashMap::new();
     for e in events {
         match e.name.as_str() {
             "smokegrenade_detonate" => {
-                let (Some(id), Some(x), Some(y), Some(z)) = (key(e, "entityid"), axis(e, "x"), axis(e, "y"), axis(e, "z"))
+                let (Some(id), Some(x), Some(y), Some(z)) = (event_value(e, "entityid"), axis(e, "x"), axis(e, "y"), axis(e, "z"))
                 else {
                     continue;
                 };
@@ -304,7 +325,7 @@ pub fn smokes(events: &[GameEvent], round_starts: &[i32]) -> Vec<Smoke> {
                 out.push(Smoke { start_tick: e.tick, end_tick: next_round.map_or(i32::MAX, |start| start - 1), at: [x, y, z] });
             }
             "smokegrenade_expired" => {
-                if let Some(i) = key(e, "entityid").and_then(|id: i32| active.remove(&id)) {
+                if let Some(i) = event_value(e, "entityid").and_then(|id: i32| active.remove(&id)) {
                     out[i].end_tick = out[i].end_tick.min(e.tick);
                 }
             }
