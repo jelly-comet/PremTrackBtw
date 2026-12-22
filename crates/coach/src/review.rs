@@ -14,7 +14,7 @@ pub enum Depth {
     /// From the match's numbers alone: what a small local model can handle.
     Brief,
     /// Also from every round and death: patterns across the match, rounds
-    /// worth rewatching and a plan. Needs a capable model: Gemma 4 E4B or bigger.
+    /// worth rewatching and a plan. Needs a capable model: Gemma 4 E2B or bigger.
     Full,
 }
 

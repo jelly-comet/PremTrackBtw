@@ -840,9 +840,9 @@ fn list_models(dir: &Path, config: &ai::Config) {
         println!("\nYour own model files:");
     }
     for path in own {
-        let mut state = vec![match config.custom(&path) {
-            Some(m) if m.full => "full reviews",
-            _ => "brief reviews",
+        let mut state = vec![match models::depth(&path, config) {
+            cs2_coach::Depth::Full => "full reviews",
+            cs2_coach::Depth::Brief => "brief reviews",
         }];
         if !path.is_file() {
             state.push("missing");

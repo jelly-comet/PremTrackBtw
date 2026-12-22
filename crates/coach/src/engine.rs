@@ -186,9 +186,9 @@ impl Coach {
         //
         // The cache is kept in 8 bits instead of 16, which halves its memory
         // for a barely measurable change in the answer, and the prompt is
-        // read 256 tokens at a time instead of 512. With both, Gemma 4 12B
-        // (3-bit) writes a full review in 6.7 GB of video memory instead of
-        // 7.3, which is what lets it run on an 8 GB card next to a desktop.
+        // read 256 tokens at a time instead of 512. Together they saved about
+        // 0.6 GB of video memory on a full review, measured with a 3-bit
+        // Gemma 4 12B.
         //
         // llama.cpp refuses an 8-bit cache for models whose attention heads
         // aren't a multiple of its 32-value blocks; those get the usual 16 bits.

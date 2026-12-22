@@ -581,13 +581,7 @@ impl Engine {
     }
 
     fn for_path(config: &ai::Config, path: PathBuf) -> Engine {
-        let file = path.file_name().unwrap_or_default().to_string_lossy();
-        let depth = match models::by_file(&file) {
-            Some(known) => known.depth,
-            None if config.custom(&path).is_some_and(|m| m.full) => Depth::Full,
-            None => Depth::Brief,
-        };
-        Engine { path, depth, context: config.context() }
+        Engine { depth: models::depth(&path, config), path, context: config.context() }
     }
 
     /// Every engine that could write a review here, best first: the known
@@ -898,7 +892,7 @@ mod tests {
         assert_eq!(Engine::resolve_with(&config, &dir, None)?, full);
         assert_eq!(Engine::resolve_with(&config, &dir, Some("gemma-12b"))?.path, models::MODELS[0].path(&dir));
         // A default that is gone gives way to the best installed model.
-        let gone = ai::Config { default_model: Some("gemma-12b-q3".into()), ..Default::default() };
+        let gone = ai::Config { default_model: Some("gemma-e4b".into()), ..Default::default() };
         assert_eq!(Engine::resolve_with(&gone, &dir, None)?.path, models::MODELS[0].path(&dir));
         // A path is looked up as the settings keep it: absolute.
         let relative = Engine::resolve_with(&config, &dir, Some("some/mine.gguf"))?;

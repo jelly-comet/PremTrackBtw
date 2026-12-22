@@ -38,7 +38,7 @@ pub struct CustomModel {
     pub path: PathBuf,
     /// Whether it gets the full review (every round and death, like the
     /// known Gemma models) instead of the brief one. Only for capable models,
-    /// such as Gemma 4 E4B or bigger: weaker ones lose track of the facts.
+    /// such as Gemma 4 E2B or bigger: weaker ones lose track of the facts.
     #[serde(default)]
     pub full: bool,
 }

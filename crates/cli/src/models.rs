@@ -30,36 +30,24 @@ pub struct Model {
     pub depth: Depth,
 }
 
-/// Known models, best first: the first one installed is the default.
+/// The models offered for download, best first.
 pub static MODELS: &[Model] = &[
     Model {
         name: "gemma-12b",
         title: "Gemma 4 12B (4-bit)",
-        note: "The best reviews; for graphics cards with 12 GB of video memory or more",
+        note: "The best reviews; for graphics cards with 10 GB of video memory or more",
         file: "gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",
         url: "https://huggingface.co/unsloth/gemma-4-12B-it-qat-GGUF/resolve/\
               980b060c40a8539ac159e0501a3e0f66a6365af3/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",
         size: 6_716_356_800,
         sha256: "90fd44e29e0d7cffeb0fd00dc73cfdab9ed0b0e95306ecf7821ea634c940c370",
-        video_memory: 12,
-        depth: Depth::Full,
-    },
-    Model {
-        name: "gemma-12b-q3",
-        title: "Gemma 4 12B (3-bit)",
-        note: "The same model, smaller; for graphics cards with 8 GB of video memory",
-        file: "gemma-4-12b-it-UD-Q3_K_XL.gguf",
-        url: "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/\
-              fc034cfff751157913579611efad8462ac1be606/gemma-4-12b-it-UD-Q3_K_XL.gguf",
-        size: 6_022_684_480,
-        sha256: "30adc491834f9e57625331b5ae2a51d59a817458d6d9406eca4fd71ff88b9295",
-        video_memory: 8,
+        video_memory: 10,
         depth: Depth::Full,
     },
     Model {
         name: "gemma-e4b",
         title: "Gemma 4 E4B (4-bit)",
-        note: "A small model; for graphics cards with 6 GB of video memory or less",
+        note: "A small model; for graphics cards with 6 to 9 GB of video memory",
         file: "gemma-4-E4B-it-Q4_K_M.gguf",
         url: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/\
               bfc15c382204943c3a8fff0c750b94ae2364d7a3/gemma-4-E4B-it-Q4_K_M.gguf",
@@ -68,18 +56,52 @@ pub static MODELS: &[Model] = &[
         video_memory: 6,
         depth: Depth::Full,
     },
+    Model {
+        name: "gemma-e2b",
+        title: "Gemma 4 E2B (4-bit)",
+        note: "The smallest model; for graphics cards with less than 6 GB of video memory",
+        file: "gemma-4-E2B-it-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/\
+              0314792d7f1f7e229411f620751375812bb9faf2/gemma-4-E2B-it-Q4_K_M.gguf",
+        size: 3_106_738_272,
+        sha256: "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8",
+        video_memory: 4,
+        depth: Depth::Full,
+    },
 ];
 
-/// The known model to suggest for `gpu`: the best one its video memory
+/// Models that were offered once. One that is still installed works as it
+/// did (its name, its full reviews, the ones it wrote), but it is listed
+/// with your own files and never suggested or downloaded.
+static RETIRED: &[Model] = &[Model {
+    name: "gemma-12b-q3",
+    title: "Gemma 4 12B (3-bit)",
+    note: "The same model, smaller; for graphics cards with 8 GB of video memory",
+    file: "gemma-4-12b-it-UD-Q3_K_XL.gguf",
+    url: "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/\
+          fc034cfff751157913579611efad8462ac1be606/gemma-4-12b-it-UD-Q3_K_XL.gguf",
+    size: 6_022_684_480,
+    sha256: "30adc491834f9e57625331b5ae2a51d59a817458d6d9406eca4fd71ff88b9295",
+    video_memory: 8,
+    depth: Depth::Full,
+}];
+
+/// Every model we know, offered or retired.
+fn known() -> impl Iterator<Item = &'static Model> {
+    MODELS.iter().chain(RETIRED)
+}
+
+/// The model to suggest for `gpu`: the best one its video memory
 /// fits. With less than any needs, or when there is no card, the smallest.
 pub fn suggested(gpu: Option<&crate::local::Gpu>) -> &'static Model {
     let smallest = MODELS.iter().min_by_key(|m| m.video_memory).expect("known models");
     let Some(gpu) = gpu else { return smallest };
-    // A card sold as 8 GB reports a little less.
+    // A card sold as 10 GB reports a little less.
     let gb = gpu.gigabytes().round() as u64;
     MODELS.iter().find(|m| m.video_memory <= gb).unwrap_or(smallest)
 }
 
+/// The offered model called `name`.
 pub fn find(name: &str) -> Result<&'static Model> {
     MODELS.iter().find(|m| m.name.eq_ignore_ascii_case(name)).with_context(|| {
         let names: Vec<_> = MODELS.iter().map(|m| m.name).collect();
@@ -89,7 +111,17 @@ pub fn find(name: &str) -> Result<&'static Model> {
 
 /// The known model saved as `file`, a file name without its folder.
 pub fn by_file(file: &str) -> Option<&'static Model> {
-    MODELS.iter().find(|m| m.file == file)
+    known().find(|m| m.file == file)
+}
+
+/// The review the model file at `path` writes: a known model's own, else the
+/// one set for the file, else the brief one.
+pub fn depth(path: &Path, config: &crate::ai::Config) -> Depth {
+    match by_file(&path.file_name().unwrap_or_default().to_string_lossy()) {
+        Some(known) => known.depth,
+        None if config.custom(path).is_some_and(|m| m.full) => Depth::Full,
+        None => Depth::Brief,
+    }
 }
 
 impl Model {
@@ -108,7 +140,8 @@ impl Model {
     }
 }
 
-/// Other model files in `dir`: ones you put there yourself. Model files
+/// Other model files in `dir`: ones you put there yourself, or whose model
+/// is no longer offered. Model files
 /// elsewhere are listed in the AI settings ([`crate::ai::Config::models`]).
 pub fn others(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -119,7 +152,7 @@ pub fn others(dir: &Path) -> Vec<PathBuf> {
         // An mmproj file is a model's vision part, not a model.
         p.extension().is_some_and(|e| e == "gguf")
             && !name.starts_with("mmproj")
-            && by_file(&name).is_none()
+            && !MODELS.iter().any(|m| m.file == name)
     });
     found.sort();
     found
@@ -141,7 +174,8 @@ pub fn own(dir: &Path, config: &crate::ai::Config) -> Vec<PathBuf> {
 /// default: the best known model that is installed, else the only other
 /// model file there is, in `dir` or added in the settings.
 pub fn default_model(dir: &Path, config: &crate::ai::Config) -> Result<PathBuf> {
-    if let Some(model) = MODELS.iter().find(|m| m.installed(dir)) {
+    // The better model is the one that needs more memory.
+    if let Some(model) = known().filter(|m| m.installed(dir)).max_by_key(|m| m.video_memory) {
         return Ok(model.path(dir));
     }
     let mut files = own(dir, config);
@@ -156,10 +190,13 @@ pub fn default_model(dir: &Path, config: &crate::ai::Config) -> Result<PathBuf> 
 /// The model file for `--model`: a known model's name, or a path. A path
 /// comes back absolute, as the settings keep added model files.
 pub fn resolve(dir: &Path, model: &str) -> Result<PathBuf> {
-    let Ok(known) = find(model) else {
+    let Some(known) = known().find(|m| m.name.eq_ignore_ascii_case(model)) else {
         return Ok(std::path::absolute(model).unwrap_or_else(|_| PathBuf::from(model)));
     };
     if !known.installed(dir) {
+        if find(known.name).is_err() {
+            bail!("{} isn't installed, and is no longer offered: `prem-track-btw model list` shows the models that are", known.title);
+        }
         bail!("{} isn't installed: run `prem-track-btw model pull {}`", known.title, known.name);
     }
     Ok(known.path(dir))
@@ -445,20 +482,42 @@ mod tests {
     }
 
     #[test]
+    fn a_retired_model_still_works_where_it_is_installed() -> Result<()> {
+        let dir = temp_dir("retired");
+        let (retired, none) = (&RETIRED[0], added(&[]));
+        assert!(resolve(&dir, retired.name).is_err_and(|e| e.to_string().contains("no longer offered")));
+        assert!(find(retired.name).is_err(), "not offered");
+
+        fake(&dir, retired);
+        fake(&dir, &MODELS[1]);
+        std::fs::write(dir.join("mine.gguf"), b"x")?;
+        assert_eq!(resolve(&dir, retired.name)?, retired.path(&dir));
+        assert_eq!(default_model(&dir, &none)?, retired.path(&dir), "better than the small one");
+        assert_eq!(others(&dir), [retired.path(&dir), dir.join("mine.gguf")], "listed with your own files");
+        assert_eq!(depth(&retired.path(&dir), &none), Depth::Full);
+
+        fake(&dir, &MODELS[0]);
+        assert_eq!(default_model(&dir, &none)?, MODELS[0].path(&dir));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
     fn suggests_the_best_model_the_card_fits() {
         const GB: u64 = 1 << 30;
         let card = |memory| suggested(Some(&crate::local::Gpu { name: "card".into(), memory })).name;
         assert_eq!(card(16 * GB), "gemma-12b");
-        assert_eq!(card(12 * GB - (200 << 20)), "gemma-12b", "a 12 GB card reports a little less");
-        assert_eq!(card(8 * GB), "gemma-12b-q3");
+        assert_eq!(card(10 * GB - (200 << 20)), "gemma-12b", "a 10 GB card reports a little less");
+        assert_eq!(card(8 * GB), "gemma-e4b");
         assert_eq!(card(6 * GB), "gemma-e4b");
-        assert_eq!(card(4 * GB), "gemma-e4b", "nothing fits: the smallest");
-        assert_eq!(suggested(None).name, "gemma-e4b");
+        assert_eq!(card(4 * GB), "gemma-e2b");
+        assert_eq!(card(2 * GB), "gemma-e2b", "nothing fits: the smallest");
+        assert_eq!(suggested(None).name, "gemma-e2b");
     }
 
     #[test]
     fn registry_is_well_formed() {
-        for m in MODELS {
+        for m in known() {
             assert_eq!(m.sha256.len(), 64, "{}", m.name);
             assert!(m.url.ends_with(m.file), "{}", m.name);
             assert!(!m.url.contains(' '), "{}: line continuation left a space in the URL", m.name);
