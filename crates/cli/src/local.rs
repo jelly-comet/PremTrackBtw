@@ -269,9 +269,15 @@ impl Gpu {
 /// NVIDIA cards through `nvidia-smi`, AMD ones through the kernel's sysfs.
 pub fn gpu() -> Option<Gpu> {
     let mut found = Vec::new();
-    if let Ok(out) = std::process::Command::new("nvidia-smi")
-        .args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"])
-        .output()
+    let mut nvidia_smi = std::process::Command::new("nvidia-smi");
+    nvidia_smi.args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]);
+    // Without this, the app would flash a console window.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(
+        &mut nvidia_smi,
+        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+    );
+    if let Ok(out) = nvidia_smi.output()
         && out.status.success()
     {
         found.extend(nvidia_gpus(&String::from_utf8_lossy(&out.stdout)));
