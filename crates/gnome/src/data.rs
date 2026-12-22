@@ -346,6 +346,11 @@ pub fn opened(slot: &OpenDemo, db: &Path, match_id: i64) -> Result<Arc<ReplayDem
     })
 }
 
+/// The demo if it is open, without waiting for it.
+pub fn open_already(slot: &OpenDemo) -> Option<Arc<ReplayDemo>> {
+    slot.try_lock().ok()?.clone()
+}
+
 /// Open a stored match's demo for replays, downloading the radar images
 /// the first time.
 fn replay_demo(db: &Path, match_id: i64) -> Result<ReplayDemo> {

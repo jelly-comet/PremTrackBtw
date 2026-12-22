@@ -7,7 +7,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use awpy::datasets::EventDatasets;
-use awpy::{EventDatasetSelection, Parser, Round};
+use awpy::{EventDatasetSelection, Parser, PlayerState, Round};
 use serde::{Deserialize, Serialize};
 
 use crate::grenades::{self, Thrown};
@@ -319,9 +319,76 @@ pub fn load(path: &Path, round: i32) -> Result<Replay> {
     Demo::open(path)?.round(round)
 }
 
-/// A demo opened for replays: what every round needs (the rounds, the
-/// server settings, kills, shots, the bomb and grenades) is read once, so
-/// [`Demo::round`] only reads that round's positions.
+/// A player at one tick, alive or not. `state.player` indexes
+/// [`Positions::players`].
+struct Row {
+    tick: i32,
+    state: State,
+}
+
+/// Player states every [`TICK_STEP`] ticks, in tick order.
+#[derive(Default)]
+struct Positions {
+    /// Every player there was, once for each name and side they had.
+    players: Vec<Player>,
+    rows: Vec<Row>,
+}
+
+impl Positions {
+    /// Those in the `windows`, by first and last tick. Reading a single
+    /// round's takes nearly as long: the parser goes over the whole demo.
+    fn keep(&mut self, windows: &[(i32, i32)]) {
+        self.rows.retain(|r| windows.iter().any(|&(first, last)| r.tick >= first && r.tick <= last));
+        self.rows.shrink_to_fit();
+    }
+
+    /// The index of a player in `players`, adding them if they are new.
+    fn player(&mut self, steamid: u64, name: &str, side: Side) -> u8 {
+        let known = self.players.iter().position(|p| p.steamid == steamid && p.side == side && p.name == name);
+        known.unwrap_or_else(|| {
+            self.players.push(Player { steamid, name: name.to_string(), side });
+            self.players.len() - 1
+        }) as u8
+    }
+
+    /// Put the parts of a demo, in tick order, back together.
+    fn join(parts: Vec<Positions>) -> Positions {
+        let mut all = Positions::default();
+        all.rows.reserve_exact(parts.iter().map(|p| p.rows.len()).sum());
+        for part in parts {
+            let players: Vec<u8> = part.players.iter().map(|p| all.player(p.steamid, &p.name, p.side)).collect();
+            all.rows.extend(part.rows.into_iter().map(|mut r| {
+                r.state.player = players[usize::from(r.state.player)];
+                r
+            }));
+        }
+        all
+    }
+
+    /// The rows from tick `first` to `last`.
+    fn between(&self, first: i32, last: i32) -> &[Row] {
+        let from = self.rows.partition_point(|r| r.tick < first);
+        let to = self.rows.partition_point(|r| r.tick <= last);
+        &self.rows[from..to]
+    }
+}
+
+/// Takes the parser's rows as they are read, without keeping them whole.
+impl Extend<PlayerState> for Positions {
+    fn extend<T: IntoIterator<Item = PlayerState>>(&mut self, rows: T) {
+        for s in rows {
+            let (Some(steamid), Some(side), Some(x), Some(y), Some(z)) = (s.steamid, side(s.side), s.x, s.y, s.z) else {
+                continue;
+            };
+            let player = self.player(steamid, s.name.as_deref().unwrap_or_default(), side);
+            let state = State { player, x, y, z, yaw: s.yaw, health: s.health, blinded: s.is_blinded, weapon: s.active_weapon };
+            self.rows.push(Row { tick: s.tick, state });
+        }
+    }
+}
+
+/// A demo opened for replays: everything its rounds need is read once, so
+/// [`Demo::round`] only picks out what is that round's.
 pub struct Demo {
     parser: Parser,
     map: String,
@@ -330,6 +397,7 @@ pub struct Demo {
     timers: Timers,
     events: EventDatasets,
     thrown: Thrown,
+    positions: Positions,
 }
 
 impl Demo {
@@ -338,12 +406,15 @@ impl Demo {
         parser.verify().context("not a CS2 demo")?;
         let map = parser.file_header().context("reading demo header")?.map_name.unwrap_or_default();
         let tickrate = parser.tickrate();
-        let (rounds, convars, events, thrown) = std::thread::scope(|scope| {
+        let (rounds, convars, events, thrown, positions) = std::thread::scope(|scope| {
             let rounds = scope.spawn(|| parser.rounds());
             let convars = scope.spawn(|| parser.convars());
             let events = scope.spawn(|| {
                 let selection = EventDatasetSelection { kills: true, shots: true, bomb: true, ..Default::default() };
                 parser.event_datasets_selected(selection)
+            });
+            let positions = scope.spawn(|| {
+                parser.snapshots_query_chunks(Some(TICK_STEP), &Default::default(), 0, i32::MAX).map(Positions::join)
             });
             let thrown = grenades::read(&parser);
             let join = |name: &str| anyhow::anyhow!("reading {name} panicked");
@@ -352,9 +423,14 @@ impl Demo {
                 convars.join().map_err(|_| join("the server settings"))?.context("reading the server settings")?,
                 events.join().map_err(|_| join("events"))?.context("reading events")?,
                 thrown.context("reading grenades")?,
+                positions.join().map_err(|_| join("positions"))?.context("reading positions")?,
             ))
         })?;
-        Ok(Demo { parser, map, tickrate, rounds, timers: Timers::of(&convars), events, thrown })
+        let mut demo = Demo { parser, map, tickrate, rounds, timers: Timers::of(&convars), events, thrown, positions };
+        let windows: Vec<(i32, i32)> =
+            (1..=demo.rounds() as i32).filter_map(|round| window(&demo.rounds, round, tickrate)).collect();
+        demo.positions.keep(&windows);
+        Ok(demo)
     }
 
     pub(crate) fn parser(&self) -> &Parser {
@@ -371,46 +447,32 @@ impl Demo {
         self.rounds.iter().filter(|r| !r.is_knife_round).count()
     }
 
-    /// Read round `round`, from 1, not counting a knife round.
+    /// Round `round`, from 1, not counting a knife round.
     pub fn round(&self, round: i32) -> Result<Replay> {
-        let Demo { parser, map, tickrate, rounds, timers, events, thrown } = self;
+        let Demo { map, tickrate, rounds, timers, events, thrown, positions, .. } = self;
         let tickrate = *tickrate;
         let Some((first_tick, last_tick)) = window(rounds, round, tickrate) else {
             bail!("the demo has no round {round}");
         };
-        let snapshots = parser
-            .snapshots_query(Some(TICK_STEP), &Default::default(), first_tick, last_tick)
-            .context("reading positions")?;
         let in_window = |tick: i32| tick >= first_tick && tick <= last_tick;
 
         let mut players: Vec<Player> = Vec::new();
         let mut index: HashMap<u64, u8> = HashMap::new();
         let mut frames: Vec<Frame> = Vec::new();
-        for s in &snapshots {
-            let (Some(steamid), Some(side), Some(x), Some(y), Some(z)) = (s.steamid, side(s.side), s.x, s.y, s.z) else {
-                continue;
-            };
-            let player = *index.entry(steamid).or_insert_with(|| {
-                players.push(Player { steamid, name: s.name.clone().unwrap_or_default(), side });
+        for Row { tick, state } in positions.between(first_tick, last_tick) {
+            // A player goes by the name and side they start the round with.
+            let who = &positions.players[usize::from(state.player)];
+            let player = *index.entry(who.steamid).or_insert_with(|| {
+                players.push(who.clone());
                 (players.len() - 1) as u8
             });
-            if s.health <= 0 {
+            if state.health <= 0 {
                 continue;
             }
-            if frames.last().is_none_or(|f| f.tick != s.tick) {
-                frames.push(Frame { tick: s.tick, states: Vec::with_capacity(10) });
+            if frames.last().is_none_or(|f| f.tick != *tick) {
+                frames.push(Frame { tick: *tick, states: Vec::with_capacity(10) });
             }
-            let state = State {
-                player,
-                x,
-                y,
-                z,
-                yaw: s.yaw,
-                health: s.health,
-                blinded: s.is_blinded,
-                weapon: s.active_weapon,
-            };
-            frames.last_mut().expect("pushed above").states.push(state);
+            frames.last_mut().expect("pushed above").states.push(State { player, ..*state });
         }
         if frames.is_empty() {
             bail!("no player positions in round {round}");
@@ -502,6 +564,38 @@ mod tests {
 
     fn state(player: u8, x: f32, yaw: f32) -> State {
         State { player, x, y: 0.0, z: 0.0, yaw, health: 100, blinded: false, weapon: None }
+    }
+
+    #[test]
+    fn positions_are_put_back_together_and_cut_to_the_rounds() {
+        let row = |tick: i32, steamid: u64, name: &str, side: &'static str| PlayerState {
+            tick,
+            steamid: Some(steamid),
+            name: Some(name.into()),
+            side: Some(side),
+            x: Some(0.0),
+            y: Some(0.0),
+            z: Some(0.0),
+            ..Default::default()
+        };
+        let part = |rows: Vec<PlayerState>| {
+            let mut part = Positions::default();
+            part.extend(rows);
+            part
+        };
+        let (t, ct) = ("terrorist", "counter-terrorist");
+        // The second part comes across the players in another order, and one has a new name.
+        let mut all = Positions::join(vec![
+            part(vec![row(2, 1, "a", t), row(2, 2, "b", ct), row(4, 1, "a", t), row(6, 9, "watching", "spectator")]),
+            part(vec![row(8, 2, "b", ct), row(8, 1, "new", t), row(10, 2, "b", t), row(12, 2, "b", t)]),
+        ]);
+        all.keep(&[(4, 8), (12, 20)]);
+        let seen = |first, last| -> Vec<(i32, u64, &str, Side)> {
+            let who = |r: &Row| &all.players[usize::from(r.state.player)];
+            all.between(first, last).iter().map(|r| (r.tick, who(r).steamid, who(r).name.as_str(), who(r).side)).collect()
+        };
+        assert_eq!(seen(4, 8), [(4, 1, "a", Side::T), (8, 2, "b", Side::Ct), (8, 1, "new", Side::T)]);
+        assert_eq!(seen(9, 20), [(12, 2, "b", Side::T)], "tick 10 is in no round");
     }
 
     fn replay(frames: Vec<Frame>) -> Replay {
