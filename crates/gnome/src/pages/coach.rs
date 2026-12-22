@@ -1,5 +1,5 @@
-//! The Coaching tab's Report and Ask views: what to work on from your last
-//! matches, the goals you track, and questions about your matches.
+//! Coaching's Report and Ask pages: what to work on from your last matches
+//! and the goals you track, and questions about your matches.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -7,18 +7,39 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use adw::prelude::*;
+use anyhow::Result;
 use cs2_cli::ask::{Exchange, Reply, Stage};
 use cs2_cli::coach::{self, Priority, Report};
 use cs2_cli::goals::{self, Measure, Progress, Verdict};
 use cs2_cli::habits;
 use gtk::glib;
 
-use super::ai_panel::{MatchNames, Panel, Text, caption, focus_row, line, lines, moment_row, paragraph};
+use super::ai_panel::{MatchNames, Panel, Text, caption, focus_row, line, lines, match_names, moment_row, paragraph};
 use crate::ui::{self, boxed_list};
-use crate::{App, background, data};
+use crate::{App, LocalFuture, background, data};
 
 /// More matches than this and the report is about how you used to play.
 const MOST_MATCHES: usize = 30;
+
+pub fn render_report(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
+    render(app, "Report", report_view)
+}
+
+pub fn render_ask(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
+    render(app, "Ask", ask_view)
+}
+
+/// A page with `view` under its title.
+fn render(app: Rc<App>, title: &'static str, view: fn(&Rc<App>, u64, MatchNames) -> gtk::Widget) -> LocalFuture<Result<gtk::Widget>> {
+    Box::pin(async move {
+        let steamid = app.require_player()?;
+        let names = match_names(&*app.summary().await?);
+        let content = ui::vbox(12);
+        content.append(&ui::styled(title, &["title-1"]));
+        content.append(&view(&app, steamid, names));
+        Ok(ui::page(&content, super::COACHING_WIDTH).upcast())
+    })
+}
 
 /// The report and the goals set from it, which change each other: a tracked
 /// priority is a goal, and a goal's button in the report is off.
@@ -146,7 +167,7 @@ impl Goals {
     }
 }
 
-pub fn report_view(app: &Rc<App>, steamid: u64, names: MatchNames) -> gtk::Widget {
+fn report_view(app: &Rc<App>, steamid: u64, names: MatchNames) -> gtk::Widget {
     let content = ui::vbox(24);
     let list = adw::Bin::new();
     let goals_group = ui::group("Your goals", None);
@@ -240,7 +261,7 @@ const EXAMPLES: [&str; 4] = [
     "What went wrong in my last match?",
 ];
 
-pub fn ask_view(app: &Rc<App>, steamid: u64, names: MatchNames) -> gtk::Widget {
+fn ask_view(app: &Rc<App>, steamid: u64, names: MatchNames) -> gtk::Widget {
     let content = ui::vbox(12);
     content.append(&caption(
         "Ask about your matches, your habits or one round. The model on this computer looks up your stats, then answers. \
