@@ -11,6 +11,7 @@ use crate::chart;
 use crate::ui::{self, AREAS};
 use crate::{App, LocalFuture};
 
+pub const ICON: &str = "prem-track-compare-symbolic";
 const LAST: [usize; 4] = [5, 10, 20, 50];
 
 pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
@@ -37,7 +38,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
             Err(e) => {
                 content.append(&controls);
                 content.append(&ui::error_page(&e));
-                return Ok(ui::page(&content, 1200).upcast());
+                return Ok(ui::page(&content, super::SKILL_WIDTH).upcast());
             }
         };
         let yours = s.window(0, last);
@@ -55,11 +56,11 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         content.append(&note);
         if !g.enough {
             content.append(&ui::status(
-                "prem-track-compare-symbolic",
+                ICON,
                 "No baselines yet",
                 "There aren't enough matches to compare with yet.",
             ));
-            return Ok(ui::page(&content, 1200).upcast());
+            return Ok(ui::page(&content, super::SKILL_WIDTH).upcast());
         }
 
         // One row per metric: you, the baseline, the strip and which way is
@@ -108,6 +109,6 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         card.set_margin_top(12);
         card.append(&table);
         content.append(&card);
-        Ok(ui::page(&content, 1200).upcast())
+        Ok(ui::page(&content, super::SKILL_WIDTH).upcast())
     })
 }

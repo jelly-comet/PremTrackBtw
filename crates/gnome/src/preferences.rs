@@ -16,7 +16,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use anyhow::{Context, Result};
 use cs2_cli::local::{self, Gpu};
-use cs2_cli::review::{CAN_RUN_MODELS, Engine};
+use cs2_cli::review::{CAN_RUN_MODELS, Engine, model_title};
 use cs2_cli::{ai, models, sync};
 use cs2_fetch::config::Config as SteamConfig;
 use cs2_fetch::gc::{self, CodeSender, CodeWanted, LoginFiles, SavedLoginInfo};
@@ -990,8 +990,8 @@ impl AiPage {
             None => row.set_subtitle("Looking…"),
             Some(Some(gpu)) => row.set_subtitle(&escape(&format!("{} with {:.0} GB of video memory", gpu.name, gpu.gigabytes()))),
             Some(None) => row.set_subtitle(
-                "Not found. The models need a graphics card with 8 GB of video memory or more; on \
-                 the processor alone a review takes many minutes.",
+                "Not found. The models need a graphics card; on the processor alone a review \
+                 takes many minutes.",
             ),
         }
         group.add(&row);
@@ -1296,7 +1296,7 @@ impl AiPage {
             Some(
                 "Any chat model in GGUF format. It writes a brief review (a summary, what to work \
                  on, what went well) unless you turn on full reviews, which only capable models, \
-                 such as Gemma 4 E4B or bigger, handle well.",
+                 such as Gemma 4 E2B or bigger, handle well.",
             ),
         );
         for path in models::own(dir, config) {
@@ -1320,7 +1320,7 @@ impl AiPage {
             subtitle.push_str(" · missing");
         }
         let row = adw::ExpanderRow::builder()
-            .title(escape(&name).as_str())
+            .title(escape(&model_title(&name)).as_str())
             .subtitle(escape(&subtitle).as_str())
             .expanded(self.expanded.borrow().contains(path))
             .build();
@@ -1336,19 +1336,22 @@ impl AiPage {
             }
         });
 
-        let full = adw::SwitchRow::builder()
-            .title("Full reviews")
-            .subtitle("Every round and death, rounds to rewatch and a plan")
-            .active(config.custom(path).is_some_and(|m| m.full))
-            .build();
-        let (weak, file) = (Rc::downgrade(self), path.to_path_buf());
-        full.connect_active_notify(move |switch| {
-            if let Some(ai) = weak.upgrade().filter(|ai| !ai.filling.get()) {
-                let on = switch.is_active();
-                ai.change(|config| config.add_model(file.clone(), on));
-            }
-        });
-        row.add_row(&full);
+        // A model we know always writes its own kind of review.
+        if models::by_file(&name).is_none() {
+            let full = adw::SwitchRow::builder()
+                .title("Full reviews")
+                .subtitle("Every round and death, rounds to rewatch and a plan")
+                .active(config.custom(path).is_some_and(|m| m.full))
+                .build();
+            let (weak, file) = (Rc::downgrade(self), path.to_path_buf());
+            full.connect_active_notify(move |switch| {
+                if let Some(ai) = weak.upgrade().filter(|ai| !ai.filling.get()) {
+                    let on = switch.is_active();
+                    ai.change(|config| config.add_model(file.clone(), on));
+                }
+            });
+            row.add_row(&full);
+        }
 
         let test = adw::ActionRow::builder()
             .title("Test with llama.cpp")

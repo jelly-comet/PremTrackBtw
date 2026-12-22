@@ -47,7 +47,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
             let none = ui::styled("No buys recorded in your matches yet.", &["dim-label"]);
             none.set_margin_top(18);
             content.append(&none);
-            return Ok(ui::page(&content, 1100).upcast());
+            return Ok(ui::page(&content, super::SKILL_WIDTH).upcast());
         }
 
         let now = rounds(e.recent());
@@ -69,7 +69,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         content.append(&toggles);
         content.append(&stack);
         content.append(&mistakes(e.recent()));
-        Ok(ui::page(&content, 1100).upcast())
+        Ok(ui::page(&content, super::SKILL_WIDTH).upcast())
     })
 }
 

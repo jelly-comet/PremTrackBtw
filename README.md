@@ -180,7 +180,7 @@ prem-track-btw model pull                    # the model suggested for your grap
 prem-track-btw review                        # review your newest match with the default model
 prem-track-btw review --fresh                # write a new one instead of showing the saved one
 prem-track-btw review --facts                # print exactly what the model is given, and stop
-prem-track-btw review --model gemma-12b-q3   # another model, or the path of a .gguf file
+prem-track-btw review --model gemma-e4b      # another model, or the path of a .gguf file
 ```
 
 Other players appear as "Enemy 1" or "Teammate 2"; their names aren't in
@@ -216,11 +216,10 @@ on Hugging Face:
 
 | Name | File | Suggested for | Video memory for a review |
 |---|---|---|---|
-| `gemma-12b` | 4-bit (QAT), 6.7 GB | 12 GB of video memory or more | about 7.4 GB; 7.9 GB with notes filling 32k |
-| `gemma-12b-q3` | 3-bit, 6.0 GB | 8 GB | about 6.6 GB; about 7 GB with notes filling 32k |
-| `gemma-e4b` | 4-bit, 5.0 GB | 6 GB or less | not measured yet |
+| `gemma-12b` | 4-bit (QAT), 6.7 GB | 10 GB of video memory or more | about 7.4 GB; 7.9 GB with notes filling 32k |
+| `gemma-e4b` | 4-bit, 5.0 GB | 6 to 9 GB | about 3.6 GB |
+| `gemma-e2b` | 4-bit, 3.1 GB | less than 6 GB | about 2.0 GB |
 
-The 3-bit one finds the same patterns; its advice is a little more generic.
 A review takes about 25 seconds on an RTX 4080. The memory figures are
 measured on top of what the desktop already uses. `prem-track-btw model list` shows
 your graphics card, which model it suggests and what is installed. A
@@ -240,7 +239,7 @@ prem-track-btw model remove ~/models/some-model.gguf    # forget it (the file st
 A model file of your own writes a brief review (a summary, up to three things
 to work on and what went well, from the match's stats and a summary of where
 and how you died) unless it is added with `--full`: only capable models,
-such as Gemma 4 E4B or bigger, handle every round and death. `.gguf` files put in
+such as Gemma 4 E2B or bigger, handle every round and death. `.gguf` files put in
 the models folder are found without adding them. These settings live in
 `~/.config/prem-track-btw/ai.toml`, shared with the app.
 
@@ -290,9 +289,9 @@ What doesn't fit the context next to the match is cut off. The
 context is 32,768 tokens unless set otherwise (`context` in `ai.toml`, or the
 app's preferences); a 30-round match takes about 13,000 of them with the
 answer, so the rest is room for notes. More context takes more video
-memory and time only when your notes fill it: with the 4-bit model, a review
-with 128k of notes took 8.5 GB and almost two minutes. On an 8 GB card stay at
-24k or 32k; if a review fails for lack of memory, pick 24k.
+memory and time only when your notes fill it: with `gemma-12b`, a review
+with 128k of notes took 8.5 GB and almost two minutes. If a review fails for
+lack of memory, pick 24k.
 
 **Building.** Both programs build llama.cpp by default and run the model on
 any GPU through Vulkan, which needs the Vulkan and SPIR-V headers and the

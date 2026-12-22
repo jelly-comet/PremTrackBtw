@@ -12,7 +12,6 @@ use cs2_analysis::rating::{AVERAGE_IMPACT, IMPACT_PER_POINT, RatingStats};
 use cs2_analysis::replay::Timers;
 use cs2_analysis::timeline::Timeline;
 use cs2_analysis::trends::Unit;
-use cs2_cli::deaths::clock;
 use cs2_store::StoredMatch;
 
 use crate::ui;
@@ -30,9 +29,8 @@ struct Breakdown {
     can_reanalyze: bool,
     /// Who the events name.
     names: HashMap<u64, String>,
-    /// How long the match's round clock and bomb timer run, `None` when the
-    /// match predates them.
-    timers: Option<Timers>,
+    /// How long the match's round clock and bomb timer run.
+    timers: Timers,
     /// When the bomb was planted, in seconds into the round, by round.
     plants: HashMap<i32, f32>,
 }
@@ -80,7 +78,7 @@ fn open_breakdown(button: &gtk::MenuButton, r: &PlayerReport, weight: Option<f32
     let names = m.players.iter().filter(|p| named.contains(&p.steamid)).map(|p| (p.steamid, p.name.clone())).collect();
     let plants = timeline.iter().flat_map(|t| &t.rounds).filter_map(|r| Some((r.number, r.bomb_planted?))).collect();
     let (impact, rating) = (r.metrics.impact, r.metrics.rating);
-    let timers = timeline.and_then(|t| t.timers);
+    let timers = timeline.and_then(|t| t.timers).unwrap_or_default();
     let data = Breakdown { impact, rating, weight, events, can_reanalyze: m.can_reanalyze, names, timers, plants };
 
     // Built when first opened: a long match has a few hundred rows.
@@ -256,12 +254,8 @@ fn event_row(e: &SwingEvent, d: &Breakdown) -> gtk::Box {
         SwingKind::Plant => "Planted the bomb".to_string(),
     };
     let seconds = e.seconds.max(0.0);
-    let time = match d.timers {
-        // The plant itself is still on the round's clock, not the bomb's.
-        Some(timers) => timers.clock(seconds, d.plants.get(&e.round).copied().filter(|_| e.planted)).to_string(),
-        // No game's clock without its timers: the time since the round began.
-        None => clock(seconds),
-    };
+    // The plant itself is still on the round's clock, not the bomb's.
+    let time = d.timers.clock(seconds, d.plants.get(&e.round).copied().filter(|_| e.planted));
     let mut situation = format!("{time} · {}v{} before", e.alive.0, e.alive.1);
     if e.planted {
         situation.push_str(", bomb down");

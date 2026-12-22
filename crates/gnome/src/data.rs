@@ -792,16 +792,10 @@ pub fn economy(db: &Path, steamid: u64, last: usize) -> Result<Economy> {
 }
 
 /// The moment `seconds` into a round of a stored match, as a row names it:
-/// what the game's clock showed, or the time since the round began for a
-/// match analyzed before its round and bomb timers were kept. `None` when
-/// that round isn't recorded.
+/// what the game's clock showed. `None` when that round isn't recorded.
 pub fn moment_time(db: &Path, match_id: i64, round: i32, seconds: f32) -> Result<Option<String>> {
     let Some(timeline) = open(db)?.timeline(match_id)? else { return Ok(None) };
-    if timeline.round(round).is_none() {
-        return Ok(None);
-    }
-    let clock = timeline.clock(round, seconds).map(|c| c.to_string());
-    Ok(Some(clock.unwrap_or_else(|| cs2_cli::deaths::clock(seconds))))
+    Ok(timeline.clock(round, seconds).map(|c| c.to_string()))
 }
 
 /// A stored match and its rounds (`None` for matches analyzed before rounds
