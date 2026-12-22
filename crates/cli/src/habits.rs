@@ -561,7 +561,7 @@ pub(crate) mod tests {
                     crosshair: None,
                 },
             },
-            timeline: Some(Timeline { rounds, deaths }),
+            timeline: Some(Timeline { rounds, deaths, ..Default::default() }),
             swing,
         }
     }

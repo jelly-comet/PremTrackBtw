@@ -134,7 +134,7 @@ fn delete_dialog(heading: &str, body: &str) -> adw::AlertDialog {
 
 fn link_button(uri: &'static str, tooltip: &str) -> gtk::Button {
     let button = ui::icon_button("adw-external-link-symbolic", tooltip);
-    button.connect_clicked(move |button| ui::launch_uri(button, uri, |_| {}));
+    button.connect_clicked(move |button| ui::launch_uri(button, uri));
     button
 }
 
@@ -536,7 +536,7 @@ struct Steam {
     /// The saved Steam login, as last read.
     login: RefCell<Option<SavedLoginInfo>>,
     /// The SteamID64 logged in to Steam on this computer.
-    detected: Option<String>,
+    detected: Option<u64>,
     account: adw::EntryRow,
     api_key: adw::PasswordEntryRow,
     auth_code: adw::EntryRow,
@@ -594,7 +594,7 @@ impl Steam {
             "How Sync finds your new matches. The key, the authentication code and a share code \
              come from the pages behind the link buttons. The app shows the matches of the \
              SteamID64's account: leave it empty for the one logged in to Steam on this computer{}.",
-            detected.as_ref().map(|id| format!(" ({id})")).unwrap_or_default()
+            detected.map(|id| format!(" ({id})")).unwrap_or_default()
         );
         let history = ui::group("Match history", Some(&description));
         for row in [api_key.upcast_ref::<gtk::Widget>(), auth_code.upcast_ref(), share_code.upcast_ref(), steam_id.upcast_ref(), check_row.upcast_ref()] {
@@ -859,7 +859,7 @@ impl Steam {
         let Some(config) = self.save_or_say() else { return };
         self.check_button.set_sensitive(false);
         self.check_row.set_subtitle("Asking Steam…");
-        let (weak, me) = (Rc::downgrade(self), self.detected.as_ref().and_then(|id| id.parse().ok()));
+        let (weak, me) = (Rc::downgrade(self), self.detected);
         glib::spawn_future_local(async move {
             let result = background(move || cs2_fetch::check(&config, me)).await;
             let Some(steam) = weak.upgrade() else { return };

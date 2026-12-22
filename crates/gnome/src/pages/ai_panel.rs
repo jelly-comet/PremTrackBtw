@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use anyhow::Result;
+use cs2_cli::deaths::parse_clock;
 use cs2_cli::habits::Moment;
 use cs2_cli::review::{Engine, model_title};
 use cs2_cli::texts::Written;
@@ -321,22 +322,45 @@ pub fn match_names(summary: &data::Summary) -> MatchNames {
     Rc::new(summary.matches.iter().map(|r| (r.m.match_id, name(&r.m))).collect())
 }
 
-/// A row for a round the model points at, which opens it in the replay.
-pub fn moment_row(app: &Weak<App>, steamid: u64, names: &MatchNames, moment: &Moment) -> adw::ActionRow {
-    let place = names.get(&moment.match_id).map(|n| format!("{n} · ")).unwrap_or_default();
+/// Title a row that opens a moment of a round: `name`, then the moment as
+/// the game's clock showed it. Models point at moments by the time since the
+/// round began; how long the clock runs and when the bomb was planted, which
+/// restarts it, are read from the match.
+fn title_moment(row: &adw::ActionRow, app: &Weak<App>, name: String, moment: &replay::Moment) {
+    // Until the match is read, and if it can't be: the round without a time.
+    row.set_title(&ui::escape(&name));
+    let (Some(app), Some(seconds)) = (app.upgrade(), parse_clock(&moment.time)) else { return };
+    let (db, row, match_id, round) = (app.db.clone(), row.downgrade(), moment.match_id, moment.round);
+    glib::spawn_future_local(async move {
+        let time = background(move || data::moment_time(&db, match_id, round, seconds)).await;
+        if let (Ok(Some(time)), Some(row)) = (time, row.upgrade()) {
+            row.set_title(&ui::escape(&format!("{name} at {time}")));
+        }
+    });
+}
+
+/// A row for a round the model points at, called `name`, which opens it in
+/// the replay.
+pub fn rewatch_row(app: &Weak<App>, name: String, moment: replay::Moment) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
-        .title(ui::escape(&format!("{place}round {} at {}", moment.round, moment.time)).as_str())
         .subtitle(ui::escape(&moment.why).as_str())
         .activatable(true)
         .tooltip_text("Watch the round on the map")
         .build();
     row.add_prefix(&gtk::Image::from_icon_name("media-playback-start-symbolic"));
     row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-    let (app, moment) = (app.clone(), moment.clone());
+    title_moment(&row, app, name, &moment);
+    let app = app.clone();
     row.connect_activated(move |row| {
         let Some(app) = app.upgrade() else { return };
-        let Moment { match_id, round, time, why, .. } = moment.clone();
-        replay::open(&app, row, replay::Moment { match_id, steamid, round, time, why });
+        replay::open(&app, row, moment.clone());
     });
     row
+}
+
+/// A [`rewatch_row`] that also names the match, for texts about several.
+pub fn moment_row(app: &Weak<App>, steamid: u64, names: &MatchNames, moment: &Moment) -> adw::ActionRow {
+    let Moment { match_id, round, time, why, .. } = moment.clone();
+    let place = names.get(&match_id).map(|n| format!("{n} · ")).unwrap_or_default();
+    rewatch_row(app, format!("{place}round {round}"), replay::Moment { match_id, steamid, round, time, why })
 }

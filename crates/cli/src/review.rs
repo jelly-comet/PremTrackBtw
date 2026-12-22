@@ -726,6 +726,7 @@ mod tests {
                 Death { round: 2, seconds: 42.4, victim: 1, victim_side: "T".into(), killer: Some(3), weapon: "ak47".into(), place: Some("Ramp".into()), alive_team: 2, alive_enemies: 1, ..Default::default() },
                 Death { round: 2, victim: 2, killer: Some(3), ..Default::default() },
             ],
+            ..Default::default()
         };
         let (rounds, deaths) = timeline_facts(&timeline, 1, None, &[]);
         assert_eq!(rounds.as_array().map(Vec::len), Some(1));
@@ -745,6 +746,7 @@ mod tests {
         let timeline = Timeline {
             rounds: vec![RoundInfo { number: 2, players: vec![player(1, "CT", 800), player(3, "T", 800)], ..Default::default() }],
             deaths: vec![death.clone()],
+            ..Default::default()
         };
         let change = |kind, seconds, change| SwingEvent { player: 1, round: 2, seconds, kind, alive: (2, 2), change, killed: true, ..Default::default() };
         let swing = [change(SwingKind::Kill, 10.0, 0.25), change(SwingKind::Death, 42.4, -0.30), change(SwingKind::Kill, 50.0, 0.05)];

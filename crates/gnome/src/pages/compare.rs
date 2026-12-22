@@ -9,13 +9,13 @@ use cs2_cli::history::MIN_BASELINE_PLAYERS;
 
 use crate::chart;
 use crate::ui::{self, AREAS};
-use crate::{App, LocalFuture, background, data};
+use crate::{App, LocalFuture};
 
 const LAST: [usize; 4] = [5, 10, 20, 50];
 
 pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
     Box::pin(async move {
-        let steamid = app.require_player()?;
+        app.require_player()?;
         let last = app.settings.borrow().compare_last;
 
         let content = ui::vbox(6);
@@ -31,22 +31,20 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         }));
         controls.set_margin_top(12);
 
-        let db = app.db.clone();
-        let c = match background(move || data::comparison(&db, steamid, last)).await {
-            Ok(c) => c,
+        let read = async { Ok((app.summary().await?, app.reference().await?)) };
+        let (s, g) = match read.await {
+            Ok(read) => read,
             Err(e) => {
                 content.append(&controls);
                 content.append(&ui::error_page(&e));
                 return Ok(ui::page(&content, 1200).upcast());
             }
         };
-        content.insert_child_after(
-            &ui::styled(&format!("Your last {} vs the other players in your matches", ui::plural(c.you_matches, "match", "matches")), &["dim-label"]),
-            content.first_child().as_ref(),
-        );
+        let yours = s.window(0, last);
+        let matches = ui::plural(last.min(s.matches.len()), "match", "matches");
+        content.append(&ui::styled(&format!("Your last {matches} vs the other players in your matches"), &["dim-label"]));
         content.append(&controls);
 
-        let g = &c.group;
         let note = if !g.enough {
             format!("Not enough data yet (under {MIN_BASELINE_PLAYERS} player-matches): {} ({})", g.label, g.players)
         } else {
@@ -93,7 +91,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         for area in AREAS {
             table.append(&ui::styled(ui::area_name(area), &["section-label"]));
             for metric in METRICS.iter().filter(|m| m.area == area) {
-                let (mine, theirs) = (c.you.get(metric), g.values.get(metric));
+                let (mine, theirs) = (yours.get(metric), g.values.get(metric));
                 let you = ui::metric_label(metric, mine, &["metric-value"]);
                 you.set_xalign(1.0);
                 you.set_wrap(false);

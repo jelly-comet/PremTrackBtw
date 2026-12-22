@@ -14,7 +14,7 @@ use cs2_cli::review::{Engine, Written, model_title};
 use gtk::glib;
 
 use crate::{App, background};
-use crate::pages::ai_panel::{caption, failed_row, focus_row, line, no_engine_row, show_progress};
+use crate::pages::ai_panel::{caption, failed_row, focus_row, line, no_engine_row, rewatch_row, show_progress};
 use crate::pages::replay;
 use crate::data::{self, ReviewState};
 use crate::ui;
@@ -256,22 +256,14 @@ fn show(t: &Target, written: &Written) {
         content.append(&ui::styled("Rewatch in the demo", &["heading"]));
         let list = ui::boxed_list();
         for r in &review.rewatch {
-            let row = adw::ActionRow::builder()
-                .title(ui::escape(&format!("Round {} at {}", r.round, r.time)).as_str())
-                .subtitle(ui::escape(&r.why).as_str())
-                .activatable(true)
-                .tooltip_text("Watch the round on the map")
-                .build();
-            row.add_prefix(&gtk::Image::from_icon_name("media-playback-start-symbolic"));
-            row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-            let (app, match_id, steamid) = (t.app.clone(), t.match_id, t.steamid);
-            let (round, time, why) = (r.round, r.time.clone(), r.why.clone());
-            row.connect_activated(move |row| {
-                let Some(app) = app.upgrade() else { return };
-                let moment = replay::Moment { match_id, steamid, round, time: time.clone(), why: why.clone() };
-                replay::open(&app, row, moment);
-            });
-            list.append(&row);
+            let moment = replay::Moment {
+                match_id: t.match_id,
+                steamid: t.steamid,
+                round: r.round,
+                time: r.time.clone(),
+                why: r.why.clone(),
+            };
+            list.append(&rewatch_row(&t.app, format!("Round {}", r.round), moment));
         }
         content.append(&list);
     }

@@ -245,9 +245,9 @@ pub fn is_steamid64(text: &str) -> bool {
 
 /// The SteamID64 logged in on this machine, if exactly one account is
 /// remembered in `loginusers.vdf`.
-pub fn local_steamid() -> Option<String> {
+pub fn local_steamid() -> Option<u64> {
     let text = std::fs::read_to_string(steam_dir()?.join("config/loginusers.vdf")).ok()?;
-    steamids_in_vdf(&text).ok()
+    steamids_in_vdf(&text).ok()?.parse().ok()
 }
 
 /// Whose matches the app and the commands show: the SteamID64 in
@@ -255,7 +255,7 @@ pub fn local_steamid() -> Option<String> {
 /// the account logged in to Steam on this machine.
 pub fn my_steamid() -> Option<u64> {
     let set = fetch_paths().and_then(|p| cs2_fetch::config::Config::read(&p.config)).ok().and_then(|c| c.steam_id);
-    set.or_else(|| local_steamid()?.parse().ok())
+    set.or_else(local_steamid)
 }
 
 /// Have [`my_steamid`] give `steamid`, by writing it to `fetch.toml` as

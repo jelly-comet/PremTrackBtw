@@ -104,14 +104,18 @@ fn rating_step(rating: f64) -> Option<usize> {
 pub fn rating_markup(rating: Option<f64>, text: &str) -> String {
     const DARK: [&str; 6] = ["#f6d32d", "#33d17a", "#8ff0a4", "#ff9f9f", "#f66151", "#c01c28"];
     const LIGHT: [&str; 6] = ["#b98900", "#1b8a4c", "#3fae6b", "#e06c6c", "#c01c28", "#7d0e14"];
-    let text = gtk::glib::markup_escape_text(text);
     match rating.and_then(rating_step) {
-        Some(step) => {
-            let palette = if adw::StyleManager::default().is_dark() { DARK } else { LIGHT };
-            format!("<span foreground=\"{}\" weight=\"bold\">{text}</span>", palette[step])
-        }
-        None => text.to_string(),
+        Some(step) => step_markup(text, step, &DARK, &LIGHT, " weight=\"bold\""),
+        None => gtk::glib::markup_escape_text(text).to_string(),
     }
+}
+
+/// `text` as markup in the colour of `step`, from the palette for the style
+/// of the moment, with any other `attributes` of the span.
+fn step_markup(text: &str, step: usize, dark: &[&str; 6], light: &[&str; 6], attributes: &str) -> String {
+    let palette = if adw::StyleManager::default().is_dark() { dark } else { light };
+    let text = gtk::glib::markup_escape_text(text);
+    format!("<span foreground=\"{}\"{attributes}>{text}</span>", palette[step])
 }
 
 /// Calls `update` with `widget` now, and again whenever the app goes from the
@@ -139,6 +143,50 @@ pub fn rating_label(rating: Option<f64>, text: &str, classes: &[&str]) -> gtk::L
     let l = styled("", classes);
     let text = text.to_string();
     on_style(&l, move |l| l.set_markup(&rating_markup(rating, &text)));
+    l
+}
+
+/// Where a scoreboard value stops being very good, good and fairly good, then
+/// where it starts being fairly poor, poor and very poor, each still inside
+/// its step. Set so that about 7, 16 and 34% of the players in real matches
+/// are beyond them at either end, which is where the rating's red steps are.
+fn grade_cuts(key: &str) -> Option<[f64; 6]> {
+    Some(match key {
+        "adr" => [107.0, 97.0, 86.0, 70.0, 59.0, 49.0],
+        "kast" => [87.0, 82.0, 76.0, 66.0, 58.0, 50.0],
+        "crosshair" => [2.9, 3.4, 4.1, 5.7, 7.2, 8.9],
+        "ttd" => [422.0, 445.0, 500.0, 587.0, 656.0, 719.0],
+        _ => return None,
+    })
+}
+
+/// How good a scoreboard value is for one match: 0 for very good, down to 5
+/// for very poor; `None` near average, and for what has no grades. Goes by
+/// the value as the scoreboard shows it, like [`rating_step`].
+fn grade_step(m: &Metric, v: f64) -> Option<usize> {
+    let cuts = grade_cuts(m.key)?;
+    if !v.is_finite() {
+        return None;
+    }
+    let v = if m.unit == Unit::Degrees { (v * 10.0).round() / 10.0 } else { v.round() };
+    // Turned around where lower is better, so that more is always better.
+    let sign = if m.better == Better::Lower { -1.0 } else { 1.0 };
+    let (v, cuts) = (sign * v, cuts.map(|cut| sign * cut));
+    (0..3).find(|&i| v >= cuts[i]).or_else(|| (3..6).rev().find(|&i| v <= cuts[i]))
+}
+
+/// A label showing `text` in the colour of how good `v` is for the metric
+/// `m`: dark green, green, light green, plain near average, then light red,
+/// red, dark red. In the usual weight, unlike a rating.
+pub fn graded_label(m: &Metric, v: Option<f64>, text: &str, classes: &[&str]) -> gtk::Label {
+    // Next to the bold ratings' shades, the dark red is a little brighter in
+    // the dark style: thin text needs it to be readable.
+    const DARK: [&str; 6] = ["#26a269", "#33d17a", "#8ff0a4", "#ff9f9f", "#f66151", "#e5383f"];
+    const LIGHT: [&str; 6] = ["#0b5a2e", "#1b8a4c", "#3fae6b", "#e06c6c", "#c01c28", "#7d0e14"];
+    let Some(step) = v.and_then(|v| grade_step(m, v)) else { return styled(text, classes) };
+    let l = styled("", classes);
+    let text = text.to_string();
+    on_style(&l, move |l| l.set_markup(&step_markup(&text, step, &DARK, &LIGHT, "")));
     l
 }
 
@@ -523,9 +571,9 @@ pub fn single(row: &impl IsA<gtk::Widget>) -> gtk::ListBox {
 }
 
 /// Open `uri` with the desktop's handler for it, over `widget`'s window.
-pub fn launch_uri(widget: &impl IsA<gtk::Widget>, uri: &str, done: impl FnOnce(Result<(), gtk::glib::Error>) + 'static) {
+pub fn launch_uri(widget: &impl IsA<gtk::Widget>, uri: &str) {
     let window = widget.root().and_downcast::<gtk::Window>();
-    gtk::UriLauncher::new(uri).launch(window.as_ref(), gtk::gio::Cancellable::NONE, done);
+    gtk::UriLauncher::new(uri).launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
 }
 
 /// Open `dir` in the file manager, over `widget`'s window, creating it if need be.
@@ -618,6 +666,32 @@ mod tests {
         // "–" has no colour.
         assert_eq!(rating_step(f64::NAN), None);
         assert_eq!(rating_step(f64::INFINITY), None);
+    }
+
+    fn grade_step(key: &str, v: f64) -> Option<usize> {
+        super::grade_step(crate::data::metric(key).unwrap(), v)
+    }
+
+    #[test]
+    fn scoreboard_values_step_from_dark_green_to_dark_red() {
+        let steps = |key, values: [f64; 7]| values.map(|v| grade_step(key, v));
+        let all = [Some(0), Some(1), Some(2), None, Some(3), Some(4), Some(5)];
+        assert_eq!(steps("adr", [120.0, 99.0, 87.0, 79.0, 65.0, 55.0, 30.0]), all);
+        assert_eq!(steps("kast", [95.0, 83.0, 78.0, 71.0, 62.0, 52.0, 30.0]), all);
+        // Lower is better.
+        assert_eq!(steps("crosshair", [2.0, 3.2, 4.0, 4.9, 6.6, 8.0, 13.3]), all);
+        assert_eq!(steps("ttd", [390.0, 438.0, 453.0, 516.0, 600.0, 672.0, 900.0]), all);
+    }
+
+    #[test]
+    fn scoreboard_values_that_read_the_same_are_the_same_step() {
+        // "86", "4.1°" and "422 ms", each the last of its step.
+        assert_eq!(grade_step("adr", 85.6), grade_step("adr", 86.0));
+        assert_eq!(grade_step("crosshair", 4.14), grade_step("crosshair", 4.1));
+        assert_eq!(grade_step("ttd", 422.4), grade_step("ttd", 422.0));
+        assert_eq!(grade_step("ttd", f64::NAN), None);
+        // Not graded here.
+        assert_eq!(grade_step("rating", 2.0), None);
     }
 
     /// Needs a display:

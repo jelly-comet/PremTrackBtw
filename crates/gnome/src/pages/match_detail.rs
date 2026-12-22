@@ -35,12 +35,12 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
     glib::spawn_future_local(async move {
         let loaded = async {
             let s = app.summary().await.ok();
-            let read = move || Ok((data::stored_match(&db, id)?, data::has_demo(&db, id), data::share_code(&db, id)));
-            let (m, has_demo, code) = background(read).await?;
-            Ok::<_, anyhow::Error>((s, m, has_demo, code))
+            let read = move || Ok((data::stored_match(&db, id)?, data::has_demo(&db, id)));
+            let (m, has_demo) = background(read).await?;
+            Ok::<_, anyhow::Error>((s, m, has_demo))
         };
         match loaded.await {
-            Ok((s, (m, timeline), has_demo, share_code)) => {
+            Ok((s, (m, timeline), has_demo)) => {
                 let sides = timeline.as_ref().map(Timeline::teams).unwrap_or_default();
                 let score = teams(&m, &sides).iter().map(|t| t.0.to_string()).collect::<Vec<_>>().join(" : ");
                 let name = format!("{} · {score}", map_name(&m.map));
@@ -52,10 +52,10 @@ pub fn page(app: Rc<App>, id: i64) -> adw::NavigationPage {
                     m.rounds,
                     (m.duration_s / 60.0).round()
                 ));
-                let (me, rounds, a) = (s.as_ref().map_or(0, |s| s.steamid), m.rounds, app.clone());
+                let (me, rounds, a) = (s.as_ref().map_or(0, |s| s.steamid), m.rounds, Rc::downgrade(&app));
                 watch.connect_clicked(move |button| {
-                    let (title, share_code) = (name.clone(), share_code.clone());
-                    replay::open_match(&a, button, replay::Match { match_id: id, steamid: me, rounds, title, share_code });
+                    let Some(a) = a.upgrade() else { return };
+                    replay::open_match(&a, button, replay::Match { match_id: id, steamid: me, rounds, title: name.clone() });
                 });
                 if has_demo {
                     watch.set_sensitive(true);
@@ -181,16 +181,19 @@ fn content(m: StoredMatch, sides: &Teams, timeline: Option<Timeline>, s: Option<
                 l.upcast::<gtk::Widget>()
             };
             let number = |text: String| right(ui::styled(&text, &["numeric"]));
-            let value = |key| right(ui::metric_label(metric(key).expect("metric"), values.key(key), &["numeric"]));
+            let graded = |key, text: String| {
+                right(ui::graded_label(metric(key).expect("metric"), values.key(key), &text, &["numeric"]))
+            };
+            let value = |key| graded(key, ui::fmt(metric(key).expect("metric").unit, values.key(key)));
             let mut cells = vec![
                 number(r.stats.kills.to_string()),
                 number(r.stats.deaths.to_string()),
                 number(r.stats.assists.to_string()),
-                number(format!("{:.0}", r.stats.adr)),
-                number(format!("{:.0}%", r.stats.kast)),
+                graded("adr", format!("{:.0}", r.stats.adr)),
+                graded("kast", format!("{:.0}%", r.stats.kast)),
                 value("crosshair"),
                 value("ttd"),
-                value("rating"),
+                right(ui::metric_label(metric("rating").expect("metric"), values.key("rating"), &["numeric"])),
             ];
             if match_average.is_some() {
                 // In a box the column's width, so the badge keeps its own
@@ -285,7 +288,7 @@ fn player_panel(r: &PlayerReport, m: &StoredMatch, timeline: Option<&Timeline>, 
         let parts = ui::flow();
         for (part, value, weight) in rating.parts() {
             let tile: gtk::Widget = if part == Part::Swing {
-                super::swing::tile(r, weight, m)
+                super::swing::tile(r, weight, m, timeline)
             } else {
                 let note = ui::styled(&format!("{:.0}% of the rating", weight * 100.0), &["caption", "dim-label"]);
                 let value = ui::rating_label(Some(f64::from(value)), &format!("{value:.2}"), &["value", "numeric"]);
@@ -319,7 +322,7 @@ fn player_panel(r: &PlayerReport, m: &StoredMatch, timeline: Option<&Timeline>, 
         for metric in METRICS.iter().filter(|m| m.area == area).filter(per_match) {
             let row = adw::ActionRow::builder().title(metric.label).build();
             if metric.key == "impact"
-                && let Some(button) = super::swing::impact_button(r, m)
+                && let Some(button) = super::swing::impact_button(r, m, timeline)
             {
                 // Before the numbers, which stay in line with the other rows'.
                 row.add_suffix(&button);

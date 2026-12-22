@@ -5,11 +5,9 @@
 //! (reservation) ID and token in that order, each little-endian.
 
 use std::fmt;
-use std::path::Path;
 
 use anyhow::{Result, bail};
 use num_bigint::BigUint;
-use steam_vent_proto::protobuf::Message;
 
 use crate::gc::MatchInfo;
 
@@ -55,13 +53,6 @@ impl ShareCode {
         let outcome_id = info.roundstatsall.iter().rev().find_map(|r| r.reservationid)?;
         let token = info.watchablematchinfo.as_ref()?.tv_port? as u16;
         Some(Self { match_id: info.matchid?, outcome_id, token })
-    }
-
-    /// The code of a downloaded Valve demo, from the `<demo>.info` saved
-    /// next to it; `None` for demos without one (FACEIT, your own).
-    pub fn of_demo(demo: &Path) -> Option<Self> {
-        let bytes = std::fs::read(crate::download::info_path(demo)).ok()?;
-        Self::of_match(&MatchInfo::parse_from_bytes(&bytes).ok()?)
     }
 }
 

@@ -191,7 +191,7 @@ mod tests {
         // The eco player kills a full buy once, and is killed by it once.
         deaths.push(kill(1, 2, 3));
         deaths.push(kill(2, 3, 2));
-        let timeline = Timeline { rounds, deaths };
+        let timeline = Timeline { rounds, deaths, ..Default::default() };
         let average = PlayerStats { adr: 79.0, kast: 70.6, ..Default::default() };
         let stats: HashMap<u64, &PlayerStats> = [(1, &average), (2, &average)].into();
         let impact: HashMap<u64, ImpactStats> = [(1, ImpactStats { rounds: 100, win_prob_added: 0.44, rating: 0.44 })].into();

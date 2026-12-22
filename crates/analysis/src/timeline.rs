@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::angles::{Contact, Opened};
 use crate::engagements::{Frame, Sighting};
+use crate::replay::{Clock, Timers};
 
 /// A sighting this long before a death still belongs to the fight that ended in it.
 const FIGHT_SECONDS: f32 = 5.0;
@@ -22,6 +23,9 @@ pub struct Timeline {
     pub rounds: Vec<RoundInfo>,
     /// In the order they happened.
     pub deaths: Vec<Death>,
+    /// How long the match's round clock and bomb timer run: `None` if it was
+    /// analyzed before they were kept, or its server settings can't be read.
+    pub timers: Option<Timers>,
 }
 
 /// Rounds a player won and played on one side.
@@ -67,6 +71,17 @@ impl Own<'_> {
 }
 
 impl Timeline {
+    /// The round with this number, if it was recorded.
+    pub fn round(&self, number: i32) -> Option<&RoundInfo> {
+        self.rounds.iter().find(|r| r.number == number)
+    }
+
+    /// What the game's clock showed `seconds` into round `number`: `None`
+    /// without that round or the match's [`Timers`].
+    pub fn clock(&self, number: i32, seconds: f32) -> Option<Clock> {
+        Some(self.timers?.clock(seconds, self.round(number)?.bomb_planted))
+    }
+
     /// The rounds `steamid` won and played as T and as CT.
     pub fn side_rounds(&self, steamid: u64) -> (SideRounds, SideRounds) {
         use crate::replay::Side;
@@ -559,7 +574,7 @@ pub fn build(inp: &Inputs) -> Timeline {
         })
         .collect();
 
-    Timeline { rounds, deaths }
+    Timeline { rounds, deaths, timers: None }
 }
 
 #[cfg(test)]
@@ -782,5 +797,20 @@ mod tests {
         assert!(buy.armor && buy.kit);
         assert_eq!((buy.primary.as_deref(), buy.grenades), (Some("m4a1"), 2));
         assert_eq!(p(1).loadout.as_ref().and_then(|l| l.money_start), None, "not seen when freeze time began");
+    }
+
+    #[test]
+    fn the_clock_runs_as_long_as_the_match_set_it() {
+        let rounds = vec![RoundInfo { number: 1, bomb_planted: Some(60.0), ..Default::default() }];
+        let mut t = Timeline { rounds, ..Default::default() };
+        assert_eq!(t.clock(1, 23.0), None, "saved before the timers were kept");
+        // Wingman: a minute and a half.
+        t.timers = Some(Timers { round_seconds: 90.0, bomb_seconds: 40.0 });
+        assert_eq!(t.clock(1, 23.0).map(|c| c.to_string()).as_deref(), Some("1:07"));
+        assert_eq!(t.clock(1, 68.0).map(|c| c.to_string()).as_deref(), Some("C4 0:32"));
+        assert_eq!(t.clock(2, 23.0), None, "no such round");
+        // A timeline saved without them reads back without them.
+        let old: Timeline = serde_json::from_str(r#"{"rounds": [], "deaths": []}"#).unwrap();
+        assert_eq!(old.timers, None);
     }
 }

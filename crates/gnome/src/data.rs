@@ -123,15 +123,10 @@ pub struct Group {
     pub values: Values,
 }
 
-pub struct Comparison {
-    pub you_matches: usize,
-    pub you: Values,
-    pub group: Group,
-}
-
-/// The other players in `steamid`'s matches.
-fn lobbies(store: &Store, steamid: u64) -> Result<Group> {
-    let b = compare::baselines(store, steamid, Mode::Lobbies)?;
+/// The other players in `steamid`'s matches: what Compare and the trend
+/// charts set you against.
+pub fn reference(db: &Path, steamid: u64) -> Result<Group> {
+    let b = compare::baselines(&open(db)?, steamid, Mode::Lobbies)?;
     Ok(Group {
         label: b.baseline.label,
         players: b.baseline.reports.len(),
@@ -139,23 +134,6 @@ fn lobbies(store: &Store, steamid: u64) -> Result<Group> {
         enough: b.baseline.reports.len() >= b.min_players,
         values: Values::of(&b.baseline.reports),
     })
-}
-
-/// `steamid`'s last matches next to the other players in their matches.
-pub fn comparison(db: &Path, steamid: u64, last: usize) -> Result<Comparison> {
-    let store = open(db)?;
-    let mine = store.player_matches(steamid, Some(last))?;
-    Ok(Comparison {
-        you_matches: mine.len(),
-        you: Values::of(mine.iter().map(|m| &m.report)),
-        group: lobbies(&store, steamid)?,
-    })
-}
-
-/// The reference line for the trend charts: the other players in your
-/// matches, once there are enough of them.
-pub fn reference(db: &Path, steamid: u64) -> Result<Option<Group>> {
-    Ok(Some(lobbies(&open(db)?, steamid)?).filter(|g| g.enough))
 }
 
 /// `steamid`'s opening duels and clutches in each of `matches`, from their
@@ -398,12 +376,6 @@ pub fn replay(db: &Path, match_id: i64, round: i32) -> Result<ReplayData> {
 pub fn has_demo(db: &Path, match_id: i64) -> bool {
     let path = open(db).and_then(|store| store.demo_path(match_id));
     path.ok().flatten().is_some_and(|p| Path::new(&p).exists())
-}
-
-/// A stored match's share code, when it is a Valve match whose demo is still there.
-pub fn share_code(db: &Path, match_id: i64) -> Option<String> {
-    let demo = open(db).ok()?.demo_path(match_id).ok()??;
-    cs2_fetch::sharecode::ShareCode::of_demo(Path::new(&demo)).map(|c| c.to_string())
 }
 
 pub use cs2_analysis::replay::Side;
@@ -710,6 +682,19 @@ pub fn economy(db: &Path, steamid: u64, last: usize) -> Result<Economy> {
     Ok(Economy { recent: matches.len().min(last), baseline, matches, missing: Missing::of(&store, &without)? })
 }
 
+/// The moment `seconds` into a round of a stored match, as a row names it:
+/// what the game's clock showed, or the time since the round began for a
+/// match analyzed before its round and bomb timers were kept. `None` when
+/// that round isn't recorded.
+pub fn moment_time(db: &Path, match_id: i64, round: i32, seconds: f32) -> Result<Option<String>> {
+    let Some(timeline) = open(db)?.timeline(match_id)? else { return Ok(None) };
+    if timeline.round(round).is_none() {
+        return Ok(None);
+    }
+    let clock = timeline.clock(round, seconds).map(|c| c.to_string());
+    Ok(Some(clock.unwrap_or_else(|| cs2_cli::deaths::clock(seconds))))
+}
+
 /// A stored match and its rounds (`None` for matches analyzed before rounds
 /// were recorded).
 pub fn stored_match(db: &Path, id: i64) -> Result<(StoredMatch, Option<cs2_analysis::timeline::Timeline>)> {
@@ -749,6 +734,7 @@ mod tests {
                 Death { teamkill: true, ..death(3, me, "T") },
                 Death { killer_position: None, ..death(1, me, "CT") },
             ],
+            ..Default::default()
         };
         let (t, ct, events) = map_events(&timeline, me, 0);
         assert_eq!((t, ct), (SideRounds { won: 1, played: 2 }, SideRounds { won: 1, played: 1 }));

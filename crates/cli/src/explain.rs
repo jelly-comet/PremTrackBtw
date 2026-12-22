@@ -263,7 +263,7 @@ fn nearest_teammate(story: &Story, me: u64, seconds: f32) -> Option<String> {
 
 /// What the model is told about a round.
 fn facts_of(map: &str, timeline: &Timeline, story: &Story, me: u64, number: i32) -> Result<Value> {
-    let round = timeline.rounds.iter().find(|r| r.number == number).with_context(|| format!("no round {number} is saved"))?;
+    let round = timeline.round(number).with_context(|| format!("no round {number} is saved"))?;
     let Some(mine) = round.players.iter().find(|p| p.steamid == me) else { bail!("you weren't in round {number}") };
     let side = Side::from_short(&mine.side).context("a player without a side")?;
     let labels = labels(round, me, &mine.side);
