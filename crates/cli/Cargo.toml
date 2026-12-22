@@ -41,7 +41,7 @@ sha2 = "0.11.3"
 crc32fast = "1.5"
 toml = "1.2"
 
-# Finding Steam and a running CS2 (src/local.rs).
+# Finding Steam, a running CS2 and the graphics card (src/local.rs).
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.101"
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
