@@ -9,7 +9,6 @@ use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use adw::prelude::*;
@@ -20,7 +19,7 @@ use cs2_cli::explain::{self, Explanation};
 use cs2_cli::maps::Radar;
 use gtk::{cairo, gdk, glib, pango};
 
-use crate::data::{self, ReplayData};
+use crate::data::{self, ReplayData, ReplayDemo};
 use crate::pages::ai_panel::{Panel, Text, line, paragraph};
 use crate::{App, background, ui};
 
@@ -39,8 +38,6 @@ const STEP_SECONDS: f64 = 5.0;
 const MAX_ZOOM: f64 = 8.0;
 /// The explanation scrolls beyond this height, leaving room for the map.
 const EXPLANATION_HEIGHT: i32 = 320;
-/// While the demo opens, wait this long before asking for another round, in case one more is picked.
-const LOAD_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// What a "Rewatch" row asks to see.
 #[derive(Clone)]
@@ -106,14 +103,18 @@ struct Shell {
     viewer: RefCell<Option<Rc<Viewer>>>,
     /// The demo, opened once for every round and its explanation.
     demo: Arc<data::OpenDemo>,
+    /// The same, once it is open: its rounds are shown without waiting.
+    opened: RefCell<Option<Arc<ReplayDemo>>>,
+    /// The demo is being opened, to then show `round`.
+    opening: Cell<bool>,
     /// The map's radar images, decoded once for every round.
     level: RefCell<Option<Rc<Level>>>,
-    /// Counts the rounds asked for: only the last one is loaded and shown.
-    loads: Arc<AtomicU32>,
     /// The next copy is the command that follows the player.
     follow: Cell<bool>,
-    /// The round shown or being loaded.
+    /// The round shown, or to show once the demo is open.
     round: Cell<i32>,
+    /// The time into it to start from, and the note above it.
+    start: RefCell<(String, String)>,
     /// Shows the round's explanation in `explanation`, under the map.
     explain: gtk::ToggleButton,
     explanation: gtk::Revealer,
@@ -161,10 +162,12 @@ impl Shell {
             rounds,
             viewer: RefCell::new(None),
             demo: Arc::default(),
+            opened: RefCell::new(None),
+            opening: Cell::new(false),
             level: RefCell::new(None),
-            loads: Arc::default(),
             follow: Cell::new(false),
             round: Cell::new(1),
+            start: RefCell::default(),
             explain,
             explanation,
         });
@@ -189,60 +192,49 @@ impl Shell {
 
     /// Show round `round` from `time` into it, with the note `why` above it.
     fn load(self: &Rc<Self>, round: i32, time: &str, why: &str) {
-        let load = self.loads.fetch_add(1, Ordering::Relaxed) + 1;
         if self.round.replace(round) != round && self.explain.is_active() {
             self.show_explanation(false);
         }
-        if let Some(demo) = data::open_already(&self.demo) {
-            self.show(load, demo.rounds(), demo.round(round), round, time, why);
+        self.start.replace((time.to_string(), why.to_string()));
+        self.viewer.replace(None);
+        self.cs2.set_sensitive(false);
+        let opened = self.opened.borrow().clone();
+        if let Some(demo) = opened {
+            self.show(&demo);
             return;
         }
-        self.viewer.replace(None);
         self.bin.set_child(Some(&ui::spinner_page()));
-        self.cs2.set_sensitive(false);
         if self.rounds.is_some() {
             self.title.set_subtitle(&format!("Loading round {round}…"));
         }
-        let (db, match_id) = (self.db.clone(), self.match_id);
-        let (time, why) = (time.to_string(), why.to_string());
-        // Weak: closing the dialog while a round loads drops the shell.
+        if self.opening.replace(true) {
+            return;
+        }
+        let (demo, db, match_id) = (self.demo.clone(), self.db.clone(), self.match_id);
+        // Weak: closing the dialog while the demo opens drops the shell.
         let s = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            // Paging through rounds while the demo opens only asks for the
-            // one it stops at. The first one opens it, right away.
-            if load > 1 {
-                glib::timeout_future(LOAD_DELAY).await;
-            }
-            let latest = |s: &Shell| s.loads.load(Ordering::Relaxed) == load;
-            let Some((demo, loads)) = s.upgrade().filter(|s| latest(s)).map(|s| (s.demo.clone(), s.loads.clone())) else {
-                return;
-            };
-            let loaded = background(move || {
-                let demo = data::opened(&demo, &db, match_id)?;
-                // Another round was picked while the demo opened: leave this one.
-                let data = (loads.load(Ordering::Relaxed) == load).then(|| demo.round(round));
-                Ok((demo.rounds(), data))
-            })
-            .await;
+            let opened = background(move || data::opened(&demo, &db, match_id)).await;
             let Some(s) = s.upgrade() else { return };
-            match loaded {
-                Ok((rounds, Some(data))) => s.show(load, rounds, data, round, &time, &why),
-                Ok((rounds, None)) => s.set_rounds(rounds),
-                Err(e) if latest(&s) => s.show_error(&e),
-                Err(_) => {}
+            if let Ok(demo) = &opened {
+                // Picks another round if the one to show isn't in the demo.
+                s.set_rounds(demo.rounds());
+                s.opened.replace(Some(demo.clone()));
+            }
+            s.opening.set(false);
+            match opened {
+                Ok(demo) => s.show(&demo),
+                Err(e) => s.show_error(&e),
             }
         });
     }
 
-    /// Show what the `load`th [`Shell::load`] read, of a demo with this many `rounds`.
-    fn show(self: &Rc<Self>, load: u32, rounds: usize, data: Result<ReplayData>, round: i32, time: &str, why: &str) {
-        self.set_rounds(rounds);
-        // That picks another round if this one isn't in the demo.
-        if self.loads.load(Ordering::Relaxed) != load {
-            return;
-        }
+    /// Show the round asked for last.
+    fn show(&self, demo: &ReplayDemo) {
+        let round = self.round.get();
+        let (time, why) = &*self.start.borrow();
         let level = self.level.borrow().clone();
-        match data.and_then(|d| Viewer::new(d, level, self.steamid, time)) {
+        match demo.round(round).and_then(|d| Viewer::new(d, level, self.steamid, time)) {
             Ok(viewer) => {
                 if self.rounds.is_none() {
                     // The review counts time from the round start; the title shows the game's clock.
@@ -263,8 +255,6 @@ impl Shell {
 
     /// Say why there is no round to show.
     fn show_error(&self, e: &anyhow::Error) {
-        self.viewer.replace(None);
-        self.cs2.set_sensitive(false);
         self.title.set_subtitle("");
         self.bin.set_child(Some(&ui::error_page(e)));
     }
