@@ -411,7 +411,17 @@ pub fn spinner_page() -> gtk::Widget {
 }
 
 pub fn status(icon: &str, title: &str, description: &str) -> gtk::Widget {
-    adw::StatusPage::builder().icon_name(icon).title(title).description(description).vexpand(true).build().upcast()
+    status_page(icon, title, description).upcast()
+}
+
+/// [`status`], to put something below the text.
+pub fn status_page(icon: &str, title: &str, description: &str) -> adw::StatusPage {
+    adw::StatusPage::builder().icon_name(icon).title(title).description(description).vexpand(true).build()
+}
+
+/// The large button for what to do next.
+pub fn main_button(label: &str) -> gtk::Button {
+    gtk::Button::builder().label(label).css_classes(["pill", "suggested-action"]).build()
 }
 
 pub fn error_page(e: &anyhow::Error) -> gtk::Widget {

@@ -5,6 +5,7 @@ mod chart;
 mod data;
 mod layout;
 mod masonry;
+mod onboarding;
 mod pages;
 mod preferences;
 mod settings;
@@ -126,6 +127,32 @@ fn main() -> glib::ExitCode {
     app.run()
 }
 
+/// Called in turn when something changed; one that returns false is dropped.
+#[derive(Default)]
+struct Handlers(RefCell<Vec<Box<dyn Fn() -> bool>>>);
+
+impl Handlers {
+    fn add(&self, handler: impl Fn() -> bool + 'static) {
+        self.0.borrow_mut().push(Box::new(handler));
+    }
+
+    fn call(&self) {
+        // Taken out while they run: a handler may add another.
+        let mut handlers = self.0.take();
+        handlers.retain(|handler| handler());
+        handlers.append(&mut self.0.borrow_mut());
+        self.0.replace(handlers);
+    }
+}
+
+/// How a sync ended.
+pub struct SyncEnd {
+    /// Whether it got what there was from Steam (see [`Synced::fetched`]).
+    pub fetched: bool,
+    /// What it did, a line each (see [`sync_report`]).
+    pub lines: Vec<String>,
+}
+
 /// One tab of the main window, rendered when first shown after a change.
 struct Page {
     name: &'static str,
@@ -150,10 +177,12 @@ pub struct App {
     split: adw::NavigationSplitView,
     /// How far a sync is, while one runs.
     sync_step: Cell<Option<Step>>,
-    /// The banners over match pages, which cover the sidebar: they show a
-    /// sync's progress whatever the window's width.
-    match_banners: RefCell<Vec<glib::WeakRef<adw::Banner>>>,
-    syncing: Cell<bool>,
+    /// How the last sync since the app was opened ended.
+    sync_end: RefCell<Option<SyncEnd>>,
+    /// The setup is open: it says itself how a sync ended.
+    setup_open: Cell<bool>,
+    /// Called when a sync starts, gets further or ends.
+    sync_changed: Handlers,
     /// The app itself wrote something the pages already show (see [`App::wrote`]).
     own_write: Cell<bool>,
     /// Your SteamID64, looked up again on every reload. Everything is read by
@@ -180,9 +209,8 @@ pub struct App {
     moving_models: Cell<bool>,
     /// The graphics card, once the preferences have looked it up.
     gpu: std::cell::OnceCell<Option<cs2_cli::local::Gpu>>,
-    /// Called when the installed models or the AI settings may have changed;
-    /// one that returns false is dropped.
-    models_changed: RefCell<Vec<Box<dyn Fn() -> bool>>>,
+    /// Called when the installed models or the AI settings may have changed.
+    models_changed: Handlers,
 }
 
 impl App {
@@ -191,6 +219,8 @@ impl App {
             Some(p) => PathBuf::from(p),
             None => cs2_cli::local::default_db_path()?,
         };
+        // Asked before anything opens it, which creates it.
+        let new_db = !db.exists();
         let mut settings = Settings::load();
         settings.style.apply();
         let carried_over = settings.player.take().and_then(|picked| {
@@ -318,14 +348,15 @@ impl App {
             sync_banner,
             split,
             sync_step: Cell::new(None),
-            match_banners: RefCell::default(),
-            syncing: Cell::new(false),
+            sync_end: RefCell::default(),
+            sync_changed: Handlers::default(),
+            setup_open: Cell::new(false),
             own_write: Cell::new(false),
             downloads: RefCell::default(),
             models_in_use: Cell::new(0),
             moving_models: Cell::new(false),
             gpu: Default::default(),
-            models_changed: RefCell::default(),
+            models_changed: Handlers::default(),
         });
 
         // The sidebar and the page title follow the stack, however it changed.
@@ -390,6 +421,7 @@ impl App {
 
         app.render_visible();
         app.watch_database();
+        onboarding::offer(&app, new_db);
         if let Some(note) = carried_over {
             app.toast(&note);
         }
@@ -435,7 +467,15 @@ impl App {
                 }
             })
             .build();
-        self.window.add_action_entries([about, open_match, sync]);
+        let weak = Rc::downgrade(self);
+        let setup = gio::ActionEntry::builder("setup")
+            .activate(move |_: &adw::ApplicationWindow, _, _| {
+                if let Some(app) = weak.upgrade() {
+                    onboarding::open(&app);
+                }
+            })
+            .build();
+        self.window.add_action_entries([about, open_match, sync, setup]);
 
         // On the application, as GNOME apps have it: `app.preferences`, and
         // `app.preferences-page` with "general", "steam" or "ai" for one page.
@@ -469,43 +509,47 @@ impl App {
         self.sidebar_title.set_subtitle(&step.map(sync_step).unwrap_or_default());
         let tooltip = step.map_or_else(|| SYNC_TOOLTIP.to_string(), sync_tooltip);
         self.sync_button.set_tooltip_text(Some(&tooltip));
-        let show = |banner: &adw::Banner, revealed: bool| {
-            if step.is_some() {
-                banner.set_title(&tooltip);
-            }
-            banner.set_revealed(revealed);
-        };
-        show(&self.sync_banner, step.is_some() && self.split.is_collapsed());
-        // Closed match pages drop out.
-        self.match_banners.borrow_mut().retain(|weak| {
-            let banner = weak.upgrade();
-            if let Some(banner) = &banner {
-                show(banner, step.is_some());
-            }
-            banner.is_some()
-        });
+        if step.is_some() {
+            self.sync_banner.set_title(&tooltip);
+        }
+        self.sync_banner.set_revealed(step.is_some() && self.split.is_collapsed());
+        self.sync_changed.call();
     }
 
-    /// A banner for a match page, which shows a sync's progress.
-    pub fn sync_banner(&self) -> adw::Banner {
+    /// A banner for a match page, which covers the sidebar: it shows a
+    /// sync's progress whatever the window's width.
+    pub fn sync_banner(self: &Rc<Self>) -> adw::Banner {
         let banner = adw::Banner::new("");
-        self.match_banners.borrow_mut().push(banner.downgrade());
-        if let Some(step) = self.sync_step.get() {
-            banner.set_title(&sync_tooltip(step));
-            banner.set_revealed(true);
-        }
+        let (weak, shown) = (Rc::downgrade(self), banner.downgrade());
+        let show = move || {
+            let (Some(app), Some(banner)) = (weak.upgrade(), shown.upgrade()) else { return false };
+            let step = app.sync_step.get();
+            if let Some(step) = step {
+                banner.set_title(&sync_tooltip(step));
+            }
+            banner.set_revealed(step.is_some());
+            true
+        };
+        show();
+        self.on_sync_changed(show);
         banner
+    }
+
+    /// Whether a sync is running.
+    pub fn syncing(&self) -> bool {
+        self.sync_step.get().is_some()
     }
 
     /// Download new matches from Steam, showing how far it is (see
     /// [`Self::show_sync_step`]) and a spinner on the Sync button, then
     /// reload if anything changed.
     pub fn sync(self: &Rc<Self>) {
-        if self.syncing.replace(true) {
+        if self.syncing() {
             return;
         }
         self.sync_button.set_child(Some(&adw::Spinner::new()));
         self.sync_step.set(Some(Step::Steam));
+        self.sync_end.replace(None);
         self.show_sync_step();
 
         // The worker reports its step; the window shows it.
@@ -542,20 +586,24 @@ impl App {
             .await;
             done.store(true, Ordering::Relaxed);
             let Some(app) = weak.upgrade() else { return };
-            app.syncing.set(false);
             app.sync_button.set_icon_name(SYNC_ICON);
             app.sync_step.set(None);
-            app.show_sync_step();
-            match result {
-                Ok(synced) => {
-                    if synced.added + synced.updated > 0 || !synced.maps.is_empty() {
-                        app.reload();
-                    }
-                    for line in sync_report(&synced) {
-                        app.toast(&line);
-                    }
+            let (end, changed) = match result {
+                Ok(synced) => (
+                    SyncEnd { fetched: synced.fetched(), lines: sync_report(&synced) },
+                    synced.added + synced.updated > 0 || !synced.maps.is_empty(),
+                ),
+                Err(e) => (SyncEnd { fetched: false, lines: vec![format!("Couldn't sync: {e:#}")] }, false),
+            };
+            if !app.setup_open.get() {
+                for line in &end.lines {
+                    app.toast(line);
                 }
-                Err(e) => app.toast(&format!("Couldn't sync: {e:#}")),
+            }
+            app.sync_end.replace(Some(end));
+            app.show_sync_step();
+            if changed {
+                app.reload();
             }
         });
     }
@@ -598,7 +646,7 @@ impl App {
                     }
                 };
                 let own_write = app.own_write.take();
-                if app.syncing.get() {
+                if app.syncing() {
                     // Start counting again once the sync is done.
                     (seen, changed) = (None, false);
                     continue;
@@ -645,6 +693,14 @@ impl App {
             }
             done(&app);
         });
+    }
+
+    /// Reload if your account is another one now, after a change to the Steam
+    /// settings or login: the pages show that one's matches.
+    pub fn follow_account(self: &Rc<Self>) {
+        if cs2_cli::local::my_steamid() != self.player.get() {
+            self.reload();
+        }
     }
 
     /// Forget everything read from the database and render the visible tab again.
@@ -732,7 +788,7 @@ impl App {
     /// Your SteamID64, or an error page saying where to enter it.
     pub fn require_player(&self) -> Result<u64> {
         self.player.get().ok_or_else(|| {
-            anyhow!("Couldn't tell which Steam account is yours. Enter your SteamID64 under Preferences → Steam.")
+            anyhow!("Couldn't tell which Steam account is yours. Log in, or enter your SteamID64, under Preferences → Steam.")
         })
     }
 
@@ -802,15 +858,17 @@ impl App {
     /// Call `handler` whenever the installed models or the AI settings may
     /// have changed, for as long as it returns true.
     pub fn on_models_changed(&self, handler: impl Fn() -> bool + 'static) {
-        self.models_changed.borrow_mut().push(Box::new(handler));
+        self.models_changed.add(handler);
     }
 
     pub fn models_changed(&self) {
-        // Taken out while they run: a handler may add another.
-        let mut handlers = self.models_changed.take();
-        handlers.retain(|handler| handler());
-        handlers.append(&mut self.models_changed.borrow_mut());
-        self.models_changed.replace(handlers);
+        self.models_changed.call();
+    }
+
+    /// Call `handler` whenever a sync starts, gets further or ends, for as
+    /// long as it returns true.
+    pub fn on_sync_changed(&self, handler: impl Fn() -> bool + 'static) {
+        self.sync_changed.add(handler);
     }
 
     /// Mark a model file as in use until the guard is dropped, so the models
@@ -879,6 +937,7 @@ fn carry_over_player(picked: u64) -> Option<String> {
 fn sync_step(step: Step) -> String {
     match step {
         Step::Steam => "Checking Steam…".into(),
+        Step::Demos { done, total } => format!("Demos: {done} of {total}…"),
         Step::Maps { done, total } => format!("Maps: {done} of {total}…"),
         Step::Analyzing { done, total } => format!("Analyzing {done} of {total}…"),
         Step::Updating { done, total } => format!("Updating {done} of {total}…"),
@@ -889,6 +948,7 @@ fn sync_step(step: Step) -> String {
 fn sync_tooltip(step: Step) -> String {
     match step {
         Step::Steam => "Syncing: checking Steam for new matches".into(),
+        Step::Demos { done, total } => format!("Syncing: downloading demos, {done} of {total} done"),
         Step::Maps { done, total } => format!("Syncing: downloading new map data, {done} of {total} done"),
         Step::Analyzing { done, total } => format!("Syncing: analyzing new matches, {done} of {total} done"),
         Step::Updating { done, total } => {
@@ -915,6 +975,9 @@ fn sync_report(synced: &Synced) -> Vec<String> {
     } else if let Some(error) = &synced.fetch_error {
         lines.push(format!("Couldn't fetch new matches: {error}"));
     }
+    if let Some(error) = &synced.recent_error {
+        lines.push(format!("Couldn't fetch your recent matches: {error}"));
+    }
     let mut done = Vec::new();
     if synced.added > 0 {
         let mut added = plural(synced.added, "new match", "new matches");
@@ -929,7 +992,7 @@ fn sync_report(synced: &Synced) -> Vec<String> {
     }
     if !done.is_empty() {
         lines.push(done.join(" · "));
-    } else if lines.is_empty() {
+    } else if lines.is_empty() && synced.failed.is_empty() {
         lines.push("No new matches".to_string());
     }
     match synced.maps.as_slice() {
@@ -980,6 +1043,10 @@ mod tests {
         assert_eq!(report(offline), ["Couldn't fetch new matches: no network", "1 saved match updated"]);
         let failed = Synced { fetch_error: Some("no network".into()), failed: vec!["a.dem: broken".into()], ..Default::default() };
         assert_eq!(report(failed).len(), 2, "no \"No new matches\" when Steam wasn't asked");
+        let failed = Synced { failed: vec!["CSGO-x: no answer".into()], ..Default::default() };
+        assert_eq!(report(failed), ["1 match couldn't be fetched or analyzed; run `prem-track-btw fetch` for details"]);
+        let unlisted = Synced { recent_error: Some("no answer".into()), added: 1, ..Default::default() };
+        assert_eq!(report(unlisted), ["Couldn't fetch your recent matches: no answer", "1 new match"]);
         let maps = |maps: &[&str]| Synced { maps: maps.iter().map(|m| m.to_string()).collect(), ..Default::default() };
         assert_eq!(report(maps(&["de_cache", "de_nuke"])), ["No new matches", "New map data for Cache, Nuke"]);
         assert_eq!(report(maps(&["a", "b", "c", "d"]))[1], "New map data for 4 maps");

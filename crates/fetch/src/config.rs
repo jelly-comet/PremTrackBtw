@@ -29,7 +29,7 @@ known_share_code = ""
 # You type its password once when fetching; after that a login token is reused.
 account_name = ""
 
-# Your SteamID64. Leave commented out to use the account logged in on this machine.
+# Your SteamID64. Leave commented out to use the account you log in with.
 # steam_id = 76561198000000000
 
 "#;
@@ -122,6 +122,21 @@ pub struct State {
     /// Matches found but not downloaded yet. Failed attempts are retried on
     /// later runs, up to [`MAX_ATTEMPTS`] times.
     pub pending: Vec<Pending>,
+    /// Whether a first run got your recent matches.
+    #[serde(default)]
+    pub recent: Recent,
+}
+
+/// Where a first run is with the recent matches the Game Coordinator lists.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Recent {
+    #[default]
+    NotAsked,
+    /// Wanted, but not listed yet: the next run asks, whatever is saved by
+    /// then. `tries` have failed.
+    Owed { tries: u32 },
+    /// Listed and queued, or given up.
+    Done,
 }
 
 pub const MAX_ATTEMPTS: u32 = 3;
@@ -138,6 +153,32 @@ impl State {
         if !self.pending.iter().any(|p| p.share_code == share_code) {
             self.pending.push(Pending { share_code: share_code.into(), attempts: 0 });
         }
+    }
+
+    /// Whether to ask for the recent matches, and if so, note that they are
+    /// owed until [`State::recent_asked`]. `none_known`: no fetched match is
+    /// saved. Without `saves` that stays so, and they are asked for only once.
+    pub fn owe_recent(&mut self, none_known: bool, saves: bool) -> bool {
+        let start = match self.recent {
+            Recent::Owed { .. } => return true,
+            Recent::NotAsked => none_known,
+            Recent::Done => none_known && saves,
+        };
+        if start {
+            self.recent = Recent::Owed { tries: 0 };
+        }
+        start
+    }
+
+    /// The recent matches were asked for. Without the list they stay owed,
+    /// for up to [`MAX_ATTEMPTS`] tries; one while the Game Coordinator
+    /// answers nothing at all doesn't count.
+    pub fn recent_asked(&mut self, listed: bool, gc_answers: bool) {
+        self.recent = match self.recent {
+            Recent::Owed { tries } if !listed && !gc_answers => Recent::Owed { tries },
+            Recent::Owed { tries } if !listed && tries + 1 < MAX_ATTEMPTS => Recent::Owed { tries: tries + 1 },
+            _ => Recent::Done,
+        };
     }
 }
 
@@ -256,12 +297,41 @@ mod tests {
     fn state_round_trips_and_defaults_when_missing() {
         let path = temp("state.json");
         assert!(State::load(&path).unwrap().last_share_code.is_none());
-        let mut state = State { last_share_code: Some("CSGO-x".into()), pending: vec![] };
+        let mut state = State { last_share_code: Some("CSGO-x".into()), recent: Recent::Owed { tries: 1 }, ..Default::default() };
         state.enqueue("CSGO-y");
         state.enqueue("CSGO-y");
         state.save(&path).unwrap();
         let back = State::load(&path).unwrap();
         assert_eq!(back.pending, [Pending { share_code: "CSGO-y".into(), attempts: 0 }]);
+        assert_eq!(back.recent, Recent::Owed { tries: 1 });
+        fs::write(&path, r#"{"last_share_code":null,"pending":[]}"#).unwrap();
+        assert_eq!(State::load(&path).unwrap().recent, Recent::NotAsked, "written by an earlier version");
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn recent_matches_stay_owed_until_listed() {
+        let mut state = State::default();
+        assert!(!state.owe_recent(false, true), "matches are saved already");
+        assert!(state.owe_recent(true, true));
+        state.recent_asked(false, true);
+        assert!(state.owe_recent(false, true), "still owed once another match is saved");
+        state.recent_asked(false, false);
+        assert_eq!(state.recent, Recent::Owed { tries: 1 }, "an outage doesn't count");
+        state.recent_asked(true, true);
+        assert!(!state.owe_recent(false, true));
+        assert!(state.owe_recent(true, true), "a new database");
+        for _ in 0..MAX_ATTEMPTS {
+            state.recent_asked(false, true);
+        }
+        assert_eq!(state.recent, Recent::Done, "given up");
+    }
+
+    #[test]
+    fn recent_matches_are_asked_for_once_when_nothing_is_saved() {
+        let mut state = State::default();
+        assert!(state.owe_recent(true, false));
+        state.recent_asked(true, true);
+        assert!(!state.owe_recent(true, false));
     }
 }

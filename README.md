@@ -45,8 +45,8 @@ prem-track-btw compare --vs donk           # vs one player's stored matches
 
 If you don't pass `--player`, every command reports on your own account, the same
 one the app shows: the `steam_id` in `fetch.toml` (**Preferences → Steam** in the
-app), or else the Steam account logged in on this machine (read from
-`loginusers.vdf`).
+app), or else the account Sync is logged in with, or else the Steam account
+logged in on this machine (read from `loginusers.vdf`).
 
 ## Match history
 
@@ -71,7 +71,8 @@ total shots), so one short match can't skew them. Tracked metrics are defined in
 `prem-track-btw fetch` finds matches you played since last time, downloads their demos
 from Valve into `~/.local/share/prem-track-btw/demos`, and adds them to your history.
 
-**Setup (once)**, in the app's **Preferences → Steam** (Ctrl+,) or by hand:
+**Setup (once)**: the app walks you through it when it has no matches yet (see
+"Desktop app"). It is also under **Preferences → Steam** (Ctrl+,), or by hand:
 
 1. Fill in the settings. In the app the link buttons next to each field open
    the page it comes from; by hand, run `prem-track-btw fetch` once, which creates
@@ -81,7 +82,10 @@ from Valve into `~/.local/share/prem-track-btw/demos`, and adds them to your his
      [match history page](https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&issueid=128),
      create the authentication code and copy the share code of a recent match
    - `account_name`: your Steam login name
-   - `steam_id`: only if it isn't the account logged in to Steam on this computer
+   - `steam_id`: only for another account than the one you log in with
+
+   In the app, both fields take a login name or a SteamID64, for an account
+   Steam remembers on this computer.
 
    **Check with Steam** in the app asks the Steam Web API whether it accepts them.
 2. Log in once: **Log In** in the app, or `prem-track-btw fetch` in a terminal. Type your
@@ -320,16 +324,25 @@ testing them and picking the default are under **Preferences → AI Models**
 
 ## Older matches
 
-`prem-track-btw fetch` only walks forward from the last match it knows. To pick up
-earlier ones while Valve still keeps their demos (about four weeks):
+While no fetched match is saved yet, `prem-track-btw fetch` and Sync also get the
+matches in CS2's "Your Matches" list (your last 8), since the share code is
+usually that of the latest. If Steam doesn't send the list, the next ones ask
+again; `fetch --no-import` gets it only once. After that they only walk forward
+from the last match they know. To pick up earlier ones while Valve still keeps their demos (about four weeks):
 
-- `prem-track-btw fetch --recent` asks the Game Coordinator for the matches in CS2's
-  "Your Matches" list (your last 8).
+- `prem-track-btw fetch --recent` asks the Game Coordinator for that list again.
 - `prem-track-btw fetch --from <share code>` walks forward from an older match. Share
   codes are under "Open in CS2" on a Leetify match page, or in CS2's match
   history. Matches you already have are skipped, and expired demos aren't retried.
 
 ## Desktop app
+
+**First start.** With no matches saved, the app opens a setup in five steps: log
+in to Steam, fill in the match history settings (checked with Steam before
+going on), run the first sync, download an AI model if you want one, and see
+where things are. The first sync also fetches your recent matches (see "Older
+matches"). Closed before its end, the setup comes back at the next start while there are no matches,
+and the empty pages have a button for it.
 
 `prem-track-gui` is a native GNOME app (GTK 4 and libadwaita) over the same match
 database. It follows the system's dark mode and accent colour, and switches to
@@ -418,7 +431,8 @@ network), saved matches are still brought up to date. A demo the new analysis
 can't read is left alone until the analysis changes again.
 
 The app shows the matches of your Steam account: the SteamID64 under
-Preferences → Steam, or else the account logged in to Steam on this computer.
+Preferences → Steam, or else the account Sync is logged in with, or else the one
+logged in to Steam on this computer.
 It goes by that ID, so you can change your Steam name whenever you like.
 Matches added by `prem-track-btw fetch` or `prem-track-btw import` show up in the
 open app by themselves, a moment after they are saved. It reads `PREMTRACK_DB` like the CLI

@@ -14,8 +14,10 @@ use crate::{local, maps};
 /// Where a sync is, for showing progress.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
-    /// Asking Steam for new matches and downloading their demos.
+    /// Asking Steam for new matches.
     Steam,
+    /// Downloading the demos of new matches: `done` of `total` so far.
+    Demos { done: usize, total: usize },
     /// Downloading the data of new and changed maps: `done` of `total` files
     /// so far.
     Maps { done: usize, total: usize },
@@ -45,11 +47,22 @@ pub struct Synced {
     /// Why Steam couldn't be asked for new matches. The rest of the sync
     /// still ran: demos already downloaded and saved matches were analyzed.
     pub fetch_error: Option<String>,
+    /// Why a first sync couldn't get the recent matches, and what happens next.
+    pub recent_error: Option<String>,
     /// Maps with new data, as demos name them.
     pub maps: Vec<String>,
     /// Why there is no new map data, unless that is a missing network and
     /// [`Synced::fetch_error`] is there to say so. The next sync tries again.
     pub maps_error: Option<String>,
+}
+
+impl Synced {
+    /// Whether Steam was asked for new matches and gave what there was. Some
+    /// that failed don't change that, unless no match was added at all.
+    pub fn fetched(&self) -> bool {
+        let missed = self.recent_error.is_some() || !self.failed.is_empty();
+        !self.cs2_running && self.fetch_error.is_none() && (self.added > 0 || !missed)
+    }
 }
 
 /// A demo that wasn't saved.
@@ -258,6 +271,15 @@ pub fn update_maps(
     Ok((maps, matches))
 }
 
+/// Download the demos of matches that aren't in `known`, the Valve match IDs
+/// of the saved ones.
+fn fetch(me: Option<u64>, known: &HashSet<u64>, progress: impl Fn(usize, usize)) -> Result<cs2_fetch::Outcome> {
+    let no_password = || -> Result<String> {
+        bail!("Steam wants you to log in again under Preferences → Steam (log out there first if it still shows a login)")
+    };
+    cs2_fetch::run(&local::fetch_paths()?, me, None, known, true, no_password, progress)
+}
+
 /// Download, analyze and save new matches, then bring saved matches up to
 /// date with the analysis. Never asks for a password: when Steam wants one,
 /// the error says to log in from a terminal.
@@ -278,13 +300,7 @@ pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced
     } else {
         let known = Store::open(db)?.valve_match_ids()?;
         progress(Step::Steam);
-        let fetch = || {
-            let no_password = || -> Result<String> {
-                bail!("Steam wants you to log in again under Preferences → Steam (log out there first if it still shows a login)")
-            };
-            cs2_fetch::run(&local::fetch_paths()?, me, None, &known, no_password)
-        };
-        match fetch() {
+        match fetch(me, &known, |done, total| progress(Step::Demos { done, total })) {
             Ok(fetched) => (fetched, None),
             Err(e) => (cs2_fetch::Outcome::default(), Some(format!("{e:#}"))),
         }
@@ -295,6 +311,7 @@ pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced
         cs2_running,
         failed: fetched.failed.iter().map(|(code, reason)| format!("{code}: {reason}")).collect(),
         fetch_error,
+        recent_error: fetched.recent_error,
         ..Default::default()
     };
     if !cs2_running && !maps::checked_lately(maps_dir) {
@@ -326,6 +343,17 @@ pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sync_that_only_failed_fetched_nothing() {
+        assert!(Synced::default().fetched(), "no new matches");
+        let failed = |added| Synced { added, failed: vec!["CSGO-x: no answer".into()], ..Default::default() };
+        assert!(!failed(0).fetched());
+        assert!(failed(1).fetched());
+        assert!(!Synced { recent_error: Some("no answer".into()), ..Default::default() }.fetched());
+        assert!(!Synced { fetch_error: Some("no network".into()), added: 1, ..Default::default() }.fetched());
+        assert!(!Synced { cs2_running: true, ..Default::default() }.fetched());
+    }
 
     #[test]
     fn only_analyzed_demos_can_go() -> Result<()> {

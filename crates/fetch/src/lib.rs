@@ -68,6 +68,8 @@ pub struct Outcome {
     pub downloaded: Vec<PathBuf>,
     /// Share code and reason, for matches that couldn't be fetched this run.
     pub failed: Vec<(String, String)>,
+    /// Why a first run couldn't get your recent matches, and what happens next.
+    pub recent_error: Option<String>,
 }
 
 /// Find new matches and download their demos. `default_steam_id` is used
@@ -75,13 +77,21 @@ pub struct Outcome {
 /// saved login works.
 /// With `from`, walk from that (older) share code instead of the last one
 /// seen, to pick up earlier matches. Matches whose Valve match ID is in
-/// `known` are skipped.
+/// `known` are skipped. `progress` is told how many of the matches to
+/// download are done.
+/// With none known, this is a first run: the known share code is usually that
+/// of the latest match, so walking on from it would find that one only. Then
+/// the recent matches the Game Coordinator lists are fetched too, by a later
+/// run if it doesn't send the list. `saves` says whether the caller saves the
+/// matches: else none is ever known, and the list is fetched only once.
 pub fn run(
     paths: &Paths,
     default_steam_id: Option<u64>,
     from: Option<&str>,
     known: &std::collections::HashSet<u64>,
+    saves: bool,
     ask_password: impl FnOnce() -> Result<String>,
+    progress: impl Fn(usize, usize),
 ) -> Result<Outcome> {
     let config = Config::load_or_create(&paths.config)?;
     let steam_id = config
@@ -102,7 +112,9 @@ pub fn run(
         }
         (None, Some(code)) => code.clone(),
         (None, None) => {
-            state.enqueue(&config.known_share_code);
+            if is_new(&config.known_share_code) {
+                state.enqueue(&config.known_share_code);
+            }
             config.known_share_code.clone()
         }
     };
@@ -122,29 +134,42 @@ pub fn run(
         None if from.is_none() || state.last_share_code.is_none() => state.last_share_code = Some(start),
         None => {}
     }
+    let first = from.is_none() && state.owe_recent(known.is_empty(), saves);
     state.save(&paths.state)?;
 
     let mut outcome = Outcome::default();
-    if state.pending.is_empty() {
+    if state.pending.is_empty() && !first {
         println!("No new matches.");
         return Ok(outcome);
     }
     println!(
-        "{} match(es) to fetch. Connecting to CS2's Game Coordinator as {}…",
+        "{} match(es) to fetch{}. Connecting to CS2's Game Coordinator as {}…",
         state.pending.len(),
+        if first { ", and your recent ones" } else { "" },
         config.account_name
     );
 
-    let codes: Vec<String> = state.pending.iter().map(|p| p.share_code.clone()).collect();
     let runtime = tokio::runtime::Runtime::new()?;
-    let (infos, gc_answers) = runtime.block_on(async {
+    let (codes, infos, recent, gc_answers) = runtime.block_on(async {
         let files = &paths.login;
         let version = paths.steam_inf.as_deref().and_then(client_version);
         let client = GcClient::connect(&config.account_name, files, version, ask_password).await?;
+        let listed = if first { Some(client.recent_matches(steam_id).await) } else { None };
+        let mut recent = Vec::new();
+        if let Some(Ok(matches)) = &listed {
+            recent = enqueue_recent(&mut state, matches, known);
+            state.recent_asked(true, true);
+            state.save(&paths.state)?;
+        }
+        let codes: Vec<String> = state.pending.iter().map(|p| p.share_code.clone()).collect();
         let mut infos = Vec::new();
         for code in &codes {
             let info = match ShareCode::parse(code) {
-                Ok(parsed) => client.match_info(&parsed).await,
+                // The list has the same details.
+                Ok(parsed) => match listed.iter().flatten().flatten().find(|m| m.matchid == Some(parsed.match_id)) {
+                    Some(info) => Ok(info.clone()),
+                    None => client.match_info(&parsed).await,
+                },
                 Err(e) => Err(e),
             };
             infos.push(info);
@@ -152,13 +177,29 @@ pub fn run(
         // No answer for any match: either they are all too old, or the Game
         // Coordinator is down. It always answers for your recent matches, so
         // ask for those to tell the two apart.
-        let gc_answers = infos.iter().any(Result::is_ok) || client.recent_matches(steam_id).await.is_ok();
-        anyhow::Ok((infos, gc_answers))
+        let gc_answers = infos.iter().any(Result::is_ok)
+            || match &listed {
+                Some(listed) => listed.is_ok(),
+                None => client.recent_matches(steam_id).await.is_ok(),
+            };
+        if let Some(Err(e)) = &listed {
+            state.recent_asked(false, gc_answers);
+            state.save(&paths.state)?;
+            let next = match state.recent {
+                config::Recent::Owed { .. } => "the next sync or fetch asks again",
+                _ => "run `prem-track-btw fetch --recent` to ask again",
+            };
+            let why = format!("{e:#}; {next}");
+            println!("Couldn't fetch your recent matches: {why}");
+            outcome.recent_error = Some(why);
+        }
+        anyhow::Ok((codes, infos, recent, gc_answers))
     })?;
     // Dropping the runtime ends the Steam session before the slow downloads.
     drop(runtime);
 
-    for (code, info) in codes.iter().zip(infos) {
+    for (i, (code, info)) in codes.iter().zip(infos).enumerate() {
+        progress(i, codes.len());
         // The match isn't to blame for an outage: it keeps its tries.
         let outage = info.is_err() && !gc_answers;
         let result = info.and_then(|info| {
@@ -184,12 +225,35 @@ pub fn run(
                     p.attempts = if download::is_expired(&reason) { MAX_ATTEMPTS } else { p.attempts + 1 };
                 }
                 state.pending.retain(|p| p.attempts < MAX_ATTEMPTS);
-                outcome.failed.push((code.clone(), reason));
+                // Nobody asked for this one: that its demo is gone is no failure.
+                if !(recent.contains(code) && download::is_expired(&reason)) {
+                    outcome.failed.push((code.clone(), reason));
+                }
             }
         }
         state.save(&paths.state)?;
     }
     Ok(outcome)
+}
+
+/// Queue the `listed` matches that have a demo link, unless they are queued
+/// already or in `known`. Returns the share codes it added.
+fn enqueue_recent(state: &mut State, listed: &[gc::MatchInfo], known: &std::collections::HashSet<u64>) -> Vec<String> {
+    let queued: Vec<u64> =
+        state.pending.iter().filter_map(|p| ShareCode::parse(&p.share_code).ok()).map(|c| c.match_id).collect();
+    let mut added = Vec::new();
+    for info in listed.iter().filter(|info| gc::replay_url(info).is_some()) {
+        match ShareCode::of_match(info) {
+            Some(code) if queued.contains(&code.match_id) || known.contains(&code.match_id) => {}
+            Some(code) => {
+                let code = code.to_string();
+                state.enqueue(&code);
+                added.push(code);
+            }
+            None => eprintln!("Skipped recent match {}: its share code can't be told", info.matchid.unwrap_or_default()),
+        }
+    }
+    added
 }
 
 /// Download every recent match the Game Coordinator still has a demo for,
@@ -256,11 +320,40 @@ pub fn run_recent(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A listed match, with a demo link unless `demo` is false.
+    fn listed(match_id: u64, demo: bool) -> gc::MatchInfo {
+        let mut info = gc::MatchInfo::new();
+        info.set_matchid(match_id);
+        let mut round = steam_vent_proto::csgo::cstrike15_gcmessages::CMsgGCCStrike15_v2_MatchmakingServerRoundStats::new();
+        round.set_reservationid(match_id + 1);
+        if demo {
+            round.set_map(format!("http://replay1.valve.net/730/{match_id}_1.dem.bz2"));
+        }
+        info.roundstatsall.push(round);
+        info.watchablematchinfo.mut_or_insert_default().set_tv_port(7);
+        info
+    }
+
+    #[test]
+    fn queues_recent_matches_once_and_only_with_a_demo() {
+        let mut state = State::default();
+        // The known share code's match. Its token differs, the match doesn't.
+        state.enqueue(&ShareCode { match_id: 10, outcome_id: 11, token: 9 }.to_string());
+        let added = enqueue_recent(&mut state, &[listed(10, true), listed(20, true), listed(30, false), listed(40, true)], &[40].into());
+        assert_eq!(added, [ShareCode { match_id: 20, outcome_id: 21, token: 7 }.to_string()]);
+        assert_eq!(state.pending.len(), 2);
+        assert_eq!(state.pending[1].share_code, added[0]);
+        // Asked again after a run that failed: nothing is queued twice.
+        assert!(enqueue_recent(&mut state, &[listed(10, true), listed(20, true)], &Default::default()).is_empty());
+    }
+
     #[test]
     fn reads_client_version_from_steam_inf() {
         let path = std::env::temp_dir().join(format!("cs2-steam-inf-{}", std::process::id()));
         std::fs::write(&path, "ClientVersion=2000955\nServerVersion=2000955\nappID=730\n").unwrap();
-        assert_eq!(super::client_version(&path), Some(2000955));
+        assert_eq!(client_version(&path), Some(2000955));
         std::fs::remove_file(path).unwrap();
     }
 }

@@ -410,7 +410,7 @@ fn main() -> Result<()> {
             let outcome = if recent {
                 cs2_fetch::run_recent(&paths, me, &known, ask)?
             } else {
-                cs2_fetch::run(&paths, me, from.as_deref(), &known, ask)?
+                cs2_fetch::run(&paths, me, from.as_deref(), &known, !no_import, ask, |_, _| ())?
             };
             if !outcome.failed.is_empty() && !recent {
                 println!(
