@@ -39,7 +39,7 @@ const STEP_SECONDS: f64 = 5.0;
 const MAX_ZOOM: f64 = 8.0;
 /// The explanation scrolls beyond this height, leaving room for the map.
 const EXPLANATION_HEIGHT: i32 = 320;
-/// Wait this long before reading a round, in case another is picked.
+/// While the demo opens, wait this long before asking for another round, in case one more is picked.
 const LOAD_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// What a "Rewatch" row asks to see.
@@ -193,6 +193,10 @@ impl Shell {
         if self.round.replace(round) != round && self.explain.is_active() {
             self.show_explanation(false);
         }
+        if let Some(demo) = data::open_already(&self.demo) {
+            self.show(load, demo.rounds(), demo.round(round), round, time, why);
+            return;
+        }
         self.viewer.replace(None);
         self.bin.set_child(Some(&ui::spinner_page()));
         self.cs2.set_sensitive(false);
@@ -204,8 +208,8 @@ impl Shell {
         // Weak: closing the dialog while a round loads drops the shell.
         let s = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            // Paging through rounds only reads the one it stops at. The first
-            // one, with the demo still to open, is read right away.
+            // Paging through rounds while the demo opens only asks for the
+            // one it stops at. The first one opens it, right away.
             if load > 1 {
                 glib::timeout_future(LOAD_DELAY).await;
             }
@@ -215,44 +219,54 @@ impl Shell {
             };
             let loaded = background(move || {
                 let demo = data::opened(&demo, &db, match_id)?;
-                // Another round was picked while the demo opened: leave this one unread.
+                // Another round was picked while the demo opened: leave this one.
                 let data = (loads.load(Ordering::Relaxed) == load).then(|| demo.round(round));
                 Ok((demo.rounds(), data))
             })
             .await;
             let Some(s) = s.upgrade() else { return };
-            let loaded = loaded.map(|(rounds, data)| {
-                s.set_rounds(rounds);
-                data
-            });
-            // After `set_rounds`, which picks another round if this one isn't in the demo.
-            if !latest(&s) {
-                return;
-            }
-            let Some(loaded) = loaded.transpose() else { return };
-            let loaded = loaded.and_then(|round| round);
-            let level = s.level.borrow().clone();
-            match loaded.and_then(|d| Viewer::new(d, level, s.steamid, &time)) {
-                Ok(viewer) => {
-                    if s.rounds.is_none() {
-                        // The review counts time from the round start; the title shows the game's clock.
-                        s.title.set_title(&format!("Round {round} at {}", viewer.replay.clock_at(viewer.tick.get())));
-                    }
-                    s.title.set_subtitle(&ui::map_name(&viewer.replay.map));
-                    s.bin.set_child(Some(&viewer.widget(&why)));
-                    s.follow.set(false);
-                    s.set_cs2_button();
-                    s.cs2.set_sensitive(true);
-                    viewer.area.grab_focus();
-                    s.level.replace(Some(viewer.level.clone()));
-                    s.viewer.replace(Some(viewer));
-                }
-                Err(e) => {
-                    s.title.set_subtitle("");
-                    s.bin.set_child(Some(&ui::error_page(&e)));
-                }
+            match loaded {
+                Ok((rounds, Some(data))) => s.show(load, rounds, data, round, &time, &why),
+                Ok((rounds, None)) => s.set_rounds(rounds),
+                Err(e) if latest(&s) => s.show_error(&e),
+                Err(_) => {}
             }
         });
+    }
+
+    /// Show what the `load`th [`Shell::load`] read, of a demo with this many `rounds`.
+    fn show(self: &Rc<Self>, load: u32, rounds: usize, data: Result<ReplayData>, round: i32, time: &str, why: &str) {
+        self.set_rounds(rounds);
+        // That picks another round if this one isn't in the demo.
+        if self.loads.load(Ordering::Relaxed) != load {
+            return;
+        }
+        let level = self.level.borrow().clone();
+        match data.and_then(|d| Viewer::new(d, level, self.steamid, time)) {
+            Ok(viewer) => {
+                if self.rounds.is_none() {
+                    // The review counts time from the round start; the title shows the game's clock.
+                    self.title.set_title(&format!("Round {round} at {}", viewer.replay.clock_at(viewer.tick.get())));
+                }
+                self.title.set_subtitle(&ui::map_name(&viewer.replay.map));
+                self.bin.set_child(Some(&viewer.widget(why)));
+                self.follow.set(false);
+                self.set_cs2_button();
+                self.cs2.set_sensitive(true);
+                viewer.area.grab_focus();
+                self.level.replace(Some(viewer.level.clone()));
+                self.viewer.replace(Some(viewer));
+            }
+            Err(e) => self.show_error(&e),
+        }
+    }
+
+    /// Say why there is no round to show.
+    fn show_error(&self, e: &anyhow::Error) {
+        self.viewer.replace(None);
+        self.cs2.set_sensitive(false);
+        self.title.set_subtitle("");
+        self.bin.set_child(Some(&ui::error_page(e)));
     }
 
     /// Show the explanation of the round shown, if the button is on; `write`
