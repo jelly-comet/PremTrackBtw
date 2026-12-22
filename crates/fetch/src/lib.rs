@@ -17,6 +17,7 @@ pub mod config;
 pub mod download;
 pub mod gc;
 pub mod sharecode;
+mod unbzip;
 pub mod webapi;
 
 use config::{Config, MAX_ATTEMPTS, State};
