@@ -141,15 +141,8 @@ fn link_button(uri: &'static str, tooltip: &str) -> gtk::Button {
 /// A dialog asking for one line of text in `entry`, answered with `ok`
 /// ("_Log In") or cancelled. The caller connects its responses and presents it.
 fn entry_dialog(heading: &str, body: &str, entry: &adw::EntryRow, ok: &str) -> adw::AlertDialog {
-    let ask = adw::AlertDialog::builder()
-        .heading(heading)
-        .body(body)
-        .extra_child(&ui::single(entry))
-        .default_response("ok")
-        .close_response("cancel")
-        .build();
-    ask.add_responses(&[("cancel", "_Cancel"), ("ok", ok)]);
-    ask.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    let ask = ui::ask_dialog(heading, body, ok);
+    ask.set_extra_child(Some(&ui::single(entry)));
     entry.set_activates_default(true);
     ask
 }
@@ -876,11 +869,7 @@ impl Steam {
 
 /// Whether a saved login is past the time its token says it works until.
 fn expired(saved: &SavedLoginInfo) -> bool {
-    saved.expires.is_some_and(|at| at < now())
-}
-
-fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+    saved.expires.is_some_and(|at| crate::data::now().is_ok_and(|now| at < now))
 }
 
 // ---------------------------------------------------------------- AI models

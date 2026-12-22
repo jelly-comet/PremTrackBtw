@@ -8,12 +8,10 @@ use anyhow::Result;
 use cs2_analysis::crosshair::{Crosshair, Outline, Shape};
 use gtk::cairo;
 
-use crate::data::{self, CrosshairUse, metric};
+use crate::data::{self, CrosshairUse};
 use crate::ui::{self, date, plural};
 use crate::{App, LocalFuture, background, layout};
 
-/// The numbers of a crosshair, beside its win rate.
-const TILES: [&str; 6] = ["rating", "hs_kills", "kd", "adr", "spray_accuracy", "crosshair"];
 /// How much larger than on a 1080p screen the crosshairs are drawn.
 const ZOOM_LARGE: f64 = 3.0;
 const ZOOM_SMALL: f64 = 2.0;
@@ -44,55 +42,20 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
             return Ok(ui::page(&content, 1100).upcast());
         }
 
-        let uses = Rc::new(x.uses);
-        let detail = adw::Bin::new();
+        let cards: Vec<gtk::Button> = x.uses.iter().enumerate().map(|(i, u)| card(u, i == 0)).collect();
+        let weak = Rc::downgrade(&app);
+        let (detail, cards) = super::choices(&cards, move |i| Some(crosshair_detail(&weak.upgrade()?, &x.uses[i], i == 0)));
         content.append(&detail);
         content.append(&ui::section_title("Every crosshair"));
-        let cards = ui::flow();
-        cards.set_margin_top(6);
-        let buttons: Rc<Vec<gtk::Button>> = Rc::new((0..uses.len()).map(|i| card(&uses[i], i == 0)).collect());
-        let show = {
-            let (uses, detail, buttons, weak) = (uses.clone(), detail.clone(), buttons.clone(), Rc::downgrade(&app));
-            move |i: usize| {
-                let Some(app) = weak.upgrade() else { return };
-                detail.set_child(Some(&crosshair_detail(&app, &uses[i], i == 0)));
-                for (j, b) in buttons.iter().enumerate() {
-                    if j == i {
-                        b.add_css_class("chosen");
-                    } else {
-                        b.remove_css_class("chosen");
-                    }
-                }
-            }
-        };
-        let show = Rc::new(show);
-        for (i, b) in buttons.iter().enumerate() {
-            let show = show.clone();
-            b.connect_clicked(move |_| show(i));
-            ui::flow_add(&cards, b, 200);
-        }
         content.append(&cards);
-        show(0);
         Ok(ui::page(&content, 1100).upcast())
     })
-}
-
-fn record(u: &CrosshairUse) -> String {
-    ui::record(u.wins, u.losses, u.ties)
-}
-
-fn when(u: &CrosshairUse) -> String {
-    if date(u.first_used) == date(u.last_used) {
-        date(u.last_used)
-    } else {
-        format!("{} – {}", date(u.first_used), date(u.last_used))
-    }
 }
 
 /// The crosshair picked: drawn large with its code, its numbers, and its settings.
 fn crosshair_detail(app: &Rc<App>, u: &CrosshairUse, current: bool) -> gtk::Widget {
     let content = ui::vbox(6);
-    let title = if current { "Your current crosshair".to_string() } else { format!("Used {}", when(u)) };
+    let title = if current { "Your current crosshair".to_string() } else { format!("Used {}", super::when(&u.played)) };
     content.append(&ui::section_title(&title));
 
     let shown = ui::card();
@@ -115,16 +78,7 @@ fn crosshair_detail(app: &Rc<App>, u: &CrosshairUse, current: bool) -> gtk::Widg
     code.append(&copy);
     shown.append(&code);
 
-    let tiles = ui::flow();
-    tiles.set_max_children_per_line(3);
-    let note = |text: &str| ui::styled(text, &["caption", "dim-label"]).upcast::<gtk::Widget>();
-    let value = |key: &str| ui::metric_label(metric(key).expect("known metric"), u.values.key(key), &["value", "numeric"]);
-    ui::flow_add(&tiles, &ui::tile_with("Win rate", &value("win_rate"), &note(&record(u))), 130);
-    let played = plural(u.matches, "match", "matches");
-    for key in TILES.into_iter().filter(|key| u.values.key(key).is_some()) {
-        let label = metric(key).expect("known metric").label;
-        ui::flow_add(&tiles, &ui::tile_with(label, &value(key), &note(&played)), 130);
-    }
+    let tiles = super::performance(&u.played, &super::AIM_TILES);
     content.append(&layout::beside(&tiles, &shown, 360, 420, 12));
 
     match &u.crosshair {
@@ -175,7 +129,7 @@ fn card(u: &CrosshairUse, current: bool) -> gtk::Button {
     let when = ui::vbox(0);
     when.set_hexpand(true);
     when.append(&ui::styled("Last used", &["caption", "dim-label"]));
-    when.append(&ui::styled(&date(u.last_used), &["heading"]));
+    when.append(&ui::styled(&date(u.played.last), &["heading"]));
     top.append(&when);
     if current {
         let badge = ui::styled("Current", &["caption", "accent"]);
@@ -184,30 +138,11 @@ fn card(u: &CrosshairUse, current: bool) -> gtk::Button {
     }
     b.append(&top);
     b.append(&preview(u.crosshair.clone(), 110, ZOOM_SMALL));
-    let line = |title: &str, value: gtk::Label| {
-        let row = ui::hbox(6);
-        let t = ui::styled(title, &["caption", "dim-label"]);
-        t.set_hexpand(true);
-        row.append(&t);
-        value.set_wrap(false);
-        value.add_css_class("caption");
-        row.append(&value);
-        b.append(&row);
-    };
-    let value = |key: &str| ui::metric_label(metric(key).expect("known metric"), u.values.key(key), &["numeric"]);
-    line("Matches", ui::styled(&u.matches.to_string(), &["numeric"]));
-    line("Win rate", ui::styled(&format!("{} ({})", ui::fmt(metric("win_rate").expect("known metric").unit, u.values.key("win_rate")), record(u)), &["numeric"]));
-    line("Rating", value("rating"));
-    line("Headshot kills", value("hs_kills"));
-    let button = gtk::Button::builder().child(&b).build();
-    button.add_css_class("card");
-    button.add_css_class("crosshair-card");
-    button.update_property(&[gtk::accessible::Property::Label(&format!(
-        "Crosshair last used {}, {}",
-        date(u.last_used),
-        plural(u.matches, "match", "matches")
-    ))]);
-    button
+    b.append(&super::performance_lines(&u.played, &["rating", "hs_kills"]));
+    super::choice_card(
+        &b,
+        &format!("Crosshair last used {}, {}", date(u.played.last), plural(u.played.matches, "match", "matches")),
+    )
 }
 
 /// The crosshair over a plain scene, `zoom` times its size on a 1080p screen.

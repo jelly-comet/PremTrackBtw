@@ -16,6 +16,7 @@ use crate::ui::{self, boxed_list, date, fmt, map_name, plural};
 use cs2_analysis::trends::Unit;
 use super::ai_panel::{MatchNames, Panel, Text, line, moment_row, paragraph};
 use super::replay::Level;
+use super::{record, value};
 use crate::{App, LocalFuture, background};
 
 /// Kills and deaths keep these colours wherever they show; told apart by
@@ -41,7 +42,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         }
         let content = ui::vbox(6);
         content.append(&ui::styled("Maps", &["title-1"]));
-        let played: usize = maps.maps.iter().map(|m| m.matches).sum();
+        let played: usize = maps.maps.iter().map(|m| m.played.matches).sum();
         content.append(&ui::styled(
             &format!("{played} matches on {} maps. Pick a map to see where you get kills and where you die.", maps.maps.len()),
             &["dim-label"],
@@ -99,15 +100,6 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
     })
 }
 
-fn record(m: &MapStats) -> String {
-    ui::record(m.wins, m.losses, m.ties)
-}
-
-/// A metric's value over the map's matches: the rating in its colour.
-fn value(m: &MapStats, key: &str, classes: &[&str]) -> gtk::Label {
-    ui::metric_label(metric(key).expect("known metric"), m.values.key(key), classes)
-}
-
 fn percent(v: Option<f64>) -> String {
     fmt(Unit::Percent, v)
 }
@@ -121,16 +113,17 @@ fn hex((r, g, b): (f64, f64, f64)) -> String {
 /// One map in the list: its record, and a few numbers in columns. A narrow
 /// list drops the CT and T columns first, then K/D and ADR.
 fn map_row(m: &MapStats) -> gtk::ListBoxRow {
-    let played = format!("{} · {} · last played {}", plural(m.matches, "match", "matches"), record(m), date(m.last_played));
+    let p = &m.played;
+    let played = format!("{} · {} · last played {}", plural(p.matches, "match", "matches"), record(p), date(p.last));
     let title = ui::row_title(&map_name(&m.map), &played);
     let column = &["metric-value"];
     let columns = [
-        ("Win rate", value(m, "win_rate", column)),
+        ("Win rate", value(p, "win_rate", column)),
         ("CT rounds", ui::styled(&percent(m.ct.win_rate()), column)),
         ("T rounds", ui::styled(&percent(m.t.win_rate()), column)),
-        ("Rating", value(m, "rating", column)),
-        ("K/D", value(m, "kd", column)),
-        ("ADR", value(m, "adr", column)),
+        ("Rating", value(p, "rating", column)),
+        ("K/D", value(p, "kd", column)),
+        ("ADR", value(p, "adr", column)),
     ]
     .map(|(label, number)| ui::number_column(&number, label, 64));
     // By index in the columns above: CT and T rounds, then K/D and ADR.
@@ -182,14 +175,14 @@ fn map_detail(app: &Weak<App>, steamid: u64, names: &MatchNames, maps: &Rc<Maps>
     let note = |text: &str| ui::styled(text, &["caption", "dim-label"]).upcast::<gtk::Widget>();
     let tiles = ui::flow();
     let tile_value = &["value", "numeric"];
-    ui::flow_add(&tiles, &ui::tile_with("Win rate", &value(m, "win_rate", tile_value), &note(&record(m))), 150);
+    ui::flow_add(&tiles, &ui::tile_with("Win rate", &value(&m.played, "win_rate", tile_value), &note(&record(&m.played))), 150);
     for (title, side) in [("CT rounds won", m.ct), ("T rounds won", m.t)] {
         let rounds = note(&format!("{} of {} rounds", side.won, side.played));
         ui::flow_add(&tiles, &ui::tile(title, &percent(side.win_rate()), &rounds), 150);
     }
-    for key in TILES.into_iter().filter(|key| m.values.key(key).is_some()) {
+    for key in TILES.into_iter().filter(|key| m.played.values.key(key).is_some()) {
         let label = metric(key).expect("known metric").label;
-        ui::flow_add(&tiles, &ui::tile_with(label, &value(m, key, tile_value), &note("all matches here")), 150);
+        ui::flow_add(&tiles, &ui::tile_with(label, &value(&m.played, key, tile_value), &note("all matches here")), 150);
     }
     content.append(&tiles);
     if let Some(app) = app.upgrade() {

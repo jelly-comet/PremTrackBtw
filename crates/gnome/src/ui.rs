@@ -606,6 +606,21 @@ pub fn confirm_dialog(heading: &str, body: &str, response: &str, label: &str) ->
     ask
 }
 
+/// A dialog asking for something, answered with "ok" (a suggested button
+/// labelled `label`) or cancelled. The caller connects its response and
+/// presents it.
+pub fn ask_dialog(heading: &str, body: &str, label: &str) -> adw::AlertDialog {
+    let ask = adw::AlertDialog::builder()
+        .heading(heading)
+        .body(body)
+        .default_response("ok")
+        .close_response("cancel")
+        .build();
+    ask.add_responses(&[("cancel", "_Cancel"), ("ok", label)]);
+    ask.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    ask
+}
+
 /// A row saying what went wrong, with a warning icon.
 pub fn error_row(title: &str, e: &anyhow::Error) -> adw::ActionRow {
     let row = adw::ActionRow::builder().title(title).subtitle(escape(&format!("{e:#}")).as_str()).build();

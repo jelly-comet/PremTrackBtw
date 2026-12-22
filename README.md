@@ -366,6 +366,17 @@ a bottom tab bar in narrow windows. Its tabs:
   any earlier one to see its numbers. Codes are CS2's own since
   30 September 2026 (`CS` and 44 characters); the preview is drawn from the
   code's settings at rest, so a dynamic crosshair opens up in game.
+- **Gear:** your mice (DPI and sensitivity) and keyboards (actuation point
+  and rapid trigger), as you enter them, and how you did with each
+  configuration. A mouse shows the same numbers as a crosshair; a keyboard
+  shows win rate, rating, K/D, ADR and how often you shot while still
+  moving. The configuration marked as in use counts for every match played
+  from then on, going by when it was played, not when it was synced. A
+  match imported from a demo without Valve's match info (its `.dem.info`
+  file) doesn't say when it was played, so it counts for none until you
+  pick one. A match's page has a picker for matches played with something
+  else, and "Apply to Past Matches" gives a configuration to every match
+  that has none yet.
 - **Impact, Aim, Utility:** a page per skill area; Impact includes
   positioning and Aim includes movement. Each has its focus areas with
   practice advice (weakest first), a
