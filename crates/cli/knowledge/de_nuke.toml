@@ -1,6 +1,7 @@
 # Nuke, keyed by the map's own place names. Each place says what it is,
 # then (t, ct) how a player on that side should play it and the usual
-# mistake there. Angles describe being shot in `to` from `from`.
+# mistake there. Angles describe being shot in `to` from `from`,
+# and (t, ct) how a player on that side holds that line, standing in `from`.
 # No numbers anywhere: a review must take every number from the match.
 
 summary = """
@@ -151,11 +152,13 @@ ct = "Rotating from here is fast. Once Ts hold a site, check before you run in."
 from = "Bombsite A"
 to = "Hut"
 note = "Shot coming out of Hut by a CT on the site: the exit was pre-aimed. Flash and hit with Squeaky."
+ct = "Hold Hut's exit from a spot Squeaky can't see, crosshair on its edge."
 
 [[angles]]
 from = "Heaven"
 to = "Hut"
 note = "Shot coming out of Hut from Heaven: Heaven sees the Hut exit. Smoke or flash Heaven first."
+ct = "From Heaven you see Hut's exit from above: aim at the height a head comes out, and move after a shot."
 
 [[angles]]
 from = "Heaven"
@@ -186,6 +189,7 @@ note = "Shot on Ramp from Lobby: Ts came from Lobby with you in view. Fall back 
 from = "Garage"
 to = "Outside"
 note = "Shot Outside from Garage: you crossed Outside in Garage's view. Smoke it first."
+ct = "Look into the yard from the edge of Garage, not from the middle of the opening."
 
 [[angles]]
 from = "Mini"
@@ -201,3 +205,95 @@ note = "Shot Outside from Silo: Ts on Silo watch the yard. Hold it from cover, n
 from = "Roof"
 to = "Outside"
 note = "Shot Outside from the T roof: Ts on Roof watch the yard. Hold it from cover, not in the open."
+
+[[angles]]
+from = "Bombsite A"
+to = "Bombsite A"
+note = "Shot on A by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "Bombsite B"
+to = "Bombsite B"
+note = "Shot on B by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "Outside"
+to = "Outside"
+note = "Shot Outside by someone in the yard: wide open ground where several spots see you at once. Move from cover to cover and look at one spot at a time."
+t = "Hold the yard from beside cover, aimed where they leave theirs, and change your spot after a shot."
+ct = "Hold the yard from beside cover, aimed where they leave theirs, and change your spot after a shot."
+
+[[angles]]
+from = "Lobby"
+to = "Lobby"
+note = "Shot in Lobby by someone in it: a CT had pushed in, or you had. Don't stand still in the middle of the room."
+
+[[angles]]
+from = "Ramp"
+to = "Ramp"
+note = "Shot on Ramp by someone in the room with you: corners on several levels. Clear them one at a time and don't walk down in the open."
+ct = "Hold Ramp from an edge you can step back behind, crosshair where Ts come in, and leave before several of them are in."
+
+[[angles]]
+from = "Outside"
+to = "Garage"
+note = "Shot in Garage from the yard: Ts were aiming at the opening. Don't show yourself in the same gap twice."
+
+[[angles]]
+from = "Squeaky"
+to = "Lobby"
+note = "Shot in Lobby from Squeaky: a CT looked through the door. Don't stand in line with it."
+
+[[angles]]
+from = "Ramp"
+to = "Control"
+note = "Shot in Control from Ramp: the way onto Ramp was held. Flash it before you come through."
+
+[[angles]]
+from = "Ramp"
+to = "Trophy"
+note = "Shot in Trophy from Ramp: a CT was aiming up the way you come in. Flash or smoke before you show yourself."
+
+[[angles]]
+from = "Admin"
+to = "Ramp"
+note = "Shot on Ramp from Admin: a CT held the side of the room. Check Admin before you go down."
+
+[[angles]]
+from = "Ramp"
+to = "Bombsite B"
+note = "Shot on B from Ramp: your spot on the site was in view of the way down. Hold it from cover."
+
+[[angles]]
+from = "Mini"
+to = "Bombsite A"
+note = "Shot on A from Mini: someone came in from the yard's side. Watch it as well as Hut and Squeaky, or stand where it can't see you."
+
+[[angles]]
+from = "Bombsite A"
+to = "Mini"
+note = "Shot in Mini from the site: the way in was watched. Flash before you step through."
+
+[[angles]]
+from = "Outside"
+to = "Mini"
+note = "Shot in Mini from the yard: your spot was in view of the whole yard. Look out from an edge, not from the opening."
+
+[[angles]]
+from = "Outside"
+to = "Silo"
+note = "Shot on Silo from the yard: CTs know the spot. Show yourself only after a smoke or flash, and not twice the same way."
+
+[[angles]]
+from = "Rafters"
+to = "Bombsite A"
+note = "Shot on A from Rafters: someone above you. Look up and clear it before you plant."
+
+[[angles]]
+from = "Hut"
+to = "Rafters"
+note = "Shot on Rafters from Hut: Ts coming out of Hut looked up. Move after your first shot."

@@ -42,6 +42,30 @@ pub static FAMILIES: &[Family] = &[
         ],
     },
     Family {
+        key: "holding",
+        area: Area::Aim,
+        title: "Holding angles",
+        what: "Whether your crosshair is on the angle when you hold still and an enemy steps out.",
+        metrics: &["angle_hold"],
+        advice: &[
+            "Aim at the edge an enemy steps out from, at head height, with a little room to react.",
+            "Hold one angle at a time: aiming between two spots means a flick to either.",
+            "After you look somewhere else, put the crosshair back on the edge before you relax.",
+        ],
+    },
+    Family {
+        key: "peeking",
+        area: Area::Aim,
+        title: "Peeking",
+        what: "Whether you swing out across the enemy's view, with the crosshair already where they stand.",
+        metrics: &["angle_peek", "peek_across"],
+        advice: &[
+            "Before you step out, put the crosshair where the enemy's head will be, not on the edge of the wall.",
+            "Strafe out sideways past the edge, stop, then shoot. Running forward round a corner gives them an easy target.",
+            "Shift-walk to stay quiet on the way there; at the edge, commit to the swing.",
+        ],
+    },
+    Family {
         key: "reaction",
         area: Area::Aim,
         title: "Reaction and time to damage",
@@ -106,6 +130,18 @@ pub static FAMILIES: &[Family] = &[
         advice: &[
             "Take first contact with an edge: utility, a teammate ready to trade, or an unusual angle.",
             "Don't dry wide-peek known angles; jiggle-peek for information first.",
+        ],
+    },
+    Family {
+        key: "angles",
+        area: Area::Positioning,
+        title: "Angles you are open to",
+        what: "How often you fight someone you weren't looking at, or in view of several enemies at once.",
+        metrics: &["angle_unwatched", "angle_exposed"],
+        advice: &[
+            "Before you hold a spot, ask from where you can be seen: one entrance is a good spot, two is not.",
+            "Clear corners one at a time, near ones first, instead of walking into the middle of a site.",
+            "Turn your back only on what a teammate watches or what you have just cleared.",
         ],
     },
     Family {

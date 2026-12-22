@@ -46,6 +46,13 @@ impl Played {
         self.timeline.iter().flat_map(|t| &t.deaths).filter(move |d| d.victim == me && !d.after_round_end)
     }
 
+    /// Whether how players stood as lines opened was recorded
+    /// ([`Death::angle`]): not in matches analyzed before it was, nor
+    /// without the map's mesh.
+    pub fn has_angles(&self) -> bool {
+        self.timeline.iter().flat_map(|t| &t.deaths).any(|d| d.angle.is_some())
+    }
+
     fn side_rounds(&self) -> (SideRounds, SideRounds) {
         self.timeline.as_ref().map(|t| t.side_rounds(self.me())).unwrap_or_default()
     }

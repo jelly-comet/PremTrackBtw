@@ -126,9 +126,9 @@ lean towards the middle; 80% is a real strength.
 The group is everyone else in your saved matchmaking games, so roughly your
 own rank.
 
-Metrics are grouped into skill areas (crosshair placement, reaction, headshots,
-first-bullet accuracy, spray control, counter-strafing, opening duels, trading,
-flashbangs, utility). The three weakest are your **focus areas**, each with
+Metrics are grouped into skill areas (crosshair placement, holding angles,
+peeking, reaction, headshots, first-bullet accuracy, spray control, counter-strafing,
+opening duels, angles you are open to, trading, flashbangs, utility). The three weakest are your **focus areas**, each with
 concrete practice advice; the strongest are listed as strengths. The desktop
 app has them on its skill area pages, and the three weakest on the Overview.
 
@@ -256,7 +256,9 @@ enough to trade you" or "died with a flash, HE or molotov unused"; `prem-track-b
 deaths` prints them too. On the Active Duty maps (Ancient, Anubis, Cache,
 Dust II, Inferno, Mirage and Nuke) a full review also gets what each place in
 your deaths is, how to play it on the side you were on, and notes on the
-angles you were shot from. The guides are keyed by the game's own place names
+angles you were shot from: the common lines of fire on each map, which cover
+about 60% of all deaths in the matches they were checked on, and how to hold
+the main ones yourself. The guides are keyed by the game's own place names
 and live in `crates/cli/knowledge/`. Every review also gets, for the one or
 two guns you sprayed with most in the match, how that gun's spray moves and
 how to control it (`knowledge/sprays.toml`, every automatic gun, written from
@@ -269,9 +271,11 @@ carried when the round went live), and the review reads a guide to the game
 as a whole (`knowledge/game.toml`): how to play each kind of buy, playing
 against an eco, the loss bonus, saving and dropping weapons; the roles (entry
 fragger or opener, second entry, support, AWPer, lurker, anchor, rotator,
-in-game leader, closer); and tactics such as defaults, executes, rushes,
-splits, fakes, stacks, retakes, post-plants, crossfires and trading. It takes
-about 3,500 tokens of the context, ahead of your own notes.
+in-game leader, closer); tactics such as defaults, executes, rushes,
+splits, fakes, stacks, retakes, post-plants, crossfires and trading; and how
+angles work: holding and clearing them, peeker's advantage, kinds of peek,
+peeking again, off-angles, and being open to several enemies. It takes
+about 4,300 tokens of the context, ahead of your own notes.
 
 **Coaching notes.** Every `.md` or `.txt` file in
 `~/.local/share/prem-track-btw/knowledge/` is given to the model with each full
@@ -460,7 +464,8 @@ placement and reaction look far better than it is.
 
 Examples in `crates/analysis/examples` help when adding or checking a metric:
 `probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`
-(line-of-sight coverage and crosshair angles) and `sprays` (each spray, bullet by
+(line-of-sight coverage and crosshair angles), `angles` (every line that opens
+between two enemies, and who won the fight) and `sprays` (each spray, bullet by
 bullet). Run one with `cargo run --release -p cs2-analysis --example <name> -- …`.
 
 ## Metrics
@@ -469,6 +474,7 @@ bullet). Run one with `cargo run --release -p cs2-analysis --example <name> -- �
 - **Weapons:** per gun, kills, headshot kills, shots, hits, damage and hits per body part; per automatic gun, how the aim moved through each spray of 4 bullets or more (cut where it jumps more than 8° between two bullets, a switch to another target), and the gun's recoil per bullet from every hit in the match (`guns.rs`)
 - **Crosshair:** each player's crosshair code, read from their controller (`crosshair.rs` decodes it)
 - **When an enemy appears:** crosshair distance from their head (median, share within 5°, and whether it sits low), reaction time to your first shot, time to damage
+- **Angles:** what you did when a line of sight opened between you and an enemy (`angles.rs`): the share of enemies who stepped out while you held still that met your crosshair within 5° of the head, the same share for enemies you stepped out on, how often you were moving across the enemy's view rather than towards or away from them as a fight began, and of your fights (gun damage within 3 s), the share with an enemy who wasn't on your screen and the share begun in view of a second enemy. In 7,200 fights to the death from 47 matches, players holding still won 65% with the crosshair within 5° and under half beyond 10°, 15% against an enemy who wasn't on their screen, and about a third with a second enemy looking on, whichever team had more players left. Peeks won 60% with the crosshair within 5° and under half beyond 10°, and moving across the enemy's view won 54% against 49% for moving more towards them. How far from the corner each player stood and whether a peek was run or shift-walked made no difference, so neither is measured
 - **Movement:** shots fired above 34% of the weapon's max speed (missed counter-strafe), mid-air and crouched shots, speed at shot
 - **Utility:** grenades thrown, enemies and teammates flashed, blind seconds, flash assists, flashes that blinded an enemy your team killed while blind, HE and fire damage, grenade value still held at death
 - **Deaths:** traded share, died while blind or reloading

@@ -31,7 +31,8 @@ const MATCH_EVENTS: f64 = 5.0;
 #[derive(Clone, Copy)]
 pub enum Measure {
     Metric(&'static Metric),
-    /// The share of your deaths that show this lesson.
+    /// The share of your deaths that show this lesson, in the matches that
+    /// can show it.
     Lesson(Lesson),
     /// Buy mistakes that cost the team, per match.
     BuyMistakes,
@@ -91,7 +92,9 @@ impl Measure {
         match self {
             Measure::Metric(m) => Some((m.aggregate(reports())?, m.volume(reports()))),
             Measure::Lesson(lesson) => {
-                let deaths: Vec<_> = played.iter().flat_map(|p| p.deaths()).collect();
+                // A match saved without angles says nothing about a lesson read from them.
+                let told = |p: &Played| !lesson.needs_angle() || p.has_angles();
+                let deaths: Vec<_> = played.iter().filter(|p| told(p)).flat_map(|p| p.deaths()).collect();
                 let n = deaths.iter().filter(|d| deaths::lessons(d).contains(&lesson)).count();
                 (!deaths.is_empty()).then(|| (100.0 * n as f64 / deaths.len() as f64, deaths.len() as f64))
             }
@@ -328,6 +331,19 @@ mod tests {
         let higher = Measure::parse("metric:adr").unwrap();
         assert_eq!(higher.verdict(70.0, 90.0), Verdict::Better);
         assert_eq!(lower.verdict(0.0, 0.0), Verdict::Same);
+    }
+
+    #[test]
+    fn matches_saved_without_angles_say_nothing_about_them() {
+        use cs2_analysis::angles::Opened;
+        use cs2_analysis::timeline::Death;
+        let off = Opened { on_screen: true, crosshair_off: 25.0, ..Default::default() };
+        let with = |number, angle| played(number, "de_mirage", vec![Death { angle, ..death(1, "Connector") }, death(2, "Connector")]);
+        let (new, old) = (with(1, Some(off)), with(2, None));
+        let held = Measure::parse("lesson:held_off_angle").unwrap();
+        assert_eq!(held.value(&[&old]), None, "not 0%: it couldn't be told");
+        assert_eq!(held.value(&[&new, &old]), Some(50.0), "of the deaths in the match that has angles");
+        assert_eq!(Measure::parse("lesson:no_trade").unwrap().value(&[&new, &old]), Some(100.0));
     }
 
     #[test]

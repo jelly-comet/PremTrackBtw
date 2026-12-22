@@ -1,6 +1,7 @@
 # Ancient, keyed by the map's own place names. Each place says what it is,
 # then (t, ct) how a player on that side should play it and the usual
-# mistake there. Angles describe being shot in `to` from `from`.
+# mistake there. Angles describe being shot in `to` from `from`,
+# and (t, ct) how a player on that side holds that line, standing in `from`.
 # No numbers anywhere: a review must take every number from the match.
 
 summary = """
@@ -100,6 +101,7 @@ ct = "Retaking B through Alley alone means walking into Ts waiting for you. Wait
 from = "Bombsite A"
 to = "Main Hall"
 note = "Shot coming out of A main by a CT on the site: the exit was pre-aimed. Flash and go together."
+ct = "Hold Main Hall's exit from cover on the site that Side Hall can't see."
 
 [[angles]]
 from = "Main Hall"
@@ -110,6 +112,7 @@ note = "Shot on A from A main: your spot was in view of the main exit. Hold it f
 from = "Top of Mid"
 to = "Middle"
 note = "Shot in mid from Top of Mid: you walked up mid in its view. Smoke it or go with a teammate."
+ct = "Look down mid from the side of the lane, crosshair on the next edge, and fall back toward House after a shot."
 
 [[angles]]
 from = "Middle"
@@ -120,6 +123,7 @@ note = "Shot at Top of Mid from mid: Ts were lined up on you. Step back after ea
 from = "Bombsite B"
 to = "Ramp"
 note = "Shot coming up Ramp by a CT on B: the top of Ramp was pre-aimed. Flash and go together."
+ct = "Aim where a head first shows over the top of Ramp, from cover Side Entrance can't see."
 
 [[angles]]
 from = "Ramp"
@@ -130,3 +134,85 @@ note = "Shot on B from Ramp: your spot was in view of the Ramp. Hold it from cov
 from = "Alley"
 to = "Bombsite B"
 note = "Shot on B from Alley: CTs came back through Alley. After a plant, watch it from cover."
+
+[[angles]]
+from = "Bombsite A"
+to = "Bombsite A"
+note = "Shot on A by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "Bombsite B"
+to = "Bombsite B"
+note = "Shot on B by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "Side Entrance"
+to = "Side Entrance"
+note = "Shot in Side Entrance by someone in it with you: a tight corner fight. Flash before you go round, and have a teammate behind you."
+t = "Hold it from further back, crosshair on the edge, not from right at the corner."
+ct = "Hold it from further back, crosshair on the edge, not from right at the corner."
+
+[[angles]]
+from = "Middle"
+to = "Middle"
+note = "Shot in mid by someone in mid with you: mid is narrow and has corners on both sides. Clear the near side before you look up the lane."
+
+[[angles]]
+from = "Bombsite B"
+to = "Alley"
+note = "Shot in Alley from B: Ts on the site were waiting for the retake. Go in with your team and a flash."
+t = "After taking B, aim at the edge of Alley from cover on the site."
+
+[[angles]]
+from = "Side Hall"
+to = "Bombsite A"
+note = "Shot on A from Side Hall: the site is open to mid as well as to Main Hall. If nobody holds Side Hall, stand where it can't see you."
+
+[[angles]]
+from = "Bombsite A"
+to = "Side Hall"
+note = "Shot in Side Hall from the site: its exit was held. Flash out, and go when Main Hall goes."
+
+[[angles]]
+from = "CTSpawn"
+to = "Bombsite A"
+note = "Shot on A from CT spawn: CTs came back that way. After the plant, watch it from cover."
+
+[[angles]]
+from = "Bombsite A"
+to = "CTSpawn"
+note = "Shot in CT spawn from A: Ts on the site were watching your way back in. Wait for your team and a flash."
+
+[[angles]]
+from = "Alley"
+to = "Alley"
+note = "Shot in Alley by someone in it with you: Ts had already left the site. Come round with the crosshair up, not running."
+
+[[angles]]
+from = "Side Entrance"
+to = "TSide Upper"
+note = "Shot on the way to Side Entrance from inside it: the entrance was held. Flash it before you step in line with it."
+
+[[angles]]
+from = "Side Entrance"
+to = "Bombsite B"
+note = "Shot on B from Side Entrance: you watched Ramp while Ts came from mid. Stand where only one of the two sees you."
+
+[[angles]]
+from = "Middle"
+to = "TSide Upper"
+note = "Shot on the T side from mid: a CT had pushed into mid. Check mid before you walk on toward B."
+
+[[angles]]
+from = "TSide Upper"
+to = "Middle"
+note = "Shot in mid from the T side's way to B: enemies came from the side while you looked up or down mid."
+
+[[angles]]
+from = "House"
+to = "Alley"
+note = "Shot in Alley from House: House and Alley see each other at CT spawn. Check House when you come through."

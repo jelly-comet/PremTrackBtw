@@ -23,7 +23,7 @@ use crate::review::{Engine, angle, map_name, side_win_probability};
 use crate::texts::{self, Answer, Request, Topic, Written};
 
 /// Bump when the prompt, the facts or the explanation's shape change.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const MAX_TOKENS: u32 = 1500;
 /// A flash shorter than this blinds nobody worth telling about.
 const BLIND_SECONDS: f32 = 0.7;

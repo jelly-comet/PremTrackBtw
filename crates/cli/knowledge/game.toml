@@ -1,5 +1,5 @@
 # How Counter-Strike 2 is played beyond any one map: the economy, the roles
-# players take in a team, and the tactics teams use. A full review gets all of
+# players take in a team, the tactics teams use, and how angles work. A full review gets all of
 # it as reference, ahead of the player's own notes.
 #
 # Each topic says what it is (`what`), then how to play it: `play` for both
@@ -164,3 +164,43 @@ play = "The team with more players wins by staying together and trading, not by 
 [tactics."Utility"]
 what = "Smokes, flashes, HE grenades and molotovs: how teams take space, delay and win fights without risking a player."
 play = "Flash for the teammate who is peeking, or pop-flash yourself so it bursts as you swing. Smokes block a line of sight to cross or plant. Molotovs clear a corner or stop a rush or a defuse. HE grenades are best on enemies already hurt or bunched up. Dying with unused grenades is wasted money."
+
+[angles."Angle"]
+what = "A line of sight past a corner, a door or a box. Whoever steps out past the edge opens the line, and both players can see each other at nearly the same moment."
+play = "Know which edges can open onto the spot you stand in. A good spot has one line to watch, cover beside it, and a way out."
+
+[angles."Holding an angle"]
+what = "Standing still with the crosshair on the edge an enemy will step out from, so that they walk into it."
+play = "Keep the crosshair at head height and close to the edge, with a little room to react: right on the wall, a fast swing runs past it. Look at the edge, not at the wall or the floor. A held angle is only worth something while the crosshair is on it: check another one and come back, rather than aiming between the two."
+
+[angles."Peeker's advantage"]
+what = "The player who moves out sees the one standing still a moment earlier, because the server and the connection show the movement late."
+play = "When you hold, make up for it: have the crosshair ready, leave after the first contact, or hold from a spot they don't expect. When you peek, use it: put the crosshair where they will be, strafe out sideways across their view, stop, then shoot. Running forward round the corner, straight at them, wastes it: you barely move on their screen."
+
+[angles."Clearing angles"]
+what = "Checking the corners of an area one at a time, so that each step opens one new line and not three."
+play = "Move round a corner in small steps with the crosshair already on the next edge, near corners first. Running into the middle of a site opens every line at once. Where two lines must open together, close one with a smoke or a flash, or let a teammate take it."
+
+[angles."Open to several enemies"]
+what = "Standing where two or more enemies can see you at once. You can only aim at one of them, so it is one of the worst ways to take a fight."
+play = "Before you hold or plant, ask from where you can be seen. Step back until only one entrance sees you, and fall back when a second one opens. As a team, do the opposite to them: a crossfire."
+
+[angles."Unwatched angle"]
+what = "Being shot by an enemy who wasn't on your screen at all when the line opened: from the side or from behind. These fights are nearly always lost."
+play = "Turn your back only on what a teammate watches or what you have cleared. When you pass an opening, look into it. A sound from a side you don't watch is a reason to turn or move."
+
+[angles."Kinds of peek"]
+what = "A shoulder or jiggle peek shows a little of you to gain information or draw a shot; a wide swing goes well past the edge at speed to surprise someone aiming close to it."
+play = "Jiggle against an AWP or when you only need to know who is there. Swing wide when you know someone holds the edge tightly, or right after a teammate drew their aim. Shift-walking keeps you quiet on the way to the edge and is no mistake by itself; what counts is that the crosshair is ready and that you go across their view."
+
+[angles."Peeking again"]
+what = "Showing yourself at the same edge after a fight that didn't end. The enemy now knows exactly where you will be."
+play = "Change something first: another spot, another height, a flash, or simply wait. Staying still on the same edge after being seen gives the enemy the choice of when to swing."
+
+[angles."Off-angle"]
+what = "A spot beside or in front of the usual one, where enemies clearing the area don't aim first."
+play = "It wins one fight, then everyone knows it. It often has no cover, so use it with a teammate near and leave after the first shot."
+
+[angles."Distance from the corner"]
+what = "Of two players on either side of an edge, the one further back from it shows less of themselves as the line opens."
+play = "Don't hug the wall you are peeking round: a step back gives you room to move and a wider view. It is a small edge, and having the crosshair in the right place matters far more."

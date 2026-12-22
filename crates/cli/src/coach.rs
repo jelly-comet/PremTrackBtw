@@ -18,7 +18,7 @@ use crate::texts::{self, Answer, Request, Topic, Written};
 use crate::{goals, skills};
 
 /// Bump when the prompt, the facts or the report's shape change.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// Fewer matches than this are no basis for a report.
 pub const MIN_MATCHES: usize = 3;
 /// Matches a report covers unless asked otherwise.

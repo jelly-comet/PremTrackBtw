@@ -1,6 +1,7 @@
 # Mirage, keyed by the map's own place names. Each place says what it is,
 # then (t, ct) how a player on that side should play it and the usual
-# mistake there. Angles describe being shot in `to` from `from`.
+# mistake there. Angles describe being shot in `to` from `from`,
+# and (t, ct) how a player on that side holds that line, standing in `from`.
 # No numbers anywhere: a review must take every number from the match.
 
 summary = """
@@ -127,6 +128,7 @@ ct = "Holding Underpass is a close fight in the dark. Play it with a teammate on
 from = "Snipers Nest"
 to = "Top of Mid"
 note = "Shot from Window at Top of Mid: you showed yourself to the Window player while Window was not smoked."
+ct = "Aim from Window at the edge Ts come round into mid, take one shot, then step away: they know the spot."
 
 [[angles]]
 from = "Snipers Nest"
@@ -157,11 +159,13 @@ note = "Shot on A from Ramp: a spot that sees Ramp is also seen from it. Hold it
 from = "Bombsite A"
 to = "Palace Interior"
 note = "Shot coming out of Palace by a CT on the site: the exit was pre-aimed. Flash it, or swing out while Ramp hits too."
+ct = "Hold Palace's exit from a corner Ramp can't see, crosshair at head height on the edge of the opening."
 
 [[angles]]
 from = "Bombsite A"
 to = "TRamp"
 note = "Shot coming up Ramp by a CT on the site: clear the site's corners one at a time instead of showing yourself to all of them."
+ct = "Hold the top of Ramp from further back, crosshair where a head first shows over it."
 
 [[angles]]
 from = "Stairs"
@@ -172,11 +176,13 @@ note = "Shot on A from Stairs: Stairs is a usual CT spot that needs clearing or 
 from = "Jungle"
 to = "Connector"
 note = "Shot in Connector from Jungle: Connector's exit is watched. Flash before you step out."
+ct = "Hold Connector's exit from Jungle, but check that nobody on the site has you in view from behind."
 
 [[angles]]
 from = "Bombsite B"
 to = "Apartments"
 note = "Shot in Apartments by a CT on B: the exit onto B is pre-aimed. Flash it and go out with a teammate right behind you."
+ct = "Hold Apartments' exit from cover you can leave toward Shop, crosshair on the edge they step round."
 
 [[angles]]
 from = "Apartments"
@@ -187,3 +193,82 @@ note = "Shot on B from Apartments: your spot was in view of Apartments' exit. Ho
 from = "Shop"
 to = "Bombsite B"
 note = "Shot on B from Shop: CTs came back through Shop. After a plant, watch Shop from cover."
+
+[[angles]]
+from = "Bombsite A"
+to = "Bombsite A"
+note = "Shot on A by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "Bombsite B"
+to = "Bombsite B"
+note = "Shot on B by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "Top of Mid"
+to = "Middle"
+note = "Shot in mid from Top of Mid: you stood in the open where Ts coming into mid look first. Hold mid from Window, Connector or Catwalk, with cover beside you."
+
+[[angles]]
+from = "Middle"
+to = "Top of Mid"
+note = "Shot at Top of Mid from mid: you came round into mid with someone already waiting on that line. Flash it or let the smoke land first."
+
+[[angles]]
+from = "CTSpawn"
+to = "Bombsite A"
+note = "Shot on A from CT spawn: CTs come back that way. When you take or hold the site, one of you has to watch CT spawn."
+ct = "From CT spawn you see the site from behind cover: wait for Ts to cross instead of walking onto the site alone."
+
+[[angles]]
+from = "Bombsite A"
+to = "CTSpawn"
+note = "Shot in CT spawn from A: Ts on the site were watching the way back in. Come in with a flash and with your team."
+t = "After taking A, aim at the edge CTs come round from CT spawn, from cover on the site."
+
+[[angles]]
+from = "Bombsite A"
+to = "Stairs"
+note = "Shot on Stairs from the site: Stairs sees most of A, and most of A sees Stairs. Show yourself to one part of it at a time."
+
+[[angles]]
+from = "Bombsite A"
+to = "Connector"
+note = "Shot in Connector from A: Connector's exit is a narrow opening with the site aiming at it. Flash before you step out, and don't stand in the mouth of it."
+ct = "Aim at the edge of Connector's exit from the site, not at the middle of the opening."
+
+[[angles]]
+from = "Connector"
+to = "Bombsite A"
+note = "Shot on A from Connector: the site is also open toward mid. If nobody holds Connector, pick a spot it can't see."
+t = "From Connector, step out only as far as you need to see one part of the site."
+
+[[angles]]
+from = "Middle"
+to = "Bombsite A"
+note = "Shot on A from mid: someone looked through from mid while you watched another entrance. Stand where only the entrance you hold can see you."
+
+[[angles]]
+from = "Middle"
+to = "Catwalk"
+note = "Shot on Catwalk from mid: Catwalk has little cover toward mid. Cross it, or hold it from its end, not from the open part."
+
+[[angles]]
+from = "Catwalk"
+to = "Middle"
+note = "Shot in mid from Catwalk: Catwalk watches the whole crossing. Check it before you move on toward Connector."
+ct = "Hold from the end of Catwalk with the crosshair on the edge Ts come round from Top of Mid, and move after a shot."
+
+[[angles]]
+from = "Catwalk"
+to = "Catwalk"
+note = "Shot on Catwalk by someone on it with you: a narrow walkway where whoever has the crosshair ready wins. Don't run along it."
+
+[[angles]]
+from = "Palace Interior"
+to = "Palace Interior"
+note = "Shot inside Palace: a close fight round its corners. Go in with a flash or a teammate, crosshair on the next corner."

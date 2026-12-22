@@ -12,6 +12,7 @@ use anyhow::{Context, Result};
 use awpy::{EventDatasetSelection, Parser, Round};
 use serde::{Deserialize, Serialize};
 
+pub mod angles;
 pub mod crosshair;
 pub mod duels;
 pub mod economy;
@@ -34,7 +35,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 15;
+pub const ANALYSIS_VERSION: i32 = 18;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -201,10 +202,12 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         .iter()
         .map(|r| (r.freeze_end_tick.or(r.start_tick).unwrap_or(r.end_tick), r.end_tick))
         .collect();
-    let sightings = match &mesh {
-        Some(mesh) => engagements::sightings(&frames, mesh, &smokes, &live_windows, tickrate),
+    let lines = match &mesh {
+        Some(mesh) => engagements::lines(&frames, mesh, &smokes, &live_windows),
         None => Vec::new(),
     };
+    let sightings = engagements::sightings(&lines, tickrate);
+    let contacts = angles::contacts(&lines, tickrate);
     let metric_inputs = metrics::Inputs {
         tickrate,
         kills: &events.kills,
@@ -212,6 +215,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         blinds: &events.blinds,
         shots: &events.shots,
         sightings: &sightings,
+        contacts: &contacts,
         live_windows: &live_windows,
         snapshots: &snapshots,
     };
@@ -256,6 +260,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         bomb: &events.bomb,
         snapshots: &snapshots,
         sightings: &sightings,
+        contacts: &contacts,
         frames: &frames,
         places: &places,
     };

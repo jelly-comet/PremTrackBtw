@@ -56,6 +56,13 @@ pub struct Sighting {
     pub distance: f32,
 }
 
+impl Sighting {
+    /// Whether the target is within the observer's field of view.
+    pub(crate) fn on_screen(&self) -> bool {
+        self.yaw_off <= HALF_FOV_YAW && self.pitch_below.abs() <= HALF_FOV_PITCH
+    }
+}
+
 /// Compact per-tick state of one player, as needed for line of sight.
 #[derive(Debug, Clone, Copy)]
 pub struct Pawn {
@@ -201,14 +208,20 @@ pub fn frames(parser: &Parser) -> Result<(Vec<Frame>, Vec<String>)> {
     Ok((out, places))
 }
 
-/// Every [`Sighting`] during the live windows, in tick order.
-pub fn sightings(
-    frames: &[Frame],
+/// One live frame, with the `(observer, target)` index pairs of enemies who
+/// have a clear line to each other in it, whether they are looking or not.
+pub struct Lines<'a> {
+    pub frame: &'a Frame,
+    pub pairs: Vec<(usize, usize)>,
+}
+
+/// Who has a clear line to whom in every frame of the live windows, in tick order.
+pub fn lines<'a>(
+    frames: &'a [Frame],
     mesh: &VisibilityMesh,
     smokes: &[Smoke],
     live_windows: &[(i32, i32)],
-    tickrate: f32,
-) -> Vec<Sighting> {
+) -> Vec<Lines<'a>> {
     let live: Vec<&Frame> = frames
         .iter()
         .filter(|f| live_windows.iter().any(|&(a, b)| f.tick >= a && f.tick <= b))
@@ -217,30 +230,36 @@ pub fn sightings(
     // Ray casting dominates the cost, so split frames across threads.
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let chunk = live.len().div_ceil(threads).max(1);
-    let visible: Vec<Vec<(usize, usize)>> = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
         let handles: Vec<_> = live
             .chunks(chunk)
             .map(|frames| {
                 scope.spawn(move || {
-                    frames.iter().map(|f| visible_pairs(f, mesh, smokes)).collect::<Vec<_>>()
+                    frames
+                        .iter()
+                        .map(|f| Lines { frame: f, pairs: visible_pairs(f, mesh, smokes) })
+                        .collect::<Vec<_>>()
                 })
             })
             .collect();
         handles.into_iter().flat_map(|h| h.join().expect("ray thread panicked")).collect()
-    });
+    })
+}
 
+/// Every [`Sighting`] in `lines`, in tick order.
+pub fn sightings(lines: &[Lines], tickrate: f32) -> Vec<Sighting> {
     let reengage = (REENGAGE_SECONDS * tickrate).round() as i32;
     let mut last_seen: HashMap<(u64, u64), i32> = HashMap::new();
     // Where in `out` each pair's latest sighting is.
     let mut latest: HashMap<(u64, u64), usize> = HashMap::new();
     let mut out: Vec<Sighting> = Vec::new();
-    for (frame, pairs) in live.iter().zip(visible) {
-        for (o, t) in pairs {
+    for Lines { frame, pairs } in lines {
+        for &(o, t) in pairs {
             let (observer, target) = (&frame.pawns[o], &frame.pawns[t]);
             // Only enemies on the observer's screen count as seen, so turning
             // onto an enemy who was already in line of sight starts a sighting.
             let s = sighting(frame.tick, observer, target);
-            if s.yaw_off > HALF_FOV_YAW || s.pitch_below.abs() > HALF_FOV_PITCH {
+            if !s.on_screen() {
                 continue;
             }
             let pair = (observer.steamid, target.steamid);
@@ -308,7 +327,7 @@ fn segment_hits_sphere(a: [f32; 3], b: [f32; 3], center: [f32; 3], radius: f32) 
     d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= radius * radius
 }
 
-fn sighting(tick: i32, observer: &Pawn, target: &Pawn) -> Sighting {
+pub(crate) fn sighting(tick: i32, observer: &Pawn, target: &Pawn) -> Sighting {
     let d = [
         target.eye[0] - observer.eye[0],
         target.eye[1] - observer.eye[1],
@@ -380,6 +399,10 @@ mod tests {
         }
     }
 
+    fn seen(frames: &[Frame], mesh: &VisibilityMesh, smokes: &[Smoke]) -> Vec<Sighting> {
+        sightings(&lines(frames, mesh, smokes, &[(0, 100)]), 64.0)
+    }
+
     #[test]
     fn looking_straight_at_the_head_is_zero_error() {
         let me = pawn(1, 2, [0.0, 0.0, 64.0], 0.0, 90.0);
@@ -418,19 +441,19 @@ mod tests {
             Frame { tick: 0, pawns: vec![a, hidden] },
             Frame { tick: 2, pawns: vec![a, exposed] },
         ];
-        let s = sightings(&frames, &mesh, &[], &[(0, 100)], 64.0);
+        let s = seen(&frames, &mesh, &[]);
         assert_eq!(s.len(), 2, "both see each other once the wall is passed: {s:?}");
         assert!(s.iter().all(|s| s.tick == 2));
 
         // Same, but a smoke sits between them when they would meet.
         let smoke_between = smoke(0, 100, [0.0, 150.0, -10.0]);
-        let s = sightings(&frames, &mesh, &[smoke_between], &[(0, 100)], 64.0);
+        let s = seen(&frames, &mesh, &[smoke_between]);
         assert!(s.is_empty(), "smoke blocks: {s:?}");
 
         // Teammates are never sightings.
         let mate = pawn(3, 2, [200.0, 300.0, 50.0], 0.0, 180.0);
         let frames = vec![Frame { tick: 2, pawns: vec![a, mate] }];
-        assert!(sightings(&frames, &mesh, &[], &[(0, 100)], 64.0).is_empty());
+        assert!(seen(&frames, &mesh, &[]).is_empty());
     }
 
     #[test]
@@ -439,7 +462,7 @@ mod tests {
         let me = pawn(1, 2, [-200.0, 300.0, 50.0], 0.0, 180.0); // looking away (−x)
         let enemy = pawn(2, 3, [200.0, 300.0, 50.0], 0.0, 0.0); // looking away too (+x)
         let frames = vec![Frame { tick: 0, pawns: vec![me, enemy] }];
-        assert!(sightings(&frames, &mesh, &[], &[(0, 100)], 64.0).is_empty());
+        assert!(seen(&frames, &mesh, &[]).is_empty());
 
         // Turning around onto that enemy starts a sighting, with the error at that moment.
         let turned = pawn(1, 2, [-200.0, 300.0, 50.0], 0.0, 30.0);
@@ -447,7 +470,7 @@ mod tests {
             Frame { tick: 0, pawns: vec![me, enemy] },
             Frame { tick: 2, pawns: vec![turned, enemy] },
         ];
-        let s = sightings(&frames, &mesh, &[], &[(0, 100)], 64.0);
+        let s = seen(&frames, &mesh, &[]);
         assert_eq!(s.len(), 1);
         assert!((s[0].angle - 30.0).abs() < 0.01);
 
@@ -459,7 +482,7 @@ mod tests {
             Frame { tick: 4, pawns: vec![facing, enemy_hidden] },
             Frame { tick: 10, pawns: vec![facing, enemy] },
         ];
-        let mine: Vec<_> = sightings(&frames, &mesh, &[], &[(0, 100)], 64.0)
+        let mine: Vec<_> = seen(&frames, &mesh, &[])
             .into_iter()
             .filter(|s| s.observer == 1)
             .collect();

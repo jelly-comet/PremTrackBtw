@@ -3,7 +3,7 @@
 //! place names (`m_szLastPlaceName`), the names demos give for where a player
 //! stood, so a death looks its place up exactly. And about each automatic
 //! gun: how its spray moves and how to control it. And about the game as a
-//! whole: the economy, the roles in a team, and tactics.
+//! whole: the economy, the roles in a team, tactics, and how angles work.
 //!
 //! The guides are written by hand in `knowledge/<map>.toml`,
 //! `knowledge/sprays.toml` and `knowledge/game.toml` and built into the
@@ -56,7 +56,7 @@ pub fn spray(weapon: &str) -> Option<SprayGuide> {
 }
 
 /// How the game is played beyond any one map: the economy, the roles in a
-/// team, and tactics.
+/// team, tactics, and how angles work.
 const GAME: &str = include_str!("../knowledge/game.toml");
 
 
@@ -86,12 +86,13 @@ struct GameGuide {
     economy: BTreeMap<String, Topic>,
     roles: BTreeMap<String, Topic>,
     tactics: BTreeMap<String, Topic>,
+    angles: BTreeMap<String, Topic>,
 }
 
 impl GameGuide {
     /// Each part's heading and topics, in reading order.
-    fn parts(&self) -> [(&'static str, &BTreeMap<String, Topic>); 3] {
-        [("Economy", &self.economy), ("Roles", &self.roles), ("Tactics", &self.tactics)]
+    fn parts(&self) -> [(&'static str, &BTreeMap<String, Topic>); 4] {
+        [("Economy", &self.economy), ("Roles", &self.roles), ("Tactics", &self.tactics), ("Angles", &self.angles)]
     }
 }
 
@@ -119,8 +120,8 @@ fn game_guide() -> &'static GameGuide {
 }
 
 /// Says what the game guide is for, ahead of it: it goes and stays with the guide.
-const GAME_INTRO: &str = "How the game is played in general: the economy, the roles players take and \
-the tactics teams use. Use it for advice, but name a role or tactic for this match only where the \
+const GAME_INTRO: &str = "How the game is played in general: the economy, the roles players take, \
+the tactics teams use and how angles work. Use it for advice, but name a role or tactic for this match only where the \
 facts show it (an entry fragger takes many opening duels, an AWPer gets AWP kills): you can't know \
 what the team called or who played where.";
 
@@ -183,17 +184,33 @@ pub struct Angle {
     pub to: String,
     /// What it means for the player shot.
     pub note: String,
+    /// How a player on each side holds this line, standing in `from`.
+    pub t: Option<String>,
+    pub ct: Option<String>,
+}
+
+/// The text for a player of `side` (`T` or `CT`).
+fn for_side<'a>(side: &str, t: &'a Option<String>, ct: &'a Option<String>) -> Option<&'a str> {
+    match side {
+        "T" => t.as_deref(),
+        "CT" => ct.as_deref(),
+        _ => None,
+    }
 }
 
 impl MapGuide {
     /// The advice for a player of `side` (`T` or `CT`) in `place`.
     pub fn advice(&self, place: &str, side: &str) -> Option<&str> {
         let place = self.places.get(place)?;
-        match side {
-            "T" => place.t.as_deref(),
-            "CT" => place.ct.as_deref(),
-            _ => None,
-        }
+        for_side(side, &place.t, &place.ct)
+    }
+
+    /// The lines a player of `side` holds from `place`: onto where, and how.
+    pub fn holds(&self, place: &str, side: &str) -> impl Iterator<Item = (&str, &str)> {
+        self.angles
+            .iter()
+            .filter(move |a| a.from == place)
+            .filter_map(move |a| Some((a.to.as_str(), for_side(side, &a.t, &a.ct)?)))
     }
 
     /// What it means to be shot in `to` from `from`.
@@ -284,10 +301,22 @@ mod tests {
     }
 
     #[test]
+    fn each_angle_has_one_note() {
+        for (map, guide) in all() {
+            let mut lines: Vec<_> = guide.angles.iter().map(|a| (&a.from, &a.to)).collect();
+            lines.sort();
+            for pair in lines.windows(2) {
+                assert_ne!(pair[0], pair[1], "{map}: only the first note would be read");
+            }
+        }
+    }
+
+    #[test]
     fn guides_hold_no_numbers() {
         for (map, guide) in all() {
             let place_texts = guide.places.values().flat_map(|p| [Some(&p.what), p.t.as_ref(), p.ct.as_ref()]).flatten();
-            let texts = [&guide.summary].into_iter().chain(place_texts).chain(guide.angles.iter().map(|a| &a.note));
+            let texts = [&guide.summary].into_iter().chain(place_texts)
+                .chain(guide.angles.iter().flat_map(|a| [Some(&a.note), a.t.as_ref(), a.ct.as_ref()]).flatten());
             for text in texts {
                 assert_no_number(map, text);
             }
@@ -332,7 +361,7 @@ mod tests {
         // Everything the guide says, names and the intro included.
         let text = game_text();
         assert_no_number("the game guide", &text);
-        assert!(text.contains("## Economy") && text.contains("Anchor: ") && text.contains(" As CT: "));
+        assert!(text.contains("## Economy") && text.contains("## Angles") && text.contains("Anchor: ") && text.contains(" As CT: "));
     }
 
     #[test]
@@ -354,6 +383,8 @@ mod tests {
         assert!(mirage.advice("Palace Interior", "spectator").is_none());
         assert!(mirage.angle("Snipers Nest", "Top of Mid").is_some());
         assert!(mirage.angle("Top of Mid", "TSpawn").is_none());
+        assert!(mirage.holds("Snipers Nest", "CT").any(|(to, _)| to == "Top of Mid"));
+        assert_eq!(mirage.holds("Snipers Nest", "T").count(), 0, "a CT spot");
         assert!(guide("de_nowhere").is_none());
         for map in ["de_ancient", "de_anubis", "de_cache", "de_dust2", "de_inferno", "de_nuke"] {
             assert!(guide(map).is_some_and(|g| g.places.contains_key("Bombsite A")), "{map}");
