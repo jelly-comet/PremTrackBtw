@@ -948,7 +948,7 @@ fn sidebar_row(title: &str, icon: &str, size: i32) -> gtk::ListBoxRow {
     gtk::ListBoxRow::builder().child(&content).build()
 }
 
-const SYNC_ICON: &str = "emblem-synchronizing-symbolic";
+const SYNC_ICON: &str = "view-refresh-symbolic";
 const SYNC_TOOLTIP: &str = "Sync: new matches from Steam (Ctrl+S)";
 
 /// An earlier version showed the player picked in the app, `picked`. Now the
