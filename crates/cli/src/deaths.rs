@@ -60,10 +60,17 @@ pub fn metres(units: f32) -> f32 {
     units / UNITS_PER_METRE
 }
 
-/// `0:42` for seconds into the round.
+/// `0:42` for seconds into the round: counting up, unlike the game's clock
+/// ([`cs2_analysis::replay::Clock`]).
 pub fn clock(seconds: f32) -> String {
     let s = seconds.round() as i32;
     format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// The seconds into the round a [`clock`] text stands for.
+pub fn parse_clock(time: &str) -> Option<f32> {
+    let (m, s) = time.trim().split_once(':')?;
+    Some(m.parse::<f32>().ok()? * 60.0 + s.parse::<f32>().ok()?)
 }
 
 /// "ak47, headshot, through smoke, 14 m".
@@ -353,6 +360,13 @@ mod tests {
             killer_saw_seconds: Some(1.0),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn clocks_read_as_minutes_and_seconds() {
+        assert_eq!(parse_clock("0:25"), Some(25.0));
+        assert_eq!(parse_clock("1:05"), Some(65.0));
+        assert_eq!(parse_clock("25"), None);
     }
 
     #[test]

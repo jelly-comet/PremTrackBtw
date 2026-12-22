@@ -800,7 +800,7 @@ mod tests {
         }
         deaths.push(death(me, 1, "T", "Ramp", "Bombsite A"));
         deaths.push(Death { teamkill: true, ..death(2, me, "T", "TSpawn", "TSpawn") });
-        let timeline = Timeline { rounds: vec![round(1, "T", "T"), round(2, "T", "CT"), round(13, "CT", "CT")], deaths };
+        let timeline = Timeline { rounds: vec![round(1, "T", "T"), round(2, "T", "CT"), round(13, "CT", "CT")], deaths, ..Default::default() };
         let mut record = MapRecord::default();
         let mut places = Default::default();
         count_sides(&timeline, me, &mut record, &mut places);

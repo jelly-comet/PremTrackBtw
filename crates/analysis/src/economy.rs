@@ -264,7 +264,7 @@ impl Format {
     /// swap sides into a pistol round: after 12 rounds in Premier, after 8
     /// in Wingman. A match that ended before half time is taken as MR12.
     pub fn of(timeline: &Timeline) -> Format {
-        let trusted = timeline.rounds.iter().find(|r| r.number == 1).is_none_or(looks_like_pistol);
+        let trusted = timeline.round(1).is_none_or(looks_like_pistol);
         if !trusted {
             return Format { half: None };
         }
@@ -487,7 +487,7 @@ mod tests {
     }
 
     fn only(r: RoundInfo) -> RoundBuy {
-        let t = Timeline { rounds: vec![r], deaths: vec![] };
+        let t = Timeline { rounds: vec![r], ..Default::default() };
         rounds(&t, 1).expect("buys recorded").remove(0)
     }
 
@@ -537,13 +537,13 @@ mod tests {
         rounds.extend((2..=8).map(|n| round(n, me(), [4000; 4], "T")));
         rounds.push(swapped(pistol(round(9, me(), [800; 4], "T"))));
         rounds.push(swapped(round(10, me(), [4000; 4], "T")));
-        let t = Timeline { rounds, deaths: vec![] };
+        let t = Timeline { rounds, ..Default::default() };
         let f = Format::of(&t);
         assert_eq!(f, Format { half: Some(8) });
         assert!(f.is_half_end(8) && f.is_pistol(&t.rounds[8]) && !f.is_pistol(&t.rounds[9]));
         assert_eq!(f.rounds_to_win(5), Some(9));
         // No swap seen: Premier's halves.
-        assert_eq!(Format::of(&Timeline { rounds: t.rounds[..8].to_vec(), deaths: vec![] }), Format { half: Some(HALF) });
+        assert_eq!(Format::of(&Timeline { rounds: t.rounds[..8].to_vec(), ..Default::default() }), Format { half: Some(HALF) });
     }
 
     #[test]
@@ -552,7 +552,7 @@ mod tests {
         let mut rounds = vec![round(1, player(1, "T", 4400, 7000, 2600), [4000, 4000, 4000, 1500], "T")];
         rounds.extend((2..=12).map(|n| round(n, player(1, "T", 4400, 7000, 2600), [4000, 4000, 4000, 1500], "T")));
         rounds.push(pistol(round(13, player(1, "T", 800, 800, 0), [800; 4], "T")));
-        let t = Timeline { rounds, deaths: vec![] };
+        let t = Timeline { rounds, ..Default::default() };
         assert_eq!(Format::of(&t), Format { half: None });
         let buys = rounds_of(&t);
         assert_eq!(buys[0].buy, Buy::Full, "round 1 isn't taken for a pistol round");
@@ -625,7 +625,7 @@ mod tests {
         rounds[0] = pistol(rounds[0].clone());
         rounds[12] = pistol(rounds[12].clone());
         rounds.push(round(15, player(1, "T", 1200, 4000, 2800), [1000, 900, 800, 1000], "CT"));
-        let t = Timeline { rounds, deaths: vec![] };
+        let t = Timeline { rounds, ..Default::default() };
         let buys = super::rounds(&t, 1).expect("buys");
         assert_eq!(kinds(&buys[14]), [MistakeKind::KeptMoney]);
         assert!(buys[14].mistakes[0].detail.contains("match point"));
@@ -655,7 +655,7 @@ mod tests {
     fn old_timelines_have_no_buys() {
         let mut r = round(3, player(1, "T", 4000, 4000, 0), [4000; 4], "T");
         r.players.iter_mut().for_each(|p| p.loadout = None);
-        assert_eq!(rounds(&Timeline { rounds: vec![r], deaths: vec![] }, 1), None);
+        assert_eq!(rounds(&Timeline { rounds: vec![r], ..Default::default() }, 1), None);
     }
 
     #[test]

@@ -154,8 +154,8 @@ pub struct App {
     summary: RefCell<Option<Rc<Summary>>>,
     /// The skills report and the number of matches it is for, read once per reload.
     skills: RefCell<Option<(usize, Rc<cs2_cli::skills::Report>)>>,
-    /// The trend charts' reference line, read once per reload.
-    reference: RefCell<Option<Rc<Option<data::Group>>>>,
+    /// The other players in your matches, read once per reload.
+    reference: RefCell<Option<Rc<data::Group>>>,
     /// Opening duels and clutches in each match of the summary they were
     /// read for, read once per reload.
     duels: RefCell<Option<(Rc<Summary>, Rc<Vec<cs2_analysis::duels::Duels>>)>>,
@@ -749,8 +749,8 @@ impl App {
         Ok(r)
     }
 
-    /// The trend charts' reference line, read once per reload.
-    pub async fn reference(&self) -> Result<Rc<Option<data::Group>>> {
+    /// The other players in your matches, read once per reload.
+    pub async fn reference(&self) -> Result<Rc<data::Group>> {
         let steamid = self.require_player()?;
         if let Some(g) = self.reference.borrow().as_ref() {
             return Ok(g.clone());
@@ -780,7 +780,6 @@ impl App {
         Ok(d)
     }
 
-    /// Show one match, with every player's numbers.
     /// Call `handler` whenever the installed models or the AI settings may
     /// have changed, for as long as it returns true.
     pub fn on_models_changed(&self, handler: impl Fn() -> bool + 'static) {
@@ -805,6 +804,7 @@ impl App {
         Ok(ModelInUse(Rc::downgrade(self)))
     }
 
+    /// Show one match, with every player's numbers.
     pub fn open_match(self: &Rc<Self>, id: i64) {
         let page = pages::match_detail::page(self.clone(), id);
         self.nav.push(&page);
@@ -833,8 +833,9 @@ fn sidebar_row(title: &str, icon: &str, size: i32) -> gtk::ListBoxRow {
     gtk::ListBoxRow::builder().child(&content).build()
 }
 
-/// Run `f` on a worker thread, so the window stays responsive.
 const SYNC_ICON: &str = "emblem-synchronizing-symbolic";
+const SYNC_TOOLTIP: &str = "Sync: new matches from Steam (Ctrl+S)";
+
 /// An earlier version showed the player picked in the app, `picked`. Now the
 /// app shows your own account: when nothing else says which that is, it is
 /// the one picked, written to `fetch.toml` like the SteamID64 under
@@ -853,8 +854,6 @@ fn carry_over_player(picked: u64) -> Option<String> {
         None => None,
     }
 }
-
-const SYNC_TOOLTIP: &str = "Sync: new matches from Steam (Ctrl+S)";
 
 /// A sync's step, under the sidebar's title: short, because the sidebar is
 /// narrow.
@@ -934,6 +933,7 @@ fn sync_report(synced: &Synced) -> Vec<String> {
     lines
 }
 
+/// Run `f` on a worker thread, so the window stays responsive.
 pub async fn background<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     gio::spawn_blocking(f).await.map_err(|_| anyhow!("the database read crashed"))?
 }

@@ -2,10 +2,8 @@
 //! view, shots, grenades, smokes, fires, kills and the bomb, with play, pause
 //! and a timeline. Opened from a review's "Rewatch in the demo" list, at a
 //! moment, or from a match page, round by round. It can copy console
-//! commands that play the same moment in CS2 and, for a Valve match opened
-//! from its page, open the match in CS2 from its share code. "Explain" has
-//! the model on this computer tell what happened in the round and what
-//! decided it, under the map.
+//! commands that play the same moment in CS2. "Explain" has the model on this
+//! computer tell what happened in the round and what decided it, under the map.
 
 use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
@@ -16,7 +14,8 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use anyhow::{Context, Result};
-use cs2_analysis::replay::{self, BombAction, Clock, GrenadeKind, Replay, Side, State};
+use cs2_analysis::replay::{self, BombAction, GrenadeKind, Replay, Side, State};
+use cs2_cli::deaths::parse_clock;
 use cs2_cli::explain::{self, Explanation};
 use cs2_cli::maps::Radar;
 use gtk::{cairo, gdk, glib, pango};
@@ -44,6 +43,7 @@ const EXPLANATION_HEIGHT: i32 = 320;
 const LOAD_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// What a "Rewatch" row asks to see.
+#[derive(Clone)]
 pub struct Moment {
     pub match_id: i64,
     /// Whose review it is: drawn larger, and followed in CS2.
@@ -64,26 +64,23 @@ pub struct Match {
     pub rounds: i32,
     /// The match page's title: map and score.
     pub title: String,
-    /// For a Valve match: CS2 can download and play it from this.
-    pub share_code: Option<String>,
 }
 
 /// Open the replay at a review's moment.
 pub fn open(app: &Rc<App>, parent: &impl IsA<gtk::Widget>, moment: Moment) {
     let title = format!("Round {}", moment.round);
-    let shell = Shell::open(app, parent, moment.match_id, moment.steamid, &title, None, None);
+    let shell = Shell::open(app, parent, moment.match_id, moment.steamid, &title, None);
     shell.title.set_subtitle("Loading the demo…");
     shell.load(moment.round, &moment.time, &moment.why);
 }
 
-/// Open the replay of a match at its first round, with a round picker and,
-/// for a Valve match, a button that watches it in CS2.
+/// Open the replay of a match at its first round, with a round picker.
 pub fn open_match(app: &Rc<App>, parent: &impl IsA<gtk::Widget>, m: Match) {
     let names: Vec<String> = (1..=m.rounds.max(1)).map(|r| format!("Round {r}")).collect();
     let rounds = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
     rounds.set_tooltip_text(Some("Round to watch (Page Up, Page Down)"));
     rounds.set_valign(gtk::Align::Center);
-    let shell = Shell::open(app, parent, m.match_id, m.steamid, &m.title, Some(rounds.clone()), m.share_code);
+    let shell = Shell::open(app, parent, m.match_id, m.steamid, &m.title, Some(rounds.clone()));
     let s = Rc::downgrade(&shell);
     rounds.connect_selected_notify(move |d| {
         if let Some(s) = s.upgrade() {
@@ -131,7 +128,6 @@ impl Shell {
         steamid: u64,
         title: &str,
         rounds: Option<gtk::DropDown>,
-        share_code: Option<String>,
     ) -> Rc<Self> {
         let window_title = adw::WindowTitle::new(title, "");
         let header = adw::HeaderBar::builder().title_widget(&window_title).build();
@@ -145,24 +141,6 @@ impl Shell {
             .tooltip_text("What happened in this round, what decided it and what you could have done")
             .build();
         header.pack_end(&explain);
-        if let Some(code) = share_code {
-            // Needs nothing from the demo here, so it works whatever a round's load does.
-            let watch = gtk::Button::builder()
-                .child(&adw::ButtonContent::builder().icon_name("media-playback-start-symbolic").label("Watch in CS2").build())
-                .tooltip_text("Open CS2, which downloads this match and plays it from the start")
-                .build();
-            let title = window_title.clone();
-            watch.connect_clicked(move |button| {
-                let title = title.clone();
-                ui::launch_uri(button, &cs2_cli::cs2::watch_link(&code), move |r| {
-                    title.set_subtitle(match r {
-                        Ok(()) => "Opening CS2: it downloads the match, then plays it",
-                        Err(_) => "Couldn't open Steam: is it installed?",
-                    });
-                });
-            });
-            header.pack_end(&watch);
-        }
         let bin = adw::Bin::new();
         bin.set_vexpand(true);
         let explanation = gtk::Revealer::builder().transition_type(gtk::RevealerTransitionType::SlideUp).build();
@@ -255,7 +233,7 @@ impl Shell {
                 Ok(viewer) => {
                     if s.rounds.is_none() {
                         // The review counts time from the round start; the title shows the game's clock.
-                        s.title.set_title(&format!("Round {round} at {}", round_clock(&viewer.replay, viewer.tick.get())));
+                        s.title.set_title(&format!("Round {round} at {}", viewer.replay.clock_at(viewer.tick.get())));
                     }
                     s.title.set_subtitle(&ui::map_name(&viewer.replay.map));
                     s.bin.set_child(Some(&viewer.widget(&why)));
@@ -448,25 +426,6 @@ fn explanation(shell: &Weak<Shell>, e: &Explanation) -> gtk::Widget {
     }
     content.append(&list);
     content.upcast()
-}
-
-/// "0:25" → 25 seconds.
-fn parse_clock(time: &str) -> Option<f32> {
-    let (m, s) = time.trim().split_once(':')?;
-    Some(m.parse::<f32>().ok()? * 60.0 + s.parse::<f32>().ok()?)
-}
-
-/// What CS2's round clock shows at `tick`: "1:30", or "C4 0:32" once the bomb is planted.
-fn round_clock(replay: &Replay, tick: f64) -> String {
-    match replay.clock_at(tick) {
-        Clock::Round(left) => clock(f64::from(left)),
-        Clock::Bomb(left) => format!("C4 {}", clock(f64::from(left))),
-    }
-}
-
-fn clock(seconds: f64) -> String {
-    let s = seconds.max(0.0).floor() as i64;
-    format!("{}:{:02}", s / 60, s % 60)
 }
 
 /// A map's radar images: one, or two for maps with two levels (Nuke,
@@ -770,7 +729,7 @@ impl Viewer {
         self.syncing.set(true);
         self.scale.set_value(seconds);
         self.syncing.set(false);
-        self.time.set_label(&round_clock(&self.replay, self.tick.get()));
+        self.time.set_label(&self.replay.clock_at(self.tick.get()).to_string());
         self.area.queue_draw();
     }
 
@@ -963,7 +922,7 @@ impl Viewer {
     fn overlay(&self, fonts: &pango::Context, cr: &cairo::Context, states: &[State], now: f64, w: f64) {
         let r = &self.replay;
         let alive = |side: Side| states.iter().filter(|s| r.players[usize::from(s.player)].side == side).count();
-        let mut header = format!("{} · {} T vs {} CT", round_clock(r, now), alive(Side::T), alive(Side::Ct));
+        let mut header = format!("{} · {} T vs {} CT", r.clock_at(now), alive(Side::T), alive(Side::Ct));
         if self.level.has_lower() {
             header.push_str(if self.lower.get() { " · lower level" } else { " · upper level" });
         }
@@ -1104,14 +1063,5 @@ mod tests {
         let texture = gdk::MemoryTexture::new(w, h, gdk::MemoryFormat::B8g8r8a8Premultiplied, &bytes, stride);
         texture.save_to_png(out)?;
         Ok(())
-    }
-
-    #[test]
-    fn clocks_read_and_print_as_minutes_and_seconds() {
-        assert_eq!(parse_clock("0:25"), Some(25.0));
-        assert_eq!(parse_clock("1:05"), Some(65.0));
-        assert_eq!(parse_clock("25"), None);
-        assert_eq!(clock(65.9), "1:05");
-        assert_eq!(clock(-3.0), "0:00");
     }
 }

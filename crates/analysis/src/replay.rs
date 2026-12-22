@@ -8,15 +8,56 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use awpy::datasets::{EventDatasets, Projectiles};
 use awpy::{EventDatasetSelection, Parser, Round};
+use serde::{Deserialize, Serialize};
 
 /// Sample player states every this many ticks (2 ticks ≈ 31 ms at 64 tick).
 pub const TICK_STEP: i32 = 2;
 /// Keep showing the replay this long after the round is decided.
 const AFTER_END_SECONDS: f32 = 3.0;
+
+/// How long a round's clock and a planted bomb's timer run, in seconds: the
+/// server's `mp_roundtime_defuse` and `mp_c4timer`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Timers {
+    pub round_seconds: f32,
+    pub bomb_seconds: f32,
+}
+
 /// CS2's defaults, for demos that don't record the convars: 1.92 minutes
 /// (the 1:55 on the round clock) and 40 seconds.
-const DEFAULT_ROUND_SECONDS: f32 = 115.2;
-const DEFAULT_BOMB_SECONDS: f32 = 40.0;
+impl Default for Timers {
+    fn default() -> Self {
+        Timers { round_seconds: 115.2, bomb_seconds: 40.0 }
+    }
+}
+
+impl Timers {
+    /// The timers a demo's server settings ([`Parser::convars`]) set.
+    pub fn of(convars: &[(String, String)]) -> Timers {
+        // A setting can change after warmup: the last value counts.
+        let setting = |names: &[&str]| {
+            names
+                .iter()
+                .find_map(|name| convars.iter().rev().find(|(k, _)| k == name))
+                .and_then(|(_, v)| v.trim().parse::<f32>().ok())
+                .filter(|v| *v > 0.0)
+        };
+        let default = Timers::default();
+        Timers {
+            round_seconds: setting(&["mp_roundtime_defuse", "mp_roundtime"]).map_or(default.round_seconds, |m| m * 60.0),
+            bomb_seconds: setting(&["mp_c4timer"]).unwrap_or(default.bomb_seconds),
+        }
+    }
+
+    /// The clock `seconds` into a round. `planted` is when the bomb was
+    /// planted, if it ever was, in seconds into the round.
+    pub fn clock(&self, seconds: f32, planted: Option<f32>) -> Clock {
+        match planted.filter(|p| *p <= seconds) {
+            Some(planted) => Clock::Bomb((self.bomb_seconds - (seconds - planted)).max(0.0)),
+            None => Clock::Round((self.round_seconds - seconds).max(0.0)),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -147,10 +188,8 @@ pub struct Replay {
     pub round: i32,
     /// When the round went live (freeze time ended): the round clock's zero.
     pub live_tick: i32,
-    /// Length of the round clock (`mp_roundtime_defuse`) and of the bomb
-    /// timer (`mp_c4timer`), in seconds.
-    pub round_seconds: f32,
-    pub bomb_seconds: f32,
+    /// How long the round clock and the bomb timer run.
+    pub timers: Timers,
     /// The first and last tick there are frames for: from the round going
     /// live until a few seconds after it is decided.
     pub first_tick: i32,
@@ -175,16 +214,25 @@ pub enum Clock {
     Bomb(f32),
 }
 
+/// "1:30", or "C4 0:32" once the bomb is planted.
+impl std::fmt::Display for Clock {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let (label, left) = match self {
+            Clock::Round(left) => ("", left),
+            Clock::Bomb(left) => ("C4 ", left),
+        };
+        let left = left.floor() as i32;
+        write!(f, "{label}{}:{:02}", left / 60, left % 60)
+    }
+}
+
 impl Replay {
     /// The round clock at `tick`: counting down from the round time, then
     /// from the bomb timer once the bomb is planted.
     pub fn clock_at(&self, tick: f64) -> Clock {
-        let since = |from: f64| ((tick - from) / f64::from(self.tickrate)) as f32;
-        let planted = self.bomb.iter().find(|b| b.action == BombAction::Planted && f64::from(b.tick) <= tick);
-        match planted {
-            Some(b) => Clock::Bomb((self.bomb_seconds - since(f64::from(b.tick))).max(0.0)),
-            None => Clock::Round((self.round_seconds - since(f64::from(self.live_tick))).max(0.0)),
-        }
+        let planted = self.bomb.iter().find(|b| b.action == BombAction::Planted);
+        let planted = planted.map(|b| self.seconds_at(f64::from(b.tick)) as f32);
+        self.timers.clock(self.seconds_at(tick) as f32, planted)
     }
 
     /// The tick `seconds` into the round.
@@ -288,8 +336,7 @@ pub struct Demo {
     map: String,
     tickrate: f32,
     rounds: Vec<Round>,
-    round_seconds: f32,
-    bomb_seconds: f32,
+    timers: Timers,
     events: EventDatasets,
     projectiles: Projectiles,
 }
@@ -316,17 +363,7 @@ impl Demo {
                 projectiles.context("reading grenades")?,
             ))
         })?;
-        // A setting can change after warmup: the last value counts.
-        let setting = |names: &[&str]| {
-            names
-                .iter()
-                .find_map(|name| convars.iter().rev().find(|(k, _)| k == name))
-                .and_then(|(_, v)| v.trim().parse::<f32>().ok())
-                .filter(|v| *v > 0.0)
-        };
-        let round_seconds = setting(&["mp_roundtime_defuse", "mp_roundtime"]).map_or(DEFAULT_ROUND_SECONDS, |m| m * 60.0);
-        let bomb_seconds = setting(&["mp_c4timer"]).unwrap_or(DEFAULT_BOMB_SECONDS);
-        Ok(Demo { parser, map, tickrate, rounds, round_seconds, bomb_seconds, events, projectiles })
+        Ok(Demo { parser, map, tickrate, rounds, timers: Timers::of(&convars), events, projectiles })
     }
 
     pub(crate) fn parser(&self) -> &Parser {
@@ -345,8 +382,8 @@ impl Demo {
 
     /// Read round `round`, from 1, not counting a knife round.
     pub fn round(&self, round: i32) -> Result<Replay> {
-        let Demo { parser, map, tickrate, rounds, round_seconds, bomb_seconds, events, projectiles } = self;
-        let (tickrate, round_seconds, bomb_seconds) = (*tickrate, *round_seconds, *bomb_seconds);
+        let Demo { parser, map, tickrate, rounds, timers, events, projectiles } = self;
+        let tickrate = *tickrate;
         let Some((first_tick, last_tick)) = window(rounds, round, tickrate) else {
             bail!("the demo has no round {round}");
         };
@@ -473,8 +510,7 @@ impl Demo {
             tickrate,
             round,
             live_tick: first_tick,
-            round_seconds,
-            bomb_seconds,
+            timers: *timers,
             first_tick,
             last_tick,
             players,
@@ -503,8 +539,7 @@ mod tests {
             tickrate: 64.0,
             round: 1,
             live_tick: 100,
-            round_seconds: 115.2,
-            bomb_seconds: 40.0,
+            timers: Timers::default(),
             first_tick: 100,
             last_tick: 200,
             players: vec![],
@@ -533,6 +568,26 @@ mod tests {
         assert_eq!(s[1].x, 5.0);
         assert_eq!(r.states_at(500.0)[0].x, 100.0);
         assert_eq!(r.states_at(0.0).len(), 2);
+    }
+
+    #[test]
+    fn a_time_into_the_round_reads_as_the_game_shows_it() {
+        let at = |seconds, planted| Timers::default().clock(seconds, planted).to_string();
+        assert_eq!(at(0.0, None), "1:55");
+        assert_eq!(at(23.0, None), "1:32");
+        assert_eq!(at(23.0, Some(60.0)), "1:32", "the bomb goes down later");
+        assert_eq!(at(68.0, Some(60.0)), "C4 0:32");
+        assert_eq!(at(130.0, None), "0:00", "the round was over");
+    }
+
+    #[test]
+    fn the_timers_are_the_ones_the_server_set() {
+        let convars = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+        assert_eq!(Timers::of(&[]), Timers::default());
+        // Wingman: a minute and a half. The last value counts.
+        let wingman = Timers::of(&convars(&[("mp_roundtime_defuse", "1.92"), ("mp_roundtime_defuse", "1.5"), ("mp_c4timer", "40")]));
+        assert_eq!(wingman, Timers { round_seconds: 90.0, bomb_seconds: 40.0 });
+        assert_eq!(wingman.clock(23.0, None).to_string(), "1:07");
     }
 
     #[test]

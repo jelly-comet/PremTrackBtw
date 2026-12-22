@@ -35,7 +35,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 18;
+pub const ANALYSIS_VERSION: i32 = 19;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -149,7 +149,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         .unwrap_or_default();
 
     // Independent passes over the demo, run side by side.
-    let (inputs, (frames, places), smokes, mesh, controllers, raw_events) = std::thread::scope(|scope| {
+    let (inputs, (frames, places), smokes, mesh, controllers, raw_events, convars) = std::thread::scope(|scope| {
         let mesh = scope.spawn(|| match maps_dir {
             Some(dir) => engagements::load_mesh(dir, &map),
             None => Ok(None),
@@ -160,6 +160,8 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         let controllers = scope.spawn(|| rank::read(&parser));
         // The raw event stream, for the recoil each hit reports.
         let raw_events = scope.spawn(|| parser.events_shared());
+        // The server settings, for how long the round clock and the bomb timer run.
+        let convars = scope.spawn(|| parser.convars());
         // One decode pass for rounds, roster, and fully enriched event rows.
         let inputs = parser
             .player_stats_inputs_selected(None, EventDatasetSelection::ALL)
@@ -177,7 +179,9 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         let controllers = controllers.join().map_err(|_| join("controller"))?.ok();
         // So is the recoil the hits report: without the raw events there is no pattern.
         let raw_events = raw_events.join().map_err(|_| join("event"))?.ok();
-        anyhow::Ok((inputs, (frames, places), smokes, mesh, controllers, raw_events))
+        // And the clock: without the server settings, times stay counted from the round's start.
+        let convars = convars.join().map_err(|_| join("server settings"))?.ok();
+        anyhow::Ok((inputs, (frames, places), smokes, mesh, controllers, raw_events, convars))
     })?;
     let ranks_read = controllers.is_some();
     let rank::Controllers { ranks, mut crosshairs } = controllers.unwrap_or_default();
@@ -264,7 +268,8 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         frames: &frames,
         places: &places,
     };
-    let timeline = timeline::build(&timeline_inputs);
+    let timers = convars.as_deref().map(replay::Timers::of);
+    let timeline = timeline::Timeline { timers, ..timeline::build(&timeline_inputs) };
     let (impact, swing) = impact::compute(&timeline_inputs);
     let ratings = rating::compute(&timeline, &players.iter().map(|p| (p.steamid, &p.stats)).collect(), &impact);
     for p in &mut players {

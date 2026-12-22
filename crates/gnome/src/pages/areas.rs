@@ -141,7 +141,7 @@ pub fn render(app: Rc<App>, page: SkillPage) -> LocalFuture<Result<gtk::Widget>>
                 &["dim-label"],
             ));
         } else {
-            content.append(&trends(shown, page, reference.as_ref().as_ref()));
+            content.append(&trends(shown, page, Some(&*reference).filter(|g| g.enough)));
         }
         Ok(ui::page(&content, 1300).upcast())
     })

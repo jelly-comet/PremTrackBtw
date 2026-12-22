@@ -9,6 +9,8 @@ use adw::prelude::*;
 use cs2_analysis::PlayerReport;
 use cs2_analysis::impact::{ImpactStats, SwingEvent, SwingKind};
 use cs2_analysis::rating::{AVERAGE_IMPACT, IMPACT_PER_POINT, RatingStats};
+use cs2_analysis::replay::Timers;
+use cs2_analysis::timeline::Timeline;
 use cs2_analysis::trends::Unit;
 use cs2_cli::deaths::clock;
 use cs2_store::StoredMatch;
@@ -28,11 +30,16 @@ struct Breakdown {
     can_reanalyze: bool,
     /// Who the events name.
     names: HashMap<u64, String>,
+    /// How long the match's round clock and bomb timer run, `None` when the
+    /// match predates them.
+    timers: Option<Timers>,
+    /// When the bomb was planted, in seconds into the round, by round.
+    plants: HashMap<i32, f32>,
 }
 
 /// The round swing tile of `r`, one of `m`'s players, opening the breakdown
 /// when clicked.
-pub fn tile(r: &PlayerReport, weight: f32, m: &StoredMatch) -> gtk::Widget {
+pub fn tile(r: &PlayerReport, weight: f32, m: &StoredMatch, timeline: Option<&Timeline>) -> gtk::Widget {
     let rating = r.metrics.rating;
     let value = ui::rating_label(Some(f64::from(rating.swing)), &format!("{:.2}", rating.swing), &["value", "numeric"]);
     if r.metrics.impact.rounds == 0 {
@@ -42,13 +49,13 @@ pub fn tile(r: &PlayerReport, weight: f32, m: &StoredMatch) -> gtk::Widget {
     }
     let note = ui::styled(&format!("{:.0}% of the rating · click for what's in it", weight * 100.0), &["caption", "dim-label"]);
     let button = ui::tile_button("Round swing", &value, &note.upcast());
-    open_breakdown(&button, r, Some(weight), m);
+    open_breakdown(&button, r, Some(weight), m, timeline);
     button.upcast()
 }
 
 /// A button for the impact rating's row of `r`, one of `m`'s players, opening
 /// the breakdown. `None` when they have no impact rating.
-pub fn impact_button(r: &PlayerReport, m: &StoredMatch) -> Option<gtk::MenuButton> {
+pub fn impact_button(r: &PlayerReport, m: &StoredMatch, timeline: Option<&Timeline>) -> Option<gtk::MenuButton> {
     if r.metrics.impact.rounds == 0 {
         return None;
     }
@@ -59,20 +66,22 @@ pub fn impact_button(r: &PlayerReport, m: &StoredMatch) -> Option<gtk::MenuButto
         .build();
     // An icon alone has no name for a screen reader.
     button.update_property(&[gtk::accessible::Property::Label("Impact rating breakdown")]);
-    open_breakdown(&button, r, None, m);
+    open_breakdown(&button, r, None, m, timeline);
     Some(button)
 }
 
 /// Makes `button` open the breakdown of `r`'s round swing, or of their impact
 /// rating without the swing's `weight`.
-fn open_breakdown(button: &gtk::MenuButton, r: &PlayerReport, weight: Option<f32>, m: &StoredMatch) {
+fn open_breakdown(button: &gtk::MenuButton, r: &PlayerReport, weight: Option<f32>, m: &StoredMatch, timeline: Option<&Timeline>) {
     button.set_tooltip_text(Some("Show the kills, deaths and plants behind it"));
     let events: Option<Vec<SwingEvent>> =
         m.swing.as_ref().map(|all| all.iter().filter(|e| e.player == r.steamid).copied().collect());
     let named: Vec<u64> = events.iter().flatten().filter_map(|e| e.other).collect();
     let names = m.players.iter().filter(|p| named.contains(&p.steamid)).map(|p| (p.steamid, p.name.clone())).collect();
+    let plants = timeline.iter().flat_map(|t| &t.rounds).filter_map(|r| Some((r.number, r.bomb_planted?))).collect();
     let (impact, rating) = (r.metrics.impact, r.metrics.rating);
-    let data = Breakdown { impact, rating, weight, events, can_reanalyze: m.can_reanalyze, names };
+    let timers = timeline.and_then(|t| t.timers);
+    let data = Breakdown { impact, rating, weight, events, can_reanalyze: m.can_reanalyze, names, timers, plants };
 
     // Built when first opened: a long match has a few hundred rows.
     button.set_create_popup_func(move |button| {
@@ -200,7 +209,7 @@ fn breakdown(d: &Breakdown) -> gtk::Widget {
                 .hscrollbar_policy(gtk::PolicyType::Never)
                 .propagate_natural_height(true)
                 .max_content_height(380)
-                .child(&rounds(events, &d.names))
+                .child(&rounds(events, d))
                 .build();
             b.append(&scroller);
             let listed = events.chunk_by(|a, e| a.round == e.round).count();
@@ -215,7 +224,7 @@ fn breakdown(d: &Breakdown) -> gtk::Widget {
 }
 
 /// The events grouped by round, each round with its sum.
-fn rounds(events: &[SwingEvent], names: &HashMap<u64, String>) -> gtk::Widget {
+fn rounds(events: &[SwingEvent], d: &Breakdown) -> gtk::Widget {
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
     list.add_css_class("boxed-list");
     for these in events.chunk_by(|a, e| a.round == e.round) {
@@ -227,15 +236,15 @@ fn rounds(events: &[SwingEvent], names: &HashMap<u64, String>) -> gtk::Widget {
         let sum: f32 = these.iter().map(|e| e.change).sum();
         b.append(&line(&format!("Round {}", these[0].round), &points(sum, &["heading"])));
         for e in these {
-            b.append(&event_row(e, names));
+            b.append(&event_row(e, d));
         }
         list.append(&gtk::ListBoxRow::builder().child(&b).activatable(false).build());
     }
     list.upcast()
 }
 
-fn event_row(e: &SwingEvent, names: &HashMap<u64, String>) -> gtk::Box {
-    let name = || e.other.and_then(|id| names.get(&id)).map_or("someone", String::as_str);
+fn event_row(e: &SwingEvent, d: &Breakdown) -> gtk::Box {
+    let name = || e.other.and_then(|id| d.names.get(&id)).map_or("someone", String::as_str);
     let what = match e.kind {
         SwingKind::Kill if e.killed && e.share >= 0.995 => format!("Killed {}", name()),
         SwingKind::Kill if e.killed => format!("Killed {}, {:.0}% of the damage", name(), 100.0 * e.share),
@@ -246,7 +255,14 @@ fn event_row(e: &SwingEvent, names: &HashMap<u64, String>) -> gtk::Box {
         SwingKind::TeamKill => format!("Killed teammate {}", name()),
         SwingKind::Plant => "Planted the bomb".to_string(),
     };
-    let mut situation = format!("{} · {}v{} before", clock(e.seconds.max(0.0)), e.alive.0, e.alive.1);
+    let seconds = e.seconds.max(0.0);
+    let time = match d.timers {
+        // The plant itself is still on the round's clock, not the bomb's.
+        Some(timers) => timers.clock(seconds, d.plants.get(&e.round).copied().filter(|_| e.planted)).to_string(),
+        // No game's clock without its timers: the time since the round began.
+        None => clock(seconds),
+    };
+    let mut situation = format!("{time} · {}v{} before", e.alive.0, e.alive.1);
     if e.planted {
         situation.push_str(", bomb down");
     }
