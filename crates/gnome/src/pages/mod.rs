@@ -125,15 +125,19 @@ pub fn match_row(row: &MatchRow) -> gtk::ListBoxRow {
     title.append(&names);
 
     // Every row has both boxes, as wide empty as filled, so rows line up:
-    // a placement match has no rating yet, and an old one no average.
-    let mine = r.rank.and_then(|rank| Some((rank, rank.premier()?)));
+    // matches saved before ranks were read have neither.
     let yours = ui::hbox(6);
     // Wider than "−1234" whether or not there is a change.
-    let change = match mine {
-        Some((rank, mine)) => {
-            yours.set_tooltip_text(Some("Your Premier rating after this match, and what you won or lost in it"));
-            yours.append(&ui::premier_badge(mine));
-            rank.change().map_or_else(|| ui::styled("", &[]), ui::premier_change)
+    let change = match row.standing {
+        Some(standing) => {
+            let mut about = ui::standing_note(standing)
+                .unwrap_or_else(|| "Your Premier rating after this match, and what you won or lost in it".into());
+            if r.rank.is_some_and(|rank| rank.earlier_season) {
+                about.push_str(" (an earlier season)");
+            }
+            yours.set_tooltip_text(Some(&about));
+            yours.append(&ui::standing_badge(standing));
+            r.rank.and_then(|rank| rank.change()).map_or_else(|| ui::styled("", &[]), ui::premier_change)
         }
         None => {
             yours.append(&ui::premier_blank());

@@ -19,7 +19,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
         let titles = ui::vbox(2);
         titles.set_hexpand(true);
         titles.append(&ui::styled("Matches", &["title-1"]));
-        titles.append(&ui::styled(&format!("{} matches for {}", s.matches.len(), s.name), &["dim-label"]));
+        titles.append(&ui::styled(&ui::plural(s.matches.len(), "match", "matches"), &["dim-label"]));
         head.append(&titles);
 
         let mut maps: Vec<String> = s.matches.iter().map(|m| map_name(&m.m.map)).collect();

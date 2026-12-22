@@ -17,7 +17,7 @@ demos' new place; the install script removes the old `cs2a` programs and launche
 cargo install --path crates/cli            # installs the `prem-track-btw` command
 cargo install --path crates/gnome          # optional: the `prem-track-gui` desktop app (needs GTK 4 and libadwaita)
                                            # both build llama.cpp for AI reviews; see "AI review"
-prem-track-btw maps update                 # one-time: map meshes for line-of-sight metrics, radars for replays (~50 MB)
+prem-track-btw maps update                 # map meshes for line-of-sight metrics, radars for replays (~50 MB the first time)
 
 prem-track-btw analyze                     # newest demo in your CS2 replays folder (saved to history)
 prem-track-btw analyze path/to/match.dem   # a specific demo
@@ -43,8 +43,10 @@ prem-track-btw compare --vs donk           # vs one player's stored matches
 
 ```
 
-If you don't pass `--player`, the report is for the Steam account logged in on
-this machine (read from `loginusers.vdf`).
+If you don't pass `--player`, every command reports on your own account, the same
+one the app shows: the `steam_id` in `fetch.toml` (**Preferences → Steam** in the
+app), or else the Steam account logged in on this machine (read from
+`loginusers.vdf`).
 
 ## Match history
 
@@ -372,8 +374,8 @@ a bottom tab bar in narrow windows. Its tabs:
   average of the last 5 matches at each point, dots are single
   matches (win rate has a win/loss strip). Hover for a match's values. The
   dashed line is the average of the other players in your matches.
-- **Compare:** your recent matches next to the players in your matches, or
-  one player, with a dot per baseline on each row.
+- **Compare:** your recent matches next to the other players in your
+  matches, with a dot for each on every row.
 - **Coaching:** the coach's **report** with your goals (**Track** makes a
   priority one), questions to **ask** about your matches, and your
   **profile**, which full reviews read. Rounds the coach names open in the
@@ -391,11 +393,12 @@ you watch the same moment through your own eyes. **Explain** has the model
 tell what happened in the round, under the map; clicking the turning point or
 a piece of advice jumps to it.
 Radar images come from awpy-data (`images.zip`, ~3 MB) and are downloaded the
-first time you open a replay, or with `prem-track-btw maps update`.
+first time you open a replay, by Sync, or with `prem-track-btw maps update`.
 
 The **Sync** button in the header (Ctrl+S) does what `prem-track-btw fetch` does from the
 app: it downloads your new matchmaking demos, analyzes them, analyzes saved
-matches again if an update changed the analysis. It never asks for your Steam password: if the
+matches again if an update changed the analysis. It also downloads the data of new and changed
+maps, as `prem-track-btw maps update` does. It never asks for your Steam password: if the
 saved login has expired, log in again under Preferences → Steam. While CS2 is
 running it fetches nothing, because fetching logs your account in and
 could drop you from a match, and it leaves saved matches for the next sync,
@@ -403,8 +406,10 @@ because analyzing them all again takes every core for minutes. When fetching fai
 network), saved matches are still brought up to date. A demo the new analysis
 can't read is left alone until the analysis changes again.
 
-The player button at the top left (Ctrl+P) switches to anyone in your
-database. Matches added by `prem-track-btw fetch` or `prem-track-btw import` show up in the
+The app shows the matches of your Steam account: the SteamID64 under
+Preferences → Steam, or else the account logged in to Steam on this computer.
+It goes by that ID, so you can change your Steam name whenever you like.
+Matches added by `prem-track-btw fetch` or `prem-track-btw import` show up in the
 open app by themselves, a moment after they are saved. It reads `PREMTRACK_DB` like the CLI
 and remembers its choices in `~/.config/prem-track-btw/app.json`.
 
@@ -439,7 +444,10 @@ enemy *appears*. That comes from ray casts against each map's collision mesh,
 from awpy's data releases ([awpy-data](https://github.com/pnxenopoulos/awpy-data),
 `geometry.zip`). `prem-track-btw maps update` downloads them into
 `~/.local/share/prem-track-btw/maps` (change with `--maps` or `PREMTRACK_MAPS`); `prem-track-btw maps
-status` lists them. Without a mesh for the demo's map those metrics are skipped.
+status` lists them. The app's Sync does the same by itself, once a day at most. awpy-data has a release for about every
+CS2 update; only the maps that changed are downloaded. Without a mesh for the demo's map those
+metrics are skipped, and once Sync has downloaded one, the matches saved without it are analyzed
+again if their demos are still there.
 
 An enemy counts as seen while there is a clear line from your eyes to their
 head or chest, no smoke in between, and they are on your screen (inside CS2's
@@ -481,7 +489,7 @@ bullet). Run one with `cargo run --release -p cs2-analysis --example <name> -- �
 - **Trading:** teammates' deaths you traded, and your deaths that were traded, counting only those with a teammate within 800 units (about 15 m)
 - **Rating:** one number per match in the style of HLTV's Rating 3.0, whose formula isn't public, so this is the tool's own. Six sub-ratings, each 1.00 for an average match: kills per round (25%) and survival (12%), both weighted by the equipment gap in each fight, damage (15%), KAST (10%), multi-kills (8%) and round swing (30%), which is the impact rating below. The averages come from 500 player-matches around 15,000 Premier rating, where nine in ten matches rate between 0.66 and 1.34. It will not match HLTV's number for the same match
 - **Impact rating:** win probability added per round, in percentage points. Each kill moves the chance of winning the round (from who is alive and whether the bomb is down); the victim loses that change and the enemies who damaged them share it by damage, and planting the bomb earns its change too. The odds are a fit to 8,240 round states from 50 matches around 15,000 Premier rating. Over 459 player-matches it correlated 0.92 with Leetify's rating, which works on the same idea
-- **Premier rating:** read from the demo for every player: the rating going into the match, and the one the game predicted for its result. The app's Overview shows where you stand and the Impact page charts it match by match
+- **Premier rating:** read from the demo for every player: the rating going into the match, and the one the game predicted for its result. The app's Overview shows where you stand and the Impact page charts it match by match. A new season starts over: until the 10 wins that give you a rating, the app shows how many you have (`4/10`). A rating that ran out because you didn't play shows as Expired until your next win. The win that brings a rating doesn't say which, so it shows once the next match is saved. A new season is told by your win count starting again, not by a date, and averages, comparisons and trends of the rating count only this season's matches
 - **From awpy:** K/D/A, ADR, KAST, HS%, opening duels, multi-kills, clutches
 
 The coaching thresholds in `insights.rs` are rules of thumb until real baselines exist.

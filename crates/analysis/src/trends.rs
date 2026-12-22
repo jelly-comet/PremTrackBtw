@@ -4,6 +4,7 @@
 //! volume: accuracy over 10 matches is total hits / total shots, not the
 //! average of 10 percentages.
 
+use crate::rank::Rank;
 use crate::{Area, MatchResult, PlayerReport};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +74,7 @@ fn one(_: &PlayerReport) -> f64 {
 }
 
 fn premier(r: &PlayerReport) -> Option<i32> {
-    r.rank.as_ref().and_then(|rank| rank.premier())
+    r.rank.as_ref().and_then(Rank::premier_this_season)
 }
 
 macro_rules! metric {

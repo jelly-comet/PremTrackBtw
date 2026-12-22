@@ -1,6 +1,7 @@
 //! Formatting and small widget helpers shared by the pages.
 
 use adw::prelude::*;
+use cs2_analysis::rank::{Rank, Standing};
 use cs2_analysis::trends::{Better, Metric, Unit};
 use cs2_analysis::{Area, Insight, MatchResult, Verdict};
 
@@ -35,6 +36,35 @@ pub fn premier_badge(rating: i32) -> gtk::Label {
     l.set_label(&rating.to_string());
     l.add_css_class(&format!("premier-{}", premier_tier(rating)));
     l
+}
+
+/// Where a player stands in Premier: their rating's badge, or in its place
+/// how far the placements are, or that the rating has expired.
+pub fn standing_badge(standing: Standing) -> gtk::Label {
+    let text = match standing {
+        Standing::Rated(rating) => return premier_badge(rating),
+        Standing::Placement(wins) => format!("{wins}/{}", Rank::PLACEMENT_WINS),
+        Standing::Placed => format!("{0}/{0}", Rank::PLACEMENT_WINS),
+        Standing::Expired => "Expired".into(),
+        Standing::Back => "Back".into(),
+    };
+    let l = premier_blank();
+    l.set_label(&text);
+    l.add_css_class("premier-none");
+    // Smaller text: this makes it as wide as a rating's.
+    l.set_width_chars(6);
+    l
+}
+
+/// What a [`standing_badge`] without a rating means.
+pub fn standing_note(standing: Standing) -> Option<String> {
+    Some(match standing {
+        Standing::Rated(_) => return None,
+        Standing::Placed => "Placements done: the rating shows with the next match".into(),
+        Standing::Placement(wins) => format!("Placement: {wins} of the {} wins it takes to get a rating this season", Rank::PLACEMENT_WINS),
+        Standing::Expired => "The rating expired after too long without a match: one win brings it back".into(),
+        Standing::Back => "This win brought the expired rating back: it shows with the next match".into(),
+    })
 }
 
 /// Nothing, as wide as a Premier badge: keeps a row without a rating in line

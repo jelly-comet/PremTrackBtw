@@ -101,14 +101,9 @@ const DROP: &[&[usize]] = &[&[2, 4], &[5, 6], &[3]];
 /// The same with the Premier column first.
 const DROP_WITH_PREMIER: &[&[usize]] = &[&[3, 5], &[6, 7], &[4]];
 
-/// A player's Premier rating going into the match, when they had one.
-fn rating(p: &PlayerReport) -> Option<i32> {
-    p.rank.and_then(|r| r.premier_before())
-}
-
-/// The average rating of the players that have one.
+/// The average Premier rating going into the match, of the players that had one.
 fn average_rating<'a>(players: impl IntoIterator<Item = &'a PlayerReport>) -> Option<i32> {
-    let ratings: Vec<i32> = players.into_iter().filter_map(rating).collect();
+    let ratings: Vec<i32> = players.into_iter().filter_map(|p| p.rank?.premier_before()).collect();
     (!ratings.is_empty()).then(|| (ratings.iter().map(|r| f64::from(*r)).sum::<f64>() / ratings.len() as f64).round() as i32)
 }
 
@@ -201,9 +196,13 @@ fn content(m: StoredMatch, sides: &Teams, timeline: Option<Timeline>, s: Option<
                 // In a box the column's width, so the badge keeps its own
                 // width at the column's right edge, like the numbers.
                 let column = ui::hbox(0);
-                let badge: gtk::Widget = match rating(r) {
-                    Some(rating) => ui::premier_badge(rating).upcast(),
-                    None => ui::styled("–", &["dim-label"]).upcast(),
+                let badge = match r.rank.and_then(|rank| rank.standing_before()) {
+                    Some(standing) => {
+                        let badge = ui::standing_badge(standing);
+                        badge.set_tooltip_text(ui::standing_note(standing).as_deref());
+                        badge
+                    }
+                    None => ui::styled("–", &["dim-label"]),
                 };
                 badge.set_hexpand(true);
                 badge.set_halign(gtk::Align::End);
@@ -256,11 +255,14 @@ fn player_panel(r: &PlayerReport, m: &StoredMatch, timeline: Option<&Timeline>, 
     // The ratings go under the name when they don't fit next to it.
     let head = adw::WrapBox::builder().child_spacing(8).line_spacing(4).margin_top(12).build();
     head.append(&ui::styled(&r.name, &["title-2"]));
-    if let Some(rank) = r.rank.filter(|rank| rank.premier_before().is_some()) {
+    if let Some((rank, standing)) = r.rank.and_then(|rank| Some((rank, rank.standing_before()?))) {
         let premier = ui::hbox(6);
         premier.set_valign(gtk::Align::Center);
-        premier.set_tooltip_text(Some("Rating going into the match, and what the game predicted for its result"));
-        premier.append(&ui::premier_badge(rank.before));
+        let about = ui::standing_note(standing);
+        premier.set_tooltip_text(Some(
+            about.as_deref().unwrap_or("Rating going into the match, and what the game predicted for its result"),
+        ));
+        premier.append(&ui::standing_badge(standing));
         if let (Some(after), Some(change)) = (rank.after, rank.change()) {
             premier.append(&ui::styled("→", &["dim-label"]));
             premier.append(&ui::premier_badge(after));

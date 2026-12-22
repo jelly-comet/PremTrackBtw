@@ -1,6 +1,6 @@
 //! Bring the match history up to date in one go, as the desktop app's Sync
-//! button does: download your new matchmaking demos (like `prem-track-btw fetch`),
-//! and analyze them.
+//! button does: download your new matchmaking demos (like `prem-track-btw fetch`)
+//! and new map data (like `prem-track-btw maps update`), and analyze them.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -9,13 +9,16 @@ use anyhow::{Context, Result, bail};
 use cs2_analysis::MatchReport;
 use cs2_store::{Saved, Store};
 
-use crate::local;
+use crate::{local, maps};
 
 /// Where a sync is, for showing progress.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     /// Asking Steam for new matches and downloading their demos.
     Steam,
+    /// Downloading the data of new and changed maps: `done` of `total` files
+    /// so far.
+    Maps { done: usize, total: usize },
     /// Analyzing downloaded demos: `done` of `total` so far.
     Analyzing { done: usize, total: usize },
     /// Analyzing saved matches again after an update changed the analysis:
@@ -42,6 +45,11 @@ pub struct Synced {
     /// Why Steam couldn't be asked for new matches. The rest of the sync
     /// still ran: demos already downloaded and saved matches were analyzed.
     pub fetch_error: Option<String>,
+    /// Maps with new data, as demos name them.
+    pub maps: Vec<String>,
+    /// Why there is no new map data, unless that is a missing network and
+    /// [`Synced::fetch_error`] is there to say so. The next sync tries again.
+    pub maps_error: Option<String>,
 }
 
 /// A demo that wasn't saved.
@@ -230,6 +238,26 @@ fn analyze_all<'a>(
     Ok(analyzed)
 }
 
+/// Bring the map data in `maps_dir` up to date (see [`maps::update`]). Saved
+/// matches on maps that are new in it are analyzed again by the next
+/// [`update`]: they were analyzed without knowing who saw whom. Returns the
+/// maps with new data, and how many matches those are.
+pub fn update_maps(
+    store: &Store,
+    maps_dir: &Path,
+    force: bool,
+    progress: impl Fn(usize, usize),
+) -> Result<(Vec<String>, usize)> {
+    let mut matches = 0;
+    // Before the map is there: closing the app halfway loses none of them.
+    let adding = |map: &str| {
+        matches += store.outdate_without_sight(map)?;
+        Ok(())
+    };
+    let maps = maps::update(maps_dir, force, adding, progress)?;
+    Ok((maps, matches))
+}
+
 /// Download, analyze and save new matches, then bring saved matches up to
 /// date with the analysis. Never asks for a password: when Steam wants one,
 /// the error says to log in from a terminal.
@@ -239,9 +267,11 @@ fn analyze_all<'a>(
 /// matches aren't analyzed again then either: that takes every core for
 /// minutes, and [`Synced::waiting`] says how many are left. When
 /// fetching fails (no `fetch.toml`, no network, an expired login), the rest
-/// still runs and [`Synced::fetch_error`] says why.
+/// still runs and [`Synced::fetch_error`] says why. The same goes for map
+/// data, which comes before the analysis that needs it and is checked once
+/// a day at most ([`maps::checked_lately`]).
 pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced> {
-    let me = local::local_steamid().and_then(|id| id.parse::<u64>().ok());
+    let me = local::my_steamid();
     let cs2_running = local::cs2_running();
     let (fetched, fetch_error) = if cs2_running {
         (cs2_fetch::Outcome::default(), None)
@@ -267,6 +297,16 @@ pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced
         fetch_error,
         ..Default::default()
     };
+    if !cs2_running && !maps::checked_lately(maps_dir) {
+        match update_maps(&store, maps_dir, false, |done, total| progress(Step::Maps { done, total })) {
+            Ok((maps, _)) => synced.maps = maps,
+            // Offline, once is enough to say so. Any other reason is said
+            // even when fetching failed too: that may be for good, as
+            // without a `fetch.toml`.
+            Err(e) if synced.fetch_error.is_some() && maps::unreachable(&e) => {}
+            Err(e) => synced.maps_error = Some(format!("{e:#}")),
+        }
+    }
     let demos = unsaved_demos(&store, fetched.downloaded)?;
     let added = analyze_all(&mut store, &demos, maps_dir, |done, total| progress(Step::Analyzing { done, total }))?;
     synced.added = added.saved;

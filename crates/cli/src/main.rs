@@ -27,7 +27,7 @@ enum Command {
     Analyze {
         /// Demo file. Defaults to the newest demo in your CS2 replays folder.
         demo: Option<PathBuf>,
-        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        /// SteamID64 or part of a name. Defaults to your own account.
         #[arg(short, long)]
         player: Option<String>,
         /// Print the full report as JSON instead.
@@ -49,7 +49,7 @@ enum Command {
     },
     /// List your saved matches, newest first.
     History {
-        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        /// SteamID64 or part of a name. Defaults to your own account.
         #[arg(short, long)]
         player: Option<String>,
         /// How many matches to show.
@@ -58,7 +58,7 @@ enum Command {
     },
     /// Compare your recent matches with the ones before, metric by metric.
     Trends {
-        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        /// SteamID64 or part of a name. Defaults to your own account.
         #[arg(short, long)]
         player: Option<String>,
         /// Size of the comparison window, in matches.
@@ -84,7 +84,7 @@ enum Command {
     /// Compare your recent matches with the other players in your matches,
     /// or with one player.
     Compare {
-        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        /// SteamID64 or part of a name. Defaults to your own account.
         #[arg(short, long)]
         player: Option<String>,
         /// How many of your recent matches to use.
@@ -97,7 +97,7 @@ enum Command {
     /// Percentiles for every skill against the other players in your
     /// matches, and the areas to work on first.
     Skills {
-        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        /// SteamID64 or part of a name. Defaults to your own account.
         #[arg(short, long)]
         player: Option<String>,
         /// How many of your recent matches to rank (and compare with the same number before).
@@ -110,7 +110,7 @@ enum Command {
         /// Which match: 1 is your newest, in the order `prem-track-btw history` lists them.
         #[arg(default_value_t = 1)]
         nth: usize,
-        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        /// SteamID64 or part of a name. Defaults to your own account.
         #[arg(short, long)]
         player: Option<String>,
         /// Print the match's rounds and all deaths as JSON instead.
@@ -122,7 +122,7 @@ enum Command {
         /// Which match: 1 is your newest, in the order `prem-track-btw history` lists them.
         #[arg(default_value_t = 1)]
         nth: usize,
-        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        /// SteamID64 or part of a name. Defaults to your own account.
         #[arg(short, long)]
         player: Option<String>,
         /// How many earlier matches make up "your average".
@@ -146,7 +146,7 @@ enum Command {
     /// An AI coach's report on your last matches together: what to work on,
     /// with rounds that show it.
     Coach {
-        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        /// SteamID64 or part of a name. Defaults to your own account.
         #[arg(short, long)]
         player: Option<String>,
         /// How many of your recent matches it covers.
@@ -163,7 +163,7 @@ enum Command {
         /// Which match: 1 is your newest, in the order `prem-track-btw history` lists them.
         #[arg(default_value_t = 1)]
         nth: usize,
-        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        /// SteamID64 or part of a name. Defaults to your own account.
         #[arg(short, long)]
         player: Option<String>,
         #[command(flatten)]
@@ -174,7 +174,7 @@ enum Command {
     Brief {
         /// The map, as in `mirage`.
         map: String,
-        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        /// SteamID64 or part of a name. Defaults to your own account.
         #[arg(short, long)]
         player: Option<String>,
         #[command(flatten)]
@@ -186,7 +186,7 @@ enum Command {
         /// The question.
         #[arg(required = true, num_args = 1..)]
         question: Vec<String>,
-        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        /// SteamID64 or part of a name. Defaults to your own account.
         #[arg(short, long)]
         player: Option<String>,
         /// Who answers: a model from `prem-track-btw model list`, or a .gguf file.
@@ -198,7 +198,7 @@ enum Command {
     },
     /// What you are working on, and whether it is getting better.
     Goals {
-        /// SteamID64 or part of a name. Defaults to the Steam account logged in on this machine.
+        /// SteamID64 or part of a name. Defaults to your own account.
         #[arg(short, long)]
         player: Option<String>,
         #[command(subcommand)]
@@ -299,9 +299,9 @@ enum ModelAction {
 
 #[derive(Subcommand)]
 enum MapsAction {
-    /// Download the latest meshes and radars from awpy's data releases on GitHub (~50 MB).
+    /// Download new and changed meshes and radars from awpy's data releases on GitHub (~50 MB the first time).
     Update {
-        /// Download even if the installed release is current.
+        /// Check every file even if the installed release is current, and repair what differs.
         #[arg(long)]
         force: bool,
     },
@@ -357,7 +357,7 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 return Ok(());
             }
-            let player = player.or_else(local::local_steamid);
+            let player = player.or_else(|| Some(local::my_steamid()?.to_string()));
             let focus = player.as_deref().and_then(|q| report.find_player(q));
             if let (Some(q), None) = (&player, focus) {
                 eprintln!("note: no player matching {q:?} in this demo");
@@ -404,7 +404,7 @@ fn main() -> Result<()> {
         }
         Command::Fetch { no_import, recent, from } => {
             let paths = local::fetch_paths()?;
-            let me = local::local_steamid().and_then(|id| id.parse().ok());
+            let me = local::my_steamid();
             let ask = || Ok(rpassword::prompt_password("Steam password: ")?);
             let known = open_store()?.valve_match_ids()?;
             let outcome = if recent {
@@ -642,7 +642,19 @@ fn main() -> Result<()> {
                 },
             }
         }
-        Command::Maps { action: MapsAction::Update { force } } => maps::update(&maps_dir, force)?,
+        Command::Maps { action: MapsAction::Update { force } } => {
+            println!("Checking awpy-data for new map data…");
+            let (new, matches) =
+                sync::update_maps(&open_store()?, &maps_dir, force, |done, total| println!("Downloading {} of {total}…", done + 1))?;
+            if new.is_empty() {
+                println!("The map data is up to date.");
+            } else {
+                println!("New data for {} in {}", new.join(", "), maps_dir.display());
+            }
+            if matches > 0 {
+                println!("{matches} saved matches on new maps lack crosshair and sight metrics: the app's Sync or `prem-track-btw import` analyzes them again.");
+            }
+        }
         Command::Maps { action: MapsAction::Status } => {
             let mut names: Vec<String> = std::fs::read_dir(&maps_dir)
                 .map(|d| {
@@ -882,7 +894,7 @@ fn pull_model(dir: &Path, model: &models::Model) -> Result<()> {
 
 fn import(store: &mut Store, paths: &[PathBuf], maps_dir: &Path, force: bool) -> Result<()> {
     let demos = local::find_demos(paths)?;
-    let me = local::local_steamid().and_then(|id| id.parse::<u64>().ok());
+    let me = local::my_steamid();
     let (mut added, mut skipped, mut failed) = (0, 0, 0);
     println!("Found {} demos", demos.len());
     for demo in &demos {
@@ -925,10 +937,12 @@ fn import(store: &mut Store, paths: &[PathBuf], maps_dir: &Path, force: bool) ->
 }
 
 /// The SteamID64 to report on: `--player` as an ID or a name from saved
-/// matches, else the Steam account logged in on this machine.
+/// matches, else your own (see [`local::my_steamid`]).
 fn resolve_player(store: &Store, query: Option<String>) -> Result<u64> {
-    let Some(query) = query.or_else(local::local_steamid) else {
-        bail!("couldn't tell which Steam account is yours; pass --player <SteamID64 or name>");
+    let Some(query) = query else {
+        return local::my_steamid().context(
+            "couldn't tell which Steam account is yours; pass --player <SteamID64 or name>, or set steam_id in fetch.toml",
+        );
     };
     if let Ok(id) = query.parse::<u64>() {
         return Ok(id);
