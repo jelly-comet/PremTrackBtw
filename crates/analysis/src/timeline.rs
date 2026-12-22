@@ -76,10 +76,11 @@ impl Timeline {
         self.rounds.iter().find(|r| r.number == number)
     }
 
-    /// What the game's clock showed `seconds` into round `number`: `None`
-    /// without that round or the match's [`Timers`].
+    /// What the game's clock showed `seconds` into round `number`, `None`
+    /// without that round. A match without its [`Timers`] is taken to have
+    /// run on the game's defaults, as Premier does.
     pub fn clock(&self, number: i32, seconds: f32) -> Option<Clock> {
-        Some(self.timers?.clock(seconds, self.round(number)?.bomb_planted))
+        Some(self.timers.unwrap_or_default().clock(seconds, self.round(number)?.bomb_planted))
     }
 
     /// The rounds `steamid` won and played as T and as CT.
@@ -803,7 +804,7 @@ mod tests {
     fn the_clock_runs_as_long_as_the_match_set_it() {
         let rounds = vec![RoundInfo { number: 1, bomb_planted: Some(60.0), ..Default::default() }];
         let mut t = Timeline { rounds, ..Default::default() };
-        assert_eq!(t.clock(1, 23.0), None, "saved before the timers were kept");
+        assert_eq!(t.clock(1, 23.0).map(|c| c.to_string()).as_deref(), Some("1:32"), "saved before the timers were kept");
         // Wingman: a minute and a half.
         t.timers = Some(Timers { round_seconds: 90.0, bomb_seconds: 40.0 });
         assert_eq!(t.clock(1, 23.0).map(|c| c.to_string()).as_deref(), Some("1:07"));
