@@ -327,7 +327,8 @@ testing them and picking the default are under **Preferences → AI Models**
 While no fetched match is saved yet, `prem-track-btw fetch` and Sync also get the
 matches in CS2's "Your Matches" list (your last 8), since the share code is
 usually that of the latest. If Steam doesn't send the list, the next ones ask
-again; `fetch --no-import` gets it only once. After that they only walk forward
+again; `fetch --no-import` gets it only once. The same goes for the first run after
+you switch to another Steam account. After that they only walk forward
 from the last match they know. To pick up earlier ones while Valve still keeps their demos (about four weeks):
 
 - `prem-track-btw fetch --recent` asks the Game Coordinator for that list again.
@@ -411,7 +412,7 @@ everyone's position, view and health, shots, grenades in flight, smokes, fires,
 kills and the bomb. Space plays and pauses, the arrow keys jump 5 seconds,
 scrolling zooms, dragging pans and a double-click shows the whole map. On Nuke,
 Train and Vertigo it shows the level you are on. **Copy for CS2** copies a
-console command (`playdemo <demo> start=<tick>`) to paste into CS2's console;
+console command (`playdemo "<demo>" start=<tick>`) to paste into CS2's console;
 the button then copies `spec_player "<you>"`, to paste once the demo plays, so
 you watch the same moment through your own eyes. **Explain** has the model
 tell what happened in the round, under the map; clicking the turning point or

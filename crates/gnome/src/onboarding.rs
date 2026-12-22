@@ -223,8 +223,9 @@ impl Setup {
                 && let Some(app) = setup.app.upgrade()
             {
                 // An earlier sync may have been for another account, or found
-                // nothing with other settings: it can be started again.
-                app.sync_end.replace(None);
+                // nothing with other settings: it can be started again, and
+                // one still running is followed by one with these.
+                app.sync_settings_changed();
                 setup.show_sync();
             }
             // Unless the page was left meanwhile.

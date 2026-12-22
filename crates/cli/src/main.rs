@@ -912,7 +912,7 @@ fn import(store: &mut Store, paths: &[PathBuf], maps_dir: &Path, force: bool) ->
                 continue;
             }
         };
-        store.save(&hash, &demo.canonicalize()?, &report)?;
+        store.save(&hash, &dunce::canonicalize(demo)?, &report)?;
         added += 1;
         let mine = me
             .and_then(|id| report.players.iter().find(|p| p.steamid == id))

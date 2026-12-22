@@ -881,7 +881,7 @@ impl Steam {
         });
 
         let files = LoginFiles { token: self.paths.login.token.clone(), guard: self.paths.login.guard.clone() };
-        let weak = Rc::downgrade(self);
+        let (weak, app) = (Rc::downgrade(self), self.app.clone());
         glib::spawn_future_local(async move {
             let result = background(move || {
                 gc::log_in(&account, &password, &files, receiver, move |kind| {
@@ -895,7 +895,13 @@ impl Steam {
             if let Some(asking) = asking.take() {
                 asking.force_close();
             }
-            let Some(steam) = weak.upgrade() else { return };
+            let Some(steam) = weak.upgrade() else {
+                // The dialog was closed meanwhile: the pages still follow.
+                if let Some(app) = app.upgrade() {
+                    app.follow_account();
+                }
+                return;
+            };
             steam.login_row.remove(&spinner);
             steam.login_button.set_sensitive(true);
             steam.reread_login();

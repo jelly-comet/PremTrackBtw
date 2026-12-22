@@ -80,10 +80,11 @@ impl std::fmt::Display for Failed<'_> {
     }
 }
 
-/// Save an analyzed demo, keyed by a hash of its contents.
+/// Save an analyzed demo, keyed by a hash of its contents. `dunce` keeps the
+/// `\\?\` that few Windows programs can read out of the saved path.
 pub fn save(store: &mut Store, demo: &Path, report: &MatchReport) -> Result<Saved> {
     let hash = cs2_store::demo_hash(demo)?;
-    store.save(&hash, &demo.canonicalize()?, report)
+    store.save(&hash, &dunce::canonicalize(demo)?, report)
 }
 
 /// The demos to analyze: the ones just downloaded, and any downloaded
@@ -107,7 +108,7 @@ fn unsaved_demos(store: &Store, downloaded: Vec<PathBuf>) -> Result<Vec<PathBuf>
 /// Whether `demo` is the file a saved match was analyzed from, going by the
 /// paths matches were saved from (`saved`, from [`Store::demo_paths`]).
 fn is_saved(demo: &Path, saved: &HashSet<String>) -> bool {
-    demo.canonicalize().is_ok_and(|p| saved.contains(p.to_string_lossy().as_ref()))
+    dunce::canonicalize(demo).is_ok_and(|p| saved.contains(p.to_string_lossy().as_ref()))
 }
 
 /// The demos in a download folder, by whether their matches are saved.
@@ -366,7 +367,7 @@ mod tests {
         std::fs::write(dir.join("copy.dem"), b"saved from elsewhere")?;
         let saved = [dir.join("saved.dem"), dir.join("older/saved.dem")]
             .iter()
-            .map(|p| p.canonicalize().map(|p| p.to_string_lossy().into_owned()))
+            .map(|p| dunce::canonicalize(p).map(|p| p.to_string_lossy().into_owned()))
             .collect::<std::io::Result<_>>()?;
         let known = |demo: &Path| Ok(demo.ends_with("copy.dem"));
         let found = Downloaded::find_with(&dir, &saved, known)?;
