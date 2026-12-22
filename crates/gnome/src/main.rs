@@ -1,6 +1,9 @@
 //! PremTrackBtw for GNOME: your match history, skill areas and comparisons in a
 //! native libadwaita window. It reads the same database as the `prem-track-btw` command.
 
+// No console window beside the app's own on Windows.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod chart;
 mod data;
 mod layout;
