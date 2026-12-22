@@ -266,7 +266,7 @@ impl Gpu {
 }
 
 /// The graphics card with the most video memory, if one can be found:
-/// NVIDIA cards through `nvidia-smi`, AMD ones through the kernel's sysfs.
+/// NVIDIA cards through `nvidia-smi`, others as [`system_gpus`] finds them.
 pub fn gpu() -> Option<Gpu> {
     let mut found = Vec::new();
     let mut nvidia_smi = std::process::Command::new("nvidia-smi");
@@ -282,25 +282,88 @@ pub fn gpu() -> Option<Gpu> {
     {
         found.extend(nvidia_gpus(&String::from_utf8_lossy(&out.stdout)));
     }
-    if let Ok(cards) = std::fs::read_dir("/sys/class/drm") {
-        for card in cards.filter_map(|c| c.ok()) {
-            let device = card.path().join("device");
-            let Some(memory) = std::fs::read_to_string(device.join("mem_info_vram_total"))
-                .ok()
-                .and_then(|m| m.trim().parse::<u64>().ok())
-                .filter(|m| *m > 0)
-            else {
-                continue;
-            };
+    found.extend(system_gpus());
+    found.into_iter().max_by_key(|g| g.memory)
+}
+
+/// AMD cards, from the kernel's sysfs.
+#[cfg(not(windows))]
+fn system_gpus() -> Vec<Gpu> {
+    let Ok(cards) = std::fs::read_dir("/sys/class/drm") else { return Vec::new() };
+    cards
+        .filter_map(|card| {
+            let device = card.ok()?.path().join("device");
+            let memory = std::fs::read_to_string(device.join("mem_info_vram_total")).ok()?;
+            let memory = memory.trim().parse().ok().filter(|m| *m > 0)?;
             let name = std::fs::read_to_string(device.join("product_name"))
                 .ok()
                 .map(|n| n.trim().to_string())
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| "AMD graphics card".into());
-            found.push(Gpu { name, memory });
+            Some(Gpu { name, memory })
+        })
+        .collect()
+}
+
+/// Cards of any make, from what their drivers put in the registry. It keeps
+/// the entries of cards since taken out, so only those Windows lists as
+/// present are read.
+#[cfg(windows)]
+fn system_gpus() -> Vec<Gpu> {
+    let Ok(drivers) = windows_registry::LOCAL_MACHINE.open(r"SYSTEM\CurrentControlSet\Control\Class") else {
+        return Vec::new();
+    };
+    present_display_drivers()
+        .iter()
+        .filter_map(|driver| {
+            let driver = drivers.open(driver).ok()?;
+            // The value without `qw` has 32 bits: too few for 4 GB or more.
+            let memory = driver.get_u64("HardwareInformation.qwMemorySize").ok().filter(|m| *m > 0)?;
+            let name = driver.get_string("DriverDesc").unwrap_or_else(|_| "Graphics card".into());
+            Some(Gpu { name, memory })
+        })
+        .collect()
+}
+
+/// The registry keys of the drivers of the graphics cards in this machine,
+/// below `Control\Class`: `{4d36e968-e325-11ce-bfc1-08002be10318}\0000`, say.
+#[cfg(windows)]
+fn present_display_drivers() -> Vec<String> {
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        DIGCF_PRESENT, GUID_DEVCLASS_DISPLAY, SP_DEVINFO_DATA, SPDRP_DRIVER, SetupDiDestroyDeviceInfoList,
+        SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
+    };
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    let mut drivers = Vec::new();
+    let mut device = SP_DEVINFO_DATA { cbSize: size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
+    // SAFETY: the list is checked before use and freed once, `device` has its
+    // size set, and `key` is passed with its size in bytes, as the calls require.
+    unsafe {
+        let devices =
+            SetupDiGetClassDevsW(&GUID_DEVCLASS_DISPLAY, std::ptr::null(), std::ptr::null_mut(), DIGCF_PRESENT);
+        if devices == INVALID_HANDLE_VALUE as isize {
+            return drivers;
         }
+        let mut index = 0;
+        while SetupDiEnumDeviceInfo(devices, index, &mut device) != 0 {
+            index += 1;
+            let mut key = [0u16; 128];
+            let read = SetupDiGetDeviceRegistryPropertyW(
+                devices,
+                &device,
+                SPDRP_DRIVER,
+                std::ptr::null_mut(),
+                key.as_mut_ptr().cast(),
+                size_of_val(&key) as u32,
+                std::ptr::null_mut(),
+            );
+            if read != 0 {
+                drivers.push(String::from_utf16_lossy(key.split(|c| *c == 0).next().unwrap_or_default()));
+            }
+        }
+        SetupDiDestroyDeviceInfoList(devices);
     }
-    found.into_iter().max_by_key(|g| g.memory)
+    drivers
 }
 
 /// `nvidia-smi`'s CSV of names and memory in MiB.
