@@ -173,13 +173,26 @@ pub struct Controllers {
     pub crosshairs: HashMap<u64, String>,
 }
 
-/// Read every player's rank and crosshair code from their controller.
-pub fn read(parser: &Parser) -> Result<Controllers> {
-    let classes: HashSet<&str> = [CONTROLLER].into();
-    let mut keys = None;
-    let mut out = Controllers::default();
-    parser.run_to_end_filtered(&classes, |ctx| {
-        let k = keys.get_or_insert_with(|| {
+impl Controllers {
+    /// Add what a later part of the demo says, which wins.
+    pub(crate) fn extend(&mut self, later: Controllers) {
+        self.ranks.extend(later.ranks);
+        self.crosshairs.extend(later.crosshairs);
+    }
+}
+
+/// Picks up ranks and crosshair codes along a pass over the demo that
+/// decodes [`CONTROLLER`].
+#[derive(Default)]
+pub(crate) struct Reader {
+    keys: Option<[Option<u64>; 8]>,
+    pub(crate) out: Controllers,
+}
+
+impl Reader {
+    /// Read the controllers as they are at this tick.
+    pub(crate) fn observe(&mut self, ctx: &awpy::Context) {
+        let k = self.keys.get_or_insert_with(|| {
             let key = |name: &str| ctx.serializers().get(CONTROLLER).and_then(|s| s.resolve_field_key(name));
             [
                 key("m_steamID"),
@@ -192,6 +205,7 @@ pub fn read(parser: &Parser) -> Result<Controllers> {
                 key("m_szCrosshairCodes"),
             ]
         });
+        let out = &mut self.out;
         for (_, e) in ctx.entities().iter() {
             if e.class_name.as_ref() != CONTROLLER {
                 continue;
@@ -207,8 +221,16 @@ pub fn read(parser: &Parser) -> Result<Controllers> {
                 out.crosshairs.insert(steamid, code.to_string());
             }
         }
-    })?;
-    Ok(out)
+    }
+}
+
+/// Read every player's rank and crosshair code from their controller, in a
+/// pass of its own. [`crate::engagements::positions`] reads them along the way.
+pub fn read(parser: &Parser) -> Result<Controllers> {
+    let classes: HashSet<&str> = [CONTROLLER].into();
+    let mut reader = Reader::default();
+    parser.run_to_end_filtered(&classes, |ctx| reader.observe(ctx))?;
+    Ok(reader.out)
 }
 
 #[cfg(test)]

@@ -13,8 +13,10 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use awpy::geometry::VisibilityMesh;
-use awpy::{Entity, Parser, Smoke, cell_to_world};
+use awpy::{Entity, GameEvent, Parser, cell_to_world};
 use serde::{Deserialize, Serialize};
+
+use crate::rank;
 
 const PAWN: &str = "CCSPlayerPawn";
 pub(crate) const CONTROLLER: &str = "CCSPlayerController";
@@ -153,15 +155,71 @@ fn spaced(place: &str) -> String {
     out.replace(" Of ", " of ")
 }
 
-/// Player states every [`TICK_STEP`] ticks, in tick order, and the map's
-/// place names that [`Pawn::place`] indexes into (the first is empty: unknown).
+/// What one pass over the demo's players and their controllers reads.
+#[derive(Debug, Default)]
+pub struct Positions {
+    /// Player states every [`TICK_STEP`] ticks, in tick order.
+    pub frames: Vec<Frame>,
+    /// The map's place names that [`Pawn::place`] indexes into (the first is
+    /// empty: unknown).
+    pub places: Vec<String>,
+    pub controllers: rank::Controllers,
+}
+
+impl Positions {
+    /// Put the parts of a demo, in tick order, back together.
+    fn join(parts: Vec<Positions>) -> Positions {
+        let mut all = Positions { places: vec![String::new()], ..Default::default() };
+        for part in parts {
+            // Each part numbers the places as it comes across them.
+            let places: Vec<u16> = part
+                .places
+                .into_iter()
+                .map(|name| {
+                    let known = all.places.iter().position(|p| *p == name);
+                    known.unwrap_or_else(|| {
+                        all.places.push(name);
+                        all.places.len() - 1
+                    }) as u16
+                })
+                .collect();
+            let last = all.frames.last().map_or(i32::MIN, |f| f.tick);
+            all.frames.extend(part.frames.into_iter().filter(|f| f.tick > last).map(|mut f| {
+                for p in &mut f.pawns {
+                    p.place = places[usize::from(p.place)];
+                }
+                f
+            }));
+            all.controllers.extend(part.controllers);
+        }
+        all
+    }
+}
+
+/// Player states every [`TICK_STEP`] ticks, and the map's place names: see
+/// [`Positions`].
 pub fn frames(parser: &Parser) -> Result<(Vec<Frame>, Vec<String>)> {
+    let Positions { frames, places, .. } = positions(parser)?;
+    Ok((frames, places))
+}
+
+/// Read [`Positions`], splitting the demo over the cores. The full state of
+/// the game is in it every now and then, so a part can start at such a place.
+pub fn positions(parser: &Parser) -> Result<Positions> {
+    let parts = parser.map_segments(true, |segment| positions_in(parser, segment))?;
+    Ok(Positions::join(parts))
+}
+
+/// Read one part of the demo, by where it starts and its last tick, or all of it.
+fn positions_in(parser: &Parser, segment: Option<(Option<usize>, i32)>) -> awpy::Result<Positions> {
     let mut places: Vec<String> = vec![String::new()];
     let mut place_index: HashMap<String, u16> = HashMap::new();
     let classes: HashSet<&str> = [PAWN, CONTROLLER].into();
     let mut keys: Option<Keys> = None;
     let mut out = Vec::new();
-    parser.run_to_end_filtered(&classes, |ctx| {
+    let mut controllers = rank::Reader::default();
+    let on_tick = |ctx: &awpy::Context| {
+        controllers.observe(ctx);
         let tick = ctx.tick();
         if tick % TICK_STEP != 0 {
             return;
@@ -204,8 +262,56 @@ pub fn frames(parser: &Parser) -> Result<(Vec<Frame>, Vec<String>)> {
             });
         }
         out.push(Frame { tick, pawns });
-    })?;
-    Ok((out, places))
+    };
+    match segment {
+        None => parser.run_to_end_filtered(&classes, on_tick)?,
+        Some((start, last_tick)) => parser.decode_segment(start, last_tick, &classes, on_tick)?,
+    }
+    Ok(Positions { frames: out, places, controllers: controllers.out })
+}
+
+/// A smoke cloud: where its grenade went off, and the ticks it was there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Smoke {
+    pub start_tick: i32,
+    pub end_tick: i32,
+    pub at: [f32; 3],
+}
+
+/// Every smoke cloud in the demo's `events`, in the order they went off. This
+/// is what [`Parser::smokes`] finds, without the pass over the demo it takes.
+/// `round_starts` are the ticks rounds start at, in order: that clears the
+/// clouds still there, which then never expire.
+pub fn smokes(events: &[GameEvent], round_starts: &[i32]) -> Vec<Smoke> {
+    fn key<T: std::str::FromStr>(e: &GameEvent, name: &str) -> Option<T> {
+        e.keys.iter().find(|(n, _)| n == name)?.1.parse().ok()
+    }
+    // The game's entities, which the rest of the positions come from, are
+    // placed in steps of 1/32 of a unit.
+    let axis = |e: &GameEvent, name: &str| key::<f32>(e, name).map(|v| (v * 32.0).round() / 32.0);
+    let mut out: Vec<Smoke> = Vec::new();
+    // Where in `out` the cloud of each grenade is, by its entity.
+    let mut active: HashMap<i32, usize> = HashMap::new();
+    for e in events {
+        match e.name.as_str() {
+            "smokegrenade_detonate" => {
+                let (Some(id), Some(x), Some(y), Some(z)) = (key(e, "entityid"), axis(e, "x"), axis(e, "y"), axis(e, "z"))
+                else {
+                    continue;
+                };
+                let next_round = round_starts.iter().find(|start| **start > e.tick);
+                active.insert(id, out.len());
+                out.push(Smoke { start_tick: e.tick, end_tick: next_round.map_or(i32::MAX, |start| start - 1), at: [x, y, z] });
+            }
+            "smokegrenade_expired" => {
+                if let Some(i) = key(e, "entityid").and_then(|id: i32| active.remove(&id)) {
+                    out[i].end_tick = out[i].end_tick.min(e.tick);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// One live frame, with the `(observer, target)` index pairs of enemies who
@@ -281,7 +387,7 @@ fn visible_pairs(frame: &Frame, mesh: &VisibilityMesh, smokes: &[Smoke]) -> Vec<
     let active_smokes: Vec<[f32; 3]> = smokes
         .iter()
         .filter(|s| frame.tick >= s.start_tick && frame.tick <= s.end_tick)
-        .map(|s| [s.x, s.y, s.z + SMOKE_CENTER_HEIGHT])
+        .map(|s| [s.at[0], s.at[1], s.at[2] + SMOKE_CENTER_HEIGHT])
         .collect();
     let clear = |a: [f32; 3], b: [f32; 3]| {
         !active_smokes.iter().any(|&c| segment_hits_sphere(a, b, c, SMOKE_RADIUS))
@@ -393,10 +499,52 @@ mod tests {
     }
 
     fn smoke(start: i32, end: i32, at: [f32; 3]) -> Smoke {
-        Smoke {
-            start_tick: start, end_tick: end, thrower_name: None, thrower_steamid: None,
-            thrower_side: None, entity_id: 0, entity_serial: 0, x: at[0], y: at[1], z: at[2],
-        }
+        Smoke { start_tick: start, end_tick: end, at }
+    }
+
+    #[test]
+    fn smokes_last_until_they_expire_or_the_round_is_over() {
+        let event = |tick: i32, name: &str, id: i32, at: [&str; 3]| GameEvent {
+            tick,
+            name: name.into(),
+            msg_type: 0,
+            keys: [("entityid", id.to_string().as_str()), ("x", at[0]), ("y", at[1]), ("z", at[2])]
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .into(),
+            payload: Vec::new(),
+        };
+        let at = ["-1205.9971", "1341.6133", "-2.5206275"];
+        let events = [
+            event(100, "smokegrenade_detonate", 7, at),
+            event(150, "smokegrenade_detonate", 8, at),
+            event(400, "smokegrenade_expired", 7, at),
+            // The new round takes smoke 8 away, and its entity is used again.
+            event(1200, "smokegrenade_detonate", 8, at),
+            event(1500, "smokegrenade_expired", 8, at),
+            event(1600, "smokegrenade_detonate", 9, at),
+        ];
+        let at = [-1206.0, 1341.625, -2.53125];
+        let expected = [smoke(100, 400, at), smoke(150, 999, at), smoke(1200, 1500, at), smoke(1600, i32::MAX, at)];
+        assert_eq!(smokes(&events, &[50, 1000]), expected);
+    }
+
+    #[test]
+    fn parts_of_a_demo_are_put_back_together() {
+        let part = |places: &[&str], frames: &[(i32, u16)]| Positions {
+            places: places.iter().map(|p| p.to_string()).collect(),
+            frames: frames
+                .iter()
+                .map(|&(tick, place)| Frame { tick, pawns: vec![Pawn { place, ..pawn(1, 2, [0.0; 3], 0.0, 0.0) }] })
+                .collect(),
+            ..Default::default()
+        };
+        // The second part repeats a tick of the first, and numbers the places its own way.
+        let all = Positions::join(vec![
+            part(&["", "Ramp", "Mid"], &[(2, 1), (4, 2)]),
+            part(&["", "Mid", "Shop"], &[(4, 1), (6, 1), (8, 2), (10, 0)]),
+        ]);
+        let read: Vec<(i32, &str)> = all.frames.iter().map(|f| (f.tick, all.places[usize::from(f.pawns[0].place)].as_str())).collect();
+        assert_eq!(read, [(2, "Ramp"), (4, "Mid"), (6, "Mid"), (8, "Shop"), (10, "")]);
     }
 
     fn seen(frames: &[Frame], mesh: &VisibilityMesh, smokes: &[Smoke]) -> Vec<Sighting> {

@@ -148,46 +148,45 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         .or_else(|| file_mtime(path))
         .unwrap_or_default();
 
-    // Independent passes over the demo, run side by side.
-    let (inputs, (frames, places), smokes, mesh, controllers, raw_events, convars) = std::thread::scope(|scope| {
-        let mesh = scope.spawn(|| match maps_dir {
-            Some(dir) => engagements::load_mesh(dir, &map),
-            None => Ok(None),
+    let mesh = match maps_dir {
+        Some(dir) => engagements::load_mesh(dir, &map)?,
+        None => None,
+    };
+
+    // Independent passes over the demo, run side by side. The long ones,
+    // positions and events, each split the demo over the cores.
+    let ((frames, places, controllers), events, all_rounds, raw_events, convars) = std::thread::scope(|scope| {
+        let positions = scope.spawn(|| match mesh {
+            Some(_) => engagements::positions(&parser).map(|p| (p.frames, p.places, Some(p.controllers))),
+            // Ranks and crosshairs are extras: a demo whose controllers can't be read is analyzed without them.
+            None => Ok((Vec::new(), Vec::new(), rank::read(&parser).ok())),
         });
-        let mesh = mesh.join().map_err(|_| anyhow::anyhow!("mesh loading panicked"))??;
-        let frames = mesh.is_some().then(|| scope.spawn(|| engagements::frames(&parser)));
-        let smokes = mesh.is_some().then(|| scope.spawn(|| parser.smokes()));
-        let controllers = scope.spawn(|| rank::read(&parser));
-        // The raw event stream, for the recoil each hit reports.
+        let rounds = scope.spawn(|| parser.rounds());
+        // The raw event stream, for smokes and the recoil each hit reports.
         let raw_events = scope.spawn(|| parser.events_shared());
         // The server settings, for how long the round clock and the bomb timer run.
         let convars = scope.spawn(|| parser.convars());
-        // One decode pass for rounds, roster, and fully enriched event rows.
-        let inputs = parser
-            .player_stats_inputs_selected(None, EventDatasetSelection::ALL)
-            .context("decoding demo events")?;
+        let events = parser.event_datasets_selected(EventDatasetSelection::ALL).context("decoding demo events")?;
         let join = |name: &str| anyhow::anyhow!("{name} pass panicked");
-        let (frames, places) = match frames {
-            Some(h) => h.join().map_err(|_| join("position"))?.context("reading positions")?,
-            None => Default::default(),
-        };
-        let smokes = match smokes {
-            Some(h) => h.join().map_err(|_| join("smoke"))?.context("reading smokes")?,
-            None => Vec::new(),
-        };
-        // Ranks and crosshairs are extras: a demo whose controllers can't be read is analyzed without them.
-        let controllers = controllers.join().map_err(|_| join("controller"))?.ok();
-        // So is the recoil the hits report: without the raw events there is no pattern.
-        let raw_events = raw_events.join().map_err(|_| join("event"))?.ok();
-        // And the clock: without the server settings, times stay counted from the round's start.
+        let positions = positions.join().map_err(|_| join("position"))?.context("reading positions")?;
+        let rounds = rounds.join().map_err(|_| join("round"))?.context("reading rounds")?;
+        let raw_events = raw_events.join().map_err(|_| join("event"))?;
+        // The clock is an extra: without the server settings, times stay counted from the round's start.
         let convars = convars.join().map_err(|_| join("server settings"))?.ok();
-        anyhow::Ok((inputs, (frames, places), smokes, mesh, controllers, raw_events, convars))
+        anyhow::Ok((positions, events, rounds, raw_events, convars))
     })?;
+    let smokes = match (&mesh, &raw_events) {
+        (None, _) => Vec::new(),
+        (Some(_), Ok(events)) => {
+            let starts: Vec<i32> = all_rounds.iter().filter_map(|r| r.start_tick).collect();
+            engagements::smokes(events, &starts)
+        }
+        (Some(_), Err(e)) => anyhow::bail!("reading smokes: {e}"),
+    };
     let ranks_read = controllers.is_some();
     let rank::Controllers { ranks, mut crosshairs } = controllers.unwrap_or_default();
-    let events = inputs.event_datasets();
-    let rounds: Vec<&Round> = inputs.rounds().iter().filter(|r| !r.is_knife_round).collect();
-    let stats = parser.player_stats_from(events, inputs.rounds(), true);
+    let rounds: Vec<&Round> = all_rounds.iter().filter(|r| !r.is_knife_round).collect();
+    let stats = parser.player_stats_from(&events, &all_rounds, true);
 
     // A second pass reads player state at every shot, just before every
     // death, and when every round goes live (to know each player's side and
@@ -277,6 +276,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         p.metrics.rating = ratings.get(&p.steamid).copied().unwrap_or_default();
     }
 
+    // An extra too: without the raw events there is no pattern.
     let recoil = guns::patterns(raw_events.as_deref().unwrap_or_default(), &events.damages);
 
     Ok(MatchReport {

@@ -18,7 +18,9 @@ fn main() -> anyhow::Result<()> {
             .filter(|r| !r.is_knife_round)
             .map(|r| (timeline::live_tick(r), r.end_tick))
             .collect();
-        let lines = engagements::lines(&frames, &mesh, &p.smokes()?, &live);
+        let starts: Vec<i32> = rounds.iter().filter_map(|r| r.start_tick).collect();
+        let smokes = engagements::smokes(&p.events_shared()?, &starts);
+        let lines = engagements::lines(&frames, &mesh, &smokes, &live);
         let kills = p.kills()?;
         let demo = path.rsplit('/').next().unwrap_or(path);
         for c in angles::contacts(&lines, p.tickrate()) {
