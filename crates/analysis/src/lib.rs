@@ -17,6 +17,7 @@ pub mod crosshair;
 pub mod duels;
 pub mod economy;
 pub mod engagements;
+mod grenades;
 pub mod guns;
 pub mod impact;
 pub mod insights;

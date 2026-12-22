@@ -6,9 +6,11 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use awpy::datasets::{EventDatasets, Projectiles};
+use awpy::datasets::EventDatasets;
 use awpy::{EventDatasetSelection, Parser, Round};
 use serde::{Deserialize, Serialize};
+
+use crate::grenades::{self, Thrown};
 
 /// Sample player states every this many ticks (2 ticks ≈ 31 ms at 64 tick).
 pub const TICK_STEP: i32 = 2;
@@ -302,17 +304,6 @@ fn side(name: Option<&str>) -> Option<Side> {
     }
 }
 
-fn grenade_kind(name: &str) -> Option<GrenadeKind> {
-    Some(match name {
-        "flashbang" => GrenadeKind::Flash,
-        "smoke" => GrenadeKind::Smoke,
-        "he" => GrenadeKind::He,
-        "molotov" => GrenadeKind::Fire,
-        "decoy" => GrenadeKind::Decoy,
-        _ => return None,
-    })
-}
-
 /// The ticks of round `number` (from 1, not counting a knife round) to show:
 /// from freeze time ending until a few seconds after the round is decided.
 fn window(rounds: &[Round], number: i32, tickrate: f32) -> Option<(i32, i32)> {
@@ -338,7 +329,7 @@ pub struct Demo {
     rounds: Vec<Round>,
     timers: Timers,
     events: EventDatasets,
-    projectiles: Projectiles,
+    thrown: Thrown,
 }
 
 impl Demo {
@@ -347,23 +338,23 @@ impl Demo {
         parser.verify().context("not a CS2 demo")?;
         let map = parser.file_header().context("reading demo header")?.map_name.unwrap_or_default();
         let tickrate = parser.tickrate();
-        let (rounds, convars, events, projectiles) = std::thread::scope(|scope| {
+        let (rounds, convars, events, thrown) = std::thread::scope(|scope| {
             let rounds = scope.spawn(|| parser.rounds());
             let convars = scope.spawn(|| parser.convars());
             let events = scope.spawn(|| {
                 let selection = EventDatasetSelection { kills: true, shots: true, bomb: true, ..Default::default() };
                 parser.event_datasets_selected(selection)
             });
-            let projectiles = parser.projectiles();
+            let thrown = grenades::read(&parser);
             let join = |name: &str| anyhow::anyhow!("reading {name} panicked");
             anyhow::Ok((
                 rounds.join().map_err(|_| join("rounds"))?.context("reading rounds")?,
                 convars.join().map_err(|_| join("the server settings"))?.context("reading the server settings")?,
                 events.join().map_err(|_| join("events"))?.context("reading events")?,
-                projectiles.context("reading grenades")?,
+                thrown.context("reading grenades")?,
             ))
         })?;
-        Ok(Demo { parser, map, tickrate, rounds, timers: Timers::of(&convars), events, projectiles })
+        Ok(Demo { parser, map, tickrate, rounds, timers: Timers::of(&convars), events, thrown })
     }
 
     pub(crate) fn parser(&self) -> &Parser {
@@ -382,7 +373,7 @@ impl Demo {
 
     /// Read round `round`, from 1, not counting a knife round.
     pub fn round(&self, round: i32) -> Result<Replay> {
-        let Demo { parser, map, tickrate, rounds, timers, events, projectiles } = self;
+        let Demo { parser, map, tickrate, rounds, timers, events, thrown } = self;
         let tickrate = *tickrate;
         let Some((first_tick, last_tick)) = window(rounds, round, tickrate) else {
             bail!("the demo has no round {round}");
@@ -463,19 +454,17 @@ impl Demo {
             })
             .collect();
 
-        // One row per grenade per tick; group them into flights.
-        let mut flights: HashMap<(i32, u32, i32), Grenade> = HashMap::new();
-        for g in projectiles.grenades.iter().filter(|g| g.end_tick >= first_tick && g.start_tick <= last_tick) {
-            let Some(kind) = grenade_kind(&g.grenade_type) else { continue };
-            flights
-                .entry((g.entity_id, g.entity_serial, g.start_tick))
-                .or_insert_with(|| Grenade { kind, thrower: player(g.thrower_steamid), path: Vec::new() })
-                .path
-                .push((g.tick, g.x, g.y, g.z));
-        }
-        let mut grenades: Vec<Grenade> = flights.into_values().collect();
+        let shown = |start: i32, end: i32| end >= first_tick && start <= last_tick;
+        let mut grenades: Vec<Grenade> = thrown
+            .flights
+            .iter()
+            .filter(|f| shown(f.start, f.end))
+            .filter_map(|f| match f.kind {
+                grenades::Kind::Grenade(kind) => Some(Grenade { kind, thrower: player(f.thrower.steamid), path: f.path.clone() }),
+                grenades::Kind::Fire => None,
+            })
+            .collect();
         for g in &mut grenades {
-            g.path.sort_by_key(|p| p.0);
             // A grenade lying still is drawn as the smoke or fire it became, not as itself.
             while g.path.len() > 2 && g.path[g.path.len() - 2].1 == g.path[g.path.len() - 1].1
                 && g.path[g.path.len() - 2].2 == g.path[g.path.len() - 1].2
@@ -484,26 +473,8 @@ impl Demo {
             }
         }
         grenades.sort_by_key(|g| g.path.first().map_or(0, |p| p.0));
-        let area = |start: i32, end: i32, x: f32, y: f32, z: f32, thrower: Option<&str>| Area {
-            start,
-            end,
-            x,
-            y,
-            z,
-            side: side(thrower),
-        };
-        let smokes = projectiles
-            .smokes
-            .iter()
-            .filter(|s| s.end_tick >= first_tick && s.start_tick <= last_tick)
-            .map(|s| area(s.start_tick, s.end_tick, s.x, s.y, s.z, s.thrower_side.as_deref()))
-            .collect();
-        let fires = projectiles
-            .fires
-            .iter()
-            .filter(|f| f.end_tick >= first_tick && f.start_tick <= last_tick)
-            .map(|f| area(f.start_tick, f.end_tick, f.x, f.y, f.z, f.thrower_side.as_deref()))
-            .collect();
+        let areas = |all: &[Area]| all.iter().filter(|a| shown(a.start, a.end)).cloned().collect();
+        let (smokes, fires) = (areas(&thrown.smokes), areas(&thrown.fires));
 
         Ok(Replay {
             map: map.clone(),

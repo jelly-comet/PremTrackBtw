@@ -204,8 +204,11 @@ impl Shell {
         // Weak: closing the dialog while a round loads drops the shell.
         let s = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            // Paging through rounds only reads the one it stops at.
-            glib::timeout_future(LOAD_DELAY).await;
+            // Paging through rounds only reads the one it stops at. The first
+            // one, with the demo still to open, is read right away.
+            if load > 1 {
+                glib::timeout_future(LOAD_DELAY).await;
+            }
             let latest = |s: &Shell| s.loads.load(Ordering::Relaxed) == load;
             let Some((demo, loads)) = s.upgrade().filter(|s| latest(s)).map(|s| (s.demo.clone(), s.loads.clone())) else {
                 return;
