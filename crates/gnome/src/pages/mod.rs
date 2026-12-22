@@ -25,6 +25,9 @@ use crate::App;
 use crate::data::{MatchRow, Missing, Played, metric};
 use crate::ui::{self, date, fmt, map_name, plural};
 
+/// How wide the pages under the sidebar's Skills heading get.
+const SKILL_WIDTH: i32 = 1300;
+
 /// A row saying that some matches lack what a page shows because they were
 /// saved by an older analysis, with a button to sync, which reads their
 /// demos again.

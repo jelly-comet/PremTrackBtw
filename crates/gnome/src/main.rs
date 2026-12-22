@@ -79,7 +79,7 @@ const TABS: [Tab; 12] = [
     area_tab(SkillPage::Aim, |app| pages::areas::render(app, SkillPage::Aim)),
     area_tab(SkillPage::Utility, |app| pages::areas::render(app, SkillPage::Utility)),
     skill_tab("economy", "Economy", pages::economy::ICON, pages::economy::render),
-    tab("compare", "Compare", "prem-track-compare-symbolic", pages::compare::render),
+    skill_tab("compare", "Compare", pages::compare::ICON, pages::compare::render),
     tab("coaching", "Coaching", "document-edit-symbolic", pages::coaching::render),
 ];
 

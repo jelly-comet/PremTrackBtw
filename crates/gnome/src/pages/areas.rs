@@ -143,7 +143,7 @@ pub fn render(app: Rc<App>, page: SkillPage) -> LocalFuture<Result<gtk::Widget>>
         } else {
             content.append(&trends(shown, page, Some(&*reference).filter(|g| g.enough)));
         }
-        Ok(ui::page(&content, 1300).upcast())
+        Ok(ui::page(&content, super::SKILL_WIDTH).upcast())
     })
 }
 
