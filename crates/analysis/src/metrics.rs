@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use awpy::{Blind, Damage, Kill, PlayerState, Shot};
 use serde::{Deserialize, Serialize};
 
+use crate::angles::{Contact, Heading};
 use crate::engagements::Sighting;
 use crate::guns;
 use crate::timeline;
@@ -26,6 +27,8 @@ const SPRAY_FROM_BULLET: u32 = 4;
 const REACTION_WINDOW_SECONDS: f32 = 1.5;
 /// Damage this soon after an enemy comes into view counts for time to damage.
 const TTD_WINDOW_SECONDS: f32 = 3.0;
+/// Gun damage this soon after a line opens makes it a fight.
+const FIGHT_WINDOW_SECONDS: f32 = 3.0;
 /// Crosshair within this many degrees of the head counts as well placed.
 pub const GOOD_PLACEMENT_DEGREES: f32 = 5.0;
 /// Flashes blinding an enemy for less than this are near-useless.
@@ -88,6 +91,29 @@ pub struct EngagementStats {
     /// Sightings followed by damage to that enemy within 3 s, and the median delay.
     pub damaged: u32,
     pub ttd_median_ms: f32,
+}
+
+/// How the player stood when a line to an enemy opened (see [`crate::angles`]).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AngleStats {
+    /// Enemies who stepped into view while the player held still, looking their way.
+    pub holds: u32,
+    /// Of those, the ones with the crosshair within [`GOOD_PLACEMENT_DEGREES`] of the head.
+    pub holds_on_angle: u32,
+    /// Enemies the player stepped out on, and those with the crosshair as close.
+    pub peeks: u32,
+    pub peeks_on_angle: u32,
+    /// Lines that opened and led to gun damage, either way, within 3 s.
+    pub fights: u32,
+    /// Of those, the ones with an enemy who wasn't on the player's screen.
+    pub unwatched: u32,
+    /// Of the fights, the ones begun in view of another enemy too.
+    pub exposed: u32,
+    /// Of the fights, the ones the player was moving in as they began, with
+    /// the enemy on screen, and of those the ones moving across the enemy's view.
+    pub moving_fights: u32,
+    pub across: u32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -173,6 +199,7 @@ pub struct PlayerMetrics {
     pub aim: AimStats,
     pub trades: TradeStats,
     pub engagements: EngagementStats,
+    pub angles: AngleStats,
     pub movement: MovementStats,
     pub utility: UtilityStats,
     pub deaths: DeathStats,
@@ -186,6 +213,7 @@ pub struct Inputs<'a> {
     pub blinds: &'a [Blind],
     pub shots: &'a [Shot],
     pub sightings: &'a [Sighting],
+    pub contacts: &'a [Contact],
     /// Live part of every round: `(freeze end, round end)` ticks.
     pub live_windows: &'a [(i32, i32)],
     /// Player states keyed by `(tick, steamid)`.
@@ -195,6 +223,16 @@ pub struct Inputs<'a> {
 impl Inputs<'_> {
     fn is_live(&self, tick: i32) -> bool {
         self.live_windows.iter().any(|&(a, b)| tick >= a && tick <= b)
+    }
+
+    /// Ticks from `from` to the first gun damage `by` did to `whom`, if within `window`.
+    fn gun_damage_after(&self, by: u64, whom: u64, from: i32, window: i32) -> Option<i32> {
+        self.damages
+            .iter()
+            .filter(|d| d.attacker_steamid == Some(by) && d.victim_steamid == Some(whom))
+            .filter(|d| (from..=from + window).contains(&d.tick) && weapons::kind(&d.weapon) == Kind::Gun)
+            .map(|d| d.tick - from)
+            .min()
     }
 }
 
@@ -213,6 +251,7 @@ pub fn compute(inp: &Inputs, steamid: u64, rounds_played: i32) -> PlayerMetrics 
     let mut m = PlayerMetrics::default();
     aim_and_movement(inp, steamid, &mut m);
     engagements(inp, steamid, &mut m.engagements);
+    angles(inp, steamid, &mut m.angles);
     utility(inp, steamid, rounds_played, &mut m.utility);
     deaths(inp, steamid, &mut m.deaths, &mut m.utility);
     trades(inp, steamid, &mut m.trades);
@@ -262,7 +301,7 @@ fn trades(inp: &Inputs, steamid: u64, t: &mut TradeStats) {
     }
 }
 
-fn pct(part: u32, total: u32) -> f32 {
+pub(crate) fn pct(part: u32, total: u32) -> f32 {
     if total == 0 { 0.0 } else { 100.0 * part as f32 / total as f32 }
 }
 
@@ -291,21 +330,10 @@ fn engagements(inp: &Inputs, steamid: u64, e: &mut EngagementStats) {
         .map(|s| s.tick)
         .collect();
     shot_ticks.sort_unstable();
-    let mut damage_ticks: HashMap<u64, Vec<i32>> = HashMap::new();
-    for d in inp.damages.iter().filter(|d| {
-        d.attacker_steamid == Some(steamid) && weapons::kind(&d.weapon) == Kind::Gun
-    }) {
-        if let Some(victim) = d.victim_steamid {
-            damage_ticks.entry(victim).or_default().push(d.tick);
-        }
-    }
-    for ticks in damage_ticks.values_mut() {
-        ticks.sort_unstable();
-    }
-    // First tick in `ticks` at or after `from`, if within `window`.
-    let delay = |ticks: &[i32], from: i32, window: i32| {
-        let i = ticks.partition_point(|&t| t < from);
-        ticks.get(i).map(|&t| t - from).filter(|&d| d <= window)
+    // Ticks from `from` to the first shot, if within the reaction window.
+    let first_shot = |from: i32| {
+        let i = shot_ticks.partition_point(|&t| t < from);
+        shot_ticks.get(i).map(|&t| t - from).filter(|&d| d <= reaction_window)
     };
 
     let (mut angles, mut below, mut reactions, mut ttds) = (vec![], vec![], vec![], vec![]);
@@ -314,10 +342,10 @@ fn engagements(inp: &Inputs, steamid: u64, e: &mut EngagementStats) {
         angles.push(s.angle);
         below.push(s.pitch_below);
         e.crosshair_good += u32::from(s.angle <= GOOD_PLACEMENT_DEGREES);
-        if let Some(d) = delay(&shot_ticks, s.tick, reaction_window) {
+        if let Some(d) = first_shot(s.tick) {
             reactions.push(d as f32 * ms_per_tick);
         }
-        if let Some(d) = damage_ticks.get(&s.target).and_then(|t| delay(t, s.tick, ttd_window)) {
+        if let Some(d) = inp.gun_damage_after(steamid, s.target, s.tick, ttd_window) {
             ttds.push(d as f32 * ms_per_tick);
         }
     }
@@ -328,6 +356,32 @@ fn engagements(inp: &Inputs, steamid: u64, e: &mut EngagementStats) {
     e.reaction_median_ms = median(reactions);
     e.damaged = ttds.len() as u32;
     e.ttd_median_ms = median(ttds);
+}
+
+fn angles(inp: &Inputs, steamid: u64, a: &mut AngleStats) {
+    let window = (FIGHT_WINDOW_SECONDS * inp.tickrate).round() as i32;
+    let hurt = |by, whom, from| inp.gun_damage_after(by, whom, from, window).is_some();
+    for c in inp.contacts.iter().filter(|c| c.player == steamid) {
+        let o = c.opened;
+        let on_angle = u32::from(o.on_angle());
+        if o.holding() && o.on_screen {
+            a.holds += 1;
+            a.holds_on_angle += on_angle;
+        }
+        if o.peeking && o.on_screen {
+            a.peeks += 1;
+            a.peeks_on_angle += on_angle;
+        }
+        if hurt(steamid, c.enemy, c.tick) || hurt(c.enemy, steamid, c.tick) {
+            a.fights += 1;
+            a.unwatched += u32::from(!o.on_screen);
+            a.exposed += u32::from(o.exposed());
+            if let Some(heading) = o.moving.filter(|_| o.on_screen) {
+                a.moving_fights += 1;
+                a.across += u32::from(heading == Heading::Across);
+            }
+        }
+    }
 }
 
 fn aim_and_movement(inp: &Inputs, steamid: u64, m: &mut PlayerMetrics) {
@@ -578,7 +632,7 @@ mod tests {
         sightings: &'a [Sighting],
         snapshots: &'a HashMap<(i32, u64), PlayerState>,
     ) -> Inputs<'a> {
-        Inputs { tickrate: 64.0, kills, damages, blinds, shots, sightings, live_windows: &[(0, 10_000)], snapshots }
+        Inputs { tickrate: 64.0, kills, damages, blinds, shots, sightings, contacts: &[], live_windows: &[(0, 10_000)], snapshots }
     }
 
     #[test]
@@ -651,5 +705,39 @@ mod tests {
         assert_eq!(m.utility.flashes_leading_to_kill, 1);
         assert_eq!((m.aim.shots_fired, m.aim.spotted_shots, m.aim.spotted_hits), (3, 2, 1));
         assert_eq!(m.aim.spotted_accuracy_pct, 50.0);
+    }
+
+    #[test]
+    fn angles_count_holds_and_fights_apart() {
+        use crate::angles::Opened;
+        let on = Opened { crosshair_off: 2.0, on_screen: true, ..Default::default() };
+        let contact = |tick, enemy, opened| Contact { tick, until: tick, player: 1, enemy, opened };
+        let contacts = [
+            contact(100, 8, on),
+            contact(1000, 8, Opened { crosshair_off: 30.0, other_enemies: 1, ..on }),
+            contact(2000, 9, Opened { on_screen: false, crosshair_off: 120.0, ..on }),
+            contact(3000, 9, Opened { peeking: true, moving: Some(Heading::Across), ..on }),
+            contact(4000, 9, Opened { peeking: true, moving: Some(Heading::Across), crosshair_off: 20.0, ..on }),
+            contact(5000, 9, Opened { moving: Some(Heading::Towards), ..on }),
+            // A smoke fading between two players standing still: nobody stepped out.
+            contact(6000, 8, Opened { enemy_still: true, ..on }),
+            Contact { player: 2, ..contact(100, 8, on) },
+        ];
+        // 8 is hit in the second one, 9 hits me in the third; the hit after
+        // the fourth comes too late to belong to it.
+        let hit = |tick, by, whom| Damage {
+            tick,
+            attacker_steamid: Some(by),
+            victim_steamid: Some(whom),
+            weapon: "weapon_ak47".into(),
+            ..Default::default()
+        };
+        let damages = [hit(1050, 1, 8), hit(2010, 9, 1), hit(3300, 1, 9), hit(4020, 1, 9), hit(5020, 9, 1)];
+        let snapshots = HashMap::new();
+        let m = compute(&Inputs { contacts: &contacts, ..inputs(&[], &[], &[], &damages, &[], &snapshots) }, 1, 1);
+        assert_eq!((m.angles.holds, m.angles.holds_on_angle), (2, 1), "not the one off screen, the one peeked or the one nobody stepped out in");
+        assert_eq!((m.angles.peeks, m.angles.peeks_on_angle), (2, 1), "walking at someone is no peek");
+        assert_eq!((m.angles.fights, m.angles.unwatched, m.angles.exposed), (4, 1, 1));
+        assert_eq!((m.angles.moving_fights, m.angles.across), (2, 1));
     }
 }

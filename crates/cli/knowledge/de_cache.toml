@@ -1,6 +1,7 @@
 # Cache, keyed by the map's own place names. Each place says what it is,
 # then (t, ct) how a player on that side should play it and the usual
-# mistake there. Angles describe being shot in `to` from `from`.
+# mistake there. Angles describe being shot in `to` from `from`,
+# and (t, ct) how a player on that side holds that line, standing in `from`.
 # No numbers anywhere: a review must take every number from the match.
 # Places players rarely stand in (Middle, TTruck, Back Hall, Mid Roof,
 # Ladder) are left out.
@@ -206,6 +207,7 @@ ct = "A rotation spot. Check the site before you step out."
 from = "Bombsite A"
 to = "AMain"
 note = "Shot in A Main by a CT on the site: Main was held. Smoke the CT angles and go together."
+ct = "Hold A Main from cover Squeaky can't see, crosshair on its edge."
 
 [[angles]]
 from = "AMain"
@@ -221,6 +223,7 @@ note = "Shot coming through Squeaky by a CT on the site: the door is loud and pr
 from = "Headshot"
 to = "BMain"
 note = "Shot in B Main from Headshot: the end of Main was pre-aimed. Flash it before you come out."
+ct = "A close spot for one fight: take the first one out, then leave toward the site."
 
 [[angles]]
 from = "Heaven"
@@ -241,6 +244,7 @@ note = "Shot on B from Checkers: Ts split B from mid. Watch Checkers as well as 
 from = "Sandbags"
 to = "Mid"
 note = "Shot in mid from the sandbags: you crossed mid in the open. Smoke the CT end first."
+ct = "Aim at the edge of Garage over the sandbags, and duck away after a shot."
 
 [[angles]]
 from = "Boost"
@@ -251,3 +255,68 @@ note = "Shot in mid from the T boost: Ts watch mid from above. Hold it from cove
 from = "Garage"
 to = "Mid"
 note = "Shot in mid from Garage: Ts came out of Garage with you in the open. Hold mid from cover."
+
+[[angles]]
+from = "Bombsite A"
+to = "Bombsite A"
+note = "Shot on A by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "Bombsite B"
+to = "Bombsite B"
+note = "Shot on B by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "BMain"
+to = "BMain"
+note = "Shot in B Main by someone in it with you: a narrow lane. Flash ahead of you and keep a teammate behind."
+
+[[angles]]
+from = "Mid"
+to = "Mid"
+note = "Shot in mid by someone in mid with you: a wide lane with corners at both ends. Clear the near one first."
+
+[[angles]]
+from = "Bombsite B"
+to = "BMain"
+note = "Shot in B Main by a CT on the site: the end of Main was aimed at. Flash and go out together."
+ct = "Hold the end of Main from cover on the site, crosshair on its edge, and fall back once several come out."
+
+[[angles]]
+from = "Bombsite B"
+to = "Checkers"
+note = "Shot in Checkers from B: its end onto the site was watched. Go when Main goes, with a flash."
+
+[[angles]]
+from = "Bombsite B"
+to = "Tree Room"
+note = "Shot in Tree Room from B: Ts were waiting for the retake. Go in with your team and a flash."
+
+[[angles]]
+from = "Mid"
+to = "Garage"
+note = "Shot in Garage from mid: a CT was aiming at the way out. Flash it or smoke the CT end before you come out."
+
+[[angles]]
+from = "Garage"
+to = "Connector"
+note = "Shot in Connector from Garage: a long line across mid. Don't stand in it after your first look."
+
+[[angles]]
+from = "Tree Room"
+to = "Bombsite B"
+note = "Shot on B from Tree Room: CTs come back that way. After the plant, watch it from cover."
+
+[[angles]]
+from = "Headshot"
+to = "Bombsite B"
+note = "Shot on B from Headshot: the close corner at the end of Main. Clear it first when you come out."
+
+[[angles]]
+from = "BHalls"
+to = "BMain"
+note = "Shot in B Main from the halls: you had pushed into the Ts' way. Get the information and fall back."

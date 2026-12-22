@@ -1,6 +1,7 @@
 # Inferno, keyed by the map's own place names. Each place says what it is,
 # then (t, ct) how a player on that side should play it and the usual
-# mistake there. Angles describe being shot in `to` from `from`.
+# mistake there. Angles describe being shot in `to` from `from`,
+# and (t, ct) how a player on that side holds that line, standing in `from`.
 # No numbers anywhere: a review must take every number from the match.
 
 summary = """
@@ -128,6 +129,7 @@ note = "Shot on B from Banana: your spot on the site was in view of Banana. Hold
 from = "Bombsite B"
 to = "Banana"
 note = "Shot in Banana by a CT on B: the top of Banana was held. Clear it with grenades first, not by walking into it."
+ct = "Hold the top of Banana from cover on the site, crosshair on its edge. Change the spot between rounds."
 
 [[angles]]
 from = "Pit"
@@ -138,6 +140,7 @@ note = "Shot on Balcony from the Pit: the Pit watches Balcony. Flash before you 
 from = "Bombsite A"
 to = "Balcony"
 note = "Shot on Balcony by a CT on the site: Balcony's exit was pre-aimed. Flash and go out together."
+ct = "Aim at Balcony's edge from a spot the end of mid can't see."
 
 [[angles]]
 from = "Balcony"
@@ -148,6 +151,7 @@ note = "Shot on A from Balcony: your spot was in view of Balcony. Hold it from c
 from = "Arch"
 to = "Middle"
 note = "Shot in mid from Arch: Arch watches mid. Cross it with a smoke or with teammates."
+ct = "Look into mid from Arch, take one shot and step back: Ts will aim at your edge next."
 
 [[angles]]
 from = "Top of Mid"
@@ -168,3 +172,102 @@ note = "Shot on A from Library: CTs came back through Library. After a plant, wa
 from = "Arch"
 to = "Bombsite A"
 note = "Shot on A from Arch: CTs came back through Arch. After a plant, watch it from cover."
+
+[[angles]]
+from = "Banana"
+to = "Banana"
+note = "Shot in Banana by someone in it with you: a narrow lane where both teams fight for the same corners. Throw something ahead of you, and take one corner at a time with a teammate behind."
+ct = "Hold Banana from beside a corner, crosshair on the next edge, and fall back toward B after a shot instead of peeking the same edge again."
+
+[[angles]]
+from = "Bombsite B"
+to = "Bombsite B"
+note = "Shot on B by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "Bombsite A"
+to = "Bombsite A"
+note = "Shot on A by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "Apartments"
+to = "Apartments"
+note = "Shot in Apartments by someone inside with you: narrow rooms with a corner at every door. Move with the crosshair on the next door edge, and flash before you turn a corner."
+t = "Hold one door from further back in the room, crosshair on its edge, and listen: steps are loud in there."
+ct = "Hold one door from further back in the room, crosshair on its edge, and listen: steps are loud in there."
+
+[[angles]]
+from = "Top of Mid"
+to = "Top of Mid"
+note = "Shot at the CT end of mid by someone there with you: a close fight at the corners by Arch. Clear the near one first."
+
+[[angles]]
+from = "Banana"
+to = "Middle"
+note = "Shot in mid from the Banana side: you had your side to the way into Banana. Don't stand still where both lanes see you."
+
+[[angles]]
+from = "Middle"
+to = "Banana"
+note = "Shot at the start of Banana from mid: you had your back to mid. Someone has to watch mid when you wait there."
+
+[[angles]]
+from = "Ruins"
+to = "Bombsite B"
+note = "Shot on B from Ruins: the usual way CTs come back onto B. Keep one crosshair on it after the plant, from cover."
+
+[[angles]]
+from = "Bombsite B"
+to = "Ruins"
+note = "Shot in Ruins from the site: Ts were waiting for the retake. Go in with your team and a flash, not one by one."
+
+[[angles]]
+from = "TRamp"
+to = "Banana"
+note = "Shot in Banana from the T ramp: you pushed down Banana into the Ts' way. Get the information and fall back before they come round."
+
+[[angles]]
+from = "Banana"
+to = "TRamp"
+note = "Shot on the T ramp from Banana: a CT had pushed down. Come round with the crosshair already on Banana's edge."
+
+[[angles]]
+from = "TRamp"
+to = "Top of Mid"
+note = "Shot at the CT end of mid from the T ramp: a long line down the whole lane. Don't stand in it after your first look."
+
+[[angles]]
+from = "Top of Mid"
+to = "Arch"
+note = "Shot in Arch from mid: Ts at the end of mid were aiming at Arch's edge. Show yourself from another spot than last time."
+
+[[angles]]
+from = "Arch"
+to = "Top of Mid"
+note = "Shot at the end of mid from Arch: a usual CT spot. Flash or smoke Arch before you leave mid."
+ct = "Hold from inside Arch, crosshair on the edge Ts come round, with the way to the site or CT spawn behind you."
+
+[[angles]]
+from = "Apartments"
+to = "Top of Mid"
+note = "Shot at the end of mid from Apartments: Ts there look onto mid as well. Watch one of the two and leave the other to a teammate."
+
+[[angles]]
+from = "Pit"
+to = "Bombsite A"
+note = "Shot on A from Pit: Pit looks up at the site from a corner that is easy to forget. Clear it before you plant or turn away."
+ct = "Hold from Pit's edge and show as little as you can; it has no safe way out, so have a teammate on the site."
+
+[[angles]]
+from = "Bombsite A"
+to = "Top of Mid"
+note = "Shot at the end of mid from the site: the site's corners were aimed at the way in. Flash and go in with Apartments."
+
+[[angles]]
+from = "Top of Mid"
+to = "Bombsite A"
+note = "Shot on A from the end of mid: you watched Balcony while Ts came from mid. Stand where only one of the two sees you."

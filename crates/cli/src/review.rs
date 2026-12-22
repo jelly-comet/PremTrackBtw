@@ -34,7 +34,7 @@ const MIN_EVENTS: f64 = 5.0;
 const SAME_WITHIN: f64 = 0.05;
 
 /// Bump when the facts change shape or meaning, so saved reviews are redone.
-pub const FACTS_VERSION: u32 = 7;
+pub const FACTS_VERSION: u32 = 9;
 
 pub struct Facts {
     pub player: String,

@@ -239,7 +239,21 @@ impl Lookup {
                         .iter()
                         .map(|(name, p)| json!({ "place": name, "what": p.what, "as_t": p.t, "as_ct": p.ct }))
                         .collect();
-                    json!({ "about": guide.summary, "places": places })
+                    let angles: Vec<Value> = guide
+                        .angles
+                        .iter()
+                        .map(|a| {
+                            let mut entry = json!({ "shot_from": a.from, "shot_in": a.to, "what_it_means": a.note });
+                            // Most lines are held by one side: no nulls for the model to read.
+                            for (key, how) in [("holding_it_as_t", &a.t), ("holding_it_as_ct", &a.ct)] {
+                                if let Some(how) = how {
+                                    entry[key] = how.as_str().into();
+                                }
+                            }
+                            entry
+                        })
+                        .collect();
+                    json!({ "about": guide.summary, "places": places, "angles": angles })
                 }
                 None => "there is no guide for this map".into(),
             },

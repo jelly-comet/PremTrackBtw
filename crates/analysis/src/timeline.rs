@@ -7,10 +7,14 @@ use std::collections::HashMap;
 use awpy::{BombEvent, Damage, Kill, PlayerState, Round};
 use serde::{Deserialize, Serialize};
 
+use crate::angles::{Contact, Opened};
 use crate::engagements::{Frame, Sighting};
 
 /// A sighting this long before a death still belongs to the fight that ended in it.
 const FIGHT_SECONDS: f32 = 5.0;
+/// A kill this long after the line between the two closed still came down
+/// it: the killer shoots at where they saw the victim a moment ago.
+const LINE_CLOSED_SECONDS: f32 = 0.25;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -266,6 +270,13 @@ pub struct Death {
     /// map's mesh. The larger number saw the other first.
     pub victim_saw_seconds: Option<f32>,
     pub killer_saw_seconds: Option<f32>,
+    /// How the victim stood when the line to the killer opened, if it did in
+    /// the last few seconds: `None` when it was open for longer, never was
+    /// or had closed again (a shot through a smoke or a wall), without the
+    /// map's mesh, and in timelines saved before it was recorded (analysis
+    /// version 16).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle: Option<Opened>,
     /// Damage the victim had dealt to the killer this round.
     pub damage_to_killer: i32,
     pub bomb_planted: bool,
@@ -282,6 +293,7 @@ pub struct Inputs<'a> {
     /// kill and [`live_tick`] of every round, for all players.
     pub snapshots: &'a HashMap<(i32, u64), PlayerState>,
     pub sightings: &'a [Sighting],
+    pub contacts: &'a [Contact],
     /// Positions over time and the place names their pawns index into; both
     /// empty without the map's mesh.
     pub frames: &'a [Frame],
@@ -373,6 +385,7 @@ pub fn build(inp: &Inputs) -> Timeline {
         inp.places.get(pawn.place as usize).filter(|p| !p.is_empty()).cloned()
     };
     let fight = (FIGHT_SECONDS * inp.tickrate).round() as i32;
+    let line_closed = (LINE_CLOSED_SECONDS * inp.tickrate).round() as i32;
     // When `observer` last got `target` in view in the fight that ended at
     // `tick`. A sighting that began before the fight and lasted into it
     // counts from the fight's start: they had them in view all along.
@@ -468,6 +481,12 @@ pub fn build(inp: &Inputs) -> Timeline {
             trade_seconds: trade.map(|t| seconds(t - k.tick)),
             victim_saw_seconds: killer.and_then(|id| saw(victim, id, k.tick)),
             killer_saw_seconds: killer.and_then(|id| saw(id, victim, k.tick)),
+            angle: inp
+                .contacts
+                .iter()
+                .rfind(|c| c.player == victim && Some(c.enemy) == killer && c.tick <= k.tick && c.tick >= k.tick - fight)
+                .filter(|c| c.until >= k.tick - line_closed)
+                .map(|c| c.opened),
             damage_to_killer: inp
                 .damages
                 .iter()
@@ -596,6 +615,7 @@ mod tests {
             bomb: &[],
             snapshots: &snapshots,
             sightings: &[],
+            contacts: &[],
             frames: &[],
             places: &[],
         });
@@ -603,6 +623,34 @@ mod tests {
         assert_eq!(built.deaths[0].position, Some([1.0, 2.0, 3.0]));
         assert_eq!(built.deaths[0].killer_position, Some([4.0, 5.0, 6.0]));
         assert_eq!(built.deaths[1].killer_position, None, "nobody killed them");
+    }
+
+    #[test]
+    fn a_death_has_the_angle_of_a_line_still_open() {
+        let round = Round { round_num: 1, start_tick: Some(0), freeze_end_tick: Some(100), end_tick: 1000, ..Default::default() };
+        let kills = vec![kill(420, (3, CT), (1, T))];
+        let snapshots = HashMap::new();
+        let opened = Opened { on_screen: true, crosshair_off: 25.0, ..Default::default() };
+        // The line from 1 to 3 opened at tick 300 and was last open at `until`.
+        let angle = |until| {
+            let contacts = [Contact { tick: 300, until, player: 1, enemy: 3, opened }];
+            let built = build(&Inputs {
+                tickrate: 64.0,
+                rounds: &[&round],
+                kills: &kills,
+                damages: &[],
+                bomb: &[],
+                snapshots: &snapshots,
+                sightings: &[],
+                contacts: &contacts,
+                frames: &[],
+                places: &[],
+            });
+            built.deaths[0].angle
+        };
+        assert_eq!(angle(418), Some(opened));
+        assert_eq!(angle(408), Some(opened), "shot where they were seen a moment ago");
+        assert_eq!(angle(340), None, "the line had closed: a shot through a smoke or a wall");
     }
 
     #[test]
@@ -619,6 +667,7 @@ mod tests {
             bomb: &[],
             snapshots: &snapshots,
             sightings: &[],
+            contacts: &[],
             frames: &[],
             places: &[],
         });
@@ -681,6 +730,7 @@ mod tests {
             bomb: &bomb,
             snapshots: &snapshots,
             sightings: &sightings,
+            contacts: &[],
             frames: &[],
             places: &[],
         });
@@ -705,6 +755,7 @@ mod tests {
             bomb: &bomb,
             snapshots: &snapshots,
             sightings: &held,
+            contacts: &[],
             frames: &[],
             places: &[],
         });

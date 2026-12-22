@@ -1,6 +1,7 @@
 # Anubis, keyed by the map's own place names. Each place says what it is,
 # then (t, ct) how a player on that side should play it and the usual
-# mistake there. Angles describe being shot in `to` from `from`.
+# mistake there. Angles describe being shot in `to` from `from`,
+# and (t, ct) how a player on that side holds that line, standing in `from`.
 # No numbers anywhere: a review must take every number from the match.
 
 summary = """
@@ -141,6 +142,7 @@ ct = "A rotation path to A. Check the site before you come out."
 from = "Bombsite B"
 to = "Outside Long"
 note = "Shot on the way onto B by a CT on the site: the entrance was pre-aimed. Flash and go together."
+ct = "Hold the T entrance from cover Connector can't see, and leave toward Alley after the first contact."
 
 [[angles]]
 from = "Outside Long"
@@ -156,6 +158,7 @@ note = "Shot on B from Connector: Ts split B from mid. Watch Connector, not only
 from = "Mid Doors"
 to = "Bridge"
 note = "Shot on the Bridge from Mid Doors: you crossed in the doors' view without a smoke."
+ct = "Look over the Bridge from the side of the doors, take one shot and step back."
 
 [[angles]]
 from = "Middle"
@@ -166,6 +169,7 @@ note = "Shot on the Bridge from Middle: you crossed in the open. Smoke it first.
 from = "Bombsite A"
 to = "Main"
 note = "Shot coming out of Main by a CT on A: the exit was pre-aimed. Flash and go together."
+ct = "Hold Main's exit from cover the Walkway can't see, crosshair on its edge."
 
 [[angles]]
 from = "Heaven"
@@ -181,3 +185,78 @@ note = "Shot on A from Main: your spot was in view of Main's exit. Hold it from 
 from = "Walkway"
 to = "Bombsite A"
 note = "Shot on A from the Walkway: Ts came from mid. Watch Walkway as well as Main."
+
+[[angles]]
+from = "Bombsite B"
+to = "Bombsite B"
+note = "Shot on B by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "Bombsite A"
+to = "Bombsite A"
+note = "Shot on A by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "Middle"
+to = "Middle"
+note = "Shot in Middle by someone there with you: a close fight round its corners. Clear the near corner before you look toward the doors."
+
+[[angles]]
+from = "Bridge"
+to = "Middle"
+note = "Shot in Middle from the Bridge: you held mid in line with the way Ts come over. Hold it from the side of the doors, with cover beside you."
+
+[[angles]]
+from = "Bridge"
+to = "Bridge"
+note = "Shot on the Bridge by someone on it with you: hardly any cover. Don't cross without a smoke or a flash."
+
+[[angles]]
+from = "Bridge"
+to = "Mid Doors"
+note = "Shot at Mid Doors from the Bridge: Ts were aiming at the doors. Don't show yourself in the same gap twice."
+
+[[angles]]
+from = "Mid Doors"
+to = "Canal"
+note = "Shot in the Canal from Mid Doors: the doors look down on the water. Check them before you go in."
+ct = "Aim from the doors at the edge Ts come out of, and step back after a shot."
+
+[[angles]]
+from = "Connector"
+to = "Canal"
+note = "Shot in the Canal from Connector: CTs there look onto the water. Smoke or flash it before you go along."
+
+[[angles]]
+from = "Canal"
+to = "Connector"
+note = "Shot in Connector from the Canal: Ts in the water look up into it. Hold it from further back, not from the opening."
+
+[[angles]]
+from = "Canal"
+to = "Canal"
+note = "Shot in the Canal by someone in it with you: low ground with little cover. Go with a teammate."
+
+[[angles]]
+from = "Canal"
+to = "Main"
+note = "Shot in Main from the Canal: someone came from the water while you looked down Main. Stand where only one of them sees you."
+
+[[angles]]
+from = "Alley"
+to = "Bombsite B"
+note = "Shot on B from Alley: CTs came back that way. After the plant, watch Alley from cover."
+
+[[angles]]
+from = "Back of B"
+to = "Bombsite B"
+note = "Shot on B from the back of the site: check the back before you plant or turn away."
+
+[[angles]]
+from = "Bombsite A"
+to = "Walkway"
+note = "Shot on the Walkway from A: its end onto the site was watched. Flash before you leave it."

@@ -15,7 +15,7 @@ use crate::review::{Engine, map_name};
 use crate::texts::{self, Answer, Request, Topic, Written};
 
 /// Bump when the prompt, the facts or the briefing's shape change.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const MAX_TOKENS: u32 = 1800;
 /// Older matches on the map than this many say little about how you play now.
 const LAST: usize = 15;
@@ -139,7 +139,12 @@ fn places(guide: &knowledge::MapGuide, played: &[Played], side: Side) -> Vec<Val
         .into_iter()
         .filter_map(|(place, _)| {
             let advice = guide.advice(place, side.short())?;
-            Some(json!({ "place": place, "what": guide.places[place].what, "how_to_play_it": advice }))
+            let mut entry = json!({ "place": place, "what": guide.places[place].what, "how_to_play_it": advice });
+            let holds: Vec<Value> = guide.holds(place, side.short()).map(|(onto, how)| json!({ "onto": onto, "how": how })).collect();
+            if !holds.is_empty() {
+                entry["angles_to_hold_from_it"] = holds.into();
+            }
+            Some(entry)
         })
         .take(PLACES)
         .collect()

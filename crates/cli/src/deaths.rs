@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
+use cs2_analysis::angles::{Heading, Opened};
 use cs2_analysis::timeline::{Death, Timeline};
 #[cfg(test)]
 use cs2_analysis::timeline::Grenades;
@@ -144,6 +145,22 @@ pub fn notes(d: &Death) -> Vec<String> {
         None => {}
     }
     out.extend(sight(d));
+    if let Some(angle) = d.angle {
+        if !angle.on_screen {
+            out.push("they came from outside your view".into());
+        } else if angle.holding() {
+            out.push(format!("you held still, crosshair {:.0}° from their head as they stepped out", angle.crosshair_off));
+        } else if angle.peeking {
+            out.push(format!("you peeked them, crosshair {:.0}° from their head as you stepped out", angle.crosshair_off));
+        } else if angle.moving == Some(Heading::Towards) {
+            out.push("you were moving towards them, not across their view".into());
+        }
+        match angle.other_enemies {
+            0 => {}
+            1 => out.push("another enemy could see you too".into()),
+            n => out.push(format!("{n} other enemies could see you too")),
+        }
+    }
     if d.blind_seconds > 0.0 {
         out.push(format!("flashed ({:.1} s of blindness left)", d.blind_seconds));
     }
@@ -173,6 +190,12 @@ pub enum Lesson {
     CaughtOffGuard,
     /// You had them in view first and still lost the fight.
     LostAfterSeeingFirst,
+    /// Standing still to hold an angle, with the crosshair somewhere else.
+    HeldOffAngle,
+    /// Stepping out on an enemy, with the crosshair somewhere else.
+    PeekedOffAngle,
+    /// Another enemy had a line to you when the fight began.
+    OpenToSeveral,
     /// No teammate close enough to trade, and nobody did.
     NoTrade,
     /// Two or more players down: a fight to avoid, not take.
@@ -187,9 +210,12 @@ pub enum Lesson {
 }
 
 impl Lesson {
-    pub const ALL: [Lesson; 9] = [
+    pub const ALL: [Lesson; 12] = [
         Lesson::CaughtOffGuard,
         Lesson::LostAfterSeeingFirst,
+        Lesson::HeldOffAngle,
+        Lesson::PeekedOffAngle,
+        Lesson::OpenToSeveral,
         Lesson::NoTrade,
         Lesson::Outnumbered,
         Lesson::Running,
@@ -199,11 +225,20 @@ impl Lesson {
         Lesson::UtilityUnused,
     ];
 
+    /// Whether it is read from [`Death::angle`], which only matches saved
+    /// with angles can show ([`crate::habits::Played::has_angles`]).
+    pub fn needs_angle(self) -> bool {
+        matches!(self, Lesson::HeldOffAngle | Lesson::PeekedOffAngle | Lesson::OpenToSeveral)
+    }
+
     /// The name goals are saved under.
     pub fn key(self) -> &'static str {
         match self {
             Lesson::CaughtOffGuard => "caught_off_guard",
             Lesson::LostAfterSeeingFirst => "lost_after_seeing_first",
+            Lesson::HeldOffAngle => "held_off_angle",
+            Lesson::PeekedOffAngle => "peeked_off_angle",
+            Lesson::OpenToSeveral => "open_to_several",
             Lesson::NoTrade => "no_trade",
             Lesson::Outnumbered => "outnumbered",
             Lesson::Running => "running",
@@ -218,6 +253,9 @@ impl Lesson {
         match self {
             Lesson::CaughtOffGuard => "caught by an enemy who saw you first",
             Lesson::LostAfterSeeingFirst => "saw the enemy first and still lost the fight",
+            Lesson::HeldOffAngle => "held an angle with the crosshair off it",
+            Lesson::PeekedOffAngle => "peeked with the crosshair not on them",
+            Lesson::OpenToSeveral => "in view of two or more enemies at once",
             Lesson::NoTrade => "no teammate close enough to trade you",
             Lesson::Outnumbered => "took a fight two or more players down",
             Lesson::Running => "shot while running",
@@ -246,10 +284,14 @@ pub fn lessons(d: &Death) -> Vec<Lesson> {
         (Some(_), None) => true,
         _ => false,
     };
+    let off_angle = d.angle.filter(Opened::off_angle);
     let g = d.grenades;
     [
         (caught, Lesson::CaughtOffGuard),
         (saw_first, Lesson::LostAfterSeeingFirst),
+        (off_angle.is_some_and(|a| a.holding()), Lesson::HeldOffAngle),
+        (off_angle.is_some_and(|a| a.peeking), Lesson::PeekedOffAngle),
+        (d.angle.is_some_and(|a| a.exposed()), Lesson::OpenToSeveral),
         (!d.traded && d.nearest_teammate.is_some_and(|u| metres(u) > TRADE_METRES), Lesson::NoTrade),
         (d.alive_enemies >= d.alive_team + 2, Lesson::Outnumbered),
         (d.speed > RUNNING_SPEED, Lesson::Running),
@@ -344,6 +386,27 @@ mod tests {
         assert_eq!(lessons(&running), [Lesson::Running]);
         assert!(lessons(&Death { after_round_end: true, ..running.clone() }).is_empty());
         assert!(lessons(&Death { killer: None, ..running }).is_empty());
+    }
+
+    #[test]
+    fn an_angle_is_held_only_with_the_crosshair_on_it() {
+        let on = Opened { crosshair_off: 3.0, on_screen: true, ..Default::default() };
+        let with = |angle| Death { angle: Some(angle), ..death() };
+        assert!(lessons(&with(on)).is_empty());
+        let off = Opened { crosshair_off: 25.0, ..on };
+        assert_eq!(lessons(&with(off)), [Lesson::HeldOffAngle]);
+        assert!(notes(&with(off)).iter().any(|n| n.contains("crosshair 25°")));
+        let peek = Opened { peeking: true, moving: Some(Heading::Across), ..off };
+        assert_eq!(lessons(&with(peek)), [Lesson::PeekedOffAngle]);
+        assert!(lessons(&with(Opened { crosshair_off: 3.0, ..peek })).is_empty());
+        let walked_in = with(Opened { peeking: false, moving: Some(Heading::Towards), ..peek });
+        assert!(lessons(&walked_in).is_empty(), "neither held nor peeked");
+        assert!(notes(&walked_in).contains(&"you were moving towards them, not across their view".to_string()));
+        // Behind you is another mistake than a crosshair off the angle.
+        let behind = with(Opened { crosshair_off: 150.0, on_screen: false, ..on });
+        assert!(lessons(&behind).is_empty());
+        assert!(notes(&behind).contains(&"they came from outside your view".to_string()));
+        assert_eq!(lessons(&with(Opened { other_enemies: 1, ..on })), [Lesson::OpenToSeveral]);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 # Dust II, keyed by the map's own place names. Each place says what it is,
 # then (t, ct) how a player on that side should play it and the usual
-# mistake there. Angles describe being shot in `to` from `from`.
+# mistake there. Angles describe being shot in `to` from `from`,
+# and (t, ct) how a player on that side holds that line, standing in `from`.
 # No numbers anywhere: a review must take every number from the match.
 
 summary = """
@@ -130,6 +131,7 @@ ct = "Rotating through CT spawn is safe early. Once Ts hold A or mid, check befo
 from = "Mid Doors"
 to = "Top of Mid"
 note = "Shot from Mid Doors at Top of Mid: you peeked the doors' line without a smoke."
+ct = "Look through the gap from an angle, not standing right in it, and never twice the same way."
 
 [[angles]]
 from = "Mid Doors"
@@ -150,6 +152,7 @@ note = "Shot on Long from Long Doors: you were in the open in front of the doors
 from = "Long A"
 to = "Long Doors"
 note = "Shot in Long Doors from Long: the doors were held. Smoke or flash before going through."
+ct = "Aim at the edge of the doors from beside cover on Long. Leave for the site once smokes or several Ts come through."
 
 [[angles]]
 from = "Bombsite A"
@@ -160,11 +163,13 @@ note = "Shot coming up Ramp by a CT on the site: flash before going up and go wi
 from = "Bombsite A"
 to = "Short Stairs"
 note = "Shot at the top of Short by a CT on the site: the top of the stairs was pre-aimed. Flash before you go up."
+ct = "Hold the top of the stairs from a spot Long can't see at the same time."
 
 [[angles]]
 from = "Bombsite B"
 to = "Upper Tunnel"
 note = "Shot in the tunnel exit by a CT on B: the exit was pre-aimed. Flash out and go with a teammate."
+ct = "Hold the tunnel exit from cover, crosshair on its edge, with B Doors as your way out."
 
 [[angles]]
 from = "Upper Tunnel"
@@ -180,3 +185,116 @@ note = "Shot on B from the doors: CTs came back through B Doors. After a plant, 
 from = "Catwalk"
 to = "Middle"
 note = "Shot in mid from Catwalk: Catwalk sees most of mid. Smoke it or cross with a teammate."
+
+[[angles]]
+from = "Bombsite B"
+to = "Bombsite B"
+note = "Shot on B by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "Bombsite A"
+to = "Bombsite A"
+note = "Shot on A by someone on the site with you: a close fight between boxes and corners. Clear the corners one at a time with the crosshair already on the next one, and don't show yourself to two of them at once."
+t = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+ct = "Hold one entrance from cover, crosshair at head height where they step out, with a way to fall back after the first contact."
+
+[[angles]]
+from = "Long Doors"
+to = "Long Doors"
+note = "Shot in Long Doors by someone at the doors with you: both teams race here. Flash through before you go, and have a teammate right behind you."
+
+[[angles]]
+from = "Mid Doors"
+to = "Mid Doors"
+note = "Shot at Mid Doors by someone at the doors: you met in the gap itself. Don't walk through it with the crosshair on the far side; clear beside the doors first."
+
+[[angles]]
+from = "Long A"
+to = "Long A"
+note = "Shot on Long by someone on Long: the lane has corners at both ends. Clear the near corner before you look down the lane."
+ct = "Hold Long from beside cover, crosshair on the edge of the doors, and fall back toward the site after a shot."
+
+[[angles]]
+from = "Catwalk"
+to = "Catwalk"
+note = "Shot on Catwalk by someone on it with you: there is hardly any cover, so whoever aims first wins. Flash ahead of you."
+
+[[angles]]
+from = "Top of Mid"
+to = "Middle"
+note = "Shot in mid from Top of Mid: you were in the open in the lane Ts look down first."
+
+[[angles]]
+from = "Middle"
+to = "Top of Mid"
+note = "Shot at Top of Mid from mid: someone was already in mid with that edge in their crosshair. Don't swing it without a flash."
+
+[[angles]]
+from = "Catwalk"
+to = "Top of Mid"
+note = "Shot at Top of Mid from Catwalk: a CT had taken Catwalk and looks down on you. Check Catwalk as well as Mid Doors when you come into mid."
+
+[[angles]]
+from = "Top of Mid"
+to = "Catwalk"
+note = "Shot on Catwalk from Top of Mid: Catwalk is raised and in view of the whole T end of mid. Hold it from further back, by Short."
+
+[[angles]]
+from = "Catwalk"
+to = "Lower Tunnel"
+note = "Shot at the mouth of Lower Tunnel from Catwalk: the tunnel comes out in Catwalk's view. Look up at Catwalk first when you come out."
+ct = "Aim at the edge of the tunnel mouth from Catwalk: Ts coming out look at Mid Doors first."
+
+[[angles]]
+from = "Top of Mid"
+to = "Outside Long"
+note = "Shot outside Long from Top of Mid: a CT came through mid behind you. Someone has to watch mid while you wait for Long."
+
+[[angles]]
+from = "Outside Long"
+to = "Top of Mid"
+note = "Shot at Top of Mid from outside Long: enemies came round from the Long side. Don't look only up mid."
+
+[[angles]]
+from = "Upper Tunnel"
+to = "Upper Tunnel"
+note = "Shot in Upper Tunnel by someone in it with you: a dark, narrow fight. Use a flash and don't go in alone."
+
+[[angles]]
+from = "Tunnel Stairs"
+to = "Upper Tunnel"
+note = "Shot in Upper Tunnel from the stairs: someone came up from Lower Tunnel. Check the stairs before you turn toward B."
+
+[[angles]]
+from = "Upper Tunnel"
+to = "Tunnel Stairs"
+note = "Shot on the tunnel stairs from above: whoever holds the top sees you come up before you can aim. Flash up the stairs, or don't go up alone."
+
+[[angles]]
+from = "Short Stairs"
+to = "Catwalk"
+note = "Shot on Catwalk from the stairs at Short: the end of Catwalk was held. Smoke or flash the stairs before you walk toward them."
+ct = "Hold the stairs from the side, crosshair on the edge Ts come round, and fall back onto the site."
+
+[[angles]]
+from = "Bombsite A"
+to = "Long A"
+note = "Shot on Long from the site: the site looks down on Long. Smoke it before you cross, or move along the wall it can't see."
+ct = "From the site, aim where Ts leave cover on Long, and step back after each shot."
+
+[[angles]]
+from = "Long A"
+to = "Bombsite A"
+note = "Shot on A from Long: your spot on the site was in view of the lane. Hold it from cover, or watch Long from one spot only."
+
+[[angles]]
+from = "Extended A"
+to = "Under A"
+note = "Shot under A from above: Ts hold the edge over the CT way up. Don't walk up in the open; flash over the edge first."
+
+[[angles]]
+from = "ARamp"
+to = "Extended A"
+note = "Shot by A from Ramp: you were in view of the top of Long while watching the site. Pick a spot that only one of them can see."

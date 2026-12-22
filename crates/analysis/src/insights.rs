@@ -5,7 +5,7 @@
 use crate::stats::PlayerStats;
 use serde::{Deserialize, Serialize};
 
-use crate::metrics::{PlayerMetrics, USEFUL_BLIND_SECONDS};
+use crate::metrics::{pct, PlayerMetrics, GOOD_PLACEMENT_DEGREES, USEFUL_BLIND_SECONDS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,7 +36,7 @@ pub fn evaluate(s: &PlayerStats, m: &PlayerMetrics) -> Vec<Insight> {
     let mut add = |area, verdict, message: String| out.push(Insight { area, verdict, message });
     use Area::*;
     use Verdict::*;
-    let (aim, en, mv, ut, de) = (&m.aim, &m.engagements, &m.movement, &m.utility, &m.deaths);
+    let (aim, en, an, mv, ut, de) = (&m.aim, &m.engagements, &m.angles, &m.movement, &m.utility, &m.deaths);
 
     // ── Movement ──
     if mv.first_shots_checked >= 15 {
@@ -120,6 +120,38 @@ pub fn evaluate(s: &PlayerStats, m: &PlayerMetrics) -> Vec<Insight> {
             ));
         }
     }
+    if an.holds >= 8 {
+        let on = pct(an.holds_on_angle, an.holds);
+        if on < 50.0 {
+            add(Aim, Improve, format!(
+                "Enemies stepped out {} times while you held still, and your crosshair was within {GOOD_PLACEMENT_DEGREES}° of \
+                 their head in {on:.0}% of them. Aim at the edge they come round, at head height, and \
+                 stay on it instead of looking between two spots.",
+                an.holds
+            ));
+        } else if on >= 80.0 {
+            add(Aim, Strength, format!(
+                "You held your angles well: the crosshair was within {GOOD_PLACEMENT_DEGREES}° of the head in {on:.0}% of the \
+                 {} times an enemy stepped out.",
+                an.holds
+            ));
+        }
+    }
+    if an.peeks >= 12 {
+        let on = pct(an.peeks_on_angle, an.peeks);
+        if on < 35.0 {
+            add(Aim, Improve, format!(
+                "You stepped out on enemies {} times, with the crosshair within {GOOD_PLACEMENT_DEGREES}° of their head in {on:.0}% \
+                 of them. Put it where they will be before you swing, so you only have to stop and shoot.",
+                an.peeks
+            ));
+        } else if on >= 65.0 {
+            add(Aim, Strength, format!(
+                "Your peeks were ready to shoot: the crosshair was within {GOOD_PLACEMENT_DEGREES}° of the head in {on:.0}% of {}.",
+                an.peeks
+            ));
+        }
+    }
     if en.damaged >= 8 {
         if en.ttd_median_ms > 750.0 {
             add(Aim, Improve, format!(
@@ -154,6 +186,22 @@ pub fn evaluate(s: &PlayerStats, m: &PlayerMetrics) -> Vec<Insight> {
              refrag: play closer to your team or take fights they can follow up.",
             de.traded_pct
         ));
+    }
+    if an.fights >= 15 {
+        if pct(an.unwatched, an.fights) >= 15.0 {
+            add(Positioning, Improve, format!(
+                "{} of your {} fights began with an enemy who wasn't on your screen. Turn your back only on \
+                 what a teammate watches or what you have cleared, and look into openings as you pass them.",
+                an.unwatched, an.fights
+            ));
+        }
+        if pct(an.exposed, an.fights) >= 20.0 {
+            add(Positioning, Improve, format!(
+                "{} of your {} fights began in view of two or more enemies. Stand where only one entrance \
+                 sees you, and clear corners one at a time so you open one line at a time.",
+                an.exposed, an.fights
+            ));
+        }
     }
     if de.while_blind >= 2 {
         add(Positioning, Improve, format!(

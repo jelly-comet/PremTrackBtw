@@ -250,6 +250,7 @@ mod tests {
             bomb: &bomb,
             snapshots: &snapshots,
             sightings: &[],
+            contacts: &[],
             frames: &[],
             places: &[],
         });
