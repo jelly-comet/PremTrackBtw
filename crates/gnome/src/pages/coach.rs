@@ -105,17 +105,11 @@ impl Goals {
     /// Change the goals in the database, then show them again.
     fn change(self: &Rc<Self>, change: impl FnOnce(&std::path::Path, u64) -> anyhow::Result<()> + Send + 'static) {
         let Some(app) = self.app.upgrade() else { return };
-        let (db, steamid, weak) = (app.db.clone(), self.steamid, Rc::downgrade(self));
-        drop(app);
-        glib::spawn_future_local(async move {
-            let changed = background(move || change(&db, steamid)).await;
-            let Some(this) = weak.upgrade() else { return };
-            let Some(app) = this.app.upgrade() else { return };
-            match changed {
-                Ok(()) => app.wrote(),
-                Err(e) => app.toast(&format!("{e:#}")),
+        let weak = Rc::downgrade(self);
+        app.write(self.steamid, change, move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.load();
             }
-            this.load();
         });
     }
 

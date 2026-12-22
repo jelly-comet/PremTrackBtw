@@ -5,6 +5,8 @@
 //! JSON. Demos are identified by a hash of their contents, so importing the
 //! same file twice (even renamed) is a no-op.
 
+mod gear;
+
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
@@ -14,6 +16,8 @@ use cs2_analysis::rank::{Rank, season_start};
 use cs2_analysis::timeline::Timeline;
 use cs2_analysis::{MatchReport, PlayerReport};
 use rusqlite::{Connection, OptionalExtension, params};
+
+pub use gear::{Gear, GearKind, GearSettings, MatchGear};
 
 const MIGRATIONS: &[&str] = &[r#"
     CREATE TABLE matches (
@@ -141,6 +145,37 @@ const MIGRATIONS: &[&str] = &[r#"
     -- after it are new to the text. NULL for a text that matches don't
     -- change, and for one saved before this was kept.
     ALTER TABLE ai_texts ADD COLUMN known_until INTEGER;
+"#, r#"
+    -- The mice and keyboards a player configured: `dpi` and `sensitivity`
+    -- for a mouse, `actuation` and `rapid_trigger` (mm) for a keyboard.
+    CREATE TABLE gear (
+        id            INTEGER PRIMARY KEY,
+        steamid       INTEGER NOT NULL,
+        kind          TEXT    NOT NULL,
+        name          TEXT    NOT NULL,
+        dpi           INTEGER,
+        sensitivity   REAL,
+        actuation     REAL,
+        rapid_trigger REAL
+    );
+    CREATE INDEX gear_steamid ON gear(steamid, kind);
+    -- From when on matches count for which gear, until the next row of the
+    -- kind. NULL once the gear is deleted: they then count for none.
+    CREATE TABLE gear_in_use (
+        steamid INTEGER NOT NULL,
+        kind    TEXT    NOT NULL,
+        since   INTEGER NOT NULL,
+        gear_id INTEGER REFERENCES gear(id) ON DELETE SET NULL,
+        PRIMARY KEY (steamid, kind, since)
+    );
+    -- The gear picked for a match instead of the one in use; NULL for none.
+    CREATE TABLE match_gear (
+        match_id INTEGER NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+        steamid  INTEGER NOT NULL,
+        kind     TEXT    NOT NULL,
+        gear_id  INTEGER REFERENCES gear(id) ON DELETE SET NULL,
+        PRIMARY KEY (match_id, steamid, kind)
+    );
 "#];
 
 pub struct Store {
@@ -1224,6 +1259,128 @@ mod tests {
         assert!(store.goals(1)?.is_empty());
         let kept: i64 = store.conn.query_row("SELECT count(*) FROM goals WHERE closed_at IS NOT NULL", [], |r| r.get(0))?;
         assert_eq!(kept, 1, "closed, not deleted");
+        Ok(())
+    }
+
+    /// Save a new match of `me` and another player. Gives its ID.
+    fn save_at(store: &mut Store, at: i64, me: PlayerReport) -> Result<i64> {
+        match store.save(&at.to_string(), Path::new("a.dem"), &report(at, vec![me, player(2, "b", 3)]))? {
+            Saved::Inserted(id) => Ok(id),
+            Saved::Replaced(_) => panic!("expected an insert"),
+        }
+    }
+
+    /// The mice player 1's matches `ids` count for.
+    fn mice(store: &Store, ids: &[i64]) -> Result<Vec<Option<i64>>> {
+        let all = store.match_gear(1, GearKind::Mouse)?;
+        Ok(ids.iter().map(|id| all[id].gear).collect())
+    }
+
+    #[test]
+    fn matches_count_for_the_gear_in_use_unless_another_is_picked() -> Result<()> {
+        let mouse = GearSettings::Mouse { dpi: 800, sensitivity: 0.85 };
+        let mut store = Store::open_in_memory()?;
+        let mut ids = Vec::new();
+        for at in [100, 200, 300] {
+            ids.push(save_at(&mut store, at, player(1, "me", 3))?);
+        }
+        let old = store.add_gear(1, "Old", &mouse)?;
+        assert_eq!(store.current_gear(1, GearKind::Mouse)?, None, "added, not in use yet");
+        let new = store.add_gear(1, "New", &GearSettings::Mouse { dpi: 1600, sensitivity: 0.425 })?;
+        store.use_gear(1, old, 150)?;
+        store.use_gear(1, new, 250)?;
+        assert_eq!(store.current_gear(1, GearKind::Mouse)?, Some(new));
+        assert_eq!(mice(&store, &ids)?, [None, Some(old), Some(new)]);
+        assert!(store.match_gear(1, GearKind::Keyboard)?.values().all(|g| g.gear.is_none()), "a mouse is no keyboard");
+        assert!(store.match_gear(2, GearKind::Mouse)?.values().all(|g| g.gear.is_none()), "someone else's");
+
+        store.pick_match_gear(1, ids[0], GearKind::Mouse, Some(new))?;
+        store.pick_match_gear(1, ids[2], GearKind::Mouse, None)?;
+        assert_eq!(mice(&store, &ids)?, [Some(new), Some(old), None]);
+        // Analyzing the match again keeps the pick.
+        store.save("100", Path::new("a.dem"), &report(100, vec![player(1, "me", 4)]))?;
+        assert_eq!(mice(&store, &ids)?, [Some(new), Some(old), None]);
+        store.pick_match_gear(1, ids[2], GearKind::Mouse, Some(new))?;
+        assert_eq!(mice(&store, &ids)?, [Some(new), Some(old), Some(new)]);
+        let picks: i64 = store.conn.query_row("SELECT count(*) FROM match_gear", [], |r| r.get(0))?;
+        assert_eq!(picks, 1, "the one in use then needs no pick");
+
+        // Its matches don't fall to the mouse used before it.
+        store.delete_gear(2, new)?;
+        assert_eq!(store.gear(1, GearKind::Mouse)?.len(), 2, "not theirs to delete");
+        store.delete_gear(1, new)?;
+        assert_eq!(mice(&store, &ids)?, [None, Some(old), None]);
+        assert_eq!(store.current_gear(1, GearKind::Mouse)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_match_without_match_info_counts_for_no_gear_in_use() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let mouse = store.add_gear(1, "Mouse", &GearSettings::Mouse { dpi: 800, sensitivity: 1.0 })?;
+        store.use_gear(1, mouse, 100)?;
+        let synced = save_at(&mut store, 200, player(1, "me", 3))?;
+        // Imported by hand: 300 is the time of its demo file.
+        let imported = MatchReport { valve_match_id: None, ..report(300, vec![player(1, "me", 3)]) };
+        let Saved::Inserted(imported) = store.save("imported", Path::new("b.dem"), &imported)? else {
+            panic!("expected an insert")
+        };
+        let ids = [synced, imported];
+        assert_eq!(mice(&store, &ids)?, [Some(mouse), None]);
+        assert_eq!(store.match_gear(1, GearKind::Mouse)?[&imported], MatchGear::default());
+
+        // It can still be picked for the match, or given to it with the others.
+        store.pick_match_gear(1, imported, GearKind::Mouse, Some(mouse))?;
+        assert_eq!(mice(&store, &ids)?, [Some(mouse), Some(mouse)]);
+        store.pick_match_gear(1, imported, GearKind::Mouse, None)?;
+        assert_eq!(store.fill_match_gear(1, GearKind::Mouse, mouse)?, 1);
+        assert_eq!(mice(&store, &ids)?, [Some(mouse), Some(mouse)]);
+        Ok(())
+    }
+
+    #[test]
+    fn gear_fills_only_the_matches_without_any() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let mut ids = Vec::new();
+        for (at, kind) in [(100, 11), (200, 11), (300, 11), (400, 11), (500, 12)] {
+            ids.push(save_at(&mut store, at, ranked(1, Rank { kind, ..Default::default() }))?);
+        }
+        let mouse = GearSettings::Mouse { dpi: 800, sensitivity: 1.0 };
+        let (a, b) = (store.add_gear(1, "A", &mouse)?, store.add_gear(1, "B", &mouse)?);
+        store.use_gear(1, a, 300)?;
+        store.pick_match_gear(1, ids[1], GearKind::Mouse, Some(a))?;
+        store.pick_match_gear(1, ids[3], GearKind::Mouse, None)?;
+        store.pick_match_gear(1, ids[4], GearKind::Mouse, None)?;
+        let store = store.premier_only();
+        assert!(store.fill_match_gear(2, GearKind::Mouse, b).is_err(), "not theirs");
+        assert_eq!(store.fill_match_gear(1, GearKind::Mouse, b)?, 2);
+        assert_eq!(mice(&store, &ids)?, [Some(b), Some(a), Some(a), Some(b), None], "not the match of another mode");
+        assert!(store.match_gear(1, GearKind::Keyboard)?.values().all(|g| g.gear.is_none()));
+        assert_eq!(store.fill_match_gear(1, GearKind::Mouse, a)?, 0, "all have one now");
+        // Once deleted, its matches can be given to another.
+        store.delete_gear(1, b)?;
+        assert_eq!(store.fill_match_gear(1, GearKind::Mouse, a)?, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn gear_keeps_its_settings_and_belongs_to_its_player() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let Saved::Inserted(played) = store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "me", 3)]))? else {
+            panic!("expected an insert")
+        };
+        let settings = GearSettings::Keyboard { actuation: 1.2, rapid_trigger: 0.0 };
+        let id = store.add_gear(1, "Board", &settings)?;
+        assert_eq!(store.gear(1, GearKind::Keyboard)?, [Gear { id, name: "Board".into(), settings }]);
+        assert!(store.gear(1, GearKind::Mouse)?.is_empty() && store.gear(2, GearKind::Keyboard)?.is_empty());
+        let settings = GearSettings::Keyboard { actuation: 0.4, rapid_trigger: 0.15 };
+        store.update_gear(1, id, "Board 2", &settings)?;
+        assert_eq!(store.gear(1, GearKind::Keyboard)?, [Gear { id, name: "Board 2".into(), settings }]);
+
+        assert!(store.update_gear(2, id, "Mine", &settings).is_err());
+        assert!(store.update_gear(1, id, "Mouse", &GearSettings::Mouse { dpi: 800, sensitivity: 1.0 }).is_err());
+        assert!(store.use_gear(2, id, 0).is_err());
+        assert!(store.pick_match_gear(1, played, GearKind::Mouse, Some(id)).is_err());
         Ok(())
     }
 

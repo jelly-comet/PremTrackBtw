@@ -8,6 +8,7 @@ pub mod coaching;
 pub mod compare;
 pub mod crosshair;
 pub mod economy;
+pub mod gear;
 pub mod match_detail;
 pub mod maps;
 pub mod matches;
@@ -20,9 +21,8 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
-use crate::data::MatchRow;
 use crate::App;
-use crate::data::Missing;
+use crate::data::{MatchRow, Missing, Played, metric};
 use crate::ui::{self, date, fmt, map_name, plural};
 
 /// A row saying that some matches lack what a page shows because they were
@@ -67,6 +67,107 @@ pub fn append_missing(content: &gtk::Box, app: &Rc<App>, missing: Missing, what:
         lost.set_margin_top(6);
         content.append(&lost);
     }
+}
+
+/// The numbers of what you aim with, a crosshair or a mouse, beside its win rate.
+const AIM_TILES: [&str; 6] = ["rating", "hs_kills", "kd", "adr", "spray_accuracy", "crosshair"];
+
+/// A metric's value over the matches played: the rating in its colour.
+fn value(p: &Played, key: &str, classes: &[&str]) -> gtk::Label {
+    ui::metric_label(metric(key).expect("known metric"), p.values.key(key), classes)
+}
+
+/// How you did over the matches played with something: its win rate, then
+/// the metrics `keys` that have a value.
+pub fn performance(p: &Played, keys: &[&str]) -> gtk::FlowBox {
+    let tiles = ui::flow();
+    tiles.set_max_children_per_line(3);
+    let note = |text: &str| ui::styled(text, &["caption", "dim-label"]).upcast::<gtk::Widget>();
+    let classes = &["value", "numeric"];
+    ui::flow_add(&tiles, &ui::tile_with("Win rate", &value(p, "win_rate", classes), &note(&record(p))), 130);
+    let played = plural(p.matches, "match", "matches");
+    for key in keys.iter().filter(|key| p.values.key(key).is_some()) {
+        let label = metric(key).expect("known metric").label;
+        ui::flow_add(&tiles, &ui::tile_with(label, &value(p, key, classes), &note(&played)), 130);
+    }
+    tiles
+}
+
+/// The same in short, for a card: matches, win rate and the metrics `keys`.
+pub fn performance_lines(p: &Played, keys: &[&str]) -> gtk::Box {
+    let lines = ui::vbox(6);
+    lines.append(&fact_line("Matches", ui::styled(&p.matches.to_string(), &["numeric"])));
+    let win_rate = fmt(metric("win_rate").expect("known metric").unit, p.values.key("win_rate"));
+    let win_rate = if p.matches > 0 { format!("{win_rate} ({})", record(p)) } else { win_rate };
+    lines.append(&fact_line("Win rate", ui::styled(&win_rate, &["numeric"])));
+    for key in keys {
+        let label = metric(key).expect("known metric").label;
+        lines.append(&fact_line(label, value(p, key, &["numeric"])));
+    }
+    lines
+}
+
+/// A small line of a card: a dim title, its value at the far end.
+pub fn fact_line(title: &str, value: gtk::Label) -> gtk::Box {
+    let row = ui::hbox(6);
+    let t = ui::styled(title, &["caption", "dim-label"]);
+    t.set_hexpand(true);
+    row.append(&t);
+    value.set_wrap(false);
+    value.add_css_class("caption");
+    row.append(&value);
+    row
+}
+
+/// The dates of the first and last match.
+pub fn when(p: &Played) -> String {
+    if date(p.first) == date(p.last) { date(p.last) } else { format!("{} – {}", date(p.first), date(p.last)) }
+}
+
+fn record(p: &Played) -> String {
+    ui::record(p.wins, p.losses, p.ties)
+}
+
+/// A card to pick one of several things with, showing `content`.
+pub fn choice_card(content: &gtk::Box, about: &str) -> gtk::Button {
+    let button = gtk::Button::builder().child(content).build();
+    button.add_css_class("card");
+    button.add_css_class("choice-card");
+    button.update_property(&[gtk::accessible::Property::Label(about)]);
+    button
+}
+
+/// `cards` to pick from, and above them the place where `detail` of the
+/// picked one shows: the first, to begin with.
+pub fn choices(cards: &[gtk::Button], detail: impl Fn(usize) -> Option<gtk::Widget> + 'static) -> (adw::Bin, gtk::FlowBox) {
+    let bin = adw::Bin::new();
+    let flow = ui::flow();
+    flow.set_margin_top(6);
+    let show = {
+        // Weak: each card holds this.
+        let cards: Vec<_> = cards.iter().map(|c| c.downgrade()).collect();
+        let bin = bin.downgrade();
+        move |i: usize| {
+            let (Some(bin), Some(widget)) = (bin.upgrade(), detail(i)) else { return };
+            bin.set_child(Some(&widget));
+            for (j, card) in cards.iter().enumerate() {
+                let Some(card) = card.upgrade() else { continue };
+                if j == i {
+                    card.add_css_class("chosen");
+                } else {
+                    card.remove_css_class("chosen");
+                }
+            }
+        }
+    };
+    let show = Rc::new(show);
+    for (i, card) in cards.iter().enumerate() {
+        let show = show.clone();
+        card.connect_clicked(move |_| show(i));
+        ui::flow_add(&flow, card, 200);
+    }
+    show(0);
+    (bin, flow)
 }
 
 /// The page of a player without matches to show. Says so when they have

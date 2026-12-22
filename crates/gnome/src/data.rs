@@ -406,12 +406,7 @@ pub use cs2_analysis::timeline::SideRounds;
 /// Everything the player did on one map.
 pub struct MapStats {
     pub map: String,
-    pub matches: usize,
-    pub wins: usize,
-    pub losses: usize,
-    pub ties: usize,
-    pub last_played: i64,
-    pub values: Values,
+    pub played: Played,
     pub t: SideRounds,
     pub ct: SideRounds,
     pub events: Vec<MapEvent>,
@@ -455,7 +450,6 @@ fn has_positions(timeline: Option<&cs2_analysis::timeline::Timeline>) -> bool {
 /// The player's matches grouped by map, with radar images for the heatmaps
 /// (downloaded the first time).
 pub fn maps(db: &Path, steamid: u64) -> Result<Maps> {
-    use cs2_analysis::MatchResult;
     let store = open(db)?;
     let matches = store.player_matches(steamid, None)?;
     let maps_dir = cs2_cli::maps::default_dir()?;
@@ -476,15 +470,9 @@ pub fn maps(db: &Path, steamid: u64) -> Result<Maps> {
     let (mut unplaced, mut lost) = (0, 0);
     let mut maps: Vec<MapStats> = Vec::new();
     for (name, played) in by_map {
-        let count = |r: MatchResult| played.iter().filter(|m| m.report.result == r).count();
         let mut stats = MapStats {
             map: name.to_string(),
-            matches: played.len(),
-            wins: count(MatchResult::Win),
-            losses: count(MatchResult::Loss),
-            ties: count(MatchResult::Tie),
-            last_played: played.iter().map(|m| m.played_at).max().unwrap_or_default(),
-            values: Values::of(played.iter().map(|m| &m.report)),
+            played: Played::of(&played),
             t: SideRounds::default(),
             ct: SideRounds::default(),
             events: Vec::new(),
@@ -511,7 +499,7 @@ pub fn maps(db: &Path, steamid: u64) -> Result<Maps> {
     for m in &mut maps {
         m.radar = cs2_cli::maps::radar(&maps_dir, &m.map);
     }
-    maps.sort_by(|a, b| b.matches.cmp(&a.matches).then(b.last_played.cmp(&a.last_played)));
+    maps.sort_by(|a, b| b.played.matches.cmp(&a.played.matches).then(b.played.last.cmp(&a.played.last)));
     Ok(Maps { maps, unplaced, lost, radar_error })
 }
 
@@ -544,18 +532,39 @@ fn before_weapons(m: &PlayerMatch) -> bool {
     m.report.crosshair.is_none() && m.report.metrics.aim.weapons.is_empty()
 }
 
+/// How you did over some of your matches: those on a map, or with a crosshair.
+pub struct Played {
+    pub matches: usize,
+    pub wins: usize,
+    pub losses: usize,
+    pub ties: usize,
+    pub first: i64,
+    pub last: i64,
+    pub values: Values,
+}
+
+impl Played {
+    fn of(played: &[&PlayerMatch]) -> Played {
+        use cs2_analysis::MatchResult;
+        let count = |r: MatchResult| played.iter().filter(|m| m.report.result == r).count();
+        Played {
+            matches: played.len(),
+            wins: count(MatchResult::Win),
+            losses: count(MatchResult::Loss),
+            ties: count(MatchResult::Tie),
+            first: played.iter().map(|m| m.played_at).min().unwrap_or_default(),
+            last: played.iter().map(|m| m.played_at).max().unwrap_or_default(),
+            values: Values::of(played.iter().map(|m| &m.report)),
+        }
+    }
+}
+
 /// One crosshair and the matches played with it.
 pub struct CrosshairUse {
     pub code: String,
     /// `None` for a code this app can't read.
     pub crosshair: Option<cs2_analysis::crosshair::Crosshair>,
-    pub matches: usize,
-    pub wins: usize,
-    pub losses: usize,
-    pub ties: usize,
-    pub first_used: i64,
-    pub last_used: i64,
-    pub values: Values,
+    pub played: Played,
 }
 
 pub struct Crosshairs {
@@ -572,7 +581,6 @@ pub fn crosshairs(db: &Path, steamid: u64) -> Result<Crosshairs> {
 
 /// `matches` (newest first) grouped by the crosshair they were played with.
 fn crosshair_uses(matches: &[PlayerMatch]) -> Vec<CrosshairUse> {
-    use cs2_analysis::MatchResult;
     let mut groups: Vec<(&str, Vec<&PlayerMatch>)> = Vec::new();
     for m in matches {
         let Some(code) = m.report.crosshair.as_deref() else { continue };
@@ -583,21 +591,122 @@ fn crosshair_uses(matches: &[PlayerMatch]) -> Vec<CrosshairUse> {
     }
     groups
         .into_iter()
-        .map(|(code, played)| {
-            let count = |r: MatchResult| played.iter().filter(|m| m.report.result == r).count();
-            CrosshairUse {
-                code: code.to_string(),
-                crosshair: cs2_analysis::crosshair::Crosshair::decode(code),
-                matches: played.len(),
-                wins: count(MatchResult::Win),
-                losses: count(MatchResult::Loss),
-                ties: count(MatchResult::Tie),
-                first_used: played.iter().map(|m| m.played_at).min().unwrap_or_default(),
-                last_used: played.iter().map(|m| m.played_at).max().unwrap_or_default(),
-                values: Values::of(played.iter().map(|m| &m.report)),
-            }
+        .map(|(code, played)| CrosshairUse {
+            code: code.to_string(),
+            crosshair: cs2_analysis::crosshair::Crosshair::decode(code),
+            played: Played::of(&played),
         })
         .collect()
+}
+
+pub use cs2_store::{Gear, GearKind, GearSettings, MatchGear};
+
+/// One configuration of a mouse or keyboard and the matches played with it.
+pub struct GearUse {
+    pub gear: Gear,
+    /// The next match counts for it.
+    pub current: bool,
+    pub played: Played,
+}
+
+/// Everything configured of one kind.
+pub struct GearUses {
+    pub kind: GearKind,
+    /// The current one first, then the most recently used, then those
+    /// without a match, newest first.
+    pub uses: Vec<GearUse>,
+    /// Your matches that count for none of them.
+    pub without: usize,
+}
+
+/// Everything configured, of each kind.
+pub fn gear(db: &Path, steamid: u64) -> Result<Vec<GearUses>> {
+    let store = open(db)?;
+    let matches = store.player_matches(steamid, None)?;
+    let of_kind = |kind| {
+        let played_with = store.match_gear(steamid, kind)?;
+        let uses = gear_uses(store.gear(steamid, kind)?, store.current_gear(steamid, kind)?, &matches, &played_with);
+        Ok(GearUses { kind, without: matches.len() - uses.iter().map(|u| u.played.matches).sum::<usize>(), uses })
+    };
+    GearKind::ALL.into_iter().map(of_kind).collect()
+}
+
+fn gear_uses(
+    gear: Vec<Gear>,
+    current: Option<i64>,
+    matches: &[PlayerMatch],
+    played_with: &std::collections::HashMap<i64, MatchGear>,
+) -> Vec<GearUse> {
+    let mut uses: Vec<GearUse> = gear
+        .into_iter()
+        .map(|gear| {
+            let with = |m: &&PlayerMatch| played_with.get(&m.match_id).and_then(|w| w.gear) == Some(gear.id);
+            let played = Played::of(&matches.iter().filter(with).collect::<Vec<_>>());
+            GearUse { current: current == Some(gear.id), played, gear }
+        })
+        .collect();
+    uses.sort_by_key(|u| std::cmp::Reverse((u.current, u.played.last)));
+    uses
+}
+
+/// Save a configuration, over the one with this `id` if given. With
+/// `in_use`, matches played from now on count for it.
+pub fn save_gear(db: &Path, steamid: u64, id: Option<i64>, name: &str, settings: &GearSettings, in_use: bool) -> Result<()> {
+    let store = open(db)?;
+    let id = match id {
+        Some(id) => {
+            store.update_gear(steamid, id, name, settings)?;
+            id
+        }
+        None => store.add_gear(steamid, name, settings)?,
+    };
+    if in_use { store.use_gear(steamid, id, now()?) } else { Ok(()) }
+}
+
+/// Have matches played from now on count for this configuration.
+pub fn use_gear(db: &Path, steamid: u64, id: i64) -> Result<()> {
+    open(db)?.use_gear(steamid, id, now()?)
+}
+
+/// Have every match that counts for no gear of this kind count for this one.
+pub fn fill_match_gear(db: &Path, steamid: u64, kind: GearKind, id: i64) -> Result<()> {
+    open(db)?.fill_match_gear(steamid, kind, id).map(|_| ())
+}
+
+pub fn delete_gear(db: &Path, steamid: u64, id: i64) -> Result<()> {
+    open(db)?.delete_gear(steamid, id)
+}
+
+/// The time in Unix seconds, as matches have it.
+pub fn now() -> Result<i64> {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).context("the clock is before 1970")?;
+    Ok(since.as_secs() as i64)
+}
+
+/// The configurations of one kind, and which of them a match counts for.
+pub struct GearChoice {
+    pub kind: GearKind,
+    pub gear: Vec<Gear>,
+    pub with: MatchGear,
+}
+
+/// What one of your matches was played with: the kinds something is
+/// configured of.
+pub fn match_gear(db: &Path, steamid: u64, match_id: i64) -> Result<Vec<GearChoice>> {
+    let store = open(db)?;
+    let mut choices = Vec::new();
+    for kind in GearKind::ALL {
+        let gear = store.gear(steamid, kind)?;
+        if !gear.is_empty() {
+            let with = store.match_gear(steamid, kind)?.remove(&match_id).unwrap_or_default();
+            choices.push(GearChoice { kind, gear, with });
+        }
+    }
+    Ok(choices)
+}
+
+pub fn pick_match_gear(db: &Path, steamid: u64, match_id: i64, kind: GearKind, gear: Option<i64>) -> Result<()> {
+    open(db)?.pick_match_gear(steamid, match_id, kind, gear)
 }
 
 pub struct Weapons {
@@ -749,10 +858,11 @@ mod tests {
         assert!(!has_positions(None), "saved before timelines were");
     }
 
-    #[test]
-    fn crosshairs_group_matches_newest_first() {
-        use cs2_analysis::{MatchResult, PlayerReport, PlayerStats};
-        let played = |at: i64, code: Option<&str>, result: MatchResult| PlayerMatch {
+    use cs2_analysis::{MatchResult, PlayerStats};
+
+    /// A match played `at`, which is also its ID.
+    fn played(at: i64, code: Option<&str>, result: MatchResult) -> PlayerMatch {
+        PlayerMatch {
             match_id: at,
             map: "de_mirage".into(),
             rounds: 24,
@@ -770,7 +880,11 @@ mod tests {
                 rank: None,
                 crosshair: code.map(str::to_string),
             },
-        };
+        }
+    }
+
+    #[test]
+    fn crosshairs_group_matches_newest_first() {
         let green = "CSWJXMhDkQRUEnQ8JjbtaTfoOWaKxQKeqxRSTSVxFah6qi";
         let matches = [
             played(5, Some(green), MatchResult::Win),
@@ -780,9 +894,28 @@ mod tests {
         ];
         let uses = crosshair_uses(&matches);
         assert_eq!(uses.len(), 2);
-        assert_eq!((uses[0].matches, uses[0].wins, uses[0].ties, uses[0].first_used, uses[0].last_used), (2, 1, 1, 2, 5));
+        let p = &uses[0].played;
+        assert_eq!((p.matches, p.wins, p.ties, p.first, p.last), (2, 1, 1, 2, 5));
         assert_eq!(uses[0].crosshair.as_ref().map(|c| c.style), Some(4));
         assert!(uses[1].crosshair.is_none(), "kept, though it can't be drawn");
-        assert_eq!(uses[1].losses, 1);
+        assert_eq!(uses[1].played.losses, 1);
+    }
+
+    #[test]
+    fn gear_counts_the_matches_played_with_it_and_puts_the_current_first() {
+        let mouse = |id| Gear { id, name: format!("Mouse {id}"), settings: GearSettings::Mouse { dpi: 800, sensitivity: 1.0 } };
+        let matches = [
+            played(5, None, MatchResult::Win),
+            played(4, None, MatchResult::Loss),
+            played(3, None, MatchResult::Win),
+            played(2, None, MatchResult::Win),
+        ];
+        let with = [(5, Some(1)), (4, Some(2)), (3, None), (2, Some(1))].map(|(id, gear)| (id, MatchGear { in_use: Some(1), gear }));
+        // Newest first, as the store gives them; the current one has no match yet.
+        let uses = gear_uses(vec![mouse(4), mouse(3), mouse(2), mouse(1)], Some(3), &matches, &with.into_iter().collect());
+        let seen: Vec<_> = uses.iter().map(|u| (u.gear.id, u.current, u.played.matches, u.played.wins)).collect();
+        assert_eq!(seen, [(3, true, 0, 0), (1, false, 2, 2), (2, false, 1, 0), (4, false, 0, 0)]);
+        assert_eq!(uses[1].played.values.key("win_rate"), Some(100.0));
+        assert_eq!(uses[0].played.values.key("win_rate"), None);
     }
 }

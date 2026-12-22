@@ -299,6 +299,9 @@ fn player_panel(r: &PlayerReport, m: &StoredMatch, timeline: Option<&Timeline>, 
         g.add(&parts);
         b.append(&g);
     }
+    if s.is_some_and(|s| s.steamid == r.steamid) {
+        b.append(&super::gear::match_section(app, m.id, r.steamid));
+    }
     let g = ui::group("Insights", None);
     g.add(&ui::insights_list(&r.insights.iter().collect::<Vec<_>>(), "No insights."));
     b.append(&g);

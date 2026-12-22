@@ -68,12 +68,13 @@ const fn area_tab(page: SkillPage, render: Render) -> Tab {
 }
 
 /// The tabs, in the sidebar's order. The skill tabs sit together, under a heading.
-const TABS: [Tab; 11] = [
+const TABS: [Tab; 12] = [
     tab("overview", "Overview", "go-home-symbolic", pages::overview::render),
     tab("matches", "Matches", "view-list-symbolic", pages::matches::render),
     tab("maps", "Maps", "mark-location-symbolic", pages::maps::render),
     tab("weapons", "Weapons", "prem-track-weapons-symbolic", pages::weapons::render),
     tab("crosshair", "Crosshair", "prem-track-crosshair-symbolic", pages::crosshair::render),
+    tab("gear", "Gear", "input-mouse-symbolic", pages::gear::render),
     area_tab(SkillPage::Impact, |app| pages::areas::render(app, SkillPage::Impact)),
     area_tab(SkillPage::Aim, |app| pages::areas::render(app, SkillPage::Aim)),
     area_tab(SkillPage::Utility, |app| pages::areas::render(app, SkillPage::Utility)),
@@ -626,6 +627,26 @@ impl App {
     /// coach's text or a goal: that is no reason to build every tab again.
     pub fn wrote(&self) {
         self.own_write.set(true);
+    }
+
+    /// Write to the database something that no other page shows (see
+    /// [`App::wrote`]), or say why it failed; then call `done`, either way.
+    pub fn write(
+        self: &Rc<Self>,
+        steamid: u64,
+        write: impl FnOnce(&std::path::Path, u64) -> Result<()> + Send + 'static,
+        done: impl FnOnce(&Rc<App>) + 'static,
+    ) {
+        let (db, weak) = (self.db.clone(), Rc::downgrade(self));
+        glib::spawn_future_local(async move {
+            let written = background(move || write(&db, steamid)).await;
+            let Some(app) = weak.upgrade() else { return };
+            match written {
+                Ok(()) => app.wrote(),
+                Err(e) => app.toast(&format!("{e:#}")),
+            }
+            done(&app);
+        });
     }
 
     /// Forget everything read from the database and render the visible tab again.
