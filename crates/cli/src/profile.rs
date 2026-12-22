@@ -1,5 +1,5 @@
 //! Your coaching profile: your role, maps and spots, what you are working on
-//! and your strengths, as answers to a form (the app's Coaching page).
+//! and your strengths, as answers to a form (the app's Profile page).
 //!
 //! The answers are saved in `profile.toml` in the data folder, and written
 //! out as `my-profile.md` in the [knowledge folder](crate::local::knowledge_dir),
@@ -77,7 +77,7 @@ impl MapNotes {
     }
 }
 
-/// The answers on the Coaching page.
+/// The answers on the Profile page.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
@@ -192,7 +192,7 @@ impl Profile {
         }
         (!parts.is_empty()).then(|| {
             format!(
-                "# My profile\n\nAbout me as a player, from the Coaching page of PremTrackBtw.\n\n{}\n",
+                "# My profile\n\nAbout me as a player, from the Profile page of PremTrackBtw.\n\n{}\n",
                 parts.join("\n\n")
             )
         })
@@ -232,7 +232,7 @@ impl Profile {
             std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         }
         let toml = format!(
-            "# Your answers on PremTrackBtw's Coaching page. The app writes them to {FILE_NAME} in the knowledge folder.\n\n{}",
+            "# Your answers on PremTrackBtw's Profile page. The app writes them to {FILE_NAME} in the knowledge folder.\n\n{}",
             toml::to_string(&file)?
         );
         std::fs::write(answers, toml).with_context(|| format!("writing {}", answers.display()))?;

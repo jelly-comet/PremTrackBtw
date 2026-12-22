@@ -51,24 +51,28 @@ struct Tab {
     title: &'static str,
     icon: &'static str,
     render: Render,
-    /// Under the sidebar's Skills heading.
-    skill: bool,
+    /// The sidebar heading it is under, if any.
+    group: Option<&'static str>,
 }
+
+const SKILLS: &str = "Skills";
+const COACHING: &str = "Coaching";
 
 const fn tab(name: &'static str, title: &'static str, icon: &'static str, render: Render) -> Tab {
-    Tab { name, title, icon, render, skill: false }
+    Tab { name, title, icon, render, group: None }
 }
 
-const fn skill_tab(name: &'static str, title: &'static str, icon: &'static str, render: Render) -> Tab {
-    Tab { skill: true, ..tab(name, title, icon, render) }
+const fn tab_in(group: &'static str, tab: Tab) -> Tab {
+    Tab { group: Some(group), ..tab }
 }
 
 const fn area_tab(page: SkillPage, render: Render) -> Tab {
-    skill_tab(page.tab(), page.title(), page.icon(), render)
+    tab_in(SKILLS, tab(page.tab(), page.title(), page.icon(), render))
 }
 
-/// The tabs, in the sidebar's order. The skill tabs sit together, under a heading.
-const TABS: [Tab; 12] = [
+/// The tabs, in the sidebar's order. Those of a group sit together, under its
+/// heading, after the tabs without one.
+const TABS: [Tab; 14] = [
     tab("overview", "Overview", "go-home-symbolic", pages::overview::render),
     tab("matches", "Matches", "view-list-symbolic", pages::matches::render),
     tab("maps", "Maps", "mark-location-symbolic", pages::maps::render),
@@ -78,14 +82,18 @@ const TABS: [Tab; 12] = [
     area_tab(SkillPage::Impact, |app| pages::areas::render(app, SkillPage::Impact)),
     area_tab(SkillPage::Aim, |app| pages::areas::render(app, SkillPage::Aim)),
     area_tab(SkillPage::Utility, |app| pages::areas::render(app, SkillPage::Utility)),
-    skill_tab("economy", "Economy", pages::economy::ICON, pages::economy::render),
-    skill_tab("compare", "Compare", pages::compare::ICON, pages::compare::render),
-    tab("coaching", "Coaching", "document-edit-symbolic", pages::coaching::render),
+    tab_in(SKILLS, tab("economy", "Economy", pages::economy::ICON, pages::economy::render)),
+    tab_in(SKILLS, tab("compare", "Compare", pages::compare::ICON, pages::compare::render)),
+    tab_in(COACHING, tab("report", "Report", "x-office-document-symbolic", pages::coach::render_report)),
+    tab_in(COACHING, tab("ask", "Ask", "dialog-question-symbolic", pages::coach::render_ask)),
+    tab_in(COACHING, tab("profile", "Profile", "avatar-default-symbolic", pages::profile::render)),
 ];
 
-/// Whether tab `i` is under the Skills heading.
-fn is_skill_tab(i: usize) -> bool {
-    TABS.get(i).is_some_and(|t| t.skill)
+/// The heading above tab `i` in the sidebar: its group's, on the group's first tab.
+fn heading(i: usize) -> Option<&'static str> {
+    let group = |i: usize| TABS.get(i).and_then(|t| t.group);
+    let before = i.checked_sub(1).and_then(group);
+    group(i).filter(|g| before != Some(*g))
 }
 
 fn main() -> glib::ExitCode {
@@ -207,24 +215,14 @@ impl App {
         for t in &TABS {
             sidebar_list.append(&sidebar_row(t.title, t.icon, 16));
         }
-        // The skill tabs under a heading, set apart from the tabs after them.
         sidebar_list.set_header_func(|row, _| {
-            let i = row.index() as usize;
-            let after_skill = i > 0 && is_skill_tab(i - 1);
-            let header: Option<gtk::Widget> = if is_skill_tab(i) && !after_skill {
-                let l = ui::styled("Skills", &["caption-heading", "dim-label"]);
+            let header = heading(row.index() as usize).map(|title| {
+                let l = ui::styled(title, &["caption-heading", "dim-label"]);
                 l.set_margin_start(12);
                 l.set_margin_top(12);
                 l.set_margin_bottom(4);
-                Some(l.upcast())
-            } else if !is_skill_tab(i) && after_skill {
-                let s = gtk::Separator::new(gtk::Orientation::Horizontal);
-                s.set_margin_top(6);
-                s.set_margin_bottom(6);
-                Some(s.upcast())
-            } else {
-                None
-            };
+                l
+            });
             row.set_header(header.as_ref());
         });
         let sidebar_title = adw::WindowTitle::new("PremTrackBtw", "");
@@ -962,6 +960,14 @@ pub async fn background<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_group_has_one_heading() {
+        let headings: Vec<_> = (0..TABS.len()).filter_map(|i| Some((heading(i)?, TABS[i].name))).collect();
+        assert_eq!(headings, [(SKILLS, "impact"), (COACHING, "report")]);
+        let first = TABS.iter().position(|t| t.group.is_some()).unwrap();
+        assert!(TABS[first..].iter().all(|t| t.group.is_some()), "a tab without a group would look like one of the group's");
+    }
 
     #[test]
     fn a_sync_says_why_nothing_was_fetched_and_what_it_still_did() {

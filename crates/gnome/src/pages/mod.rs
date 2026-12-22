@@ -3,8 +3,7 @@
 mod ai_panel;
 mod ai_review;
 pub mod areas;
-mod coach;
-pub mod coaching;
+pub mod coach;
 pub mod compare;
 pub mod crosshair;
 pub mod economy;
@@ -13,6 +12,7 @@ pub mod match_detail;
 pub mod maps;
 pub mod matches;
 pub mod overview;
+pub mod profile;
 mod replay;
 mod swing;
 pub mod weapons;
@@ -27,6 +27,8 @@ use crate::ui::{self, date, fmt, map_name, plural};
 
 /// How wide the pages under the sidebar's Skills heading get.
 const SKILL_WIDTH: i32 = 1300;
+/// The same for those under Coaching, which are mostly text.
+const COACHING_WIDTH: i32 = 760;
 
 /// A row saying that some matches lack what a page shows because they were
 /// saved by an older analysis, with a button to sync, which reads their

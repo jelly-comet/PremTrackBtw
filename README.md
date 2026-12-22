@@ -282,9 +282,10 @@ about 4,300 tokens of the context, ahead of your own notes.
 `~/.local/share/prem-track-btw/knowledge/` is given to the model with each full
 review, as reference to explain what it sees and choose advice from: map
 callouts and default setups, utility line-ups, your role, what you are
-working on. The app's Coaching tab writes one of them, `my-profile.md`, from a
-form: your role, where you play each map, what you are working on and your
-strengths, filled in from your stats or suggested by the local model.
+working on. The app's **Profile** page, under Coaching, writes one of them,
+`my-profile.md`, from a form: your role, where you play each map, what you are
+working on and your strengths, filled in from your stats or suggested by the
+local model.
 What doesn't fit the context next to the match is cut off. The
 context is 32,768 tokens unless set otherwise (`context` in `ai.toml`, or the
 app's preferences); a 30-round match takes about 13,000 of them with the
@@ -307,8 +308,8 @@ cargo install --path crates/cli --no-default-features            # no AI reviews
 Reviews are saved in the match database per model and comparison, so asking
 again shows the saved one at once.
 
-The desktop app has the report, your goals and questions on its **Coaching**
-tab, a briefing under each map on **Maps**, and **Explain** in the 2D replay.
+The desktop app has the report with your goals, and questions, under **Coaching**
+in the sidebar, a briefing under each map on **Maps**, and **Explain** in the 2D replay.
 Nothing is written until you ask for it, since it uses the graphics card.
 It shows reviews on a match's page, in an **AI review** group
 for the player picked: the saved review, or a button to write one. A dropdown
@@ -386,9 +387,9 @@ a bottom tab bar in narrow windows. Its tabs:
   dashed line is the average of the other players in your matches.
 - **Compare:** your recent matches next to the other players in your
   matches, with a dot for each on every row.
-- **Coaching:** the coach's **report** with your goals (**Track** makes a
-  priority one), questions to **ask** about your matches, and your
-  **profile**, which full reviews read. Rounds the coach names open in the
+- **Report, Ask, Profile**, under Coaching: the coach's report with your
+  goals (**Track** makes a priority one), questions about your matches, and
+  your profile, which full reviews read. Rounds the coach names open in the
   2D replay.
 
 On a match page, each round an AI review says to rewatch opens a **2D replay**

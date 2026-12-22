@@ -94,8 +94,17 @@ impl Settings {
     pub fn load() -> Self {
         path()
             .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|s| Self::parse(&s).ok())
             .unwrap_or_default()
+    }
+
+    fn parse(json: &str) -> serde_json::Result<Self> {
+        let mut settings: Settings = serde_json::from_str(json)?;
+        // The report, questions and profile were one tab in an earlier version.
+        if settings.tab == "coaching" {
+            settings.tab = "report".into();
+        }
+        Ok(settings)
     }
 
     pub fn save(&self) {
@@ -119,5 +128,11 @@ mod tests {
         let settings: Settings = serde_json::from_str(old).unwrap();
         assert_eq!((settings.player, settings.tab.as_str()), (Some(76561198000000001), "matches"));
         assert!(!serde_json::to_string(&settings).unwrap().contains("player"), "gone with the next save");
+    }
+
+    #[test]
+    fn opens_the_report_where_an_earlier_version_had_coaching() {
+        assert_eq!(Settings::parse(r#"{"tab": "coaching"}"#).unwrap().tab, "report");
+        assert_eq!(Settings::parse(r#"{"tab": "ask"}"#).unwrap().tab, "ask");
     }
 }

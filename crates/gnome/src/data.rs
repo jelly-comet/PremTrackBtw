@@ -157,8 +157,8 @@ pub fn skills(db: &Path, steamid: u64, last: usize) -> Result<skills::Report> {
     skills::report(&open(db)?, steamid, last)
 }
 
-/// What the player's saved matches say about them, for the Coaching page.
-pub fn coaching_stats(db: &Path, steamid: u64, areas: Vec<skills::FamilyScore>) -> Result<cs2_cli::profile::Stats> {
+/// What the player's saved matches say about them, for the Profile page.
+pub fn profile_stats(db: &Path, steamid: u64, areas: Vec<skills::FamilyScore>) -> Result<cs2_cli::profile::Stats> {
     cs2_cli::profile::stats(&open(db)?, steamid, areas)
 }
 
