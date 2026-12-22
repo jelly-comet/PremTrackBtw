@@ -311,8 +311,8 @@ pub struct ReplayData {
     pub demo: PathBuf,
 }
 
-/// A stored match's demo opened for replays, with its map's radar: reading
-/// one of its rounds then takes a tenth of opening it.
+/// A stored match's demo opened for replays, with its map's radar. That
+/// reads all of it: its rounds are then there at once.
 pub struct ReplayDemo {
     demo: cs2_analysis::replay::Demo,
     radar: cs2_cli::maps::Radar,
@@ -344,11 +344,6 @@ pub fn opened(slot: &OpenDemo, db: &Path, match_id: i64) -> Result<Arc<ReplayDem
         Some(demo) => demo.clone(),
         None => opened.insert(Arc::new(replay_demo(db, match_id)?)).clone(),
     })
-}
-
-/// The demo if it is open, without waiting for it.
-pub fn open_already(slot: &OpenDemo) -> Option<Arc<ReplayDemo>> {
-    slot.try_lock().ok()?.clone()
 }
 
 /// Open a stored match's demo for replays, downloading the radar images

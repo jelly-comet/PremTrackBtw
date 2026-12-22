@@ -121,17 +121,16 @@ impl PlaceMap {
 
 /// Read the story of round `round` of `demo`, from 1, not counting a knife round.
 pub fn read(demo: &Demo, round: i32) -> Result<Story> {
+    let replay = demo.round(round)?;
     let parser = demo.parser();
-    let (replay, positions, events) = std::thread::scope(|scope| {
+    let (positions, events) = std::thread::scope(|scope| {
         let positions = scope.spawn(|| engagements::frames(parser));
         let events = scope.spawn(|| {
             let selection = EventDatasetSelection { damages: true, blinds: true, ..Default::default() };
             parser.event_datasets_selected(selection)
         });
-        let replay = demo.round(round);
         let join = |name: &str| anyhow::anyhow!("reading {name} panicked");
         anyhow::Ok((
-            replay?,
             positions.join().map_err(|_| join("positions"))?.context("reading positions")?,
             events.join().map_err(|_| join("events"))?.context("reading events")?,
         ))

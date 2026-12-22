@@ -335,13 +335,6 @@ struct Positions {
 }
 
 impl Positions {
-    /// Those in the `windows`, by first and last tick. Reading a single
-    /// round's takes nearly as long: the parser goes over the whole demo.
-    fn keep(&mut self, windows: &[(i32, i32)]) {
-        self.rows.retain(|r| windows.iter().any(|&(first, last)| r.tick >= first && r.tick <= last));
-        self.rows.shrink_to_fit();
-    }
-
     /// The index of a player in `players`, adding them if they are new.
     fn player(&mut self, steamid: u64, name: &str, side: Side) -> u8 {
         let known = self.players.iter().position(|p| p.steamid == steamid && p.side == side && p.name == name);
@@ -351,17 +344,19 @@ impl Positions {
         }) as u8
     }
 
-    /// Put the parts of a demo, in tick order, back together.
-    fn join(parts: Vec<Positions>) -> Positions {
+    /// Put the parts of a demo, in tick order, back together, without the
+    /// rows outside the `windows`, given by first and last tick.
+    fn join(parts: Vec<Positions>, windows: &[(i32, i32)]) -> Positions {
         let mut all = Positions::default();
-        all.rows.reserve_exact(parts.iter().map(|p| p.rows.len()).sum());
         for part in parts {
             let players: Vec<u8> = part.players.iter().map(|p| all.player(p.steamid, &p.name, p.side)).collect();
-            all.rows.extend(part.rows.into_iter().map(|mut r| {
+            let shown = |r: &Row| windows.iter().any(|&(first, last)| r.tick >= first && r.tick <= last);
+            all.rows.extend(part.rows.into_iter().filter(shown).map(|mut r| {
                 r.state.player = players[usize::from(r.state.player)];
                 r
             }));
         }
+        all.rows.shrink_to_fit();
         all
     }
 
@@ -413,9 +408,9 @@ impl Demo {
                 let selection = EventDatasetSelection { kills: true, shots: true, bomb: true, ..Default::default() };
                 parser.event_datasets_selected(selection)
             });
-            let positions = scope.spawn(|| {
-                parser.snapshots_query_chunks(Some(TICK_STEP), &Default::default(), 0, i32::MAX).map(Positions::join)
-            });
+            // The whole demo's: the parser takes nearly as long for one round's.
+            let positions =
+                scope.spawn(|| parser.snapshots_query_chunks(Some(TICK_STEP), &Default::default(), 0, i32::MAX));
             let thrown = grenades::read(&parser);
             let join = |name: &str| anyhow::anyhow!("reading {name} panicked");
             anyhow::Ok((
@@ -426,11 +421,9 @@ impl Demo {
                 positions.join().map_err(|_| join("positions"))?.context("reading positions")?,
             ))
         })?;
-        let mut demo = Demo { parser, map, tickrate, rounds, timers: Timers::of(&convars), events, thrown, positions };
-        let windows: Vec<(i32, i32)> =
-            (1..=demo.rounds() as i32).filter_map(|round| window(&demo.rounds, round, tickrate)).collect();
-        demo.positions.keep(&windows);
-        Ok(demo)
+        let windows: Vec<(i32, i32)> = (1..).map_while(|round| window(&rounds, round, tickrate)).collect();
+        let positions = Positions::join(positions, &windows);
+        Ok(Demo { parser, map, tickrate, rounds, timers: Timers::of(&convars), events, thrown, positions })
     }
 
     pub(crate) fn parser(&self) -> &Parser {
@@ -585,11 +578,11 @@ mod tests {
         };
         let (t, ct) = ("terrorist", "counter-terrorist");
         // The second part comes across the players in another order, and one has a new name.
-        let mut all = Positions::join(vec![
+        let parts = vec![
             part(vec![row(2, 1, "a", t), row(2, 2, "b", ct), row(4, 1, "a", t), row(6, 9, "watching", "spectator")]),
             part(vec![row(8, 2, "b", ct), row(8, 1, "new", t), row(10, 2, "b", t), row(12, 2, "b", t)]),
-        ]);
-        all.keep(&[(4, 8), (12, 20)]);
+        ];
+        let all = Positions::join(parts, &[(4, 8), (12, 20)]);
         let seen = |first, last| -> Vec<(i32, u64, &str, Side)> {
             let who = |r: &Row| &all.players[usize::from(r.state.player)];
             all.between(first, last).iter().map(|r| (r.tick, who(r).steamid, who(r).name.as_str(), who(r).side)).collect()
