@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
+/// Steam's own folder, with its settings and its first library.
+#[cfg(not(windows))]
 pub fn steam_dir() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     [".local/share/Steam", ".steam/steam"]
@@ -13,11 +15,50 @@ pub fn steam_dir() -> Option<PathBuf> {
         .find(|d| d.is_dir())
 }
 
+/// Steam's own folder, with its settings and its first library: where the
+/// registry says it is, else where it is installed by default.
+#[cfg(windows)]
+pub fn steam_dir() -> Option<PathBuf> {
+    use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE};
+    let registered = |root: &Key, key: &str, value: &str| root.open(key).ok()?.get_string(value).ok().map(PathBuf::from);
+    [
+        registered(CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+        registered(LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+        std::env::var_os("ProgramFiles(x86)").map(|d| PathBuf::from(d).join("Steam")),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|d| d.is_dir())
+}
+
 fn cs2_game_dir() -> Option<PathBuf> {
-    Some(steam_dir()?.join("steamapps/common/Counter-Strike Global Offensive/game/csgo"))
+    Some(cs2_game_dir_in(&steam_dir()?))
+}
+
+/// CS2's folder in the Steam library it is installed in, which can be on
+/// another drive; in Steam's own folder if no library has it.
+fn cs2_game_dir_in(steam: &Path) -> PathBuf {
+    // 730 is CS2's app ID. A library it was moved away from can still have
+    // its folder, but not this file.
+    let has_cs2 = |library: &PathBuf| library.join("steamapps/appmanifest_730.acf").is_file();
+    std::fs::read_to_string(steam.join("steamapps/libraryfolders.vdf"))
+        .ok()
+        .and_then(|text| libraries_in_vdf(&text).into_iter().find(has_cs2))
+        .unwrap_or_else(|| steam.to_path_buf())
+        .join("steamapps/common/Counter-Strike Global Offensive/game/csgo")
+}
+
+/// The library folders in Steam's `libraryfolders.vdf`, which writes a
+/// backslash as two.
+fn libraries_in_vdf(text: &str) -> Vec<PathBuf> {
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix("\"path\"")?.trim().strip_prefix('"')?.strip_suffix('"'))
+        .map(|path| PathBuf::from(path.replace(r"\\", r"\")))
+        .collect()
 }
 
 /// Whether CS2 is running on this machine.
+#[cfg(not(windows))]
 pub fn cs2_running() -> bool {
     let Ok(procs) = std::fs::read_dir("/proc") else { return false };
     procs.filter_map(|p| p.ok()).any(|p| {
@@ -25,6 +66,34 @@ pub fn cs2_running() -> bool {
             exe.file_name().is_some_and(|n| n == "cs2") && exe.to_string_lossy().contains("Counter-Strike")
         })
     })
+}
+
+/// Whether CS2 is running on this machine.
+#[cfg(windows)]
+pub fn cs2_running() -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    let is_cs2 = |process: &PROCESSENTRY32W| {
+        let name = process.szExeFile.split(|c| *c == 0).next().unwrap_or_default();
+        String::from_utf16_lossy(name).eq_ignore_ascii_case("cs2.exe")
+    };
+    let mut process = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    // SAFETY: the snapshot is checked before use and closed once, and
+    // `process` is a valid entry with its size set, as the calls require.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut found = Process32FirstW(snapshot, &mut process) != 0;
+        while found && !is_cs2(&process) {
+            found = Process32NextW(snapshot, &mut process) != 0;
+        }
+        CloseHandle(snapshot);
+        found
+    }
 }
 
 /// CS2's replays folder, where demos downloaded in-game land.
@@ -156,7 +225,7 @@ pub fn fetch_paths() -> Result<cs2_fetch::Paths> {
             token: data.join("steam-login.json"),
             guard: data.join("steam-guard.json"),
         },
-        steam_inf: cs2_game_dir().map(|d| d.join("steam.inf")).filter(|p| p.exists()),
+        steam_inf: || cs2_game_dir().map(|d| d.join("steam.inf")).filter(|p| p.exists()),
     })
 }
 
@@ -340,6 +409,34 @@ mod tests {
                    \t\"76561198000000002\"\n\t{\n\t\t\"AccountName\"\t\t\"other\"\n\t}\n}\n";
         assert_eq!(accounts_in_vdf(vdf), [(76561198000000001, "me".into()), (76561198000000002, "other".into())]);
         assert_eq!(accounts_in_vdf(""), []);
+    }
+
+    #[test]
+    fn reads_the_libraries_from_vdf() {
+        let vdf = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n\t\t\"label\"\t\t\"\"\n\t}\n\
+                   \t\"1\"\n\t{\n\t\t\"path\"\t\t\"/mnt/games\"\n\t}\n}\n";
+        assert_eq!(libraries_in_vdf(vdf), [PathBuf::from(r"C:\Program Files (x86)\Steam"), "/mnt/games".into()]);
+        assert!(libraries_in_vdf("").is_empty());
+    }
+
+    #[test]
+    fn finds_cs2_in_the_library_it_is_installed_in() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("prem-track-steam-{}", std::process::id()));
+        let (steam, other) = (root.join("steam"), root.join("other"));
+        let game = "steamapps/common/Counter-Strike Global Offensive/game/csgo";
+        // Left behind in Steam's own folder when CS2 was moved.
+        std::fs::create_dir_all(steam.join(game))?;
+        std::fs::create_dir_all(other.join("steamapps"))?;
+        assert_eq!(cs2_game_dir_in(&steam), steam.join(game));
+
+        let path = |p: &Path| p.display().to_string().replace('\\', r"\\");
+        let vdf = format!("\"path\"\t\t\"{}\"\n\"path\"\t\t\"{}\"\n", path(&steam), path(&other));
+        std::fs::write(steam.join("steamapps/libraryfolders.vdf"), vdf)?;
+        assert_eq!(cs2_game_dir_in(&steam), steam.join(game));
+        std::fs::write(other.join("steamapps/appmanifest_730.acf"), "")?;
+        assert_eq!(cs2_game_dir_in(&steam), other.join(game));
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
     }
 
     #[test]

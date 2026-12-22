@@ -24,6 +24,7 @@ use adw::prelude::*;
 use anyhow::{Result, anyhow};
 use pages::areas::SkillPage;
 use cs2_cli::sync::{Step, Synced};
+use cs2_fetch::config::Config as SteamConfig;
 use cs2_store::Store;
 use gtk::{gio, glib};
 
@@ -153,6 +154,15 @@ pub struct SyncEnd {
     pub lines: Vec<String>,
 }
 
+/// What a sync goes by: `fetch.toml`, and your SteamID64.
+type SyncSettings = (SteamConfig, Option<u64>);
+
+/// The settings a sync started now would have; `None` if they can't be read.
+fn sync_settings() -> Option<SyncSettings> {
+    let config = SteamConfig::read(&cs2_cli::local::fetch_paths().ok()?.config).ok()?;
+    Some((config, cs2_cli::local::my_steamid()))
+}
+
 /// One tab of the main window, rendered when first shown after a change.
 struct Page {
     name: &'static str,
@@ -179,6 +189,12 @@ pub struct App {
     sync_step: Cell<Option<Step>>,
     /// How the last sync since the app was opened ended.
     sync_end: RefCell<Option<SyncEnd>>,
+    /// The Steam settings the last sync started with, and whose matches it
+    /// fetches.
+    sync_settings: RefCell<Option<SyncSettings>>,
+    /// The running sync has settings that were changed since: another one
+    /// follows it (see [`App::sync_settings_changed`]).
+    sync_again: Cell<bool>,
     /// The setup is open: it says itself how a sync ended.
     setup_open: Cell<bool>,
     /// Called when a sync starts, gets further or ends.
@@ -349,6 +365,8 @@ impl App {
             split,
             sync_step: Cell::new(None),
             sync_end: RefCell::default(),
+            sync_settings: RefCell::default(),
+            sync_again: Cell::new(false),
             sync_changed: Handlers::default(),
             setup_open: Cell::new(false),
             own_write: Cell::new(false),
@@ -540,6 +558,14 @@ impl App {
         self.sync_step.get().is_some()
     }
 
+    /// The setup's settings were accepted by Steam: how an earlier sync ended
+    /// may not be true for them, so it is forgotten. A sync that is running
+    /// with other settings is followed by one with these.
+    pub fn sync_settings_changed(&self) {
+        self.sync_end.replace(None);
+        self.sync_again.set(self.syncing() && *self.sync_settings.borrow() != sync_settings());
+    }
+
     /// Download new matches from Steam, showing how far it is (see
     /// [`Self::show_sync_step`]) and a spinner on the Sync button, then
     /// reload if anything changed.
@@ -550,6 +576,7 @@ impl App {
         self.sync_button.set_child(Some(&adw::Spinner::new()));
         self.sync_step.set(Some(Step::Steam));
         self.sync_end.replace(None);
+        self.sync_settings.replace(sync_settings());
         self.show_sync_step();
 
         // The worker reports its step; the window shows it.
@@ -595,6 +622,14 @@ impl App {
                 ),
                 Err(e) => (SyncEnd { fetched: false, lines: vec![format!("Couldn't sync: {e:#}")] }, false),
             };
+            if app.sync_again.take() {
+                // How this one ended says nothing about the settings now.
+                if changed {
+                    app.reload();
+                }
+                app.sync();
+                return;
+            }
             if !app.setup_open.get() {
                 for line in &end.lines {
                     app.toast(line);

@@ -31,8 +31,9 @@ pub struct Paths {
     /// Where demos are saved.
     pub demos: PathBuf,
     pub login: LoginFiles,
-    /// The installed CS2's `steam.inf`, for its client version.
-    pub steam_inf: Option<PathBuf>,
+    /// Finds the installed CS2's `steam.inf`, for its client version. Only
+    /// called to connect: it can look on other drives, which may be asleep.
+    pub steam_inf: fn() -> Option<PathBuf>,
 }
 
 /// `ClientVersion` from a CS2 `steam.inf`.
@@ -84,6 +85,7 @@ pub struct Outcome {
 /// the recent matches the Game Coordinator lists are fetched too, by a later
 /// run if it doesn't send the list. `saves` says whether the caller saves the
 /// matches: else none is ever known, and the list is fetched only once.
+/// The first run for another account than the last run's is a first run too.
 pub fn run(
     paths: &Paths,
     default_steam_id: Option<u64>,
@@ -98,7 +100,7 @@ pub fn run(
         .steam_id
         .or(default_steam_id)
         .context("couldn't tell which Steam account is yours; set steam_id in fetch.toml")?;
-    let mut state = State::load(&paths.state)?;
+    let mut state = State::load(&paths.state)?.for_account(steam_id);
 
     let is_new = |code: &str| ShareCode::parse(code).map_or(true, |c| !known.contains(&c.match_id));
     // First run (or --from): start from that match, and fetch it too.
@@ -152,7 +154,7 @@ pub fn run(
     let runtime = tokio::runtime::Runtime::new()?;
     let (codes, infos, recent, gc_answers) = runtime.block_on(async {
         let files = &paths.login;
-        let version = paths.steam_inf.as_deref().and_then(client_version);
+        let version = (paths.steam_inf)().as_deref().and_then(client_version);
         let client = GcClient::connect(&config.account_name, files, version, ask_password).await?;
         let listed = if first { Some(client.recent_matches(steam_id).await) } else { None };
         let mut recent = Vec::new();
@@ -272,7 +274,7 @@ pub fn run_recent(
     println!("Asking CS2's Game Coordinator for your recent matches as {}…", config.account_name);
     let runtime = tokio::runtime::Runtime::new()?;
     let matches = runtime.block_on(async {
-        let version = paths.steam_inf.as_deref().and_then(client_version);
+        let version = (paths.steam_inf)().as_deref().and_then(client_version);
         let client = GcClient::connect(&config.account_name, &paths.login, version, ask_password).await?;
         client.recent_matches(steam_id).await
     })?;

@@ -28,6 +28,7 @@ clap = { workspace = true, features = ["env"] }
 # preserve_order keeps the facts for `prem-track-btw review` in the order they are written.
 serde_json = { workspace = true, features = ["preserve_order"] }
 dirs = "7.0.0"
+dunce = "1.0.5"
 cs2-store = { version = "0.1.0", path = "../store" }
 ureq = { version = "3.6.0", features = ["json"] }
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
@@ -39,3 +40,8 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 sha2 = "0.11.3"
 crc32fast = "1.5"
 toml = "1.2"
+
+# Finding Steam and a running CS2 (src/local.rs).
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.101"
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp"] }

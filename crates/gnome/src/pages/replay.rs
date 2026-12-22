@@ -352,7 +352,15 @@ impl Shell {
                     Some(_) => "Copied: paste it into CS2's console (~), then copy the follow command",
                     None => "Copied: paste it into CS2's console (~)",
                 };
-                (cs2_cli::cs2::play_command(&v.demo, tick), note.to_string())
+                match cs2_cli::cs2::play_command(&v.demo, tick) {
+                    Ok(command) => (command, note.to_string()),
+                    Err(e) => {
+                        let why = adw::AlertDialog::new(Some("Nothing Copied"), Some(&format!("{e:#}")));
+                        why.add_response("close", "_Close");
+                        why.present(Some(button));
+                        return;
+                    }
+                }
             }
         };
         button.clipboard().set_text(&command);

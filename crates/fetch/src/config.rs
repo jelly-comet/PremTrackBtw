@@ -117,6 +117,10 @@ fn empty(fields: &[(&'static str, &String)]) -> Vec<&'static str> {
 /// Progress between runs.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct State {
+    /// The SteamID64 of the account all this is about; `None` if an earlier
+    /// version wrote it. See [`State::for_account`].
+    #[serde(default)]
+    pub steam_id: Option<u64>,
     /// The newest share code already walked to.
     pub last_share_code: Option<String>,
     /// Matches found but not downloaded yet. Failed attempts are retried on
@@ -148,6 +152,17 @@ pub struct Pending {
 }
 
 impl State {
+    /// This progress if it is `steam_id`'s, else a new start: Steam accepts
+    /// share codes from the account's own matches only. The new account's
+    /// recent matches are owed even if the other's are saved. Progress that
+    /// doesn't say whose it is counts as this account's.
+    pub fn for_account(self, steam_id: u64) -> State {
+        if self.steam_id.is_none_or(|id| id == steam_id) {
+            return State { steam_id: Some(steam_id), ..self };
+        }
+        State { steam_id: Some(steam_id), recent: Recent::Owed { tries: 0 }, ..State::default() }
+    }
+
     /// Queue a share code unless it is already queued.
     pub fn enqueue(&mut self, share_code: &str) {
         if !self.pending.iter().any(|p| p.share_code == share_code) {
@@ -307,6 +322,19 @@ mod tests {
         fs::write(&path, r#"{"last_share_code":null,"pending":[]}"#).unwrap();
         assert_eq!(State::load(&path).unwrap().recent, Recent::NotAsked, "written by an earlier version");
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn another_account_starts_over() {
+        let mut state = State { last_share_code: Some("CSGO-x".into()), recent: Recent::Done, ..Default::default() };
+        state.enqueue("CSGO-y");
+        let mine = state.for_account(1);
+        assert_eq!((mine.steam_id, mine.last_share_code.as_deref(), mine.pending.len()), (Some(1), Some("CSGO-x"), 1), "an earlier version's");
+        let mine = mine.for_account(1);
+        assert_eq!((mine.last_share_code.as_deref(), mine.recent), (Some("CSGO-x"), Recent::Done));
+        let mut other = mine.for_account(2);
+        assert_eq!((other.steam_id, &other.last_share_code, other.pending.len()), (Some(2), &None, 0));
+        assert!(other.owe_recent(false, true), "though the first account's matches are saved");
     }
 
     #[test]

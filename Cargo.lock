@@ -2250,6 +2250,7 @@ dependencies = [
  "cs2-fetch",
  "cs2-store",
  "dirs",
+ "dunce",
  "rpassword",
  "serde",
  "serde_json",
@@ -2258,6 +2259,8 @@ dependencies = [
  "toml",
  "tracing-subscriber",
  "ureq",
+ "windows-registry",
+ "windows-sys 0.101.0",
  "zip",
 ]
 
