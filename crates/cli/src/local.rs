@@ -250,6 +250,23 @@ pub fn local_steamid() -> Option<String> {
     steamids_in_vdf(&text).ok()
 }
 
+/// Whose matches the app and the commands show: the SteamID64 in
+/// `fetch.toml` (the one under Preferences → Steam), as Sync uses it, else
+/// the account logged in to Steam on this machine.
+pub fn my_steamid() -> Option<u64> {
+    let set = fetch_paths().and_then(|p| cs2_fetch::config::Config::read(&p.config)).ok().and_then(|c| c.steam_id);
+    set.or_else(|| local_steamid()?.parse().ok())
+}
+
+/// Have [`my_steamid`] give `steamid`, by writing it to `fetch.toml` as
+/// Preferences → Steam does.
+pub fn set_my_steamid(steamid: u64) -> Result<()> {
+    let path = fetch_paths()?.config;
+    let mut config = cs2_fetch::config::Config::read(&path)?;
+    config.steam_id = Some(steamid);
+    config.save(&path)
+}
+
 fn steamids_in_vdf(text: &str) -> Result<String, ()> {
     let ids: Vec<&str> = text
         .lines()

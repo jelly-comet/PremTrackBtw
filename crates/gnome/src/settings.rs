@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// SteamID64 of the player shown.
+    /// The player an earlier version had picked in the app and showed. Read
+    /// once, to carry that choice over (see `carry_over_player`), and never
+    /// written: the app shows your own account now.
+    #[serde(skip_serializing)]
     pub player: Option<u64>,
     pub tab: String,
     pub width: i32,
@@ -15,9 +18,7 @@ pub struct Settings {
     /// How many recent matches the Overview and the skill area pages count.
     #[serde(alias = "skills_last")]
     pub last: usize,
-    /// Compare: lobbies or player.
-    pub compare_mode: String,
-    pub compare_vs: Option<u64>,
+    /// How many recent matches Compare counts.
     pub compare_last: usize,
     /// Maps: the map picked.
     pub maps_map: Option<String>,
@@ -76,8 +77,6 @@ impl Default for Settings {
             width: 1180,
             height: 820,
             last: 10,
-            compare_mode: "lobbies".into(),
-            compare_vs: None,
             compare_last: 10,
             maps_map: None,
             weapons_sprays: Vec::new(),
@@ -107,5 +106,18 @@ impl Settings {
         if let Ok(json) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(path, json);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_player_of_an_earlier_version_once() {
+        let old = r#"{"player": 76561198000000001, "compare_mode": "player", "tab": "matches"}"#;
+        let settings: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!((settings.player, settings.tab.as_str()), (Some(76561198000000001), "matches"));
+        assert!(!serde_json::to_string(&settings).unwrap().contains("player"), "gone with the next save");
     }
 }

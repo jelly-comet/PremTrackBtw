@@ -225,12 +225,12 @@ pub fn trend(metric: &'static Metric, points: Vec<Point>, reference: Option<(Str
     area
 }
 
-/// A row's dot strip on Compare: baselines as hollow dots and you as a filled
-/// dot, on a scale from zero to the row's largest value, so distance means size.
-pub fn strip(metric: &'static Metric, you: Option<f64>, groups: Vec<(String, Option<f64>)>) -> gtk::DrawingArea {
+/// A row's dot strip on Compare: the baseline as a hollow dot and you as a filled
+/// one, on a scale from zero to the row's largest value, so distance means size.
+pub fn strip(metric: &'static Metric, you: Option<f64>, label: &str, theirs: Option<f64>) -> gtk::DrawingArea {
     const W: f64 = 220.0;
     const P: f64 = 10.0;
-    let values: Vec<f64> = groups.iter().filter_map(|g| g.1).chain(you).collect();
+    let values: Vec<f64> = theirs.into_iter().chain(you).collect();
     let lo = values.iter().copied().fold(0.0, f64::min);
     let mut hi = values.iter().copied().fold(0.0, f64::max) * 1.05;
     if metric.unit == Unit::Percent {
@@ -244,8 +244,6 @@ pub fn strip(metric: &'static Metric, you: Option<f64>, groups: Vec<(String, Opt
     if values.is_empty() {
         return area;
     }
-    let groups = Rc::new(groups);
-    let g = groups.clone();
     area.set_draw_func(move |area, cr, _, height| {
         let fg = area.color();
         let mid = height as f64 / 2.0;
@@ -254,7 +252,7 @@ pub fn strip(metric: &'static Metric, you: Option<f64>, groups: Vec<(String, Opt
         cr.move_to(P, mid);
         cr.line_to(W - P, mid);
         let _ = cr.stroke();
-        for v in g.iter().filter_map(|g| g.1) {
+        if let Some(v) = theirs {
             cr.arc(x(v), mid, 4.5, 0.0, std::f64::consts::TAU);
             set(cr, &fg, 0.5);
             let _ = cr.stroke();
@@ -265,16 +263,15 @@ pub fn strip(metric: &'static Metric, you: Option<f64>, groups: Vec<(String, Opt
             let _ = cr.fill();
         }
     });
+    let label = label.to_string();
     area.connect_query_tooltip(move |_, px, _, _, tooltip| {
         let px = px as f64;
         let mut lines: Vec<String> = Vec::new();
         if let Some(v) = you.filter(|&v| (x(v) - px).abs() <= 7.0) {
             lines.push(format!("You: {}", fmt(metric.unit, Some(v))));
         }
-        for (label, v) in groups.iter() {
-            if let Some(v) = v.filter(|&v| (x(v) - px).abs() <= 7.0) {
-                lines.push(format!("{label}: {}", fmt(metric.unit, Some(v))));
-            }
+        if let Some(v) = theirs.filter(|&v| (x(v) - px).abs() <= 7.0) {
+            lines.push(format!("{label}: {}", fmt(metric.unit, Some(v))));
         }
         if lines.is_empty() {
             return false;

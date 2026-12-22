@@ -37,4 +37,5 @@ cs2-fetch = { version = "0.1.0", path = "../fetch" }
 tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 sha2 = "0.11.3"
+crc32fast = "1.5"
 toml = "1.2"

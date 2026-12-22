@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result, bail};
 use cs2_analysis::PlayerReport;
 use cs2_analysis::duels::Duels;
+use cs2_analysis::rank::Standing;
 use cs2_analysis::trends::{METRICS, Metric};
 use cs2_cli::compare::{self, Mode};
 use cs2_cli::skills;
-use cs2_store::{KnownPlayer, PlayerMatch, Store, StoredMatch};
+use cs2_store::{PlayerMatch, Store, StoredMatch};
 
 /// Matches in the trend charts' moving average.
 pub const ROLLING: usize = 5;
@@ -47,11 +48,12 @@ pub struct MatchRow {
     pub rolling: Values,
     /// The average Premier rating of everyone in the match, going into it.
     pub premier_average: Option<i32>,
+    /// Where the match left the player in Premier.
+    pub standing: Option<Standing>,
 }
 
 pub struct Summary {
     pub steamid: u64,
-    pub name: String,
     /// Newest first.
     pub matches: Vec<MatchRow>,
     /// The player's saved matches of other modes, which the app leaves out.
@@ -74,12 +76,19 @@ fn open(db: &Path) -> Result<Store> {
     Ok(Store::open(db)?.premier_only())
 }
 
+/// Where match `i` of a player's `matches`, newest first, left them in
+/// Premier.
+fn standing(matches: &[PlayerMatch], i: usize) -> Option<Standing> {
+    let report = &matches[i].report;
+    let next = matches[..i].iter().rev().find_map(|m| m.report.rank);
+    report.rank?.standing_after(report.result, next)
+}
+
 pub fn summary(db: &Path, steamid: u64) -> Result<Summary> {
     let store = open(db)?;
     let matches = store.player_matches(steamid, None)?;
     let averages = store.premier_averages(steamid)?;
     let other_modes = store.left_out(steamid)? as usize;
-    let name = matches.first().map(|m| m.report.name.clone()).unwrap_or_default();
     let reports: Vec<&PlayerReport> = matches.iter().map(|m| &m.report).collect();
     let window = |from: usize, to: usize| {
         Values::of(reports[from.min(reports.len())..to.min(reports.len())].iter().copied())
@@ -92,11 +101,11 @@ pub fn summary(db: &Path, steamid: u64) -> Result<Summary> {
             values: Values::of([&m.report]),
             rolling: window(i, i + ROLLING),
             premier_average: averages.get(&m.match_id).copied(),
+            standing: standing(&matches, i),
         })
         .collect();
     Ok(Summary {
         steamid,
-        name,
         all: window(0, reports.len()),
         matches: rows,
         other_modes,
@@ -104,20 +113,6 @@ pub fn summary(db: &Path, steamid: u64) -> Result<Summary> {
 }
 
 pub type Teams = std::collections::HashMap<u64, u8>;
-
-pub fn players(db: &Path) -> Result<Vec<KnownPlayer>> {
-    open(db)?.players("", 200)
-}
-
-/// A SteamID64, or the saved player whose name matches.
-pub fn find_player(db: &Path, query: &str) -> Result<(u64, String)> {
-    let store = open(db)?;
-    if let Ok(id) = query.parse::<u64>() {
-        let name = store.player_matches(id, Some(1))?.first().map(|m| m.report.name.clone()).unwrap_or_default();
-        return Ok((id, name));
-    }
-    store.find_player(query)?.with_context(|| format!("no saved player matching “{query}”"))
-}
 
 pub struct Group {
     pub label: String,
@@ -129,38 +124,38 @@ pub struct Group {
 }
 
 pub struct Comparison {
-    pub title: String,
-    pub single_player: bool,
-    pub min_players: usize,
     pub you_matches: usize,
     pub you: Values,
     pub group: Group,
 }
 
-pub fn comparison(db: &Path, steamid: u64, mode: Mode, last: usize) -> Result<Comparison> {
+/// The other players in `steamid`'s matches.
+fn lobbies(store: &Store, steamid: u64) -> Result<Group> {
+    let b = compare::baselines(store, steamid, Mode::Lobbies)?;
+    Ok(Group {
+        label: b.baseline.label,
+        players: b.baseline.reports.len(),
+        matches: b.baseline.matches,
+        enough: b.baseline.reports.len() >= b.min_players,
+        values: Values::of(&b.baseline.reports),
+    })
+}
+
+/// `steamid`'s last matches next to the other players in their matches.
+pub fn comparison(db: &Path, steamid: u64, last: usize) -> Result<Comparison> {
     let store = open(db)?;
     let mine = store.player_matches(steamid, Some(last))?;
-    let b = compare::baselines(&store, steamid, mode)?;
     Ok(Comparison {
-        title: b.title,
-        single_player: matches!(mode, Mode::Player(_)),
-        min_players: b.min_players,
         you_matches: mine.len(),
         you: Values::of(mine.iter().map(|m| &m.report)),
-        group: Group {
-            label: b.baseline.label,
-            players: b.baseline.reports.len(),
-            matches: b.baseline.matches,
-            enough: !b.baseline.reports.is_empty() && b.baseline.reports.len() >= b.min_players,
-            values: Values::of(&b.baseline.reports),
-        },
+        group: lobbies(&store, steamid)?,
     })
 }
 
 /// The reference line for the trend charts: the other players in your
 /// matches, once there are enough of them.
 pub fn reference(db: &Path, steamid: u64) -> Result<Option<Group>> {
-    Ok(Some(comparison(db, steamid, Mode::Lobbies, 1)?.group).filter(|g| g.enough))
+    Ok(Some(lobbies(&open(db)?, steamid)?).filter(|g| g.enough))
 }
 
 /// `steamid`'s opening duels and clutches in each of `matches`, from their

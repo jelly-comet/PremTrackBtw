@@ -203,8 +203,10 @@ fn trend_card(
             label: format!("{} · {}", date(m.m.played_at), map_name(&m.m.map)),
         })
         .collect();
-    if points.iter().filter(|p| p.average.is_some()).count() < 2 {
-        let empty = ui::styled("Not enough data", &["dim-label"]);
+    let known = points.iter().filter(|p| p.average.is_some()).count();
+    if known < 2 {
+        let why = if known == 0 && metric.is_standing() { "No rating yet this season" } else { "Not enough data" };
+        let empty = ui::styled(why, &["dim-label"]);
         empty.set_halign(gtk::Align::Center);
         empty.set_valign(gtk::Align::Center);
         empty.set_vexpand(true);

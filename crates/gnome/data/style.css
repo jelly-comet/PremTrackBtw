@@ -7,6 +7,7 @@
 .section-label { font-size: 0.85em; font-weight: 700; opacity: 0.6; margin-top: 10px; }
 .me-row { background-color: alpha(var(--accent-bg-color), 0.12); }
 .premier { font-weight: 800; font-feature-settings: "tnum"; padding: 1px 7px; border-radius: 4px; color: #16181d; }
+.premier-none { font-size: 0.8em; padding: 3px 8px; color: inherit; background-color: alpha(currentColor, 0.12); }
 .tile .premier { font-size: 1.5em; padding: 2px 10px; border-radius: 6px; }
 .premier-0 { background-color: #b0c3d9; }
 .premier-1 { background-color: #5e98d9; }

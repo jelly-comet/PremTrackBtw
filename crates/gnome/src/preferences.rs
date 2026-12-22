@@ -592,8 +592,8 @@ impl Steam {
         let detected = local::local_steamid();
         let description = format!(
             "How Sync finds your new matches. The key, the authentication code and a share code \
-             come from the pages behind the link buttons. Leave the SteamID64 empty for the \
-             account logged in to Steam on this computer{}.",
+             come from the pages behind the link buttons. The app shows the matches of the \
+             SteamID64's account: leave it empty for the one logged in to Steam on this computer{}.",
             detected.as_ref().map(|id| format!(" ({id})")).unwrap_or_default()
         );
         let history = ui::group("Match history", Some(&description));
@@ -681,7 +681,13 @@ impl Steam {
         };
         if config != *self.saved.borrow() {
             config.save(&self.paths.config)?;
-            self.saved.replace(config.clone());
+            let before = self.saved.replace(config.clone());
+            // Another account: the pages show that one's matches.
+            if before.steam_id != config.steam_id
+                && let Some(app) = self.app.upgrade()
+            {
+                app.reload();
+            }
         }
         steam_id.map(|_| config)
     }

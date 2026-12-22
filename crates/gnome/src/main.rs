@@ -23,7 +23,7 @@ use adw::prelude::*;
 use anyhow::{Result, anyhow};
 use pages::areas::SkillPage;
 use cs2_cli::sync::{Step, Synced};
-use cs2_store::{KnownPlayer, Store};
+use cs2_store::Store;
 use gtk::{gio, glib};
 
 use crate::data::Summary;
@@ -43,8 +43,6 @@ const WATCH_EVERY: Duration = Duration::from_secs(1);
 
 type LocalFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 type Render = fn(Rc<App>) -> LocalFuture<Result<gtk::Widget>>;
-/// Something read from the database, and what it was read for.
-type Cached<K, V> = RefCell<Option<(K, Rc<V>)>>;
 
 /// A sidebar tab: its name (as the settings save it), title, icon and what
 /// renders it.
@@ -111,7 +109,6 @@ fn main() -> glib::ExitCode {
         }
     });
     app.set_accels_for_action("win.sync", &["<Control>s"]);
-    app.set_accels_for_action("win.pick-player", &["<Control>p"]);
     app.set_accels_for_action("app.preferences", &["<Control>comma"]);
     app.set_accels_for_action("window.close", &["<Control>w"]);
     app.set_accels_for_action("app.quit", &["<Control>q"]);
@@ -136,7 +133,6 @@ pub struct App {
     nav: adw::NavigationView,
     toasts: adw::ToastOverlay,
     stack: adw::ViewStack,
-    player_button: gtk::MenuButton,
     sync_button: gtk::Button,
     /// The sidebar's title, whose subtitle shows a sync's progress.
     sidebar_title: adw::WindowTitle,
@@ -151,19 +147,20 @@ pub struct App {
     syncing: Cell<bool>,
     /// The app itself wrote something the pages already show (see [`App::wrote`]).
     own_write: Cell<bool>,
-    player_list: gtk::ListBox,
+    /// Your SteamID64, looked up again on every reload. Everything is read by
+    /// it, never by name: a Steam name can change at any time.
+    player: Cell<Option<u64>>,
     pages: Vec<Page>,
-    summary: Cached<u64, Summary>,
-    /// The skills report per player and number of matches, read once per reload.
-    skills: Cached<(u64, usize), cs2_cli::skills::Report>,
-    /// The trend charts' reference line per player, read once per reload.
-    reference: Cached<u64, Option<data::Group>>,
+    summary: RefCell<Option<Rc<Summary>>>,
+    /// The skills report and the number of matches it is for, read once per reload.
+    skills: RefCell<Option<(usize, Rc<cs2_cli::skills::Report>)>>,
+    /// The trend charts' reference line, read once per reload.
+    reference: RefCell<Option<Rc<Option<data::Group>>>>,
     /// Opening duels and clutches in each match of the summary they were
     /// read for, read once per reload.
     duels: RefCell<Option<(Rc<Summary>, Rc<Vec<cs2_analysis::duels::Duels>>)>>,
     /// Counts reloads: a read that began before the latest one isn't kept.
     reloads: Cell<u64>,
-    players: RefCell<Rc<Vec<KnownPlayer>>>,
     /// Model downloads running, by model name: they outlive the preferences.
     downloads: RefCell<std::collections::HashMap<&'static str, Arc<preferences::Download>>>,
     /// How many model files are in use (a review or suggestions being
@@ -187,9 +184,11 @@ impl App {
         };
         let mut settings = Settings::load();
         settings.style.apply();
-        if settings.player.is_none() {
-            settings.player = cs2_cli::local::local_steamid().and_then(|s| s.parse().ok());
-        }
+        let carried_over = settings.player.take().and_then(|picked| {
+            // Saved without it: this happens once.
+            settings.save();
+            carry_over_player(picked)
+        });
 
         let stack = adw::ViewStack::builder().vexpand(true).build();
         let pages = TABS
@@ -268,35 +267,6 @@ impl App {
         let header = adw::HeaderBar::new();
         let sync_banner = adw::Banner::new("");
 
-        let player_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-        player_list.add_css_class("navigation-sidebar");
-        let search = gtk::SearchEntry::builder().placeholder_text("Search players").build();
-        let scroller = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .max_content_height(420)
-            .propagate_natural_height(true)
-            .child(&player_list)
-            .build();
-        let popover_box = ui::vbox(6);
-        popover_box.append(&search);
-        popover_box.append(&scroller);
-        popover_box.set_size_request(280, -1);
-        let popover = gtk::Popover::builder().child(&popover_box).build();
-        // A long player name is cut short rather than pushing the header wider than the window.
-        let player_button = gtk::MenuButton::builder()
-            .popover(&popover)
-            .tooltip_text("Player (Ctrl+P)")
-            .can_shrink(true)
-            .child(
-                &adw::ButtonContent::builder()
-                    .icon_name("avatar-default-symbolic")
-                    .label("Player")
-                    .can_shrink(true)
-                    .build(),
-            )
-            .build();
-        header.pack_start(&player_button);
-
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
         toolbar.add_top_bar(&sync_banner);
@@ -337,15 +307,13 @@ impl App {
             nav,
             toasts,
             stack,
-            player_button,
-            player_list,
+            player: Cell::new(cs2_cli::local::my_steamid()),
             pages,
             summary: RefCell::new(None),
             skills: RefCell::new(None),
             reference: RefCell::new(None),
             duels: RefCell::new(None),
             reloads: Cell::new(0),
-            players: RefCell::new(Rc::new(Vec::new())),
             sync_button,
             sidebar_title,
             sync_banner,
@@ -402,46 +370,6 @@ impl App {
             }
         ));
 
-        let weak = Rc::downgrade(&app);
-        search.connect_search_changed(move |entry| {
-            if let Some(app) = weak.upgrade() {
-                let q = entry.text().to_lowercase();
-                let players = app.players.borrow().clone();
-                let mut i = 0;
-                while let Some(row) = app.player_list.row_at_index(i) {
-                    row.set_visible(players.get(i as usize).is_some_and(|p| p.name.to_lowercase().contains(&q)));
-                    i += 1;
-                }
-            }
-        });
-        let weak = Rc::downgrade(&app);
-        search.connect_activate(move |_| {
-            if let Some(app) = weak.upgrade() {
-                let mut i = 0;
-                while let Some(row) = app.player_list.row_at_index(i) {
-                    if row.is_visible() {
-                        row.activate();
-                        return;
-                    }
-                    i += 1;
-                }
-            }
-        });
-        popover.connect_show(move |_| {
-            search.set_text("");
-            search.grab_focus();
-        });
-        let weak = Rc::downgrade(&app);
-        app.player_list.connect_row_activated(move |_, row| {
-            if let Some(app) = weak.upgrade() {
-                let player = app.players.borrow().get(row.index() as usize).map(|p| p.steamid);
-                if let Some(id) = player {
-                    app.player_button.popdown();
-                    app.set_player(id);
-                }
-            }
-        });
-
         // Progress moves between the sidebar and the banner over the page with it.
         let weak = Rc::downgrade(&app);
         app.split.connect_collapsed_notify(move |_| {
@@ -461,9 +389,11 @@ impl App {
             glib::Propagation::Proceed
         });
 
-        app.load_players();
         app.render_visible();
         app.watch_database();
+        if let Some(note) = carried_over {
+            app.toast(&note);
+        }
         // Once: FACEIT matches are gone from the history, their demos aren't.
         if !app.settings.borrow().told_about_faceit_demos
             && let Some(dir) = cs2_cli::local::leftover_faceit_demos()
@@ -477,14 +407,6 @@ impl App {
     }
 
     fn add_actions(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        let pick = gio::ActionEntry::builder("pick-player")
-            .activate(move |_: &adw::ApplicationWindow, _, _| {
-                if let Some(app) = weak.upgrade() {
-                    app.player_button.popup();
-                }
-            })
-            .build();
         let about = gio::ActionEntry::builder("about")
             .activate(|window: &adw::ApplicationWindow, _, _| {
                 adw::AboutDialog::builder()
@@ -514,7 +436,7 @@ impl App {
                 }
             })
             .build();
-        self.window.add_action_entries([pick, about, open_match, sync]);
+        self.window.add_action_entries([about, open_match, sync]);
 
         // On the application, as GNOME apps have it: `app.preferences`, and
         // `app.preferences-page` with "general", "steam" or "ai" for one page.
@@ -538,20 +460,6 @@ impl App {
         if let Some(application) = self.window.application().and_downcast::<adw::Application>() {
             application.add_action_entries([preferences, preferences_page]);
         }
-    }
-
-    pub fn player(&self) -> Option<u64> {
-        self.settings.borrow().player
-    }
-
-    fn set_player(self: &Rc<Self>, steamid: u64) {
-        {
-            let mut s = self.settings.borrow_mut();
-            s.player = Some(steamid);
-            s.save();
-        }
-        self.nav.pop_to_tag("main");
-        self.reload();
     }
 
     /// Show how far a sync is: under the sidebar's title, and while the
@@ -641,7 +549,7 @@ impl App {
             app.show_sync_step();
             match result {
                 Ok(synced) => {
-                    if synced.added + synced.updated > 0 {
+                    if synced.added + synced.updated > 0 || !synced.maps.is_empty() {
                         app.reload();
                     }
                     for line in sync_report(&synced) {
@@ -727,7 +635,12 @@ impl App {
         self.skills.replace(None);
         self.reference.replace(None);
         self.duels.replace(None);
-        self.load_players();
+        let player = cs2_cli::local::my_steamid();
+        if self.player.replace(player) != player {
+            // A match page open for the account before: it would go on
+            // showing that one as you.
+            self.nav.pop_to_tag("main");
+        }
         self.invalidate();
     }
 
@@ -797,61 +710,55 @@ impl App {
         self.toasts.add_toast(adw::Toast::new(text));
     }
 
-    /// The selected player, or an error page asking to pick one.
+    /// Your SteamID64, or an error page saying where to enter it.
     pub fn require_player(&self) -> Result<u64> {
-        self.player().ok_or_else(|| anyhow!("Couldn't tell which Steam account is yours. Pick a player with the button at the top left."))
+        self.player.get().ok_or_else(|| {
+            anyhow!("Couldn't tell which Steam account is yours. Enter your SteamID64 under Preferences → Steam.")
+        })
     }
 
-    /// The selected player's matches, read once per reload.
+    /// Your matches, read once per reload.
     pub async fn summary(&self) -> Result<Rc<Summary>> {
         let steamid = self.require_player()?;
-        if let Some((id, s)) = self.summary.borrow().as_ref()
-            && *id == steamid
-        {
+        if let Some(s) = self.summary.borrow().as_ref() {
             return Ok(s.clone());
         }
         let (db, reloads) = (self.db.clone(), self.reloads.get());
         let s = Rc::new(background(move || data::summary(&db, steamid)).await?);
         // Read before a reload: shown this once, not kept.
         if self.reloads.get() == reloads {
-            self.summary.replace(Some((steamid, s.clone())));
-        }
-        if !s.name.is_empty() {
-            self.set_player_label(&s.name);
+            self.summary.replace(Some(s.clone()));
         }
         Ok(s)
     }
 
-    /// The selected player's last `last` matches ranked against the group,
+    /// Your last `last` matches ranked against the group,
     /// read once per reload.
     pub async fn skills(&self, last: usize) -> Result<Rc<cs2_cli::skills::Report>> {
         let steamid = self.require_player()?;
-        if let Some((key, r)) = self.skills.borrow().as_ref()
-            && *key == (steamid, last)
+        if let Some((of, r)) = self.skills.borrow().as_ref()
+            && *of == last
         {
             return Ok(r.clone());
         }
         let (db, reloads) = (self.db.clone(), self.reloads.get());
         let r = Rc::new(background(move || data::skills(&db, steamid, last)).await?);
         if self.reloads.get() == reloads {
-            self.skills.replace(Some(((steamid, last), r.clone())));
+            self.skills.replace(Some((last, r.clone())));
         }
         Ok(r)
     }
 
-    /// The trend charts' reference line for the selected player, read once
-    /// per reload.
+    /// The trend charts' reference line, read once per reload.
     pub async fn reference(&self) -> Result<Rc<Option<data::Group>>> {
         let steamid = self.require_player()?;
-        if let Some((id, g)) = self.reference.borrow().as_ref()
-            && *id == steamid
-        {
+        if let Some(g) = self.reference.borrow().as_ref() {
             return Ok(g.clone());
         }
         let (db, reloads) = (self.db.clone(), self.reloads.get());
         let g = Rc::new(background(move || data::reference(&db, steamid)).await?);
         if self.reloads.get() == reloads {
-            self.reference.replace(Some((steamid, g.clone())));
+            self.reference.replace(Some(g.clone()));
         }
         Ok(g)
     }
@@ -871,39 +778,6 @@ impl App {
             self.duels.replace(Some((summary.clone(), d.clone())));
         }
         Ok(d)
-    }
-
-    pub fn players(&self) -> Rc<Vec<KnownPlayer>> {
-        self.players.borrow().clone()
-    }
-
-    fn set_player_label(&self, name: &str) {
-        if let Some(content) = self.player_button.child().and_downcast::<adw::ButtonContent>() {
-            content.set_label(name);
-        }
-    }
-
-    fn load_players(self: &Rc<Self>) {
-        let db = self.db.clone();
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let Ok(players) = background(move || data::players(&db)).await else { return };
-            let Some(app) = weak.upgrade() else { return };
-            app.player_list.remove_all();
-            for p in &players {
-                let row = adw::ActionRow::builder()
-                    .title(glib::markup_escape_text(&p.name).as_str())
-                    .subtitle(format!("{} matches", p.matches))
-                    .activatable(true)
-                    .build();
-                if Some(p.steamid) == app.player() {
-                    row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
-                    app.set_player_label(&p.name);
-                }
-                app.player_list.append(&row);
-            }
-            app.players.replace(Rc::new(players));
-        });
     }
 
     /// Show one match, with every player's numbers.
@@ -961,6 +835,25 @@ fn sidebar_row(title: &str, icon: &str, size: i32) -> gtk::ListBoxRow {
 
 /// Run `f` on a worker thread, so the window stays responsive.
 const SYNC_ICON: &str = "emblem-synchronizing-symbolic";
+/// An earlier version showed the player picked in the app, `picked`. Now the
+/// app shows your own account: when nothing else says which that is, it is
+/// the one picked, written to `fetch.toml` like the SteamID64 under
+/// Preferences → Steam. Returns what there is to say about it, if anything.
+fn carry_over_player(picked: u64) -> Option<String> {
+    use cs2_cli::local;
+    match local::my_steamid() {
+        Some(mine) if mine == picked => None,
+        Some(_) => Some(
+            "The app now shows your own Steam account: for another one, enter its SteamID64 under Preferences → Steam"
+                .into(),
+        ),
+        None if local::is_steamid64(&picked.to_string()) => local::set_my_steamid(picked)
+            .err()
+            .map(|e| format!("Couldn't keep the account picked before: {e:#}. Enter its SteamID64 under Preferences → Steam")),
+        None => None,
+    }
+}
+
 const SYNC_TOOLTIP: &str = "Sync: new matches from Steam (Ctrl+S)";
 
 /// A sync's step, under the sidebar's title: short, because the sidebar is
@@ -968,6 +861,7 @@ const SYNC_TOOLTIP: &str = "Sync: new matches from Steam (Ctrl+S)";
 fn sync_step(step: Step) -> String {
     match step {
         Step::Steam => "Checking Steam…".into(),
+        Step::Maps { done, total } => format!("Maps: {done} of {total}…"),
         Step::Analyzing { done, total } => format!("Analyzing {done} of {total}…"),
         Step::Updating { done, total } => format!("Updating {done} of {total}…"),
     }
@@ -977,6 +871,7 @@ fn sync_step(step: Step) -> String {
 fn sync_tooltip(step: Step) -> String {
     match step {
         Step::Steam => "Syncing: checking Steam for new matches".into(),
+        Step::Maps { done, total } => format!("Syncing: downloading new map data, {done} of {total} done"),
         Step::Analyzing { done, total } => format!("Syncing: analyzing new matches, {done} of {total} done"),
         Step::Updating { done, total } => {
             format!("Syncing: analyzing saved matches again after an update, {done} of {total} done")
@@ -1019,6 +914,17 @@ fn sync_report(synced: &Synced) -> Vec<String> {
     } else if lines.is_empty() {
         lines.push("No new matches".to_string());
     }
+    match synced.maps.as_slice() {
+        [] => {}
+        maps @ ([_] | [_, _] | [_, _, _]) => {
+            let names: Vec<String> = maps.iter().map(|m| ui::map_name(m)).collect();
+            lines.push(format!("New map data for {}", names.join(", ")));
+        }
+        maps => lines.push(format!("New map data for {} maps", maps.len())),
+    }
+    if let Some(error) = &synced.maps_error {
+        lines.push(format!("Couldn't check for new map data: {error}"));
+    }
     if !synced.failed.is_empty() {
         lines.push(format!(
             "{} couldn't be fetched or analyzed; run `prem-track-btw fetch` for details",
@@ -1047,6 +953,16 @@ mod tests {
         assert_eq!(report(offline), ["Couldn't fetch new matches: no network", "1 saved match updated"]);
         let failed = Synced { fetch_error: Some("no network".into()), failed: vec!["a.dem: broken".into()], ..Default::default() };
         assert_eq!(report(failed).len(), 2, "no \"No new matches\" when Steam wasn't asked");
+        let maps = |maps: &[&str]| Synced { maps: maps.iter().map(|m| m.to_string()).collect(), ..Default::default() };
+        assert_eq!(report(maps(&["de_cache", "de_nuke"])), ["No new matches", "New map data for Cache, Nuke"]);
+        assert_eq!(report(maps(&["a", "b", "c", "d"]))[1], "New map data for 4 maps");
+        let no_maps = |fetch_error| Synced { maps_error: Some("no network".into()), fetch_error, ..Default::default() };
+        assert_eq!(report(no_maps(None)), ["No new matches", "Couldn't check for new map data: no network"]);
+        // Whatever kept the matches from being fetched, this is said too.
+        assert_eq!(
+            report(no_maps(Some("no fetch.toml".into()))),
+            ["Couldn't fetch new matches: no fetch.toml", "Couldn't check for new map data: no network"]
+        );
         let playing = Synced { cs2_running: true, waiting: 3, ..Default::default() };
         let lines = report(playing);
         assert!(lines[0].starts_with("Close CS2"));

@@ -10,7 +10,7 @@ use std::fs::File;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use cs2_analysis::rank::Rank;
+use cs2_analysis::rank::{Rank, season_start};
 use cs2_analysis::timeline::Timeline;
 use cs2_analysis::{MatchReport, PlayerReport};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -242,14 +242,6 @@ pub struct StoredMatch {
     pub can_reanalyze: bool,
 }
 
-/// A player in the database and how many matches they have.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KnownPlayer {
-    pub steamid: u64,
-    pub name: String,
-    pub matches: i64,
-}
-
 /// What [`Store::save`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Saved {
@@ -449,6 +441,7 @@ impl Store {
              LIMIT ?2",
             self.only("p.match_id"),
         ))?;
+        let season = self.season_start(steamid)?;
         let limit = limit.map_or(-1, |l| l as i64);
         let rows = stmt.query_map(params![steamid as i64, limit], |r| {
             Ok((
@@ -462,11 +455,35 @@ impl Store {
         })?;
         rows.map(|row| {
             let (match_id, map, rounds, played_at, demo_path, json) = row?;
-            let report = serde_json::from_str(&json)
+            let mut report = serde_json::from_str(&json)
                 .with_context(|| format!("reading stored report for match {match_id}"))?;
+            mark_season(&mut report, played_at, season);
             Ok(PlayerMatch { match_id, map, rounds, played_at, demo_path, report })
         })
         .collect()
+    }
+
+    /// When the first match of `steamid`'s latest Premier season was played,
+    /// if matches of an earlier one are saved too.
+    fn season_start(&self, steamid: u64) -> Result<Option<i64>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.played_at, json_extract(p.report, '$.rank')
+             FROM player_matches p JOIN matches m ON m.id = p.match_id
+             WHERE p.steamid = ?1 AND m.rank_kind = ?2 AND json_extract(p.report, '$.rank') IS NOT NULL
+             ORDER BY m.played_at, m.id",
+        )?;
+        let rows = stmt.query_map(params![steamid as i64, Rank::PREMIER], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+        let mut played = Vec::new();
+        let mut ranks = Vec::new();
+        for row in rows {
+            let (at, json) = row?;
+            played.push(at);
+            ranks.push(serde_json::from_str(&json)?);
+        }
+        Ok(match season_start(&ranks) {
+            0 => None,
+            first => Some(played[first]),
+        })
     }
 
     /// The average Premier rating going into the match, of the players that
@@ -544,46 +561,25 @@ impl Store {
         Ok(Some(m))
     }
 
-    /// Players whose latest name contains `query` (all players if empty),
-    /// those with the most matches first.
-    pub fn players(&self, query: &str, limit: usize) -> Result<Vec<KnownPlayer>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT p.steamid,
-                    (SELECT p2.name FROM player_matches p2 JOIN matches m2 ON m2.id = p2.match_id
-                     WHERE p2.steamid = p.steamid AND {} ORDER BY m2.played_at DESC LIMIT 1) AS name,
-                    count(*) AS n
-             FROM player_matches p
-             WHERE {}
-             GROUP BY p.steamid
-             HAVING name LIKE '%' || ?1 || '%'
-             ORDER BY n DESC, name
-             LIMIT ?2",
-            self.only("p2.match_id"),
-            self.only("p.match_id"),
-        ))?;
-        let rows = stmt.query_map(params![query, limit as i64], |r| {
-            Ok(KnownPlayer { steamid: r.get::<_, i64>(0)? as u64, name: r.get(1)?, matches: r.get(2)? })
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
     /// The reports of everyone else in `steamid`'s matches: teammates and
     /// opponents at their skill level.
     pub fn lobby_reports(&self, steamid: u64) -> Result<GroupReports> {
-        let rows = self.rows(
-            &format!(
-                "SELECT match_id, report FROM player_matches
-                 WHERE steamid != ?1 AND match_id IN (SELECT match_id FROM player_matches WHERE steamid = ?1)
-                   AND {}",
-                self.only("match_id"),
-            ),
-            params![steamid as i64],
-        )?;
+        let season = self.season_start(steamid)?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT p.match_id, p.report, m.played_at FROM player_matches p JOIN matches m ON m.id = p.match_id
+             WHERE p.steamid != ?1 AND p.match_id IN (SELECT match_id FROM player_matches WHERE steamid = ?1)
+               AND {}",
+            self.only("p.match_id"),
+        ))?;
+        let rows = stmt.query_map([steamid as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
         let mut reports = Vec::new();
         let mut matches = std::collections::HashSet::new();
-        for (match_id, json) in rows {
+        for row in rows {
+            let (match_id, json, played_at) = row?;
             matches.insert(match_id);
-            reports.push(serde_json::from_str(&json)?);
+            let mut report = serde_json::from_str(&json)?;
+            mark_season(&mut report, played_at, season);
+            reports.push(report);
         }
         Ok(GroupReports { reports, matches: matches.len() as i64 })
     }
@@ -599,6 +595,19 @@ impl Store {
         )?;
         let rows = stmt.query_map([cs2_analysis::ANALYSIS_VERSION], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Have the matches on `map` that were analyzed without its mesh, so
+    /// without anything that needs to know who saw whom, count as outdated.
+    /// Returns how many there are.
+    pub fn outdate_without_sight(&self, map: &str) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE matches SET analysis_version = 0
+             WHERE map = ?1 AND NOT EXISTS
+                (SELECT 1 FROM player_matches WHERE match_id = matches.id
+                    AND json_extract(report, '$.metrics.engagements.sightings') > 0)",
+            [map],
+        )?)
     }
 
     /// Remember that this version of the analysis couldn't read the demo at
@@ -791,13 +800,6 @@ impl Store {
         )?)
     }
 
-    /// (match ID, report JSON) rows of a query.
-    fn rows(&self, sql: &str, params: impl rusqlite::Params) -> Result<Vec<(i64, String)>> {
-        let mut stmt = self.conn.prepare(sql)?;
-        let rows = stmt.query_map(params, |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
     pub fn match_count(&self) -> Result<i64> {
         Ok(self.conn.query_row("SELECT count(*) FROM matches", [], |r| r.get(0))?)
     }
@@ -807,6 +809,14 @@ impl Store {
 /// rest of the match still shows.
 fn read_swing(id: i64, json: Option<String>) -> Option<Vec<cs2_analysis::impact::SwingEvent>> {
     serde_json::from_str(&json?).inspect_err(|e| eprintln!("prem-track-btw: the swing events of match {id}: {e}")).ok()
+}
+
+/// Mark the rank in `report`, of a match played at `played_at`, when it is
+/// from before the Premier season that starts at `season`.
+fn mark_season(report: &mut PlayerReport, played_at: i64, season: Option<i64>) {
+    if let Some(rank) = &mut report.rank {
+        rank.earlier_season = season.is_some_and(|start| played_at < start);
+    }
 }
 
 /// The game's rank type of a match, from its players' ranks: 0 for a demo
@@ -867,6 +877,10 @@ mod tests {
         }
     }
 
+    fn ranked(steamid: u64, rank: Rank) -> PlayerReport {
+        PlayerReport { rank: Some(rank), ..player(steamid, "p", 0) }
+    }
+
     fn report(played_at: i64, players: Vec<PlayerReport>) -> MatchReport {
         MatchReport {
             map: "de_mirage".into(),
@@ -899,10 +913,7 @@ mod tests {
 
     #[test]
     fn premier_only_leaves_out_other_modes() -> Result<()> {
-        let ranked = |steamid, kind| PlayerReport {
-            rank: Some(Rank { kind, before: 15_000, ..Default::default() }),
-            ..player(steamid, "p", 0)
-        };
+        let ranked = |steamid, kind| ranked(steamid, Rank { kind, before: 15_000, ..Default::default() });
         let mut store = Store::open_in_memory()?;
         // Player 5's rank couldn't be read; the match is still Premier.
         let premier = vec![ranked(1, Rank::PREMIER), ranked(2, Rank::PREMIER), player(5, "r", 0)];
@@ -919,10 +930,45 @@ mod tests {
         assert_eq!(store.left_out(2)?, 0);
         let lobby = store.lobby_reports(1)?;
         assert_eq!((lobby.matches, lobby.reports.len()), (1, 2));
-        let mut players: Vec<u64> = store.players("", 10)?.iter().map(|p| p.steamid).collect();
-        players.sort();
-        assert_eq!(players, [1, 2, 5]);
         assert_eq!(store.find_player("q")?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn matches_analyzed_without_a_mesh_are_outdated_once_there_is_one() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let mut seen = player(1, "p", 0);
+        seen.metrics.engagements.sightings = 40;
+        store.save("a", Path::new("a.dem"), &report(1, vec![seen, player(2, "q", 0)]))?;
+        store.save("b", Path::new("b.dem"), &report(2, vec![player(1, "p", 0), player(2, "q", 0)]))?;
+        assert_eq!(store.outdate_without_sight("de_nuke")?, 0, "another map");
+        assert!(store.outdated()?.is_empty());
+        assert_eq!(store.outdate_without_sight("de_mirage")?, 1);
+        assert_eq!(store.outdated()?, ["b.dem"]);
+        Ok(())
+    }
+
+    #[test]
+    fn marks_ratings_of_earlier_seasons() -> Result<()> {
+        let ranked = |steamid, before, wins| ranked(steamid, Rank { kind: Rank::PREMIER, before, wins, ..Default::default() });
+        let mut store = Store::open_in_memory()?;
+        store.save("a", Path::new("a.dem"), &report(1, vec![ranked(1, 15_000, 92), ranked(2, 14_000, 50)]))?;
+        store.save("b", Path::new("b.dem"), &report(2, vec![ranked(1, 15_300, 93), ranked(3, 16_000, 60)]))?;
+        let earlier = |reports: Vec<PlayerReport>| -> Vec<bool> {
+            reports.iter().map(|r| r.rank.is_some_and(|rank| rank.earlier_season)).collect()
+        };
+        let mine = |store: &Store, limit| -> Result<Vec<bool>> {
+            Ok(earlier(store.player_matches(1, limit)?.into_iter().map(|m| m.report).collect()))
+        };
+        assert_eq!(mine(&store, None)?, [false, false], "one season");
+
+        store.save("c", Path::new("c.dem"), &report(3, vec![ranked(1, 0, 0), ranked(4, 0, 2)]))?;
+        store.save("d", Path::new("d.dem"), &report(4, vec![ranked(1, 0, 1), ranked(5, 12_000, 11)]))?;
+        assert_eq!(mine(&store, None)?, [false, false, true, true]);
+        assert_eq!(mine(&store, Some(3))?, [false, false, true], "also when not all are read");
+        let mut lobby = store.lobby_reports(1)?.reports;
+        lobby.sort_by_key(|r| r.steamid);
+        assert_eq!(earlier(lobby), [true, true, false, false]);
         Ok(())
     }
 
@@ -985,10 +1031,7 @@ mod tests {
 
     #[test]
     fn premier_averages_leave_out_players_without_a_rating() -> Result<()> {
-        let ranked = |steamid, before, kind| PlayerReport {
-            rank: Some(Rank { kind, before, ..Default::default() }),
-            ..player(steamid, "p", 0)
-        };
+        let ranked = |steamid, before, kind| ranked(steamid, Rank { kind, before, ..Default::default() });
         let mut store = Store::open_in_memory()?;
         let players = vec![
             ranked(1, 15_000, Rank::PREMIER),
@@ -1072,7 +1115,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_whole_matches_and_lists_players() -> Result<()> {
+    fn reads_whole_matches_and_finds_players() -> Result<()> {
         let mut store = Store::open_in_memory()?;
         let Saved::Inserted(id) =
             store.save("a", Path::new("a.dem"), &report(1, vec![player(1, "alice", 5), player(2, "bob", 9)]))?
@@ -1086,9 +1129,9 @@ mod tests {
         assert_eq!(m.swing, Some(Vec::new()));
         assert!(store.stored_match(999)?.is_none());
 
-        let all = store.players("", 10)?;
-        assert_eq!(all[0], KnownPlayer { steamid: 1, name: "alice2".into(), matches: 2 });
-        assert_eq!(store.players("bo", 10)?.len(), 1);
+        // The player went by another name before: both find the same account.
+        assert_eq!(store.find_player("alice2")?.map(|p| p.0), Some(1));
+        assert_eq!(store.find_player("alice")?, Some((1, "alice2".into())));
 
         // The swing events come back; a match saved before they were kept has none.
         let mut r = report(3, vec![player(1, "alice", 5)]);

@@ -8,7 +8,7 @@ use adw::prelude::*;
 use anyhow::Result;
 use cs2_analysis::Verdict;
 use cs2_analysis::duels::{CLUTCH_SIZES, Clutches, Duels};
-use cs2_analysis::rank::Rank;
+use cs2_analysis::rank::{Rank, Standing};
 use cs2_analysis::trends::{Better, Unit};
 use cs2_cli::skills::Baseline;
 use gtk::glib;
@@ -42,7 +42,7 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
             return Ok(super::no_matches("applications-games-symbolic", s.other_modes));
         };
         let content = ui::vbox(6);
-        content.append(&ui::styled(&s.name, &["title-1"]));
+        content.append(&ui::styled("Overview", &["title-1"]));
         let mut saved = format!(
             "{} matches saved · last played {} on {}",
             s.matches.len(),
@@ -124,38 +124,50 @@ pub fn render(app: Rc<App>) -> LocalFuture<Result<gtk::Widget>> {
     })
 }
 
-/// The Premier rating after the latest Premier match, and how it moved over
-/// the rated ones among your last `last` matches.
+/// Where the latest Premier match left you: your rating and how it moved
+/// over the rated ones among your last `last` matches, or what it takes to
+/// get one.
 fn premier_tile(s: &data::Summary, last: usize) -> Option<gtk::Box> {
+    let standing = s.matches.iter().find_map(|m| m.standing)?;
     let ranks: Vec<Option<Rank>> = s.matches.iter().map(|m| m.m.report.rank).collect();
-    let now = ranks.iter().flatten().find_map(Rank::premier)?;
-    let note = match premier_move(&ranks, last) {
-        Some((then, played)) => {
-            let diff = now - then;
-            let (arrow, class) = match diff {
-                0 => ("≈", "dim-label"),
-                d if d > 0 => ("▲", "success"),
-                _ => ("▼", "error"),
-            };
-            let b = ui::hbox(4);
-            b.append(&ui::styled(&format!("{arrow} {}", diff.abs()), &[class, "caption"]));
-            b.append(&ui::styled(&format!("over {}", ui::plural(played, "match", "matches")), &["caption", "dim-label"]));
-            b.upcast::<gtk::Widget>()
+    let caption = |text: &str| ui::styled(text, &["caption", "dim-label"]).upcast::<gtk::Widget>();
+    let note = match standing {
+        Standing::Rated(now) => match premier_move(&ranks, last) {
+            Some((then, played)) => {
+                let diff = now - then;
+                let (arrow, class) = match diff {
+                    0 => ("≈", "dim-label"),
+                    d if d > 0 => ("▲", "success"),
+                    _ => ("▼", "error"),
+                };
+                let b = ui::hbox(4);
+                b.append(&ui::styled(&format!("{arrow} {}", diff.abs()), &[class, "caption"]));
+                b.append(&caption(&format!("over {}", ui::plural(played, "match", "matches"))));
+                b.upcast()
+            }
+            None => caption("after your latest Premier match"),
+        },
+        Standing::Placed | Standing::Back => caption("Your rating shows with your next match"),
+        Standing::Placement(wins) => {
+            caption(&format!("{} to go for a rating", ui::plural((Rank::PLACEMENT_WINS - wins) as usize, "win", "wins")))
         }
-        None => ui::styled("after your latest Premier match", &["caption", "dim-label"]).upcast(),
+        Standing::Expired => match ranks.iter().flatten().find_map(Rank::premier_this_season) {
+            Some(was) => caption(&format!("was {was} · 1 win brings it back")),
+            None => caption("1 win brings it back"),
+        },
     };
-    let badge = ui::premier_badge(now);
+    let badge = ui::standing_badge(standing);
+    badge.set_tooltip_text(ui::standing_note(standing).as_deref());
     badge.set_halign(gtk::Align::Start);
     Some(ui::tile_with("Premier rating", &badge, &note))
 }
 
 /// The Premier rating your last `last` matches (newest first) started from,
-/// and how many of them moved it. Only rated matches count. The start is the
-/// rating going into the oldest or, when that was a placement match, the one
-/// after it; the newest counts only when its result is in the rating.
+/// and how many of them moved it. Only rated matches of this season count.
+/// The start is the rating going into the oldest or, when that had none, the
+/// one after it; the newest counts only when its result is in the rating.
 fn premier_move(ranks: &[Option<Rank>], last: usize) -> Option<(i32, usize)> {
-    let rated: Vec<Rank> =
-        ranks.iter().take(last).flatten().filter(|r| r.premier().is_some()).copied().collect();
+    let rated: Vec<Rank> = ranks.iter().take(last).flatten().filter(|r| r.premier_this_season().is_some()).copied().collect();
     // A newer rated match beyond these is what the tile shows, not these.
     let (newest, oldest) = (rated.first()?, rated.last()?);
     let (then, mut played) = match oldest.premier_before() {
@@ -392,7 +404,7 @@ mod tests {
     use super::*;
 
     fn rated(before: i32, after: Option<i32>) -> Option<Rank> {
-        Some(Rank { kind: Rank::PREMIER, before, after, wins: 0 })
+        Some(Rank { kind: Rank::PREMIER, before, after, ..Default::default() })
     }
 
     #[test]
@@ -409,6 +421,10 @@ mod tests {
         // A newest match with no result in the rating moved nothing.
         assert_eq!(premier_move(&[rated(15000, None)], 10), None);
         assert_eq!(premier_move(&[rated(15100, None), rated(15000, Some(15100))], 10), Some((15000, 1)));
+        // Last season's ratings are no start to count from.
+        let past = rated(20000, Some(20300)).map(|r| Rank { earlier_season: true, ..r });
+        assert_eq!(premier_move(&[rated(12000, Some(12300)), None, past], 10), Some((12000, 1)));
+        assert_eq!(premier_move(&[None, past, past], 10), None);
         // The latest rated match is older than your last `last`.
         assert_eq!(premier_move(&[None, None, rated(15000, Some(15100))], 2), None);
     }

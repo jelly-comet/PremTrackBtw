@@ -2244,6 +2244,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "crc32fast",
  "cs2-analysis",
  "cs2-coach",
  "cs2-fetch",
