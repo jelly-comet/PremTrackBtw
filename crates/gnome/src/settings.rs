@@ -26,6 +26,9 @@ pub struct Settings {
     pub weapons_sprays: Vec<String>,
     /// The note about leftover FACEIT demos has been shown.
     pub told_about_faceit_demos: bool,
+    /// The setup was finished, or there were matches already: it isn't
+    /// offered again until there is a new database.
+    pub setup_done: bool,
     /// Light or dark, or as the system has it.
     pub style: Style,
 }
@@ -81,6 +84,7 @@ impl Default for Settings {
             maps_map: None,
             weapons_sprays: Vec::new(),
             told_about_faceit_demos: false,
+            setup_done: false,
             style: Style::default(),
         }
     }

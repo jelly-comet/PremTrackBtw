@@ -180,11 +180,17 @@ pub fn choices(cards: &[gtk::Button], detail: impl Fn(usize) -> Option<gtk::Widg
 /// them again would change nothing.
 pub fn no_matches(icon: &str, other_modes: usize) -> gtk::Widget {
     if other_modes == 0 {
-        return ui::status(
+        let set_up = ui::main_button("Set Up…");
+        set_up.set_action_name(Some("win.setup"));
+        set_up.set_halign(gtk::Align::Center);
+        let page = ui::status_page(
             icon,
             "No matches yet",
-            "Run <tt>prem-track-btw fetch</tt> or <tt>prem-track-btw import</tt> to add your matches: they show up here as they are saved.",
+            "Once Steam is set up, Sync fetches your matches. To add demos you already have, \
+             run <tt>prem-track-btw import</tt>.",
         );
+        page.set_child(Some(&set_up));
+        return page.upcast();
     }
     ui::status(
         icon,

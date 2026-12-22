@@ -30,6 +30,11 @@ const API_KEY_PAGE: &str = "https://steamcommunity.com/dev/apikey";
 const MATCH_HISTORY_PAGE: &str =
     "https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&issueid=128";
 
+/// Why the app needs a Steam login.
+const WHY_LOG_IN: &str = "Sync asks CS2's Game Coordinator for your demos' download links, which needs your \
+                              Steam account logged in. You log in once; the login is kept for about 200 days, \
+                              and your password is never stored.";
+
 /// A model download, running in the background: it carries on when the
 /// dialog closes, and a dialog opened again shows it.
 #[derive(Default)]
@@ -39,15 +44,38 @@ pub struct Download {
     cancel: AtomicBool,
 }
 
+/// The dialog a page is shown in: the preferences, or the setup of a new
+/// database, which has the same Steam settings and models.
+#[derive(Clone)]
+pub struct Host {
+    pub dialog: adw::Dialog,
+    pub toast: Rc<dyn Fn(adw::Toast)>,
+}
+
+impl Host {
+    fn preferences(dialog: &adw::PreferencesDialog) -> Host {
+        let toasts = dialog.clone();
+        Host { dialog: dialog.clone().upcast(), toast: Rc::new(move |toast| toasts.add_toast(toast)) }
+    }
+
+    fn say(&self, text: &str) {
+        (self.toast)(adw::Toast::new(text));
+    }
+}
+
 /// Open the preferences, on the page named `page` ("general", "steam" or
 /// "ai") if given.
 pub fn open(app: &Rc<App>, page: Option<&str>) {
     let dialog = adw::PreferencesDialog::builder().search_enabled(false).build();
     // General comes first, and shows the AI page's models folder.
-    let ai = AiPage::new(app, &dialog);
+    let host = Host::preferences(&dialog);
+    let ai = AiPage::new(app, &host, None);
     let general = General::new(app, &dialog, &ai);
-    let steam = match Steam::new(app, &dialog) {
-        Ok(steam) => Some(steam),
+    let steam = match Steam::new(app, &host) {
+        Ok(steam) => {
+            dialog.add(&steam.page());
+            Some(steam)
+        }
         Err(e) => {
             app.toast(&format!("Couldn't read the Steam settings: {e:#}"));
             None
@@ -61,11 +89,8 @@ pub fn open(app: &Rc<App>, page: Option<&str>) {
     let held = RefCell::new(Some((general, steam, ai)));
     let weak = Rc::downgrade(app);
     dialog.connect_closed(move |_| {
-        if let Some((_, Some(steam), _)) = held.take()
-            && let Err(e) = steam.save()
-            && let Some(app) = steam.app.upgrade()
-        {
-            app.toast(&format!("Not saved: {e:#}"));
+        if let Some((_, Some(steam), _)) = held.take() {
+            steam.save_on_close();
         }
         // An open match page shows the models and the default as they are now.
         if let Some(app) = weak.upgrade() {
@@ -345,7 +370,7 @@ impl General {
     fn clean(self: &Rc<Self>) {
         let Some(app) = self.app.upgrade() else { return };
         // A sync may be analyzing one of them right now.
-        if app.syncing.get() {
+        if app.syncing() {
             self.toast("Wait until the sync is done");
             return;
         }
@@ -520,89 +545,68 @@ impl General {
 
 // ---------------------------------------------------------------- Steam
 
-struct Steam {
+type LoginShown = Box<dyn Fn(bool)>;
+
+/// The Steam settings and login. Its rows are put on a page by
+/// [`Steam::page`] in the preferences, and by the setup on several.
+pub struct Steam {
     app: Weak<App>,
-    dialog: adw::PreferencesDialog,
+    host: Host,
     paths: cs2_fetch::Paths,
     /// The settings as last read or saved, to save only what changed.
     saved: RefCell<SteamConfig>,
     /// The saved Steam login, as last read.
     login: RefCell<Option<SavedLoginInfo>>,
-    /// The SteamID64 logged in to Steam on this computer.
-    detected: Option<u64>,
+    /// The accounts Steam remembers on this computer: SteamID64 and login name.
+    accounts: Vec<(u64, String)>,
     account: adw::EntryRow,
-    api_key: adw::PasswordEntryRow,
-    auth_code: adw::EntryRow,
-    share_code: adw::EntryRow,
-    steam_id: adw::EntryRow,
+    pub api_key: adw::PasswordEntryRow,
+    pub auth_code: adw::EntryRow,
+    pub share_code: adw::EntryRow,
+    pub steam_id: adw::EntryRow,
     login_row: adw::ActionRow,
     login_button: gtk::Button,
     check_row: adw::ActionRow,
     check_button: gtk::Button,
+    /// Told whether the login works, whenever that may have changed.
+    login_shown: RefCell<Option<LoginShown>>,
 }
 
 impl Steam {
-    fn new(app: &Rc<App>, dialog: &adw::PreferencesDialog) -> Result<Rc<Steam>> {
+    pub fn new(app: &Rc<App>, host: &Host) -> Result<Rc<Steam>> {
         let paths = local::fetch_paths()?;
         let config = SteamConfig::read(&paths.config)?;
-        let page = adw::PreferencesPage::builder().title("Steam").icon_name("network-server-symbolic").name("steam").build();
-
+        let login = gc::saved_login(&paths.login);
         let entry = |title: &str, value: &str| {
             let row = adw::EntryRow::builder().title(title).text(value).build();
             row.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
             row
         };
-        let account = entry("Steam login name", &config.account_name);
+        let account = entry("Steam login name or SteamID64", &config.account_name);
         let login_row = adw::ActionRow::builder().title("Not logged in").build();
         let login_button = gtk::Button::builder().label("Log In").valign(gtk::Align::Center).build();
         login_row.add_suffix(&login_button);
-        let login = ui::group(
-            "Login",
-            Some(
-                "Sync asks CS2's Game Coordinator for your demos' download links, which needs your \
-                 Steam account logged in. You log in once; the login is kept for about 200 days, \
-                 and your password is never stored.",
-            ),
-        );
-        login.add(&account);
-        login.add(&login_row);
-        page.add(&login);
-
         let api_key = adw::PasswordEntryRow::builder().title("Steam Web API key").text(&config.steam_api_key).build();
         api_key.add_suffix(&link_button(API_KEY_PAGE, "Get a key on steamcommunity.com"));
         let auth_code = entry("Match history authentication code", &config.auth_code);
         auth_code.add_suffix(&link_button(MATCH_HISTORY_PAGE, "Create the code on Steam's match history page"));
         let share_code = entry("Share code of a recent match", &config.known_share_code);
         share_code.add_suffix(&link_button(MATCH_HISTORY_PAGE, "Copy one from Steam's match history page"));
-        let steam_id = entry("SteamID64", &config.steam_id.map(|id| id.to_string()).unwrap_or_default());
-        steam_id.set_input_purpose(gtk::InputPurpose::Digits);
+        let steam_id = entry("SteamID64 or login name (optional)", &config.steam_id.map(|id| id.to_string()).unwrap_or_default());
         let check_row = adw::ActionRow::builder()
             .title("Check with Steam")
             .subtitle("Asks the Steam Web API whether it accepts these settings")
             .build();
         let check_button = gtk::Button::builder().label("Check").valign(gtk::Align::Center).build();
         check_row.add_suffix(&check_button);
-        let detected = local::local_steamid();
-        let description = format!(
-            "How Sync finds your new matches. The key, the authentication code and a share code \
-             come from the pages behind the link buttons. The app shows the matches of the \
-             SteamID64's account: leave it empty for the one logged in to Steam on this computer{}.",
-            detected.map(|id| format!(" ({id})")).unwrap_or_default()
-        );
-        let history = ui::group("Match history", Some(&description));
-        for row in [api_key.upcast_ref::<gtk::Widget>(), auth_code.upcast_ref(), share_code.upcast_ref(), steam_id.upcast_ref(), check_row.upcast_ref()] {
-            history.add(row);
-        }
-        page.add(&history);
-        dialog.add(&page);
 
         let steam = Rc::new(Steam {
             app: Rc::downgrade(app),
-            dialog: dialog.clone(),
+            host: host.clone(),
             paths,
             saved: RefCell::new(config),
-            login: RefCell::default(),
-            detected,
+            login: RefCell::new(login),
+            accounts: local::steam_accounts(),
             account,
             api_key,
             auth_code,
@@ -612,8 +616,9 @@ impl Steam {
             login_button,
             check_row,
             check_button,
+            login_shown: RefCell::default(),
         });
-        steam.reread_login();
+        steam.show_login();
 
         for row in [&steam.account, steam.api_key.upcast_ref(), &steam.auth_code, &steam.share_code, &steam.steam_id] {
             let weak = Rc::downgrade(&steam);
@@ -632,54 +637,114 @@ impl Steam {
         let weak = Rc::downgrade(&steam);
         steam.login_button.connect_clicked(move |_| {
             let Some(steam) = weak.upgrade() else { return };
-            let logged_in = steam.login.borrow().as_ref().is_some_and(|saved| {
-                saved.account_name == steam.account.text().trim() && !expired(saved)
-            });
-            if logged_in { steam.log_out() } else { steam.ask_password() }
+            if steam.logged_in() { steam.log_out() } else { steam.ask_password() }
         });
         let weak = Rc::downgrade(&steam);
         steam.check_button.connect_clicked(move |_| {
-            if let Some(steam) = weak.upgrade() {
-                steam.check();
-            }
+            let weak = weak.clone();
+            glib::spawn_future_local(async move { Steam::check(weak).await.ok() });
         });
         Ok(steam)
     }
 
-    /// The SteamID64 as typed: `None` when left empty.
-    fn typed_steam_id(&self) -> Result<Option<u64>> {
-        let id = self.steam_id.text();
-        match id.trim() {
-            "" => Ok(None),
-            id => id
-                .parse::<u64>()
-                .ok()
-                .filter(|_| local::is_steamid64(id))
-                .map(Some)
-                .context("the SteamID64 is a 17-digit number starting with 7656"),
+    /// Everything on one page, for the preferences.
+    fn page(&self) -> adw::PreferencesPage {
+        let page = adw::PreferencesPage::builder().title("Steam").icon_name("network-server-symbolic").name("steam").build();
+        page.add(&self.login_group("Login"));
+
+        let history = ui::group(
+            "Match history",
+            Some(
+                "How Sync finds your new matches. The key, the authentication code and a share code \
+                 come from the pages behind the link buttons. The app shows the matches of the \
+                 account you log in with: enter a SteamID64 only for another one.",
+            ),
+        );
+        history.add(&self.api_key);
+        for row in [&self.auth_code, &self.share_code, &self.steam_id] {
+            history.add(row);
         }
+        history.add(&self.check_row);
+        page.add(&history);
+        page
+    }
+
+    /// The login name and the login, under `title`.
+    pub fn login_group(&self, title: &str) -> adw::PreferencesGroup {
+        let group = ui::group(title, Some(WHY_LOG_IN));
+        group.add(&self.account);
+        group.add(&self.login_row);
+        group
+    }
+
+    /// Whether there is a login that still works for the account typed.
+    pub fn logged_in(&self) -> bool {
+        let saved = self.login.borrow();
+        saved.as_ref().is_some_and(|saved| saved.account_name == self.account_name() && !expired(saved))
+    }
+
+    /// The accounts known by SteamID64 and login name: the saved login's, and
+    /// those Steam remembers on this computer.
+    fn known_accounts(&self) -> Vec<(u64, String)> {
+        let login = self.login.borrow();
+        let login = login.as_ref().and_then(|saved| Some((saved.steam_id?, saved.account_name.clone())));
+        login.into_iter().chain(self.accounts.iter().cloned()).collect()
+    }
+
+    /// The login name typed, or that of the SteamID64 typed in its place;
+    /// one of an unknown account is left as it is.
+    fn account_name(&self) -> String {
+        name_of(self.account.text().trim(), &self.known_accounts())
+    }
+
+    /// Fill in the login name if it is empty and Steam remembers a single
+    /// account on this computer.
+    pub fn suggest_account(&self) {
+        if let ([(_, name)], true) = (self.accounts.as_slice(), self.account.text().trim().is_empty()) {
+            self.account.set_text(name);
+        }
+    }
+
+    /// Call `shown` with whether the login works, now and whenever that may
+    /// have changed.
+    pub fn on_login_shown(&self, shown: impl Fn(bool) + 'static) {
+        shown(self.logged_in());
+        self.login_shown.replace(Some(Box::new(shown)));
+    }
+
+    /// The SteamID64 typed, or that of the login name typed in its place:
+    /// `None` when left empty.
+    fn typed_steam_id(&self) -> Result<Option<u64>> {
+        id_of(self.steam_id.text().trim(), &self.known_accounts())
+    }
+
+    /// The settings as typed, with `steam_id`.
+    fn typed(&self, steam_id: Option<u64>) -> SteamConfig {
+        SteamConfig {
+            steam_api_key: self.api_key.text().trim().into(),
+            auth_code: self.auth_code.text().trim().into(),
+            known_share_code: self.share_code.text().trim().into(),
+            account_name: self.account_name(),
+            steam_id,
+        }
+    }
+
+    /// Whether everything [`Steam::check`] needs is filled in.
+    pub fn ready_to_check(&self) -> bool {
+        self.typed(None).missing_for_web_api().is_empty()
     }
 
     /// Save the settings if they changed. A SteamID64 that isn't one is an
     /// error, but doesn't hold back the rest: they are saved with the
     /// SteamID64 as it was.
-    fn save(&self) -> Result<SteamConfig> {
+    pub fn save(&self) -> Result<SteamConfig> {
         let steam_id = self.typed_steam_id();
-        let config = SteamConfig {
-            steam_api_key: self.api_key.text().trim().into(),
-            auth_code: self.auth_code.text().trim().into(),
-            known_share_code: self.share_code.text().trim().into(),
-            account_name: self.account.text().trim().into(),
-            steam_id: *steam_id.as_ref().unwrap_or(&self.saved.borrow().steam_id),
-        };
+        let config = self.typed(*steam_id.as_ref().unwrap_or(&self.saved.borrow().steam_id));
         if config != *self.saved.borrow() {
             config.save(&self.paths.config)?;
-            let before = self.saved.replace(config.clone());
-            // Another account: the pages show that one's matches.
-            if before.steam_id != config.steam_id
-                && let Some(app) = self.app.upgrade()
-            {
-                app.reload();
+            self.saved.replace(config.clone());
+            if let Some(app) = self.app.upgrade() {
+                app.follow_account();
             }
         }
         steam_id.map(|_| config)
@@ -689,9 +754,18 @@ impl Steam {
         match self.save() {
             Ok(config) => Some(config),
             Err(e) => {
-                self.dialog.add_toast(adw::Toast::new(&format!("Not saved: {e:#}")));
+                self.host.say(&format!("Not saved: {e:#}"));
                 None
             }
+        }
+    }
+
+    /// Save as the dialog closes, and say in the window if that fails.
+    pub fn save_on_close(&self) {
+        if let Err(e) = self.save()
+            && let Some(app) = self.app.upgrade()
+        {
+            app.toast(&format!("Not saved: {e:#}"));
         }
     }
 
@@ -699,11 +773,14 @@ impl Steam {
     fn reread_login(&self) {
         self.login.replace(gc::saved_login(&self.paths.login));
         self.show_login();
+        // The account is the one logged in with, unless another is set.
+        if let Some(app) = self.app.upgrade() {
+            app.follow_account();
+        }
     }
 
     fn show_login(&self) {
-        let account = self.account.text();
-        let account = account.trim();
+        let account = self.account_name();
         match &*self.login.borrow() {
             Some(saved) if saved.account_name == account && expired(saved) => {
                 self.login_row.set_title(&escape(&format!("The login as {account} has expired")));
@@ -713,10 +790,13 @@ impl Steam {
             }
             Some(saved) if saved.account_name == account => {
                 self.login_row.set_title(&escape(&format!("Logged in as {account}")));
-                let until = match saved.expires {
+                let mut until = match saved.expires {
                     Some(at) => format!("Until {}", ui::date(at)),
                     None => "Saved on this computer".into(),
                 };
+                if let Some(id) = saved.steam_id {
+                    until.push_str(&format!(" · SteamID64 {id}"));
+                }
                 self.login_row.set_subtitle(&until);
                 self.login_button.set_label("Log Out");
                 self.login_button.remove_css_class("suggested-action");
@@ -732,11 +812,14 @@ impl Steam {
                 self.login_button.add_css_class("suggested-action");
             }
         }
+        if let Some(shown) = &*self.login_shown.borrow() {
+            shown(self.logged_in());
+        }
     }
 
     fn log_out(self: &Rc<Self>) {
         if let Err(e) = gc::log_out(&self.paths.login) {
-            self.dialog.add_toast(adw::Toast::new(&format!("Couldn't log out: {e:#}")));
+            self.host.say(&format!("Couldn't log out: {e:#}"));
         }
         self.reread_login();
     }
@@ -744,6 +827,11 @@ impl Steam {
     fn ask_password(self: &Rc<Self>) {
         let Some(config) = self.save_or_say() else { return };
         if config.account_name.is_empty() {
+            self.account.grab_focus();
+            return;
+        }
+        if local::is_steamid64(&config.account_name) {
+            self.host.say("Steam doesn't remember that account on this computer: type its login name instead");
             self.account.grab_focus();
             return;
         }
@@ -763,7 +851,7 @@ impl Steam {
                 steam.log_in(config.account_name.clone(), password);
             }
         });
-        ask.present(Some(&self.dialog));
+        ask.present(Some(&self.host.dialog));
         password.grab_focus();
     }
 
@@ -812,7 +900,7 @@ impl Steam {
             steam.login_button.set_sensitive(true);
             steam.reread_login();
             match result {
-                Ok(()) => steam.dialog.add_toast(adw::Toast::new("Logged in to Steam")),
+                Ok(()) => steam.host.say("Logged in to Steam"),
                 Err(e) => steam.login_row.set_subtitle(&escape(&format!("Couldn't log in: {e:#}"))),
             }
         });
@@ -844,27 +932,58 @@ impl Steam {
             }
         });
         slot.replace(Some(ask.clone()));
-        ask.present(Some(&self.dialog));
+        ask.present(Some(&self.host.dialog));
         entry.grab_focus();
     }
 
-    fn check(self: &Rc<Self>) {
-        let Some(config) = self.save_or_say() else { return };
-        self.check_button.set_sensitive(false);
-        self.check_row.set_subtitle("Asking Steam…");
-        let (weak, me) = (Rc::downgrade(self), self.detected);
-        glib::spawn_future_local(async move {
-            let result = background(move || cs2_fetch::check(&config, me)).await;
-            let Some(steam) = weak.upgrade() else { return };
+    /// Ask the Steam Web API whether it accepts the settings, and show what
+    /// it says. Steam may be slow to answer: a dialog closed meanwhile isn't
+    /// kept for it.
+    pub async fn check(steam: Weak<Steam>) -> Result<()> {
+        let saved = {
+            let Some(steam) = steam.upgrade() else { return Ok(()) };
+            steam.check_button.set_sensitive(false);
+            steam.check_row.set_subtitle("Asking Steam…");
+            steam.save().context("Not saved")
+        };
+        let result = match saved {
+            Ok(config) => background(move || cs2_fetch::check(&config, local::my_steamid())).await,
+            Err(e) => Err(e),
+        };
+        if let Some(steam) = steam.upgrade() {
             steam.check_button.set_sensitive(true);
-            let said = match result {
+            let said = match &result {
                 Ok(true) => "Steam accepts these settings, and there are matches after that share code.".into(),
                 Ok(false) => "Steam accepts these settings.".into(),
                 Err(e) => format!("{e:#}"),
             };
             steam.check_row.set_subtitle(&escape(&said));
-        });
+        }
+        result.map(drop)
     }
+}
+
+/// The login name of the account `typed`, which is that name or a SteamID64
+/// of one of `accounts`. Steam logs in by name only, so a SteamID64 that
+/// isn't among them stays as it is.
+fn name_of(typed: &str, accounts: &[(u64, String)]) -> String {
+    let known = accounts.iter().find(|(id, _)| id.to_string() == typed);
+    known.map_or(typed, |(_, name)| name).to_string()
+}
+
+/// The SteamID64 of the account `typed`, which is that ID or the login name
+/// of one of `accounts`; `None` when empty.
+fn id_of(typed: &str, accounts: &[(u64, String)]) -> Result<Option<u64>> {
+    if typed.is_empty() {
+        return Ok(None);
+    }
+    if local::is_steamid64(typed) {
+        return Ok(Some(typed.parse()?));
+    }
+    let known = accounts.iter().find(|(_, name)| name.eq_ignore_ascii_case(typed));
+    known.map(|(id, _)| Some(*id)).context(
+        "the SteamID64 is a 17-digit number starting with 7656; a login name works for an account Steam remembers on this computer",
+    )
 }
 
 /// Whether a saved login is past the time its token says it works until.
@@ -880,10 +999,14 @@ enum Test {
     Done(Result<String, String>),
 }
 
-struct AiPage {
+/// The models: every setting for them in the preferences, only the ones to
+/// download in the setup.
+pub struct AiPage {
     app: Weak<App>,
-    dialog: adw::PreferencesDialog,
-    page: adw::PreferencesPage,
+    host: Host,
+    pub page: adw::PreferencesPage,
+    /// Show the settings and your own model files too.
+    everything: bool,
     groups: RefCell<Vec<adw::PreferencesGroup>>,
     /// The AI settings as last read or saved.
     config: RefCell<ai::Config>,
@@ -900,20 +1023,26 @@ struct AiPage {
 }
 
 impl AiPage {
-    fn new(app: &Rc<App>, dialog: &adw::PreferencesDialog) -> Rc<AiPage> {
+    /// With `intro`, the page of the setup: these groups, then the models to
+    /// download. Else the page of the preferences.
+    pub fn new(app: &Rc<App>, host: &Host, intro: Option<&[adw::PreferencesGroup]>) -> Rc<AiPage> {
         let page = adw::PreferencesPage::builder()
             .title("AI Models")
             .icon_name("applications-engineering-symbolic")
             .name("ai")
             .build();
+        for group in intro.unwrap_or_default() {
+            page.add(group);
+        }
         let (config, unreadable) = match ai::Config::load() {
             Ok(config) => (config, None),
             Err(e) => (ai::Config::default(), Some(format!("{e:#}"))),
         };
         let ai = Rc::new(AiPage {
             app: Rc::downgrade(app),
-            dialog: dialog.clone(),
+            host: host.clone(),
             page,
+            everything: intro.is_none(),
             groups: RefCell::default(),
             config: RefCell::new(config),
             unreadable,
@@ -944,7 +1073,7 @@ impl AiPage {
     }
 
     fn toast(&self, text: &str) {
-        self.dialog.add_toast(adw::Toast::new(text));
+        self.host.say(text);
     }
 
     /// Build the page from what is installed and set now.
@@ -965,6 +1094,9 @@ impl AiPage {
                 group.add(&row);
                 vec![self.computer(), group]
             }
+            // Nothing to download for a build that can't run it.
+            Ok(_) if !self.everything && !CAN_RUN_MODELS => vec![self.computer()],
+            Ok(dir) if !self.everything => vec![self.computer(), self.suggested(&dir)],
             Ok(dir) => vec![self.computer(), self.defaults(&config, &dir), self.suggested(&dir), self.own(&config, &dir)],
             Err(e) => {
                 let group = ui::group("AI models", None);
@@ -1244,7 +1376,7 @@ impl AiPage {
                 app.models_changed();
             }
         });
-        ask.present(Some(&self.dialog));
+        ask.present(Some(&self.host.dialog));
     }
 
     /// What the last test of the file at `path` found, as one line.
@@ -1392,5 +1524,24 @@ impl AiPage {
                 ai.test(path);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_account_is_known_by_its_login_name_or_steamid() {
+        let accounts = [(76561198000000001, "me".to_string())];
+        assert_eq!(name_of("me", &accounts), "me");
+        assert_eq!(name_of("76561198000000001", &accounts), "me");
+        assert_eq!(name_of("someone", &accounts), "someone", "typed for the first time");
+        assert_eq!(name_of("76561198000000002", &accounts), "76561198000000002", "unknown");
+
+        assert_eq!(id_of("", &accounts).unwrap(), None);
+        assert_eq!(id_of("76561198000000002", &accounts).unwrap(), Some(76561198000000002));
+        assert_eq!(id_of("Me", &accounts).unwrap(), Some(76561198000000001));
+        assert!(id_of("someone", &accounts).is_err());
     }
 }

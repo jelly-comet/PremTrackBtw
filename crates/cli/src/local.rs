@@ -246,16 +246,49 @@ pub fn is_steamid64(text: &str) -> bool {
 /// The SteamID64 logged in on this machine, if exactly one account is
 /// remembered in `loginusers.vdf`.
 pub fn local_steamid() -> Option<u64> {
-    let text = std::fs::read_to_string(steam_dir()?.join("config/loginusers.vdf")).ok()?;
-    steamids_in_vdf(&text).ok()?.parse().ok()
+    steamids_in_vdf(&login_users()?).ok()?.parse().ok()
+}
+
+/// Steam's list of the accounts it remembers on this machine.
+fn login_users() -> Option<String> {
+    std::fs::read_to_string(steam_dir()?.join("config/loginusers.vdf")).ok()
+}
+
+/// The Steam accounts remembered on this machine: SteamID64 and login name.
+pub fn steam_accounts() -> Vec<(u64, String)> {
+    login_users().map(|text| accounts_in_vdf(&text)).unwrap_or_default()
+}
+
+fn accounts_in_vdf(text: &str) -> Vec<(u64, String)> {
+    let mut accounts = Vec::new();
+    let mut id = None;
+    for line in text.lines().map(str::trim) {
+        let key = line.trim_matches('"');
+        if is_steamid64(key) {
+            id = key.parse().ok();
+        } else if let Some(name) = line.strip_prefix("\"AccountName\"")
+            && let Some(id) = id.take()
+        {
+            accounts.push((id, name.trim().trim_matches('"').to_string()));
+        }
+    }
+    accounts
 }
 
 /// Whose matches the app and the commands show: the SteamID64 in
 /// `fetch.toml` (the one under Preferences → Steam), as Sync uses it, else
-/// the account logged in to Steam on this machine.
+/// the account Sync is logged in with, else the one logged in to Steam on
+/// this machine.
 pub fn my_steamid() -> Option<u64> {
-    let set = fetch_paths().and_then(|p| cs2_fetch::config::Config::read(&p.config)).ok().and_then(|c| c.steam_id);
-    set.or_else(local_steamid)
+    let for_sync = || {
+        let paths = fetch_paths().ok()?;
+        let config = cs2_fetch::config::Config::read(&paths.config).ok()?;
+        config.steam_id.or_else(|| {
+            let login = cs2_fetch::gc::saved_login(&paths.login)?;
+            login.steam_id.filter(|_| login.account_name == config.account_name)
+        })
+    };
+    for_sync().or_else(local_steamid)
 }
 
 /// Have [`my_steamid`] give `steamid`, by writing it to `fetch.toml` as
@@ -299,6 +332,14 @@ mod tests {
     fn reads_single_steamid_from_vdf() {
         let vdf = "\"users\"\n{\n\t\"76561198000000001\"\n\t{\n\t\t\"AutoLogin\"\t\t\"1\"\n\t}\n}\n";
         assert_eq!(steamids_in_vdf(vdf), Ok("76561198000000001".into()));
+    }
+
+    #[test]
+    fn reads_the_accounts_from_vdf() {
+        let vdf = "\"users\"\n{\n\t\"76561198000000001\"\n\t{\n\t\t\"AccountName\"\t\t\"me\"\n\t\t\"PersonaName\"\t\t\"Me!\"\n\t}\n\
+                   \t\"76561198000000002\"\n\t{\n\t\t\"AccountName\"\t\t\"other\"\n\t}\n}\n";
+        assert_eq!(accounts_in_vdf(vdf), [(76561198000000001, "me".into()), (76561198000000002, "other".into())]);
+        assert_eq!(accounts_in_vdf(""), []);
     }
 
     #[test]

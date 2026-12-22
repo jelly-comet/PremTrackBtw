@@ -280,11 +280,18 @@ pub struct SavedLoginInfo {
     pub account_name: String,
     /// When the token stops working, in Unix seconds, if it says.
     pub expires: Option<i64>,
+    /// The account's SteamID64, if the token says.
+    pub steam_id: Option<u64>,
 }
 
 pub fn saved_login(files: &LoginFiles) -> Option<SavedLoginInfo> {
     let saved: SavedLogin = serde_json::from_slice(&std::fs::read(&files.token).ok()?).ok()?;
-    Some(SavedLoginInfo { expires: token_expiry(&saved.token), account_name: saved.account_name })
+    let claims = token_claims(&saved.token).unwrap_or_default();
+    Some(SavedLoginInfo {
+        account_name: saved.account_name,
+        expires: claims["exp"].as_i64(),
+        steam_id: claims["sub"].as_str().and_then(|id| id.parse().ok()),
+    })
 }
 
 /// Forget the saved login: the next fetch needs the password again.
@@ -297,11 +304,12 @@ pub fn log_out(files: &LoginFiles) -> Result<()> {
     }
 }
 
-/// The `exp` of a JSON web token, without checking its signature.
-fn token_expiry(token: &str) -> Option<i64> {
+/// What a JSON web token says, without checking its signature: `exp` is when
+/// it expires, `sub` the SteamID64 it is for.
+fn token_claims(token: &str) -> Option<serde_json::Value> {
     use base64::Engine;
     let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(token.split('.').nth(1)?).ok()?;
-    serde_json::from_slice::<serde_json::Value>(&payload).ok()?["exp"].as_i64()
+    serde_json::from_slice(&payload).ok()
 }
 
 /// steam-vent writes the Steam Guard file with default permissions; make it
@@ -339,8 +347,8 @@ mod tests {
     fn reads_a_tokens_expiry() {
         // {"alg":"none"} . {"sub":"1","exp":1798761600} . no signature
         let token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIiwiZXhwIjoxNzk4NzYxNjAwfQ.";
-        assert_eq!(token_expiry(token), Some(1798761600));
-        assert_eq!(token_expiry("not a token"), None);
+        assert_eq!(token_claims(token).unwrap()["exp"], 1798761600);
+        assert_eq!(token_claims("not a token"), None);
     }
 
     #[test]
@@ -350,7 +358,11 @@ mod tests {
         assert_eq!(saved_login(&files), None);
         let saved = SavedLogin { account_name: "me".into(), token: "x.eyJleHAiOjEwfQ.y".into() };
         write_private(&files.token, &serde_json::to_vec(&saved).unwrap()).unwrap();
-        assert_eq!(saved_login(&files), Some(SavedLoginInfo { account_name: "me".into(), expires: Some(10) }));
+        assert_eq!(saved_login(&files), Some(SavedLoginInfo { account_name: "me".into(), expires: Some(10), steam_id: None }));
+        // {"exp":10,"sub":"76561198000000001"}
+        let saved = SavedLogin { account_name: "me".into(), token: "x.eyJleHAiOjEwLCJzdWIiOiI3NjU2MTE5ODAwMDAwMDAwMSJ9.y".into() };
+        write_private(&files.token, &serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(saved_login(&files).unwrap().steam_id, Some(76561198000000001));
         log_out(&files).unwrap();
         log_out(&files).unwrap();
         assert_eq!(saved_login(&files), None);
