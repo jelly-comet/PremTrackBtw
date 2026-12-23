@@ -1,6 +1,6 @@
 //! Charts drawn with Cairo: a trend line per metric and the dot strips on
 //! the Compare tab. Colours come from the current style, so they follow
-//! dark mode and the accent colour.
+//! the accent colour.
 
 use std::cell::Cell;
 use std::rc::Rc;

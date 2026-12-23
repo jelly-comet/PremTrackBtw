@@ -60,7 +60,7 @@ This repo builds two programs: `prem-track-btw` (the CLI, `crates/cli`) and `pre
      folder is `models_dir` in `~/.config/prem-track-btw/ai.toml` when that
      is set (`grep ^models_dir ~/.config/prem-track-btw/ai.toml`), else
      `~/.local/share/prem-track-btw/models`; it is changed under
-     Preferences → General. Don't suggest a download because the default
+     Preferences → AI Models. Don't suggest a download because the default
      folder is empty while another one is set.
 
 ## Why the script does what it does

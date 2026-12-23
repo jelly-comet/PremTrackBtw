@@ -221,7 +221,8 @@ pub struct App {
     /// Model downloads running, by model name: they outlive the preferences.
     downloads: RefCell<std::collections::HashMap<&'static str, Arc<preferences::Download>>>,
     /// How many model files are in use (a review or suggestions being
-    /// written; see [`App::use_model`]): the models stay where they are.
+    /// written, or a test; see [`App::use_model`]): the models stay where
+    /// they are.
     models_in_use: Cell<usize>,
     /// The models are being moved to another folder: no model is run until
     /// they are there.
@@ -241,7 +242,7 @@ impl App {
         // Asked before anything opens it, which creates it.
         let new_db = !db.exists();
         let mut settings = Settings::load();
-        settings.style.apply();
+        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
         let carried_over = settings.player.take().and_then(|picked| {
             // Saved without it: this happens once.
             settings.save();
@@ -499,7 +500,7 @@ impl App {
         self.window.add_action_entries([about, open_match, sync, setup]);
 
         // On the application, as GNOME apps have it: `app.preferences`, and
-        // `app.preferences-page` with "general", "steam" or "ai" for one page.
+        // `app.preferences-page` with "steam" or "ai" for one page.
         let weak = Rc::downgrade(self);
         let preferences = gio::ActionEntry::builder("preferences")
             .activate(move |_: &adw::Application, _, _| {

@@ -249,7 +249,7 @@ the models folder are found without adding them. These settings live in
 
 **The models folder.** Models are downloaded to
 `~/.local/share/prem-track-btw/models` unless you pick another folder, on a
-bigger disk say: in the app under **Preferences → General**, which offers to
+bigger disk say: in the app under **Preferences → AI Models**, which offers to
 move the model files there, or by hand with `models_dir = "/path/to/models"`
 in `ai.toml` (then move the files yourself). Model files of your own and the
 default follow the files the app moves; a file whose name the new folder
@@ -346,7 +346,7 @@ matches"). Closed before its end, the setup comes back at the next start while t
 and the empty pages have a button for it.
 
 `prem-track-gui` is a native GNOME app (GTK 4 and libadwaita) over the same match
-database. It follows the system's dark mode and accent colour, and switches to
+database. It is always dark, follows the system's accent colour, and switches to
 a bottom tab bar in narrow windows. Its tabs:
 
 - **Overview:** your last matches against as many before them, focus areas,
@@ -441,17 +441,15 @@ Matches added by `prem-track-btw fetch` or `prem-track-btw import` show up in th
 open app by themselves, a moment after they are saved. It reads `PREMTRACK_DB` like the CLI
 and remembers its choices in `~/.config/prem-track-btw/app.json`.
 
-**Preferences** (Ctrl+, or the main menu) has three pages. **General** sets
-the style (as the system has it, light or dark), shows the demos folder and
-deletes the demos whose matches are saved (the matches keep their stats and
-reviews, but can't be replayed, watched in CS2 or analyzed again), and shows
-the models folder and moves it elsewhere. **Steam** holds the
-settings Sync needs, a check of them with Steam, and the Steam login (see
-"Fetching your demos"). **AI Models** shows your graphics card, downloads the
-model suggested for it (or the other one), tests model files with this
-build's llama.cpp, adds model files from anywhere, and picks the default model
-and the context size; it also opens the folder for your coaching notes. A
-download carries on when the preferences are closed.
+**Preferences** (Ctrl+, or the main menu) has two pages. **Steam** holds the
+Steam login (see "Fetching your demos"), the settings Sync needs and a check of
+them with Steam. It also shows the demos folder and deletes the demos whose
+matches are saved (the matches keep their stats and reviews, but can't be
+replayed, watched in CS2 or analyzed again). **AI Models** shows your graphics
+card, downloads the model suggested for it (or the other one), tests model
+files with this build's llama.cpp, adds model files from anywhere, and picks
+the default model and the context size. It also shows the models folder and
+moves it elsewhere. A download carries on when the preferences are closed.
 
 To install or update both programs, with a launcher in the app grid:
 

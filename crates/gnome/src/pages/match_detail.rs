@@ -405,10 +405,8 @@ fn player_panel(r: &PlayerReport, m: &StoredMatch, timeline: Option<&Timeline>, 
             .description("1.00 is an average match. Six parts, each rated the same way, weighted by the share shown.")
             .build();
         // The title is read as markup: the rating in its colour.
-        ui::on_style(&g, move |g| {
-            let total = ui::rating_markup(Some(f64::from(rating.rating)), &format!("{:.2}", rating.rating));
-            g.set_title(&format!("Rating {total}"));
-        });
+        let total = ui::rating_markup(Some(f64::from(rating.rating)), &format!("{:.2}", rating.rating));
+        g.set_title(&format!("Rating {total}"));
         let parts = ui::flow();
         for (part, value, weight) in rating.parts() {
             let tile: gtk::Widget = if part == Part::Swing {
