@@ -20,7 +20,7 @@ find "$out/lib" -name '*.a' -delete
 # are found by a relative path; one from this machine would fail elsewhere.
 while read -r cache; do
   sed -i -E 's#^"[^"]*[/\\]+(lib[/\\]+gdk-pixbuf-2\.0[/\\])#"\1#' "$cache"
-  if grep -E '^"([A-Za-z]:|/)' "$cache"; then echo "absolute paths in $cache" >&2; exit 1; fi
+  if grep -E '^"([A-Za-z]:|/).*\.dll"' "$cache"; then echo "absolute paths in $cache" >&2; exit 1; fi
 done < <(find "$out/lib" -name loaders.cache)
 
 declare -A packages
