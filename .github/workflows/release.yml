@@ -78,7 +78,7 @@ jobs:
           update: true
           install: git
           pacboy: >-
-            rust:p gcc:p clang:p cmake:p ninja:p nasm:p pkgconf:p
+            rust:p gcc:p libgomp:p clang:p cmake:p ninja:p nasm:p pkgconf:p
             libadwaita:p librsvg:p
             vulkan-loader:p vulkan-headers:p spirv-headers:p shaderc:p
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,6 +107,9 @@ jobs:
           if ($LASTEXITCODE) { throw "prem-track-btw does not run ($LASTEXITCODE)" }
           $app = Start-Process C:\PremTrackBtw\bin\prem-track-gui.exe -PassThru
           if ($app.WaitForExit(15000)) { throw "the app stopped by itself ($($app.ExitCode))" }
+          # An error dialog, say of a missing DLL, keeps it open too. The app
+          # itself makes its database when it starts.
+          if (-not (Test-Path "$env:APPDATA\prem-track-btw\matches.db")) { throw "the app did not get to start" }
           $app.Kill()
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

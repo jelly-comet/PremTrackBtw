@@ -16,6 +16,12 @@ cp "$root"/bin/gspawn-win64-helper{,-console}.exe "$out/bin/"
 # How GTK reads images; SVG icons need librsvg's plugin.
 cp -r "$root/lib/gdk-pixbuf-2.0" "$out/lib/"
 find "$out/lib" -name '*.a' -delete
+# MSYS2 lists the plugins when it installs them. Below the app's own folder they
+# are found by a relative path; one from this machine would fail elsewhere.
+while read -r cache; do
+  sed -i -E 's#^"[^"]*[/\\]+(lib[/\\]+gdk-pixbuf-2\.0[/\\])#"\1#' "$cache"
+  if grep -E '^"([A-Za-z]:|/)' "$cache"; then echo "absolute paths in $cache" >&2; exit 1; fi
+done < <(find "$out/lib" -name loaders.cache)
 
 declare -A packages
 own() { # remember the package a file is from
