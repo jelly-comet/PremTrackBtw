@@ -8,7 +8,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 
 mod imp {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     use super::*;
 
@@ -18,7 +18,7 @@ mod imp {
         pub title_min: Cell<i32>,
         pub spacing: Cell<i32>,
         /// Groups of columns, by index among the columns, in the order they go.
-        pub drop: Cell<&'static [&'static [usize]]>,
+        pub drop: RefCell<Vec<Vec<usize>>>,
     }
 
     #[glib::object_subclass]
@@ -82,11 +82,11 @@ mod imp {
         /// turn; a negative `room` drops them all.
         fn shown(&self, widths: &[i32], room: i32) -> Vec<bool> {
             let mut shown = vec![true; widths.len()];
-            for group in self.drop.get() {
+            for group in self.drop.borrow().iter() {
                 if room >= 0 && self.total(widths, &shown) <= room {
                     break;
                 }
-                for &i in *group {
+                for &i in group {
                     if let Some(s) = shown.get_mut(i) {
                         *s = false;
                     }
@@ -276,14 +276,14 @@ pub fn container(children: &[&gtk::Widget], layout: impl IsA<gtk::LayoutManager>
 pub fn columns(
     title: &impl IsA<gtk::Widget>,
     columns: &[impl IsA<gtk::Widget>],
-    drop: &'static [&'static [usize]],
+    drop: &[impl AsRef<[usize]>],
     title_min: i32,
     spacing: i32,
 ) -> gtk::Box {
     let layout: Columns = glib::Object::new();
     layout.imp().title_min.set(title_min);
     layout.imp().spacing.set(spacing);
-    layout.imp().drop.set(drop);
+    layout.imp().drop.replace(drop.iter().map(|group| group.as_ref().to_vec()).collect());
     let children: Vec<&gtk::Widget> = std::iter::once(title.upcast_ref()).chain(columns.iter().map(|c| c.upcast_ref())).collect();
     container(&children, layout)
 }

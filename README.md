@@ -355,7 +355,9 @@ a bottom tab bar in narrow windows. Its tabs:
   skill area pages.
 - **Matches:** every saved match, filterable by map. Open one for both
   scoreboards and any player's full breakdown, compared with your own average.
-  The scoreboards show each player's Premier rating going into the match, with the average per team and for the match.
+  The scoreboards show each player's Premier rating going into the match, with the average per team and for the match,
+  and count enemies flashed (EF), first kill difference (FKD), clutches won by size and rounds with 3, 4 and 5 kills.
+  The Steam icon next to a name opens that player's profile in the browser.
 - **Maps:** your record, CT and T round win rates, K/D and ADR on every map.
   Pick a map for a heatmap of where you got your kills and where you died,
   filterable by side (and by level on Nuke, Train and Vertigo), with the

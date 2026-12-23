@@ -11,5 +11,6 @@
     <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-crosshair-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-weapons-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-economy-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/prem-track-steam-symbolic.svg</file>
   </gresource>
 </gresources>
