@@ -71,8 +71,15 @@ impl Host {
 }
 
 /// Open the preferences, on the page named `page` ("steam" or "ai") if
-/// given.
+/// given. Preferences open already only go to that page.
 pub fn open(app: &Rc<App>, page: Option<&str>) {
+    let already = app.window.dialogs().iter::<adw::Dialog>().flatten().find_map(|d| d.downcast::<adw::PreferencesDialog>().ok());
+    if let Some(dialog) = already {
+        if let Some(page) = page {
+            dialog.set_visible_page_name(page);
+        }
+        return;
+    }
     let dialog = adw::PreferencesDialog::builder().search_enabled(false).build();
     let host = Host::preferences(app, &dialog);
     let steam_page = adw::PreferencesPage::builder().title("Steam").icon_name("network-server-symbolic").name("steam").build();
@@ -110,6 +117,7 @@ pub fn open(app: &Rc<App>, page: Option<&str>) {
         }
     });
     dialog.present(Some(&app.window));
+    ui::keep_focus(&app.window, &dialog);
 }
 
 /// A row showing the folder `dir()` gives, the size of what is in it and a
@@ -785,6 +793,56 @@ enum Test {
     Done(Result<String, String>),
 }
 
+/// Where a page was before it was rebuilt: how far it was scrolled, and
+/// which widget had the focus.
+struct Place {
+    scrolled: f64,
+    /// The way down from the page to the widget, as positions among the
+    /// children; empty if the focus was elsewhere.
+    focus: Vec<usize>,
+    /// The frames drawn since the page was last rebuilt.
+    frames: usize,
+}
+
+impl Place {
+    /// The part of `page` that scrolls.
+    fn viewport(page: &adw::PreferencesPage) -> Option<gtk::Viewport> {
+        page.first_child().and_downcast::<gtk::ScrolledWindow>()?.child().and_downcast()
+    }
+
+    /// Where `page` is now; `None` while it isn't shown.
+    fn of(page: &adw::PreferencesPage) -> Option<Place> {
+        let viewport = Self::viewport(page).filter(|v| v.is_mapped())?;
+        let mut focus = Vec::new();
+        let mut widget = page.root().and_then(|root| root.focus()).filter(|w| w.is_ancestor(page));
+        while let Some(w) = widget.filter(|w| w != page.upcast_ref::<gtk::Widget>()) {
+            focus.push(std::iter::successors(w.prev_sibling(), |w| w.prev_sibling()).count());
+            widget = w.parent();
+        }
+        focus.reverse();
+        Some(Place { scrolled: viewport.vadjustment()?.value(), focus, frames: 0 })
+    }
+
+    /// Put the rebuilt `page` back there. The focus goes to the widget at
+    /// the same position, or to the nearest one around it that takes it.
+    fn restore(&self, page: &adw::PreferencesPage) {
+        let mut around = vec![page.clone().upcast::<gtk::Widget>()];
+        for &position in &self.focus {
+            let child = around.last().and_then(|w| std::iter::successors(w.first_child(), |w| w.next_sibling()).nth(position));
+            let Some(child) = child else { break };
+            around.push(child);
+        }
+        for widget in around.iter().skip(1).rev() {
+            if widget.is_mapped() && widget.grab_focus() {
+                break;
+            }
+        }
+        if let Some(adjustment) = Self::viewport(page).and_then(|v| v.vadjustment()) {
+            adjustment.set_value(self.scrolled);
+        }
+    }
+}
+
 /// The models: every setting for them in the preferences, only the ones to
 /// download in the setup.
 pub struct AiPage {
@@ -803,6 +861,8 @@ pub struct AiPage {
     expanded: RefCell<HashSet<PathBuf>>,
     /// While a page is rebuilt, its combo rows report a selection: not a change.
     filling: Cell<bool>,
+    /// Where the page was, until it is back there after being rebuilt.
+    place: RefCell<Option<Place>>,
 }
 
 impl AiPage {
@@ -832,6 +892,7 @@ impl AiPage {
             tests: RefCell::default(),
             expanded: RefCell::default(),
             filling: Cell::new(false),
+            place: RefCell::default(),
         });
         ai.fill();
         // A download or a move started by an earlier dialog may end now; a
@@ -865,9 +926,11 @@ impl AiPage {
         self.app.upgrade()?.gpu.get().cloned()
     }
 
-    /// Build the page from what is installed and set now.
+    /// Build the page from what is installed and set now. It stays where it
+    /// is scrolled to.
     fn fill(self: &Rc<Self>) {
         self.filling.set(true);
+        self.keep_place();
         for group in self.groups.take() {
             self.page.remove(&group);
         }
@@ -904,6 +967,42 @@ impl AiPage {
         }
         self.groups.replace(groups);
         self.filling.set(false);
+    }
+
+    /// Remember where the page is before it is rebuilt, and go back there
+    /// once the new widgets have their sizes.
+    fn keep_place(self: &Rc<Self>) {
+        if let Some(place) = &mut *self.place.borrow_mut() {
+            // Rebuilt again before it was back.
+            place.frames = 0;
+            return;
+        }
+        let Some(place) = Place::of(&self.page) else { return };
+        self.place.replace(Some(place));
+        // Without its widget the focus moves on by itself: not the page with it.
+        let follow_focus = |page: &adw::PreferencesPage, follow| {
+            if let Some(viewport) = Place::viewport(page) {
+                viewport.set_scroll_to_focus(follow);
+            }
+        };
+        follow_focus(&self.page, false);
+        let weak = Rc::downgrade(self);
+        self.page.add_tick_callback(move |page, _| {
+            let Some(ai) = weak.upgrade() else { return glib::ControlFlow::Break };
+            // A frame's callbacks run before its sizes are set: the second
+            // frame has those of the first.
+            if let Some(place) = &mut *ai.place.borrow_mut()
+                && place.frames == 0
+            {
+                place.frames = 1;
+                return glib::ControlFlow::Continue;
+            }
+            if let Some(place) = ai.place.take() {
+                place.restore(page);
+            }
+            follow_focus(page, true);
+            glib::ControlFlow::Break
+        });
     }
 
     fn computer(&self) -> adw::PreferencesGroup {

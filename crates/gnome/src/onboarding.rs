@@ -192,6 +192,7 @@ pub fn open(app: &Rc<App>) {
     });
     app.setup_open.set(true);
     dialog.present(Some(&app.window));
+    ui::keep_focus(&app.window, &dialog);
 }
 
 impl Setup {
