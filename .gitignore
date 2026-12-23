@@ -2,3 +2,4 @@
 /demos
 *.dem
 *.dem.bz2
+/dist

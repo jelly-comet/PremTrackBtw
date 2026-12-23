@@ -11,6 +11,27 @@ It was called `cs2a` (folders `cs2-demo`) before. The first run of
 `~/.config/cs2-demo` to `prem-track-btw`, and points the saved matches at their
 demos' new place; the install script removes the old `cs2a` programs and launcher.
 
+## Install
+
+The [releases page](https://github.com/jelly-comet/PremTrackBtw/releases) has a
+package for each system (64-bit Intel/AMD). All hold the desktop app and the `prem-track-btw`
+command.
+
+| System | File | How |
+|---|---|---|
+| Windows 10 and 11 | `…-windows-x64-setup.exe` | Run it. It isn't signed, so Windows warns first: **More info → Run anyway** |
+| Any Linux | `….flatpak` | `flatpak install --user PremTrackBtw-….flatpak` |
+| Linux, without installing | `….AppImage` | Make it executable and run it; `….AppImage cli …` is the command |
+| Debian 13+, Ubuntu 25.04+ | `….deb` | `sudo apt install ./prem-track-btw_….deb` |
+| Fedora 42+ | `….rpm` | `sudo dnf install ./prem-track-btw-….rpm` |
+| Other Linux with GTK 4.18+ and libadwaita 1.7+ | `…-linux-x86_64.zip` | Unpack it and run `./install.sh` (`--help` for more) |
+
+The Flatpak keeps its matches and settings apart from the other packages, in
+`~/.var/app/io.github.PremTrackBtw`. Its command is
+`flatpak run --command=prem-track-btw io.github.PremTrackBtw`. It may run
+commands outside its sandbox, which it needs to see whether CS2 is running and
+which NVIDIA card you have.
+
 ## Usage
 
 ```bash
@@ -486,6 +507,17 @@ sighting of the victim.
 The game's own "spotted" flag can't be used for this: it is only set once an
 enemy is already near the observer's crosshair, which makes everyone's
 placement and reaction look far better than it is.
+
+## Releases
+
+`.github/workflows/release.yml` builds every package on GitHub. To release:
+
+1. Set `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and commit.
+2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
+3. The run makes a draft release with the packages and their checksums. Look it over and publish it.
+
+Pull requests that change the packaging build the packages too, without a
+release. `packaging/linux/package.sh` packs a local build the same way.
 
 ## Layout
 

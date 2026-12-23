@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.PremTrackBtw</id>
+  <name>PremTrackBtw</name>
+  <summary>Your CS2 matches, skill areas and trends</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.jelly-comet">
+    <name>jelly-comet</name>
+  </developer>
+  <description>
+    <p>PremTrackBtw analyzes your Counter-Strike 2 demos: match stats, aim, movement and utility, and what to work on.</p>
+    <ul>
+      <li>Fetches the demos of your matchmaking matches from Steam</li>
+      <li>Compares your skills with the other players in your matches</li>
+      <li>Replays rounds in 2D on the map's radar</li>
+      <li>Writes match reviews with an AI model that runs on your computer</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.PremTrackBtw.desktop</launchable>
+  <provides>
+    <binary>prem-track-gui</binary>
+    <binary>prem-track-btw</binary>
+  </provides>
+  <url type="homepage">https://github.com/jelly-comet/PremTrackBtw</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>
