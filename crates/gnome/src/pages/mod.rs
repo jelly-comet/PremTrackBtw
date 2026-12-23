@@ -212,12 +212,8 @@ pub fn match_row(row: &MatchRow) -> gtk::ListBoxRow {
     let r = &m.report;
     let metric = |key| crate::data::metric(key).expect("known metric");
     let before = format!("{} · {}-{}-{}", date(m.played_at), r.stats.kills, r.stats.deaths, r.stats.assists);
-    let after = format!(
-        "ADR {} · HS {} · Xhair {}",
-        fmt(metric("adr").unit, row.values.key("adr")),
-        fmt(metric("head_hits").unit, row.values.key("head_hits")),
-        fmt(metric("crosshair").unit, row.values.key("crosshair")),
-    );
+    let shown = |key| fmt(metric(key).unit, row.values.key(key));
+    let after = format!("ADR {} · HS {} · Xhair {}", shown("adr"), shown("hs_kills"), shown("crosshair"));
     let title = ui::hbox(12);
     let score = ui::styled(&format!("{}–{}", r.rounds_won, r.rounds_lost), &["numeric", ui::result_class(r.result)]);
     score.set_width_chars(5);

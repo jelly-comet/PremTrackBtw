@@ -27,7 +27,7 @@ const TILES: [&str; 11] = [
     "kd",
     "adr",
     "impact",
-    "head_hits",
+    "hs_kills",
     "crosshair",
     "ttd",
     "moving_first_shots",

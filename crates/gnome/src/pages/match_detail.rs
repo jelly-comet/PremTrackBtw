@@ -152,12 +152,15 @@ fn columns(premier: bool) -> Vec<Column> {
         Column::new("K", "Kills", 0, |l| number(&l.r.stats.kills.to_string())),
         Column::new("D", "Deaths", 0, |l| number(&l.r.stats.deaths.to_string())),
         Column::new("A", "Assists", 4, |l| number(&l.r.stats.assists.to_string())),
-        Column::new("ADR", "Average damage per round", 6, |l| graded(l, "adr", &format!("{:.0}", l.r.stats.adr))),
-        Column::new("KAST", "Rounds with a kill, an assist, survived or traded", 4, |l| {
-            graded(l, "kast", &format!("{:.0}%", l.r.stats.kast))
+        Column::new("K/D", "Kills per death", 4, |l| graded_value("kd", kills_per_death(l.r))),
+        Column::new("ADR", "Average damage per round", 6, |l| graded(l, "adr")),
+        Column::new("HS%", "Headshot kills: the share of kills that were headshots", 5, |l| graded(l, "hs_kills")),
+        Column::new("S. Acc", "Spotted accuracy: shots that hit, of those fired with an enemy in view", 5, |l| {
+            graded(l, "spotted_accuracy")
         }),
-        Column::new("Xhair", xhair, 5, |l| value(l, "crosshair")),
-        Column::new("TTD", "Time to damage", 5, |l| value(l, "ttd")),
+        Column::new("KAST", "Rounds with a kill, an assist, survived or traded", 4, |l| graded(l, "kast")),
+        Column::new("Xhair", xhair, 5, |l| graded(l, "crosshair")),
+        Column::new("TTD", "Time to damage", 5, |l| graded(l, "ttd")),
         Column::new("Rating", "", 0, |l| {
             right(ui::metric_label(metric("rating").expect("metric"), l.values.key("rating"), &["numeric"]))
         }),
@@ -203,14 +206,21 @@ fn count(n: i32) -> gtk::Widget {
     ui::number(&n.to_string(), if n == 0 { &["dim-label"] } else { &[] }).upcast()
 }
 
-/// `text`, in the colour of how good the player's `key` metric is.
-fn graded(l: &Line, key: &str, text: &str) -> gtk::Widget {
-    right(ui::graded_label(metric(key).expect("metric"), l.values.key(key), text, &["numeric"]))
+/// The player's `key` metric, in the colour of how good it is.
+fn graded(l: &Line, key: &str) -> gtk::Widget {
+    graded_value(key, l.values.key(key))
 }
 
-/// The player's `key` metric, coloured.
-fn value(l: &Line, key: &str) -> gtk::Widget {
-    graded(l, key, &ui::fmt(metric(key).expect("metric").unit, l.values.key(key)))
+/// `value` as the `key` metric, in the colour of how good it is.
+fn graded_value(key: &str, value: Option<f64>) -> gtk::Widget {
+    right(ui::graded_label(metric(key).expect("metric"), value, &["numeric"]))
+}
+
+/// `r`'s K/D. Without a death it is their kills, as if they had died once:
+/// the metric has no value then, which would read as if nothing was known.
+fn kills_per_death(r: &PlayerReport) -> Option<f64> {
+    let (kills, deaths) = (r.stats.kills, r.stats.deaths);
+    (kills > 0 || deaths > 0).then(|| f64::from(kills) / f64::from(deaths.max(1)))
 }
 
 /// The rating the player went into the match with. In a box the column's
@@ -515,12 +525,37 @@ mod tests {
                     vec!["1v5", "1v4", "1v3", "1v2", "1v1"],
                     vec!["5K", "4K", "3K"],
                     vec!["EF", "FKD"],
-                    vec!["A", "KAST"],
-                    vec!["Xhair", "TTD"],
+                    vec!["A", "K/D", "KAST"],
+                    vec!["HS%", "S. Acc", "Xhair", "TTD"],
                     vec!["ADR"],
                 ]
             );
         }
+    }
+
+    fn report(steamid: u64, stats: cs2_analysis::stats::PlayerStats) -> PlayerReport {
+        PlayerReport {
+            steamid,
+            name: String::new(),
+            rounds_won: 3,
+            rounds_lost: 0,
+            result: cs2_analysis::MatchResult::Win,
+            stats,
+            metrics: Default::default(),
+            insights: Vec::new(),
+            rank: None,
+            crosshair: None,
+        }
+    }
+
+    #[test]
+    fn a_player_without_a_death_has_a_kd() {
+        let kd = |kills, deaths| kills_per_death(&report(1, cs2_analysis::stats::PlayerStats { kills, deaths, ..Default::default() }));
+        assert_eq!(kd(6, 0), Some(6.0));
+        assert_eq!(kd(0, 0), None);
+        // Otherwise it is the metric.
+        assert_eq!(kd(6, 3), Some(2.0));
+        assert_eq!(kd(0, 3), Some(0.0));
     }
 
     #[test]
@@ -549,17 +584,8 @@ mod tests {
             deaths: vec![death(1, mate, "T", Some(me)), death(2, me, "T", None), death(3, enemy, "CT", Some(me))],
             ..Default::default()
         };
-        let report = |steamid, opening_kills, opening_deaths| PlayerReport {
-            steamid,
-            name: String::new(),
-            rounds_won: 3,
-            rounds_lost: 0,
-            result: cs2_analysis::MatchResult::Win,
-            stats: cs2_analysis::stats::PlayerStats { opening_kills, opening_deaths, ..Default::default() },
-            metrics: Default::default(),
-            insights: Vec::new(),
-            rank: None,
-            crosshair: None,
+        let report = |steamid, opening_kills, opening_deaths| {
+            report(steamid, cs2_analysis::stats::PlayerStats { opening_kills, opening_deaths, ..Default::default() })
         };
         // The demo's own statistics count the teamkill and the fall.
         let (mine, mates) = (report(me, 2, 2), report(mate, 0, 1));

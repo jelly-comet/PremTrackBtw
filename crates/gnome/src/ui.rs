@@ -18,14 +18,23 @@ pub const fn area_name(a: Area) -> &'static str {
 }
 
 pub fn fmt(unit: Unit, v: Option<f64>) -> String {
+    let decimals = match unit {
+        Unit::Percent | Unit::Degrees => 1,
+        Unit::Number if v.is_some_and(|v| v.abs() < 20.0) => 2,
+        Unit::Number | Unit::Money | Unit::Millis => 0,
+    };
+    fmt_to(unit, v, decimals)
+}
+
+/// [`fmt`] with this many decimals; money never has any.
+fn fmt_to(unit: Unit, v: Option<f64>, decimals: usize) -> String {
     let Some(v) = v.filter(|v| v.is_finite()) else { return "–".into() };
     match unit {
-        Unit::Percent => format!("{v:.1}%"),
+        Unit::Percent => format!("{v:.decimals$}%"),
         Unit::Money => cs2_analysis::economy::money(v.round() as i32),
-        Unit::Degrees => format!("{v:.1}°"),
-        Unit::Millis => format!("{v:.0} ms"),
-        Unit::Number if v.abs() >= 20.0 => format!("{v:.0}"),
-        Unit::Number => format!("{v:.2}"),
+        Unit::Degrees => format!("{v:.decimals$}°"),
+        Unit::Millis => format!("{v:.decimals$} ms"),
+        Unit::Number => format!("{v:.decimals$}"),
     }
 }
 
@@ -121,16 +130,19 @@ pub fn rating_label(rating: Option<f64>, text: &str, classes: &[&str]) -> gtk::L
     l
 }
 
-/// Where a scoreboard value stops being very good, good and fairly good, then
-/// where it starts being fairly poor, poor and very poor, each still inside
+/// How many decimals a scoreboard value shows, and its steps: where it stops
+/// being very good, good and fairly good, then where it starts being fairly poor, poor and very poor, each still inside
 /// its step. Set so that about 7, 16 and 34% of the players in real matches
 /// are beyond them at either end, which is where the rating's red steps are.
-fn grade_cuts(key: &str) -> Option<[f64; 6]> {
+fn grades(key: &str) -> Option<(usize, [f64; 6])> {
     Some(match key {
-        "adr" => [107.0, 97.0, 86.0, 70.0, 59.0, 49.0],
-        "kast" => [87.0, 82.0, 76.0, 66.0, 58.0, 50.0],
-        "crosshair" => [2.9, 3.4, 4.1, 5.7, 7.2, 8.9],
-        "ttd" => [422.0, 445.0, 500.0, 587.0, 656.0, 719.0],
+        "adr" => (0, [107.0, 97.0, 86.0, 70.0, 59.0, 49.0]),
+        "kast" => (0, [87.0, 82.0, 76.0, 66.0, 58.0, 50.0]),
+        "crosshair" => (1, [2.9, 3.4, 4.1, 5.7, 7.2, 8.9]),
+        "ttd" => (0, [422.0, 445.0, 500.0, 587.0, 656.0, 719.0]),
+        "kd" => (2, [1.75, 1.45, 1.11, 0.83, 0.60, 0.47]),
+        "hs_kills" => (0, [69.0, 58.0, 50.0, 35.0, 27.0, 20.0]),
+        "spotted_accuracy" => (0, [37.0, 34.0, 30.0, 25.0, 22.0, 19.0]),
         _ => return None,
     })
 }
@@ -139,27 +151,29 @@ fn grade_cuts(key: &str) -> Option<[f64; 6]> {
 /// for very poor; `None` near average, and for what has no grades. Goes by
 /// the value as the scoreboard shows it, like [`rating_step`].
 fn grade_step(m: &Metric, v: f64) -> Option<usize> {
-    let cuts = grade_cuts(m.key)?;
+    let (decimals, cuts) = grades(m.key)?;
     if !v.is_finite() {
         return None;
     }
-    let v = if m.unit == Unit::Degrees { (v * 10.0).round() / 10.0 } else { v.round() };
+    // Rounded by printing it, so that it can't differ from what is shown.
+    let v: f64 = format!("{v:.decimals$}").parse().ok()?;
     // Turned around where lower is better, so that more is always better.
     let sign = if m.better == Better::Lower { -1.0 } else { 1.0 };
     let (v, cuts) = (sign * v, cuts.map(|cut| sign * cut));
     (0..3).find(|&i| v >= cuts[i]).or_else(|| (3..6).rev().find(|&i| v <= cuts[i]))
 }
 
-/// A label showing `text` in the colour of how good `v` is for the metric
-/// `m`: dark green, green, light green, plain near average, then light red,
+/// A label showing a scoreboard value in the colour of how good it is for the
+/// metric `m`: dark green, green, light green, plain near average, then light red,
 /// red, dark red. In the usual weight, unlike a rating.
-pub fn graded_label(m: &Metric, v: Option<f64>, text: &str, classes: &[&str]) -> gtk::Label {
+pub fn graded_label(m: &Metric, v: Option<f64>, classes: &[&str]) -> gtk::Label {
     // Next to the bold ratings' shades, the dark red is a little brighter:
     // thin text needs it to be readable.
     const COLOURS: [&str; 6] = ["#26a269", "#33d17a", "#8ff0a4", "#ff9f9f", "#f66151", "#e5383f"];
-    let Some(step) = v.and_then(|v| grade_step(m, v)) else { return styled(text, classes) };
+    let text = grades(m.key).map_or_else(|| fmt(m.unit, v), |(decimals, _)| fmt_to(m.unit, v, decimals));
+    let Some(step) = v.and_then(|v| grade_step(m, v)) else { return styled(&text, classes) };
     let l = styled("", classes);
-    l.set_markup(&step_markup(text, step, &COLOURS, ""));
+    l.set_markup(&step_markup(&text, step, &COLOURS, ""));
     l
 }
 
@@ -701,6 +715,9 @@ mod tests {
         let all = [Some(0), Some(1), Some(2), None, Some(3), Some(4), Some(5)];
         assert_eq!(steps("adr", [120.0, 99.0, 87.0, 79.0, 65.0, 55.0, 30.0]), all);
         assert_eq!(steps("kast", [95.0, 83.0, 78.0, 71.0, 62.0, 52.0, 30.0]), all);
+        assert_eq!(steps("kd", [2.5, 1.5, 1.2, 1.0, 0.75, 0.5, 0.2]), all);
+        assert_eq!(steps("hs_kills", [80.0, 60.0, 52.0, 43.0, 30.0, 23.0, 8.0]), all);
+        assert_eq!(steps("spotted_accuracy", [47.0, 35.0, 31.0, 27.0, 24.0, 20.0, 12.0]), all);
         // Lower is better.
         assert_eq!(steps("crosshair", [2.0, 3.2, 4.0, 4.9, 6.6, 8.0, 13.3]), all);
         assert_eq!(steps("ttd", [390.0, 438.0, 453.0, 516.0, 600.0, 672.0, 900.0]), all);
@@ -708,10 +725,14 @@ mod tests {
 
     #[test]
     fn scoreboard_values_that_read_the_same_are_the_same_step() {
-        // "86", "4.1°" and "422 ms", each the last of its step.
+        // "86", "4.1°", "422 ms" and "1.11", each the last of its step.
         assert_eq!(grade_step("adr", 85.6), grade_step("adr", 86.0));
         assert_eq!(grade_step("crosshair", 4.14), grade_step("crosshair", 4.1));
         assert_eq!(grade_step("ttd", 422.4), grade_step("ttd", 422.0));
+        assert_eq!(grade_step("kd", 10.0 / 9.0), Some(2));
+        assert_eq!(grade_step("kd", 1.104), None);
+        // Shown as "36%": printing rounds halves to even.
+        assert_eq!(grade_step("spotted_accuracy", 36.5), grade_step("spotted_accuracy", 36.0));
         assert_eq!(grade_step("ttd", f64::NAN), None);
         // Not graded here.
         assert_eq!(grade_step("rating", 2.0), None);
