@@ -603,6 +603,32 @@ pub fn ask_dialog(heading: &str, body: &str, label: &str) -> adw::AlertDialog {
     ask
 }
 
+/// Keep the keyboard focus in `dialog` while it is the one on top in
+/// `window`. When a button is disabled or removed while it has the focus,
+/// GTK moves it on, even to what is behind the dialog: Escape wouldn't close
+/// the dialog then, and keys would reach the window.
+pub fn keep_focus(window: &adw::ApplicationWindow, dialog: &impl IsA<adw::Dialog>) {
+    let dialog = dialog.upcast_ref::<adw::Dialog>();
+    let weak = dialog.downgrade();
+    let handler = window.connect_focus_widget_notify(move |window| {
+        let (window, weak) = (window.downgrade(), weak.clone());
+        // Once whatever moves the focus now is done.
+        gtk::glib::idle_add_local_once(move || {
+            let (Some(window), Some(dialog)) = (window.upgrade(), weak.upgrade()) else { return };
+            let inside = GtkWindowExt::focus(&window).is_some_and(|w| w.is_ancestor(&dialog));
+            if !inside && window.visible_dialog().as_ref() == Some(&dialog) {
+                dialog.grab_focus();
+            }
+        });
+    });
+    let (window, handler) = (window.downgrade(), std::cell::Cell::new(Some(handler)));
+    dialog.connect_closed(move |_| {
+        if let (Some(window), Some(handler)) = (window.upgrade(), handler.take()) {
+            window.disconnect(handler);
+        }
+    });
+}
+
 /// A row saying what went wrong, with a warning icon.
 pub fn error_row(title: &str, e: &anyhow::Error) -> adw::ActionRow {
     let row = adw::ActionRow::builder().title(title).subtitle(escape(&format!("{e:#}")).as_str()).build();
