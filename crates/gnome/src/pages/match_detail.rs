@@ -3,6 +3,8 @@
 use std::rc::Rc;
 
 use adw::prelude::*;
+use cs2_analysis::duels::{CLUTCH_SIZES, Duels};
+use cs2_analysis::metrics::USEFUL_BLIND_SECONDS;
 use cs2_analysis::rating::Part;
 use cs2_analysis::trends::METRICS;
 use cs2_analysis::PlayerReport;
@@ -94,12 +96,175 @@ fn teams<'a>(m: &'a StoredMatch, sides: &Teams) -> Vec<(i32, i32, Vec<&'a Player
     teams.into_iter().map(|(_, w, l, players)| (w, l, players)).collect()
 }
 
-const COLUMNS: [&str; 8] = ["K", "D", "A", "ADR", "KAST", "Xhair", "TTD", "Rating"];
-/// The columns a narrow scoreboard drops, by index in [`COLUMNS`]: A and
-/// KAST, then Xhair and TTD, then ADR.
-const DROP: &[&[usize]] = &[&[2, 4], &[5, 6], &[3]];
-/// The same with the Premier column first.
-const DROP_WITH_PREMIER: &[&[usize]] = &[&[3, 5], &[6, 7], &[4]];
+/// How much further from the one before a column that starts a group stands.
+const GROUP_GAP: i32 = 14;
+/// The width a scoreboard keeps for the name and the Steam button.
+const NAME_MIN: i32 = 100;
+
+/// A column of the scoreboards.
+struct Column {
+    name: String,
+    /// What it means, where its name doesn't say.
+    about: Option<String>,
+    /// When a narrow scoreboard drops it: 1 goes first, 0 always stays.
+    drop: usize,
+    starts_group: bool,
+    cell: Box<dyn Fn(&Line) -> gtk::Widget>,
+}
+
+impl Column {
+    fn new(name: &str, about: &str, drop: usize, cell: impl Fn(&Line) -> gtk::Widget + 'static) -> Self {
+        let about = (!about.is_empty()).then(|| about.to_owned());
+        Column { name: name.to_owned(), about, drop, starts_group: false, cell: Box::new(cell) }
+    }
+
+    fn starting_group(self) -> Self {
+        Column { starts_group: true, ..self }
+    }
+}
+
+/// What the cells of a player's line are made from.
+struct Line<'a> {
+    r: &'a PlayerReport,
+    values: Values,
+    duels: DuelCounts,
+}
+
+/// A player's opening duels and clutches.
+#[derive(Debug, PartialEq)]
+struct DuelCounts {
+    /// Opening duels won, minus those lost.
+    first_kills: i32,
+    /// Clutches won, 1v1 first.
+    clutches: [i32; CLUTCH_SIZES],
+}
+
+/// The scoreboards' columns, with the Premier ratings if `premier`.
+fn columns(premier: bool) -> Vec<Column> {
+    let mut columns = Vec::new();
+    if premier {
+        columns.push(Column::new("Premier", "Premier rating going into the match", 0, |l| premier_cell(l.r)));
+    }
+    let flashed = format!("Enemies flashed, for at least {USEFUL_BLIND_SECONDS} seconds");
+    let opened = "First kill difference: opening duels won, minus opening duels lost";
+    let xhair = "Crosshair placement: how far from the head it is when an enemy comes into view";
+    columns.extend([
+        Column::new("K", "Kills", 0, |l| number(&l.r.stats.kills.to_string())),
+        Column::new("D", "Deaths", 0, |l| number(&l.r.stats.deaths.to_string())),
+        Column::new("A", "Assists", 4, |l| number(&l.r.stats.assists.to_string())),
+        Column::new("ADR", "Average damage per round", 6, |l| graded(l, "adr", &format!("{:.0}", l.r.stats.adr))),
+        Column::new("KAST", "Rounds with a kill, an assist, survived or traded", 4, |l| {
+            graded(l, "kast", &format!("{:.0}%", l.r.stats.kast))
+        }),
+        Column::new("Xhair", xhair, 5, |l| value(l, "crosshair")),
+        Column::new("TTD", "Time to damage", 5, |l| value(l, "ttd")),
+        Column::new("Rating", "", 0, |l| {
+            right(ui::metric_label(metric("rating").expect("metric"), l.values.key("rating"), &["numeric"]))
+        }),
+        Column::new("EF", &flashed, 3, |l| count(l.r.metrics.utility.enemies_flashed_long as i32)).starting_group(),
+        Column::new("FKD", opened, 3, |l| match l.duels.first_kills {
+            0 => count(0),
+            fkd => number(&format!("{fkd:+}").replace('-', "−")),
+        }),
+    ]);
+    for size in (1..=CLUTCH_SIZES).rev() {
+        let about = format!("Clutches won against {size}");
+        let column = Column::new(&format!("1v{size}"), &about, 1, move |l| count(l.duels.clutches[size - 1]));
+        columns.push(if size == CLUTCH_SIZES { column.starting_group() } else { column });
+    }
+    columns.extend([
+        Column::new("5K", "Rounds with 5 kills", 2, |l| count(l.r.stats.multikill_5k)).starting_group(),
+        Column::new("4K", "Rounds with 4 kills", 2, |l| count(l.r.stats.multikill_4k)),
+        Column::new("3K", "Rounds with 3 kills", 2, |l| count(l.r.stats.multikill_3k)),
+    ]);
+    columns
+}
+
+/// The columns that go together in a narrow window, by index, the first to go first.
+fn drop_groups(columns: &[Column]) -> Vec<Vec<usize>> {
+    let last = columns.iter().map(|c| c.drop).max().unwrap_or(0);
+    let group = |drop| columns.iter().enumerate().filter(|(_, c)| c.drop == drop).map(|(i, _)| i).collect();
+    (1..=last).map(group).collect()
+}
+
+/// `label` as a column's cell: right-aligned, on one line.
+fn right(label: gtk::Label) -> gtk::Widget {
+    label.set_xalign(1.0);
+    label.set_wrap(false);
+    label.upcast()
+}
+
+fn number(text: &str) -> gtk::Widget {
+    ui::number(text, &[]).upcast()
+}
+
+/// A count that is mostly 0: only the others stand out.
+fn count(n: i32) -> gtk::Widget {
+    ui::number(&n.to_string(), if n == 0 { &["dim-label"] } else { &[] }).upcast()
+}
+
+/// `text`, in the colour of how good the player's `key` metric is.
+fn graded(l: &Line, key: &str, text: &str) -> gtk::Widget {
+    right(ui::graded_label(metric(key).expect("metric"), l.values.key(key), text, &["numeric"]))
+}
+
+/// The player's `key` metric, coloured.
+fn value(l: &Line, key: &str) -> gtk::Widget {
+    graded(l, key, &ui::fmt(metric(key).expect("metric").unit, l.values.key(key)))
+}
+
+/// The rating the player went into the match with. In a box the column's
+/// width, so the badge keeps its own width at the column's right edge, like
+/// the numbers.
+fn premier_cell(r: &PlayerReport) -> gtk::Widget {
+    let column = ui::hbox(0);
+    let badge = match r.rank.and_then(|rank| rank.standing_before()) {
+        Some(standing) => {
+            let badge = ui::standing_badge(standing);
+            badge.set_tooltip_text(ui::standing_note(standing).as_deref());
+            badge
+        }
+        None => ui::styled("–", &["dim-label"]),
+    };
+    badge.set_hexpand(true);
+    badge.set_halign(gtk::Align::End);
+    column.append(&badge);
+    column.upcast()
+}
+
+/// `r`'s opening duels and clutches: as the Overview and the breakdown count
+/// them, or as the demo's own statistics had them for a match without a
+/// timeline. Those take a teamkill or a fall for an opening duel too.
+fn duel_counts(r: &PlayerReport, timeline: Option<&Timeline>) -> DuelCounts {
+    match timeline {
+        Some(t) => {
+            let d = Duels::of(t, r.steamid);
+            DuelCounts {
+                first_kills: d.opening_kills as i32 - d.opening_deaths as i32,
+                clutches: d.clutches.map(|c| c.won as i32),
+            }
+        }
+        None => {
+            let s = &r.stats;
+            DuelCounts {
+                first_kills: s.opening_kills - s.opening_deaths,
+                clutches: [s.clutch_1v1, s.clutch_1v2, s.clutch_1v3, s.clutch_1v4, s.clutch_1v5],
+            }
+        }
+    }
+}
+
+/// A player's name, with a button to their Steam profile.
+fn player_name(r: &PlayerReport) -> gtk::Box {
+    let b = ui::hbox(4);
+    b.append(&gtk::Label::builder().label(&r.name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build());
+    let steam = ui::icon_button("prem-track-steam-symbolic", &format!("Open {}'s Steam profile", r.name));
+    steam.add_css_class("profile-link");
+    let uri = format!("https://steamcommunity.com/profiles/{}", r.steamid);
+    steam.connect_clicked(move |button| ui::launch_uri(button, &uri));
+    b.append(&steam);
+    b
+}
 
 /// The average Premier rating going into the match, of the players that had one.
 fn average_rating<'a>(players: impl IntoIterator<Item = &'a PlayerReport>) -> Option<i32> {
@@ -110,12 +275,25 @@ fn average_rating<'a>(players: impl IntoIterator<Item = &'a PlayerReport>) -> Op
 fn content(m: StoredMatch, sides: &Teams, timeline: Option<Timeline>, s: Option<Rc<Summary>>, app: &Rc<App>) -> gtk::Widget {
     let me = s.as_ref().map(|s| s.steamid);
     let match_average = average_rating(&m.players);
-    let mut columns = COLUMNS.to_vec();
-    if match_average.is_some() {
-        columns.insert(0, "Premier");
-    }
+    let columns = columns(match_average.is_some());
     let sizes: Vec<gtk::SizeGroup> = columns.iter().map(|_| gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal)).collect();
-    let drop = if match_average.is_some() { DROP_WITH_PREMIER } else { DROP };
+    let drop = drop_groups(&columns);
+    // The header and every line drop the same columns: they are as wide,
+    // and the size groups make their columns as wide too.
+    let line = |title: &gtk::Widget, cells: &[gtk::Widget], top: i32, bottom: i32| {
+        for ((cell, size), column) in cells.iter().zip(&sizes).zip(&columns) {
+            size.add_widget(cell);
+            if column.starts_group {
+                cell.set_margin_start(GROUP_GAP);
+            }
+        }
+        let line = crate::layout::columns(title, cells, &drop, NAME_MIN, 10);
+        line.set_margin_start(12);
+        line.set_margin_end(12);
+        line.set_margin_top(top);
+        line.set_margin_bottom(bottom);
+        line
+    };
     let root = ui::vbox(12);
     let panel = adw::Bin::new();
     let m = Rc::new(m);
@@ -128,7 +306,7 @@ fn content(m: StoredMatch, sides: &Teams, timeline: Option<Timeline>, s: Option<
             average,
         ));
     }
-    let mut boards = Vec::new();
+    let boards = ui::vbox(18);
     for (won, lost, players) in teams(&m, sides) {
         let (word, class) = match won.cmp(&lost) {
             std::cmp::Ordering::Greater => ("Won", "result-win"),
@@ -148,24 +326,15 @@ fn content(m: StoredMatch, sides: &Teams, timeline: Option<Timeline>, s: Option<
         b.append(&top);
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
         list.add_css_class("boxed-list");
-        // The header and every line drop the same columns: they are as wide,
-        // and the size groups make their columns as wide too.
-        let headers: Vec<gtk::Label> = columns
+        let headers: Vec<gtk::Widget> = columns
             .iter()
-            .zip(&sizes)
-            .map(|(c, size)| {
-                let l = ui::styled(c, &["col-header"]);
-                l.set_xalign(1.0);
-                l.set_wrap(false);
-                size.add_widget(&l);
-                l
+            .map(|c| {
+                let l = ui::styled(&c.name, &["col-header"]);
+                l.set_tooltip_text(c.about.as_deref());
+                right(l)
             })
             .collect();
-        let header = crate::layout::columns(&ui::styled("Player", &["col-header"]), &headers, drop, 80, 8);
-        header.set_margin_start(12);
-        header.set_margin_end(12);
-        header.set_margin_top(8);
-        header.set_margin_bottom(4);
+        let header = line(ui::styled("Player", &["col-header"]).upcast_ref(), &headers, 8, 4);
         // In a row of a list of its own, so the theme pads it like the
         // players' rows and it is exactly as wide.
         let header_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
@@ -173,53 +342,9 @@ fn content(m: StoredMatch, sides: &Teams, timeline: Option<Timeline>, s: Option<
         header_list.append(&gtk::ListBoxRow::builder().child(&header).activatable(false).selectable(false).focusable(false).build());
         b.append(&header_list);
         for &r in &players {
-            let values = Values::of([r]);
-            let name = gtk::Label::builder().label(&r.name).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
-            let right = |l: gtk::Label| {
-                l.set_xalign(1.0);
-                l.set_wrap(false);
-                l.upcast::<gtk::Widget>()
-            };
-            let number = |text: String| right(ui::styled(&text, &["numeric"]));
-            let graded = |key, text: String| {
-                right(ui::graded_label(metric(key).expect("metric"), values.key(key), &text, &["numeric"]))
-            };
-            let value = |key| graded(key, ui::fmt(metric(key).expect("metric").unit, values.key(key)));
-            let mut cells = vec![
-                number(r.stats.kills.to_string()),
-                number(r.stats.deaths.to_string()),
-                number(r.stats.assists.to_string()),
-                graded("adr", format!("{:.0}", r.stats.adr)),
-                graded("kast", format!("{:.0}%", r.stats.kast)),
-                value("crosshair"),
-                value("ttd"),
-                right(ui::metric_label(metric("rating").expect("metric"), values.key("rating"), &["numeric"])),
-            ];
-            if match_average.is_some() {
-                // In a box the column's width, so the badge keeps its own
-                // width at the column's right edge, like the numbers.
-                let column = ui::hbox(0);
-                let badge = match r.rank.and_then(|rank| rank.standing_before()) {
-                    Some(standing) => {
-                        let badge = ui::standing_badge(standing);
-                        badge.set_tooltip_text(ui::standing_note(standing).as_deref());
-                        badge
-                    }
-                    None => ui::styled("–", &["dim-label"]),
-                };
-                badge.set_hexpand(true);
-                badge.set_halign(gtk::Align::End);
-                column.append(&badge);
-                cells.insert(0, column.upcast());
-            }
-            for (cell, size) in cells.iter().zip(&sizes) {
-                size.add_widget(cell);
-            }
-            let line = crate::layout::columns(&name, &cells, drop, 80, 8);
-            line.set_margin_start(12);
-            line.set_margin_end(12);
-            line.set_margin_top(9);
-            line.set_margin_bottom(9);
+            let l = Line { r, values: Values::of([r]), duels: duel_counts(r, timeline.as_deref()) };
+            let cells: Vec<gtk::Widget> = columns.iter().map(|c| (c.cell)(&l)).collect();
+            let line = line(player_name(r).upcast_ref(), &cells, 9, 9);
             let row = gtk::ListBoxRow::builder().child(&line).activatable(true).build();
             if Some(r.steamid) == me {
                 row.add_css_class("me-row");
@@ -237,10 +362,9 @@ fn content(m: StoredMatch, sides: &Teams, timeline: Option<Timeline>, s: Option<
             }
         });
         b.append(&list);
-        boards.push(b.upcast());
+        boards.append(&b);
     }
-    // Side by side only when both have room for all their columns.
-    root.append(&crate::masonry::new(&boards, 2, 540));
+    root.append(&boards);
     root.append(&ui::styled("Pick a player to see their breakdown.", &["dim-label", "caption"]));
     let focus = m.players.iter().find(|p| Some(p.steamid) == me).or(m.players.first());
     if let Some(p) = focus {
@@ -375,4 +499,76 @@ fn clutches(clutches: &[cs2_analysis::duels::Clutch]) -> adw::PreferencesGroup {
     }
     g.add(&list);
     g
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_narrow_scoreboard_drops_the_same_columns_with_and_without_premier() {
+        for premier in [false, true] {
+            let columns = columns(premier);
+            let names: Vec<Vec<&str>> =
+                drop_groups(&columns).iter().map(|group| group.iter().map(|&i| columns[i].name.as_str()).collect()).collect();
+            assert_eq!(
+                names,
+                [
+                    vec!["1v5", "1v4", "1v3", "1v2", "1v1"],
+                    vec!["5K", "4K", "3K"],
+                    vec!["EF", "FKD"],
+                    vec!["A", "KAST"],
+                    vec!["Xhair", "TTD"],
+                    vec!["ADR"],
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_teamkill_or_a_fall_is_no_opening_duel() {
+        use cs2_analysis::timeline::{Death, RoundInfo, RoundPlayer};
+
+        let (me, mate, enemy) = (1, 2, 3);
+        let player = |steamid, side: &str| RoundPlayer { steamid, side: side.into(), ..Default::default() };
+        let round = |number| RoundInfo {
+            number,
+            winner: "T".into(),
+            players: vec![player(me, "T"), player(mate, "T"), player(enemy, "CT")],
+            ..Default::default()
+        };
+        let death = |round, victim, side: &str, killer| Death {
+            round,
+            victim,
+            victim_side: side.into(),
+            killer,
+            opening: true,
+            teamkill: killer == Some(me) && victim == mate,
+            ..Default::default()
+        };
+        let t = Timeline {
+            rounds: vec![round(1), round(2), round(3)],
+            deaths: vec![death(1, mate, "T", Some(me)), death(2, me, "T", None), death(3, enemy, "CT", Some(me))],
+            ..Default::default()
+        };
+        let report = |steamid, opening_kills, opening_deaths| PlayerReport {
+            steamid,
+            name: String::new(),
+            rounds_won: 3,
+            rounds_lost: 0,
+            result: cs2_analysis::MatchResult::Win,
+            stats: cs2_analysis::stats::PlayerStats { opening_kills, opening_deaths, ..Default::default() },
+            metrics: Default::default(),
+            insights: Vec::new(),
+            rank: None,
+            crosshair: None,
+        };
+        // The demo's own statistics count the teamkill and the fall.
+        let (mine, mates) = (report(me, 2, 2), report(mate, 0, 1));
+        assert_eq!(duel_counts(&mine, Some(&t)).first_kills, 1);
+        assert_eq!(duel_counts(&mates, Some(&t)).first_kills, 0);
+        // Without a timeline they are all there is.
+        assert_eq!(duel_counts(&mine, None).first_kills, 0);
+        assert_eq!(duel_counts(&mates, None).first_kills, -1);
+    }
 }
