@@ -1,15 +1,128 @@
 # PremTrackBtw
 
-A CS2 demo analyzer: match stats plus aim, movement and utility metrics, with
-coaching notes on what to improve.
+A desktop app for Windows and Linux that reads your CS2 demos and shows you what
+to work on: match stats, aim, movement, utility and economy, a 2D replay of
+every round, and an AI coach that runs on your own computer.
 
-Parsing is done by [awpy](https://docs.rs/awpy) (Rust). This project adds the
+![The Overview page: Premier rating, the last 10 matches against the 10 before, and focus areas](docs/screenshots/overview.webp)
+
+- **Gets your matches by itself.** Sync downloads your new matchmaking demos from Valve and analyzes them.
+- **Compares you with your own lobbies.** Every skill is ranked against the players in your matches, weakest first, with what to practise.
+- **Coaches you with a local AI model.** It reviews matches, explains rounds and answers questions. Nothing leaves your computer.
+- **Also works in a terminal.** The `prem-track-btw` command has the stats, the demo download and the AI coach without the app.
+
+Demos are parsed by [awpy](https://docs.rs/awpy) (Rust); this project adds the
 analysis on top.
 
-It was called `cs2a` (folders `cs2-demo`) before. The first run of
-`prem-track-btw` or `prem-track-gui` moves `~/.local/share/cs2-demo` and
-`~/.config/cs2-demo` to `prem-track-btw`, and points the saved matches at their
-demos' new place; the install script removes the old `cs2a` programs and launcher.
+## Contents
+
+**The app**
+- [A look at the app](#a-look-at-the-app): what each page shows, in screenshots
+- [The AI coach](#the-ai-coach): reviews, explained rounds, reports and questions
+- [Install](#install): packages for Windows and Linux
+- [Desktop app](#desktop-app): every page, Sync and the preferences in detail
+
+**Using it**
+- [Fetching your demos](#fetching-your-demos): the Steam setup, once
+- [Older matches](#older-matches): pick up what you played before
+- [AI review](#ai-review): models, video memory and your own notes
+- [Skills and focus areas](#skills-and-focus-areas): how you are ranked
+- [Deaths](#deaths): what was going on around each one
+- [Command line](#command-line): all commands
+
+**Behind the numbers**
+- [Match history](#match-history): where matches are stored
+- [Line of sight](#line-of-sight): how the app knows when an enemy appears
+- [Metrics](#metrics): what is measured, and how
+- [Glossary](#glossary): ADR, KAST, trades and the rest in one line each
+
+**For developers**
+- [Layout](#layout): the crates
+- [Releases](#releases): how packages are built
+- [License](#license)
+
+## A look at the app
+
+The matches in these screenshots are real; the player names are made up.
+
+### Every match, with both scoreboards
+
+Pick any player for their full breakdown: rating, aim, positioning, utility and
+economy, each compared with your own average.
+
+![A match page with both teams' scoreboards](docs/screenshots/match.webp)
+
+### Watch any round as a 2D replay
+
+Everyone's position, view and health, with shots, grenades, smokes, kills and
+the bomb. It copies a console command that opens the same moment in CS2.
+
+![The 2D replay of a round on Mirage](docs/screenshots/replay.webp)
+
+### See where you win and lose fights
+
+A heatmap per map of your kills and deaths, with the places you die in most.
+
+![The Maps page with a heatmap of kills and deaths on Mirage](docs/screenshots/maps.webp)
+
+### Compare your spray with the recoil pattern
+
+Your average spray, bullet by bullet, over the movement that would cancel the
+gun's recoil.
+
+![Recoil control for the AK-47 and M4A4](docs/screenshots/recoil.webp)
+
+### And more
+
+| | |
+|---|---|
+| **Trends** for every skill, against the players in your matches<br>![Trend charts on the Aim page](docs/screenshots/trends.webp) | **Compare** every metric with your lobbies<br>![The Compare page](docs/screenshots/compare.webp) |
+| **Economy**: how your rounds go by what you bought<br>![The Economy page](docs/screenshots/economy.webp) | **Crosshair**: how you did with each one you played<br>![The Crosshair page](docs/screenshots/crosshair.webp) |
+| **Gear**: your mouse and keyboard settings, and your results with them<br>![The Gear page](docs/screenshots/gear.webp) | **Matches**: all of them, with your Premier rating<br>![The Matches page](docs/screenshots/matches.webp) |
+
+## The AI coach
+
+The model runs on your graphics card with
+[llama.cpp](https://github.com/ggml-org/llama.cpp): no account, no API key, and
+nothing is sent anywhere. It writes only when you ask it to. The program counts
+the facts; the model picks what matters and puts it into words. It can still get
+things wrong, so the rounds it names open in the replay for you to check.
+
+### A review of your match
+
+What to work on, with the rounds it showed in and what to do about it, what went
+well, and rounds worth rewatching.
+
+![An AI review on a match page](docs/screenshots/ai-review.webp)
+
+### A round, explained
+
+**Explain** in the replay tells what decided the round, and what you could have
+done with what you could know then.
+
+![The replay with the model's explanation of the round](docs/screenshots/ai-explain.webp)
+
+### A report over your last matches
+
+What repeats from match to match. **Track** makes a priority a goal, and the app
+measures whether it gets better.
+
+![The coach's report with goals](docs/screenshots/ai-report.webp)
+
+### Ask about your matches
+
+It looks up your stats, answers, and says what it looked at.
+
+![An answered question with rounds to rewatch](docs/screenshots/ai-ask.webp)
+
+### Pick a model for your graphics card
+
+The app suggests one, downloads it, and can use model files of your own.
+
+<img src="docs/screenshots/ai-models.webp" alt="The AI Models page in the preferences" width="500">
+
+There is also a short briefing for each map, on the **Maps** page.
+[AI review](#ai-review) has the details.
 
 ## Install
 
@@ -32,68 +145,142 @@ The Flatpak keeps its matches and settings apart from the other packages, in
 commands outside its sandbox, which it needs to see whether CS2 is running and
 which NVIDIA card you have.
 
-## Usage
+## Desktop app
+
+**First start.** With no matches saved, the app opens a setup in five steps: log
+in to Steam, fill in the match history settings (checked with Steam before
+going on), run the first sync, download an AI model if you want one, and see
+where things are. The first sync also fetches your recent matches (see [Older matches](#older-matches)). Closed before its end, the setup comes back at the next start while there are no matches,
+and the empty pages have a button for it.
+
+`prem-track-gui` is a native GNOME app (GTK 4 and libadwaita) over the same match
+database. It is always dark and follows the system's accent colour. In narrow windows
+the sidebar and the page take turns. Its tabs:
+
+- **Overview:** your last matches against as many before them, focus areas,
+  your Premier rating, what your latest match flagged, and recent matches.
+  How many matches count (5, 10, 20 or 30) is one choice, shared with the
+  skill area pages.
+- **Matches:** every saved match, filterable by map. Open one for both
+  scoreboards and any player's full breakdown, compared with your own average.
+  The scoreboards show each player's Premier rating going into the match, with the average per team and for the match,
+  their K/D, headshot kills (HS%) and accuracy with an enemy in view (S. Acc),
+  and count enemies flashed (EF), first kill difference (FKD), clutches won by size and rounds with 3, 4 and 5 kills.
+  The Steam icon next to a name opens that player's profile in the browser.
+- **Maps:** your record, CT and T round win rates, K/D and ADR on every map.
+  Pick a map for a heatmap of where you got your kills and where you died,
+  filterable by side (and by level on Nuke, Train and Vertigo), with the
+  places you die and kill in most. Matches saved before positions were
+  recorded get them at the next sync. A **briefing** for your next match on
+  the map is written on request.
+- **Weapons:** every gun you used, over all your matches: kills, headshot
+  kills, accuracy, damage, and where your hits landed (head, chest, stomach,
+  arms, legs). Under it, **recoil control**: for the automatic guns you pick,
+  your average spray drawn over the gun's recoil pattern, bullet by bullet
+  to the end of the magazine, with how far off it you were on average. Both
+  are drawn as mouse movement from the first bullet at the top: the pattern
+  is the movement that cancels the recoil, measured from every hit in your
+  saved matches (anyone's), since the game reports how far recoil pushed
+  each bullet that hits; yours is how your aim moved through each spray. A
+  perfect spray covers the pattern. The late bullets of a spray seldom hit,
+  so the end of a pattern rests on few hits and fills in as matches add up.
+- **Crosshair:** the crosshair you played each match with, read from the
+  demo, and how you did with each: win rate, rating, headshot kills, K/D,
+  ADR, spray accuracy and crosshair placement. The current one is drawn
+  with its settings and code (a button copies the code for the game); pick
+  any earlier one to see its numbers. Codes are CS2's own since
+  30 September 2026 (`CS` and 44 characters); the preview is drawn from the
+  code's settings at rest, so a dynamic crosshair opens up in game.
+- **Gear:** your mice (DPI and sensitivity) and keyboards (actuation point
+  and rapid trigger), as you enter them, and how you did with each
+  configuration. A mouse shows the same numbers as a crosshair; a keyboard
+  shows win rate, rating, K/D, ADR and how often you shot while still
+  moving. The configuration marked as in use counts for every match played
+  from then on, going by when it was played, not when it was synced. A
+  match imported from a demo without Valve's match info (its `.dem.info`
+  file) doesn't say when it was played, so it counts for none until you
+  pick one. A match's page has a picker for matches played with something
+  else, and "Apply to Past Matches" gives a configuration to every match
+  that has none yet.
+- **Impact, Aim, Utility:** a page per skill area; Impact includes
+  positioning and Aim includes movement. Each has its focus areas with
+  practice advice (weakest first), a
+  percentile for each of its skills against the players in your matches, and
+  a trend chart per skill, both over your last matches: the line is the
+  average of the last 5 matches at each point, dots are single
+  matches (win rate has a win/loss strip). Hover for a match's values. The
+  dashed line is the average of the other players in your matches.
+- **Economy:** how your rounds go by what you bought and against what the enemy
+  bought, on either side, and the buys that cost your team, such as a full buy
+  without grenades or saving while your team bought.
+- **Compare:** your recent matches next to the other players in your
+  matches, with a dot for each on every row.
+- **Report, Ask, Profile**, under Coaching: the coach's report with your
+  goals (**Track** makes a priority one), questions about your matches, and
+  your profile, which full reviews read. Rounds the coach names open in the
+  2D replay.
+
+On a match page, each round an AI review says to rewatch opens a **2D replay**
+of that round on the map's radar, starting at the review's time. It shows
+everyone's position, view and health, shots, grenades in flight, smokes, fires,
+kills and the bomb. Space plays and pauses, the arrow keys jump 5 seconds,
+scrolling zooms, dragging pans and a double-click shows the whole map. On Nuke,
+Train and Vertigo it shows the level you are on. **Copy for CS2** copies a
+console command (`playdemo "<demo>" start=<tick>`) to paste into CS2's console;
+the button then copies `spec_player "<you>"`, to paste once the demo plays, so
+you watch the same moment through your own eyes. **Explain** has the model
+tell what happened in the round, under the map; clicking the turning point or
+a piece of advice jumps to it.
+Radar images come from awpy-data (`images.zip`, ~3 MB) and are downloaded the
+first time you open a replay, by Sync, or with `prem-track-btw maps update`.
+
+The **Sync** button in the header (Ctrl+S) does what `prem-track-btw fetch` does from the
+app: it downloads your new matchmaking demos, analyzes them, analyzes saved
+matches again if an update changed the analysis. It also downloads the data of new and changed
+maps, as `prem-track-btw maps update` does. It never asks for your Steam password: if the
+saved login has expired, log in again under Preferences → Steam. While CS2 is
+running it fetches nothing, because fetching logs your account in and
+could drop you from a match, and it leaves saved matches for the next sync,
+because analyzing them all again takes every core for minutes. When fetching fails (no `fetch.toml`, no
+network), saved matches are still brought up to date. A demo the new analysis
+can't read is left alone until the analysis changes again.
+
+The app shows the matches of your Steam account: the SteamID64 under
+Preferences → Steam, or else the account Sync is logged in with, or else the one
+logged in to Steam on this computer.
+It goes by that ID, so you can change your Steam name whenever you like.
+Matches added by `prem-track-btw fetch` or `prem-track-btw import` show up in the
+open app by themselves, a moment after they are saved. It reads `PREMTRACK_DB` like the CLI
+and remembers its choices in `~/.config/prem-track-btw/app.json`.
+
+**Preferences** (Ctrl+, or the main menu) has two pages. **Steam** holds the
+Steam login (see [Fetching your demos](#fetching-your-demos)), the settings Sync needs and a check of
+them with Steam. It also shows the demos folder and deletes the demos whose
+matches are saved (the matches keep their stats and reviews, but can't be
+replayed, watched in CS2 or analyzed again). **AI Models** shows your graphics
+card, downloads the model suggested for it (or the other one), tests model
+files with this build's llama.cpp, adds model files from anywhere, and picks
+the default model and the context size. It also shows the models folder and
+moves it elsewhere. A download carries on when the preferences are closed.
+
+To install or update both programs, with a launcher in the app grid:
 
 ```bash
-cargo install --path crates/cli            # installs the `prem-track-btw` command
-cargo install --path crates/gnome          # optional: the `prem-track-gui` desktop app (needs GTK 4 and libadwaita)
-                                           # both build llama.cpp for AI reviews; see "AI review"
-prem-track-btw maps update                 # map meshes for line-of-sight metrics, radars for replays (~50 MB the first time)
-
-prem-track-btw analyze                     # newest demo in your CS2 replays folder (saved to history)
-prem-track-btw analyze path/to/match.dem   # a specific demo
-prem-track-btw analyze --player "name"     # someone else (SteamID64 or part of a name)
-prem-track-btw analyze --json              # full report as JSON
-prem-track-btw fetch                       # download your new matchmaking demos and add them to history
-prem-track-btw import                      # save every demo in your replays folder (or pass files/folders)
-prem-track-btw history                     # your saved matches, newest first
-prem-track-btw trends --last 10            # last 10 matches vs the 10 before, plus per-map results
-prem-track-btw fetch --recent              # your last 8 matches from CS2's "Your Matches" list
-prem-track-btw fetch --from CSGO-xxxxx-…   # every match since an older share code (demos last ~4 weeks)
-prem-track-btw skills                      # percentile per skill and your focus areas
-prem-track-btw compare                     # vs the other players in your own matches
-prem-track-btw deaths                      # how you died in your newest match, death by death
-prem-track-btw review                      # an AI coach's review of your newest match (see "AI review")
-prem-track-btw coach                       # what to work on, from your last matches together
-prem-track-btw goals                       # what you track from that report, and whether it gets better
-prem-track-btw explain 12                  # what decided round 12 of your newest match
-prem-track-btw brief mirage                # how to play your next match on a map
-prem-track-btw ask "why do I lose my T sides?"   # a question about your matches
-prem-track-btw model pull                  # the AI model suggested for your graphics card
-prem-track-btw compare --vs donk           # vs one player's stored matches
-
+.claude/skills/install/scripts/install.sh   # --cli for the CLI only, --check, --uninstall
 ```
 
-If you don't pass `--player`, every command reports on your own account, the same
-one the app shows: the `steam_id` in `fetch.toml` (**Preferences → Steam** in the
-app), or else the account Sync is logged in with, or else the Steam account
-logged in on this machine (read from `loginusers.vdf`).
-
-## Match history
-
-Matches are stored in SQLite at `~/.local/share/prem-track-btw/matches.db` (change it
-with `--db` or `PREMTRACK_DB`). Every player in the demo is saved, not just you, so
-lobby comparisons are possible later. Demos are identified by a hash of their
-contents, so importing the same file twice does nothing. Bump
-`ANALYSIS_VERSION` in `crates/analysis/src/lib.rs` when metrics change, and
-`prem-track-btw import` will re-analyze any stored demo it comes across again; the
-app's Sync does it for every saved match whose demo is still there. A match
-analyzed again keeps its reviews.
-
-Valve demos come with a `.dem.info` file. When it's present, the real match
-time and Valve match ID are read from it. Otherwise the demo file's date is used.
-
-Trends combine matches by volume (accuracy over 10 matches is total hits ÷
-total shots), so one short match can't skew them. Tracked metrics are defined in
-`crates/analysis/src/trends.rs`.
+It runs `cargo install` for both crates, installs the app icon into
+`~/.local/share/icons`, and writes the launcher with the full path to
+`prem-track-gui`, because GNOME's session PATH usually doesn't include
+`~/.cargo/bin`. In Claude Code, `/install` does the same and checks the
+prerequisites (GTK 4.18+ and libadwaita 1.7+ development packages) first.
 
 ## Fetching your demos
 
 `prem-track-btw fetch` finds matches you played since last time, downloads their demos
 from Valve into `~/.local/share/prem-track-btw/demos`, and adds them to your history.
 
-**Setup (once)**: the app walks you through it when it has no matches yet (see
-"Desktop app"). It is also under **Preferences → Steam** (Ctrl+,), or by hand:
+**Setup (once)**: the app walks you through it when it has no matches yet (see [Desktop app](#desktop-app)). It is also under **Preferences → Steam** (Ctrl+,), or by hand:
 
 1. Fill in the settings. In the app the link buttons next to each field open
    the page it comes from; by hand, run `prem-track-btw fetch` once, which creates
@@ -141,46 +328,19 @@ month, so fetch at least that often.
   `~/.local/share/prem-track-btw/`, readable only by you. Your password is never
   stored, by the app or the command.
 
-## Skills and focus areas
+## Older matches
 
-`prem-track-btw skills` ranks your last 10 matches (`--last`) against the players in your matches.
-For every metric it shows your value, the group's average, and "better than
-X%": the share of the group's single matches you beat, with
-words (Poor, Subpar, Average, Good, Great) and the change from your 10 matches
-before. Single matches spread wider than a 10-match average, so percentiles
-lean towards the middle; 80% is a real strength.
+While no fetched match is saved yet, `prem-track-btw fetch` and Sync also get the
+matches in CS2's "Your Matches" list (your last 8), since the share code is
+usually that of the latest. If Steam doesn't send the list, the next ones ask
+again; `fetch --no-import` gets it only once. The same goes for the first run after
+you switch to another Steam account. After that they only walk forward
+from the last match they know. To pick up earlier ones while Valve still keeps their demos (about four weeks):
 
-The group is everyone else in your saved matchmaking games, so roughly your
-own rank.
-
-Metrics are grouped into skill areas (crosshair placement, holding angles,
-peeking, reaction, headshots, first-bullet accuracy, spray control, counter-strafing,
-opening duels, angles you are open to, trading, flashbangs, utility). The three weakest are your **focus areas**, each with
-concrete practice advice; the strongest are listed as strengths. The desktop
-app has them on its skill area pages, and the three weakest on the Overview.
-
-## Deaths
-
-`prem-track-btw deaths` lists your deaths in one match (`prem-track-btw deaths 3` for your
-third-newest), each with what was going on around it:
-
-```
-Round 11  0:40  T   Bombsite B  (3v4)
-    by SHARMAN from Shop: m4a1_silencer, headshot, 21 m
-    not traded · nearest teammate 36 m away · they saw you 0.6 s before you saw them · still holding flash
-```
-
-That is: the round and time, your side, where you stood, how many were alive
-on each side, who killed you from where and how, whether a teammate traded
-you and how far the nearest one was, who had whom in view first, whether you
-were flashed, reloading or running, the health you went into the fight with,
-and the grenades you died holding. `--json` prints the whole match: every
-round (winner, reason, bomb plant, each player's side, equipment, kills and
-damage) and every player's deaths.
-
-Place names and who-saw-whom need the map's mesh (`prem-track-btw maps update`).
-Matches saved before this existed have no deaths until their demos are
-analyzed again: `prem-track-btw import` does that for every demo it finds.
+- `prem-track-btw fetch --recent` asks the Game Coordinator for that list again.
+- `prem-track-btw fetch --from <share code>` walks forward from an older match. Share
+  codes are under "Open in CS2" on a Leetify match page, or in CS2's match
+  history. Matches you already have are skipped, and expired demos aren't retried.
 
 ## AI review
 
@@ -343,147 +503,101 @@ model keeps its own review of a match. Downloading models, adding your own,
 testing them and picking the default are under **Preferences → AI Models**
 (Ctrl+,).
 
-## Older matches
+## Skills and focus areas
 
-While no fetched match is saved yet, `prem-track-btw fetch` and Sync also get the
-matches in CS2's "Your Matches" list (your last 8), since the share code is
-usually that of the latest. If Steam doesn't send the list, the next ones ask
-again; `fetch --no-import` gets it only once. The same goes for the first run after
-you switch to another Steam account. After that they only walk forward
-from the last match they know. To pick up earlier ones while Valve still keeps their demos (about four weeks):
+`prem-track-btw skills` ranks your last 10 matches (`--last`) against the players in your matches.
+For every metric it shows your value, the group's average, and "better than
+X%": the share of the group's single matches you beat, with
+words (Poor, Subpar, Average, Good, Great) and the change from your 10 matches
+before. Single matches spread wider than a 10-match average, so percentiles
+lean towards the middle; 80% is a real strength.
 
-- `prem-track-btw fetch --recent` asks the Game Coordinator for that list again.
-- `prem-track-btw fetch --from <share code>` walks forward from an older match. Share
-  codes are under "Open in CS2" on a Leetify match page, or in CS2's match
-  history. Matches you already have are skipped, and expired demos aren't retried.
+The group is everyone else in your saved matchmaking games, so roughly your
+own rank.
 
-## Desktop app
+Metrics are grouped into skill areas (crosshair placement, holding angles,
+peeking, reaction, headshots, first-bullet accuracy, spray control, counter-strafing,
+opening duels, angles you are open to, trading, flashbangs, utility). The three weakest are your **focus areas**, each with
+concrete practice advice; the strongest are listed as strengths. The desktop
+app has them on its skill area pages, and the three weakest on the Overview.
 
-**First start.** With no matches saved, the app opens a setup in five steps: log
-in to Steam, fill in the match history settings (checked with Steam before
-going on), run the first sync, download an AI model if you want one, and see
-where things are. The first sync also fetches your recent matches (see "Older
-matches"). Closed before its end, the setup comes back at the next start while there are no matches,
-and the empty pages have a button for it.
+## Deaths
 
-`prem-track-gui` is a native GNOME app (GTK 4 and libadwaita) over the same match
-database. It is always dark, follows the system's accent colour, and switches to
-a bottom tab bar in narrow windows. Its tabs:
+`prem-track-btw deaths` lists your deaths in one match (`prem-track-btw deaths 3` for your
+third-newest), each with what was going on around it:
 
-- **Overview:** your last matches against as many before them, focus areas,
-  your Premier rating, what your latest match flagged, and recent matches.
-  How many matches count (5, 10, 20 or 30) is one choice, shared with the
-  skill area pages.
-- **Matches:** every saved match, filterable by map. Open one for both
-  scoreboards and any player's full breakdown, compared with your own average.
-  The scoreboards show each player's Premier rating going into the match, with the average per team and for the match,
-  their K/D, headshot kills (HS%) and accuracy with an enemy in view (S. Acc),
-  and count enemies flashed (EF), first kill difference (FKD), clutches won by size and rounds with 3, 4 and 5 kills.
-  The Steam icon next to a name opens that player's profile in the browser.
-- **Maps:** your record, CT and T round win rates, K/D and ADR on every map.
-  Pick a map for a heatmap of where you got your kills and where you died,
-  filterable by side (and by level on Nuke, Train and Vertigo), with the
-  places you die and kill in most. Matches saved before positions were
-  recorded get them at the next sync. A **briefing** for your next match on
-  the map is written on request.
-- **Weapons:** every gun you used, over all your matches: kills, headshot
-  kills, accuracy, damage, and where your hits landed (head, chest, stomach,
-  arms, legs). Under it, **recoil control**: for the automatic guns you pick,
-  your average spray drawn over the gun's recoil pattern, bullet by bullet
-  to the end of the magazine, with how far off it you were on average. Both
-  are drawn as mouse movement from the first bullet at the top: the pattern
-  is the movement that cancels the recoil, measured from every hit in your
-  saved matches (anyone's), since the game reports how far recoil pushed
-  each bullet that hits; yours is how your aim moved through each spray. A
-  perfect spray covers the pattern. The late bullets of a spray seldom hit,
-  so the end of a pattern rests on few hits and fills in as matches add up.
-- **Crosshair:** the crosshair you played each match with, read from the
-  demo, and how you did with each: win rate, rating, headshot kills, K/D,
-  ADR, spray accuracy and crosshair placement. The current one is drawn
-  with its settings and code (a button copies the code for the game); pick
-  any earlier one to see its numbers. Codes are CS2's own since
-  30 September 2026 (`CS` and 44 characters); the preview is drawn from the
-  code's settings at rest, so a dynamic crosshair opens up in game.
-- **Gear:** your mice (DPI and sensitivity) and keyboards (actuation point
-  and rapid trigger), as you enter them, and how you did with each
-  configuration. A mouse shows the same numbers as a crosshair; a keyboard
-  shows win rate, rating, K/D, ADR and how often you shot while still
-  moving. The configuration marked as in use counts for every match played
-  from then on, going by when it was played, not when it was synced. A
-  match imported from a demo without Valve's match info (its `.dem.info`
-  file) doesn't say when it was played, so it counts for none until you
-  pick one. A match's page has a picker for matches played with something
-  else, and "Apply to Past Matches" gives a configuration to every match
-  that has none yet.
-- **Impact, Aim, Utility:** a page per skill area; Impact includes
-  positioning and Aim includes movement. Each has its focus areas with
-  practice advice (weakest first), a
-  percentile for each of its skills against the players in your matches, and
-  a trend chart per skill, both over your last matches: the line is the
-  average of the last 5 matches at each point, dots are single
-  matches (win rate has a win/loss strip). Hover for a match's values. The
-  dashed line is the average of the other players in your matches.
-- **Compare:** your recent matches next to the other players in your
-  matches, with a dot for each on every row.
-- **Report, Ask, Profile**, under Coaching: the coach's report with your
-  goals (**Track** makes a priority one), questions about your matches, and
-  your profile, which full reviews read. Rounds the coach names open in the
-  2D replay.
-
-On a match page, each round an AI review says to rewatch opens a **2D replay**
-of that round on the map's radar, starting at the review's time. It shows
-everyone's position, view and health, shots, grenades in flight, smokes, fires,
-kills and the bomb. Space plays and pauses, the arrow keys jump 5 seconds,
-scrolling zooms, dragging pans and a double-click shows the whole map. On Nuke,
-Train and Vertigo it shows the level you are on. **Copy for CS2** copies a
-console command (`playdemo "<demo>" start=<tick>`) to paste into CS2's console;
-the button then copies `spec_player "<you>"`, to paste once the demo plays, so
-you watch the same moment through your own eyes. **Explain** has the model
-tell what happened in the round, under the map; clicking the turning point or
-a piece of advice jumps to it.
-Radar images come from awpy-data (`images.zip`, ~3 MB) and are downloaded the
-first time you open a replay, by Sync, or with `prem-track-btw maps update`.
-
-The **Sync** button in the header (Ctrl+S) does what `prem-track-btw fetch` does from the
-app: it downloads your new matchmaking demos, analyzes them, analyzes saved
-matches again if an update changed the analysis. It also downloads the data of new and changed
-maps, as `prem-track-btw maps update` does. It never asks for your Steam password: if the
-saved login has expired, log in again under Preferences → Steam. While CS2 is
-running it fetches nothing, because fetching logs your account in and
-could drop you from a match, and it leaves saved matches for the next sync,
-because analyzing them all again takes every core for minutes. When fetching fails (no `fetch.toml`, no
-network), saved matches are still brought up to date. A demo the new analysis
-can't read is left alone until the analysis changes again.
-
-The app shows the matches of your Steam account: the SteamID64 under
-Preferences → Steam, or else the account Sync is logged in with, or else the one
-logged in to Steam on this computer.
-It goes by that ID, so you can change your Steam name whenever you like.
-Matches added by `prem-track-btw fetch` or `prem-track-btw import` show up in the
-open app by themselves, a moment after they are saved. It reads `PREMTRACK_DB` like the CLI
-and remembers its choices in `~/.config/prem-track-btw/app.json`.
-
-**Preferences** (Ctrl+, or the main menu) has two pages. **Steam** holds the
-Steam login (see "Fetching your demos"), the settings Sync needs and a check of
-them with Steam. It also shows the demos folder and deletes the demos whose
-matches are saved (the matches keep their stats and reviews, but can't be
-replayed, watched in CS2 or analyzed again). **AI Models** shows your graphics
-card, downloads the model suggested for it (or the other one), tests model
-files with this build's llama.cpp, adds model files from anywhere, and picks
-the default model and the context size. It also shows the models folder and
-moves it elsewhere. A download carries on when the preferences are closed.
-
-To install or update both programs, with a launcher in the app grid:
-
-```bash
-.claude/skills/install/scripts/install.sh   # --cli for the CLI only, --check, --uninstall
+```
+Round 11  0:40  T   Bombsite B  (3v4)
+    by SHARMAN from Shop: m4a1_silencer, headshot, 21 m
+    not traded · nearest teammate 36 m away · they saw you 0.6 s before you saw them · still holding flash
 ```
 
-It runs `cargo install` for both crates, installs the app icon into
-`~/.local/share/icons`, and writes the launcher with the full path to
-`prem-track-gui`, because GNOME's session PATH usually doesn't include
-`~/.cargo/bin`. In Claude Code, `/install` does the same and checks the
-prerequisites (GTK 4.18+ and libadwaita 1.7+ development packages) first.
+That is: the round and time, your side, where you stood, how many were alive
+on each side, who killed you from where and how, whether a teammate traded
+you and how far the nearest one was, who had whom in view first, whether you
+were flashed, reloading or running, the health you went into the fight with,
+and the grenades you died holding. `--json` prints the whole match: every
+round (winner, reason, bomb plant, each player's side, equipment, kills and
+damage) and every player's deaths.
+
+Place names and who-saw-whom need the map's mesh (`prem-track-btw maps update`).
+Matches saved before this existed have no deaths until their demos are
+analyzed again: `prem-track-btw import` does that for every demo it finds.
+
+## Command line
+
+```bash
+cargo install --path crates/cli            # installs the `prem-track-btw` command
+cargo install --path crates/gnome          # optional: the `prem-track-gui` desktop app (needs GTK 4 and libadwaita)
+                                           # both build llama.cpp for AI reviews; see "AI review"
+prem-track-btw maps update                 # map meshes for line-of-sight metrics, radars for replays (~50 MB the first time)
+
+prem-track-btw analyze                     # newest demo in your CS2 replays folder (saved to history)
+prem-track-btw analyze path/to/match.dem   # a specific demo
+prem-track-btw analyze --player "name"     # someone else (SteamID64 or part of a name)
+prem-track-btw analyze --json              # full report as JSON
+prem-track-btw fetch                       # download your new matchmaking demos and add them to history
+prem-track-btw import                      # save every demo in your replays folder (or pass files/folders)
+prem-track-btw history                     # your saved matches, newest first
+prem-track-btw trends --last 10            # last 10 matches vs the 10 before, plus per-map results
+prem-track-btw fetch --recent              # your last 8 matches from CS2's "Your Matches" list
+prem-track-btw fetch --from CSGO-xxxxx-…   # every match since an older share code (demos last ~4 weeks)
+prem-track-btw skills                      # percentile per skill and your focus areas
+prem-track-btw compare                     # vs the other players in your own matches
+prem-track-btw deaths                      # how you died in your newest match, death by death
+prem-track-btw review                      # an AI coach's review of your newest match (see "AI review")
+prem-track-btw coach                       # what to work on, from your last matches together
+prem-track-btw goals                       # what you track from that report, and whether it gets better
+prem-track-btw explain 12                  # what decided round 12 of your newest match
+prem-track-btw brief mirage                # how to play your next match on a map
+prem-track-btw ask "why do I lose my T sides?"   # a question about your matches
+prem-track-btw model pull                  # the AI model suggested for your graphics card
+prem-track-btw compare --vs donk           # vs one player's stored matches
+
+```
+
+If you don't pass `--player`, every command reports on your own account, the same
+one the app shows: the `steam_id` in `fetch.toml` (**Preferences → Steam** in the
+app), or else the account Sync is logged in with, or else the Steam account
+logged in on this machine (read from `loginusers.vdf`).
+
+## Match history
+
+Matches are stored in SQLite at `~/.local/share/prem-track-btw/matches.db` (change it
+with `--db` or `PREMTRACK_DB`). Every player in the demo is saved, not just you, so
+lobby comparisons are possible later. Demos are identified by a hash of their
+contents, so importing the same file twice does nothing. Bump
+`ANALYSIS_VERSION` in `crates/analysis/src/lib.rs` when metrics change, and
+`prem-track-btw import` will re-analyze any stored demo it comes across again; the
+app's Sync does it for every saved match whose demo is still there. A match
+analyzed again keeps its reviews.
+
+Valve demos come with a `.dem.info` file. When it's present, the real match
+time and Valve match ID are read from it. Otherwise the demo file's date is used.
+
+Trends combine matches by volume (accuracy over 10 matches is total hits ÷
+total shots), so one short match can't skew them. Tracked metrics are defined in
+`crates/analysis/src/trends.rs`.
 
 ## Line of sight
 
@@ -508,33 +622,6 @@ The game's own "spotted" flag can't be used for this: it is only set once an
 enemy is already near the observer's crosshair, which makes everyone's
 placement and reaction look far better than it is.
 
-## Releases
-
-`.github/workflows/release.yml` builds every package on GitHub. To release:
-
-1. Set `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and commit.
-2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
-3. The run makes a draft release with the packages and their checksums. Look it over and publish it.
-
-Pull requests that change the packaging build the packages too, without a
-release. `packaging/linux/package.sh` packs a local build the same way.
-
-## Layout
-
-| Crate | What it does |
-|---|---|
-| `crates/analysis` | `analyze(path, maps_dir) -> MatchReport`: awpy stats plus the metrics in `metrics.rs`, line of sight in `engagements.rs` and the coaching rules in `insights.rs` |
-| `crates/store` | SQLite match history: save reports, read a player's matches |
-| `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download and unpacking |
-| `crates/cli` | `prem-track-btw` binary: analyze, fetch, import, history, trends, compare, maps; its modules double as a library for the app |
-| `crates/gnome` | `prem-track-gui`: the GTK 4 / libadwaita desktop app (pages in `src/pages`, charts in `src/chart.rs`) |
-
-Examples in `crates/analysis/examples` help when adding or checking a metric:
-`probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`
-(line-of-sight coverage and crosshair angles), `angles` (every line that opens
-between two enemies, and who won the fight) and `sprays` (each spray, bullet by
-bullet). Run one with `cargo run --release -p cs2-analysis --example <name> -- …`.
-
 ## Metrics
 
 - **Aim:** accuracy, accuracy with an enemy in view, first-bullet accuracy (first shot after a 0.5 s pause), spray accuracy (bullets 4+ of a full-auto spray), headshot share of hits, kill distance, kills by weapon
@@ -553,14 +640,59 @@ bullet). Run one with `cargo run --release -p cs2-analysis --example <name> -- �
 
 The coaching thresholds in `insights.rs` are rules of thumb until real baselines exist.
 
-## Roadmap
+## Glossary
 
-1. ~~Parse a local demo and print stats~~
-2. ~~More metrics: time to damage, crosshair placement, reaction time, spray control~~
-3. ~~Store matches and show trends over time~~
-4. ~~Fetch new matchmaking demos automatically~~ (run by hand; a timer can come later)
-5. ~~Import FACEIT demos to build baselines per skill level~~ (removed again: comparisons use the players in your own matches; demos unpacked to `~/.local/share/prem-track-btw/faceit` can be deleted)
-6. ~~Dashboard~~ (now the `prem-track-gui` desktop app)
+| Term | Meaning |
+|---|---|
+| **ADR** | Average damage per round |
+| **Buy** | What you carry into a round, by value: eco (little), force buy (what you can afford) or full buy (rifle, armor, grenades) |
+| **Clutch** | A round you win as the last one alive on your team, such as 1v2 |
+| **Counter-strafe** | Tapping the opposite movement key to stand still before you shoot |
+| **Crosshair placement (Xhair)** | How far your crosshair is from an enemy's head when they appear, in degrees |
+| **EF** | Enemies flashed |
+| **eDPI** | Mouse DPI × in-game sensitivity |
+| **FKD** | First kill difference: rounds you got the first kill in, minus those you were the first to die in |
+| **Focus area** | One of your three weakest skills, compared with the players in your matches |
+| **HS%** | Share of your kills that were headshots |
+| **Impact rating** | How much you moved your team's chance of winning, per round |
+| **KAST** | Share of rounds in which you got a kill or an assist, survived or were traded |
+| **Lobbies** | The other players in your saved matches: who you are compared with |
+| **Opening duel** | The first kill of a round |
+| **Peek** | Stepping out from cover to look or shoot |
+| **Premier rating** | Your number in CS2's Premier mode |
+| **Rating** | One number per match; 1.00 is average |
+| **S. Acc** | Accuracy with an enemy in view |
+| **Share code** | The `CSGO-…` code that stands for one match; Sync uses it to find your demos |
+| **Trade** | A teammate kills your killer soon after you die |
+| **TTD** | Time to damage: from an enemy appearing to your first hit |
+| **Utility** | Grenades: smokes, flashes, HE and fire |
+
+## Layout
+
+| Crate | What it does |
+|---|---|
+| `crates/analysis` | `analyze(path, maps_dir) -> MatchReport`: awpy stats plus the metrics in `metrics.rs`, line of sight in `engagements.rs` and the coaching rules in `insights.rs` |
+| `crates/store` | SQLite match history: save reports, read a player's matches |
+| `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download and unpacking |
+| `crates/cli` | `prem-track-btw` binary: analyze, fetch, import, history, trends, compare, maps; its modules double as a library for the app |
+| `crates/gnome` | `prem-track-gui`: the GTK 4 / libadwaita desktop app (pages in `src/pages`, charts in `src/chart.rs`) |
+
+Examples in `crates/analysis/examples` help when adding or checking a metric:
+`probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`
+(line-of-sight coverage and crosshair angles), `angles` (every line that opens
+between two enemies, and who won the fight) and `sprays` (each spray, bullet by
+bullet). Run one with `cargo run --release -p cs2-analysis --example <name> -- …`.
+
+## Releases
+
+`.github/workflows/release.yml` builds every package on GitHub. To release:
+
+1. Set `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and commit.
+2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
+3. The run makes a draft release with the packages and their checksums. Look it over and publish it.
+
+Pull requests that change the packaging build the packages too, without a
+release. `packaging/linux/package.sh` packs a local build the same way.
 
 ## License
 
