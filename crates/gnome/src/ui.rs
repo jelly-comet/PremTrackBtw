@@ -98,51 +98,26 @@ fn rating_step(rating: f64) -> Option<usize> {
 
 /// `text` in the colour of `rating`'s step: gold, green, light green, then
 /// light red, red, dark red; plain without a rating. As Pango markup, so it
-/// also colours row subtitles and group titles. The shades suit the style of
-/// the moment, light or dark: set the markup through [`on_style`] to have it
-/// follow a change.
+/// also colours row subtitles and group titles.
 pub fn rating_markup(rating: Option<f64>, text: &str) -> String {
-    const DARK: [&str; 6] = ["#f6d32d", "#33d17a", "#8ff0a4", "#ff9f9f", "#f66151", "#c01c28"];
-    const LIGHT: [&str; 6] = ["#b98900", "#1b8a4c", "#3fae6b", "#e06c6c", "#c01c28", "#7d0e14"];
+    const COLOURS: [&str; 6] = ["#f6d32d", "#33d17a", "#8ff0a4", "#ff9f9f", "#f66151", "#c01c28"];
     match rating.and_then(rating_step) {
-        Some(step) => step_markup(text, step, &DARK, &LIGHT, " weight=\"bold\""),
+        Some(step) => step_markup(text, step, &COLOURS, " weight=\"bold\""),
         None => gtk::glib::markup_escape_text(text).to_string(),
     }
 }
 
-/// `text` as markup in the colour of `step`, from the palette for the style
-/// of the moment, with any other `attributes` of the span.
-fn step_markup(text: &str, step: usize, dark: &[&str; 6], light: &[&str; 6], attributes: &str) -> String {
-    let palette = if adw::StyleManager::default().is_dark() { dark } else { light };
+/// `text` as markup in the colour of `step`, from `palette`, with any
+/// other `attributes` of the span.
+fn step_markup(text: &str, step: usize, palette: &[&str; 6], attributes: &str) -> String {
     let text = gtk::glib::markup_escape_text(text);
     format!("<span foreground=\"{}\"{attributes}>{text}</span>", palette[step])
-}
-
-/// Calls `update` with `widget` now, and again whenever the app goes from the
-/// light to the dark style or back, for as long as the widget lives: for
-/// what is coloured by markup, which a stylesheet can't reach.
-pub fn on_style<W: IsA<gtk::Widget>>(widget: &W, update: impl Fn(&W) + 'static) {
-    update(widget);
-    let weak = widget.downgrade();
-    let manager = adw::StyleManager::default();
-    let handler = manager.connect_dark_notify(move |_| {
-        if let Some(widget) = weak.upgrade() {
-            update(&widget);
-        }
-    });
-    let handler = std::cell::Cell::new(Some(handler));
-    widget.connect_destroy(move |_| {
-        if let Some(handler) = handler.take() {
-            manager.disconnect(handler);
-        }
-    });
 }
 
 /// A label showing `text` in the colour of `rating`.
 pub fn rating_label(rating: Option<f64>, text: &str, classes: &[&str]) -> gtk::Label {
     let l = styled("", classes);
-    let text = text.to_string();
-    on_style(&l, move |l| l.set_markup(&rating_markup(rating, &text)));
+    l.set_markup(&rating_markup(rating, text));
     l
 }
 
@@ -179,14 +154,12 @@ fn grade_step(m: &Metric, v: f64) -> Option<usize> {
 /// `m`: dark green, green, light green, plain near average, then light red,
 /// red, dark red. In the usual weight, unlike a rating.
 pub fn graded_label(m: &Metric, v: Option<f64>, text: &str, classes: &[&str]) -> gtk::Label {
-    // Next to the bold ratings' shades, the dark red is a little brighter in
-    // the dark style: thin text needs it to be readable.
-    const DARK: [&str; 6] = ["#26a269", "#33d17a", "#8ff0a4", "#ff9f9f", "#f66151", "#e5383f"];
-    const LIGHT: [&str; 6] = ["#0b5a2e", "#1b8a4c", "#3fae6b", "#e06c6c", "#c01c28", "#7d0e14"];
+    // Next to the bold ratings' shades, the dark red is a little brighter:
+    // thin text needs it to be readable.
+    const COLOURS: [&str; 6] = ["#26a269", "#33d17a", "#8ff0a4", "#ff9f9f", "#f66151", "#e5383f"];
     let Some(step) = v.and_then(|v| grade_step(m, v)) else { return styled(text, classes) };
     let l = styled("", classes);
-    let text = text.to_string();
-    on_style(&l, move |l| l.set_markup(&step_markup(&text, step, &DARK, &LIGHT, "")));
+    l.set_markup(&step_markup(text, step, &COLOURS, ""));
     l
 }
 
@@ -196,11 +169,10 @@ pub fn metric_markup(m: &Metric, v: Option<f64>) -> String {
 }
 
 /// A label showing a metric's value, coloured when it is the rating.
-pub fn metric_label(m: &'static Metric, v: Option<f64>, classes: &[&str]) -> gtk::Label {
-    if m.key != "rating" {
-        return styled(&fmt(m.unit, v), classes);
-    }
-    rating_label(v, &fmt(m.unit, v), classes)
+pub fn metric_label(m: &Metric, v: Option<f64>, classes: &[&str]) -> gtk::Label {
+    let l = styled("", classes);
+    l.set_markup(&metric_markup(m, v));
+    l
 }
 
 /// A dim caption, then a Premier rating's badge.
@@ -719,35 +691,11 @@ mod tests {
         assert_eq!(grade_step("rating", 2.0), None);
     }
 
-    /// Needs a display:
-    ///         cargo test -p prem-track-gui ratings_follow_the_style -- --ignored
     #[test]
-    #[ignore]
-    fn ratings_follow_the_style() {
-        use std::cell::Cell;
-        use std::rc::Rc;
-        adw::init().expect("a display");
-        let manager = adw::StyleManager::default();
-        manager.set_color_scheme(adw::ColorScheme::ForceLight);
-        let poor = rating_label(Some(0.5), "0.50", &[]);
-        let average = rating_label(Some(1.0), "1.00", &[]);
-        assert!(poor.label().contains("#7d0e14"), "{}", poor.label());
-        manager.set_color_scheme(adw::ColorScheme::ForceDark);
-        assert!(poor.label().contains("#c01c28"), "{}", poor.label());
-        assert_eq!(average.label(), "1.00");
-
-        // A widget that is gone lets go of the style manager.
-        let calls = Rc::new(Cell::new(0));
-        let widget = gtk::Label::new(None);
-        on_style(&widget, {
-            let calls = calls.clone();
-            move |_| calls.set(calls.get() + 1)
-        });
-        manager.set_color_scheme(adw::ColorScheme::ForceLight);
-        assert_eq!((calls.get(), Rc::strong_count(&calls)), (2, 2));
-        drop(widget);
-        manager.set_color_scheme(adw::ColorScheme::ForceDark);
-        assert_eq!((calls.get(), Rc::strong_count(&calls)), (2, 1));
+    fn ratings_are_coloured_by_their_step() {
+        assert!(rating_markup(Some(0.5), "0.50").contains("#c01c28"));
+        assert_eq!(rating_markup(Some(1.0), "1.00"), "1.00");
+        assert_eq!(rating_markup(None, "<none>"), "&lt;none&gt;");
     }
 
     #[test]

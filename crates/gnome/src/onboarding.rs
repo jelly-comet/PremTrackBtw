@@ -93,7 +93,7 @@ pub fn open(app: &Rc<App>) {
             toasts.add_toast(toast);
         }
     };
-    let host = Host { dialog: dialog.clone(), toast: Rc::new(toast) };
+    let host = Host { app: Rc::downgrade(app), dialog: dialog.clone(), toast: Rc::new(toast) };
     let steam = match Steam::new(app, &host) {
         Ok(steam) => steam,
         Err(e) => {
@@ -470,7 +470,7 @@ fn sync_page(sync: &SyncRow) -> adw::PreferencesPage {
             (
                 "document-open-recent-symbolic",
                 "The first one takes a while",
-                "Go on with the setup meanwhile. A demo takes 100 to 300 MB; you can delete analyzed ones under Preferences → General.",
+                "Go on with the setup meanwhile. A demo takes 100 to 300 MB; you can delete analyzed ones under Preferences → Steam.",
             ),
             (
                 "view-list-symbolic",

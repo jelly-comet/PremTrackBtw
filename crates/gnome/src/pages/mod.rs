@@ -226,13 +226,10 @@ pub fn match_row(row: &MatchRow) -> gtk::ListBoxRow {
     let names = ui::vbox(2);
     names.set_valign(gtk::Align::Center);
     names.append(&ui::label(&map_name(&m.map)));
-    // Markup: the rating is coloured, in the shade of the style of the moment.
+    // Markup: the rating is coloured.
     let subtitle = ui::styled("", &["caption", "dim-label"]);
-    let rating = row.values.key("rating");
-    ui::on_style(&subtitle, move |subtitle| {
-        let rating = ui::metric_markup(metric("rating"), rating);
-        subtitle.set_markup(&format!("{before} · Rating {rating} · {after}"));
-    });
+    let rating = ui::metric_markup(metric("rating"), row.values.key("rating"));
+    subtitle.set_markup(&format!("{before} · Rating {rating} · {after}"));
     names.append(&subtitle);
     title.append(&names);
 

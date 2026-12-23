@@ -1,6 +1,5 @@
-//! Preferences (Ctrl+,): the app's style and folders, the Steam settings
-//! fetching needs and the Steam login, and the models AI reviews are
-//! written with.
+//! Preferences (Ctrl+,): the Steam settings fetching needs, the Steam login
+//! and the demos fetched, and the models AI reviews are written with.
 //!
 //! Each page's state lives in an `Rc` held by the dialog's `closed` handler,
 //! which lets go of it when the dialog closes; widgets hold weak references.
@@ -22,7 +21,6 @@ use cs2_fetch::config::Config as SteamConfig;
 use cs2_fetch::gc::{self, CodeSender, CodeWanted, LoginFiles, SavedLoginInfo};
 use gtk::{gio, glib};
 
-use crate::settings::Style;
 use crate::ui::{self, escape};
 use crate::{App, background};
 
@@ -48,48 +46,62 @@ pub struct Download {
 /// database, which has the same Steam settings and models.
 #[derive(Clone)]
 pub struct Host {
+    pub app: Weak<App>,
     pub dialog: adw::Dialog,
     pub toast: Rc<dyn Fn(adw::Toast)>,
 }
 
 impl Host {
-    fn preferences(dialog: &adw::PreferencesDialog) -> Host {
+    fn preferences(app: &Rc<App>, dialog: &adw::PreferencesDialog) -> Host {
         let toasts = dialog.clone();
-        Host { dialog: dialog.clone().upcast(), toast: Rc::new(move |toast| toasts.add_toast(toast)) }
+        Host {
+            app: Rc::downgrade(app),
+            dialog: dialog.clone().upcast(),
+            toast: Rc::new(move |toast| toasts.add_toast(toast)),
+        }
     }
 
+    /// In the dialog while it is open, else in the window.
     fn say(&self, text: &str) {
-        (self.toast)(adw::Toast::new(text));
+        match self.app.upgrade().filter(|_| self.dialog.root().is_none()) {
+            Some(app) => app.toast(text),
+            None => (self.toast)(adw::Toast::new(text)),
+        }
     }
 }
 
-/// Open the preferences, on the page named `page` ("general", "steam" or
-/// "ai") if given.
+/// Open the preferences, on the page named `page` ("steam" or "ai") if
+/// given.
 pub fn open(app: &Rc<App>, page: Option<&str>) {
     let dialog = adw::PreferencesDialog::builder().search_enabled(false).build();
-    // General comes first, and shows the AI page's models folder.
-    let host = Host::preferences(&dialog);
-    let ai = AiPage::new(app, &host, None);
-    let general = General::new(app, &dialog, &ai);
+    let host = Host::preferences(app, &dialog);
+    let steam_page = adw::PreferencesPage::builder().title("Steam").icon_name("network-server-symbolic").name("steam").build();
     let steam = match Steam::new(app, &host) {
         Ok(steam) => {
-            dialog.add(&steam.page());
+            steam_page.add(&steam.login_group("Login"));
+            steam_page.add(&steam.history_group());
             Some(steam)
         }
         Err(e) => {
-            app.toast(&format!("Couldn't read the Steam settings: {e:#}"));
+            let why = ui::group("Steam settings", Some("Fix the file by hand, or delete it to start over, then open the preferences again."));
+            why.add(&ui::error_row("The Steam settings can't be read", &e));
+            steam_page.add(&why);
             None
         }
     };
+    let demos = Demos::new(app, &host);
+    steam_page.add(&demos.group);
+    dialog.add(&steam_page);
+    let ai = AiPage::new(app, &host, None);
     dialog.add(&ai.page);
     if let Some(page) = page {
         dialog.set_visible_page_name(page);
     }
     // Holds the pages' state while the dialog is open.
-    let held = RefCell::new(Some((general, steam, ai)));
+    let held = RefCell::new(Some((steam, demos, ai)));
     let weak = Rc::downgrade(app);
     dialog.connect_closed(move |_| {
-        if let Some((_, Some(steam), _)) = held.take() {
+        if let Some((Some(steam), ..)) = held.take() {
             steam.save_on_close();
         }
         // An open match page shows the models and the default as they are now.
@@ -101,9 +113,9 @@ pub fn open(app: &Rc<App>, page: Option<&str>) {
 }
 
 /// A row showing the folder `dir()` gives, the size of what is in it and a
-/// button opening it, saying in `dialog` if it can't. The caller sets the
+/// button opening it, saying in `host` if it can't. The caller sets the
 /// subtitle; [`FolderSize::show`] fills in the size.
-fn folder_row(dialog: &adw::PreferencesDialog, dir: impl Fn() -> Result<PathBuf> + 'static) -> (adw::ActionRow, FolderSize) {
+fn folder_row(host: &Host, dir: impl Fn() -> Result<PathBuf> + 'static) -> (adw::ActionRow, FolderSize) {
     let row = adw::ActionRow::builder().title("Folder").build();
     row.add_css_class("property");
     let size = ui::styled("", &["dim-label", "numeric"]);
@@ -111,12 +123,12 @@ fn folder_row(dialog: &adw::PreferencesDialog, dir: impl Fn() -> Result<PathBuf>
     size.set_wrap(false);
     row.add_suffix(&size);
     let open = ui::icon_button("folder-open-symbolic", "Open Folder");
-    let dialog = dialog.downgrade();
+    let toast = Rc::downgrade(&host.toast);
     open.connect_clicked(move |button| {
         if let Err(e) = dir().and_then(|dir| ui::open_folder(button, &dir))
-            && let Some(dialog) = dialog.upgrade()
+            && let Some(toast) = toast.upgrade()
         {
-            dialog.add_toast(adw::Toast::new(&format!("Couldn't open it: {e:#}")));
+            toast(adw::Toast::new(&format!("Couldn't open it: {e:#}")));
         }
     });
     row.add_suffix(&open);
@@ -172,383 +184,12 @@ fn entry_dialog(heading: &str, body: &str, entry: &adw::EntryRow, ok: &str) -> a
     ask
 }
 
-// ---------------------------------------------------------------- General
-
-struct General {
-    app: Weak<App>,
-    dialog: adw::PreferencesDialog,
-    ai: Rc<AiPage>,
-    demos_size: FolderSize,
-    demos_row: adw::ActionRow,
-    clean_button: gtk::Button,
-    /// The demos in the download folder, as last counted.
-    demos: RefCell<Option<sync::Downloaded>>,
-    models_row: adw::ActionRow,
-    models_size: FolderSize,
-    change_button: gtk::Button,
-    reset_button: gtk::Button,
-}
-
-impl General {
-    fn new(app: &Rc<App>, dialog: &adw::PreferencesDialog, ai: &Rc<AiPage>) -> Rc<General> {
-        let page = adw::PreferencesPage::builder().title("General").icon_name("preferences-system-symbolic").name("general").build();
-
-        let toggles = adw::ToggleGroup::builder().valign(gtk::Align::Center).build();
-        for style in Style::ALL {
-            toggles.add(adw::Toggle::builder().name(style.name()).label(style.title()).build());
-        }
-        toggles.set_active_name(Some(app.settings.borrow().style.name()));
-        let weak = Rc::downgrade(app);
-        toggles.connect_active_name_notify(move |toggles| {
-            let name = toggles.active_name();
-            let (Some(app), Some(style)) = (weak.upgrade(), Style::ALL.into_iter().find(|s| Some(s.name()) == name.as_deref())) else {
-                return;
-            };
-            style.apply();
-            let mut settings = app.settings.borrow_mut();
-            settings.style = style;
-            settings.save();
-        });
-        let style = adw::ActionRow::builder().title("Style").build();
-        style.add_suffix(&toggles);
-        let appearance = ui::group("Appearance", None);
-        appearance.add(&style);
-        page.add(&appearance);
-
-        let (folder, demos_size) = folder_row(dialog, local::fetched_demos_dir);
-        match local::fetched_demos_dir() {
-            Ok(dir) => folder.set_subtitle(&escape(&dir.display().to_string())),
-            Err(e) => folder.set_subtitle(&escape(&format!("{e:#}"))),
-        }
-        let demos_row = adw::ActionRow::builder().title("Analyzed demos").subtitle("Counting…").build();
-        let clean_button = gtk::Button::builder().label("Clean Up…").valign(gtk::Align::Center).sensitive(false).build();
-        demos_row.add_suffix(&clean_button);
-        let demos = ui::group(
-            "Demos",
-            Some(
-                "Sync downloads your matches' demos here. A match keeps its stats and reviews \
-                 without its demo, but replaying it, watching it in CS2 and updating it when the \
-                 analysis improves need the demo.",
-            ),
-        );
-        demos.add(&folder);
-        demos.add(&demos_row);
-        page.add(&demos);
-
-        let weak_ai = Rc::downgrade(ai);
-        let (models_row, models_size) = folder_row(dialog, move || {
-            weak_ai.upgrade().context("the preferences are closed")?.config.borrow().models_dir()
-        });
-        let reset_button = ui::icon_button("edit-undo-symbolic", "Use the Default Folder");
-        let change_button = gtk::Button::builder().label("Change…").valign(gtk::Align::Center).build();
-        models_row.add_suffix(&reset_button);
-        models_row.add_suffix(&change_button);
-        let models = ui::group(
-            "AI models",
-            Some("Models are downloaded here, and model files you put here are found by themselves."),
-        );
-        models.add(&models_row);
-        page.add(&models);
-        dialog.add(&page);
-
-        let general = Rc::new(General {
-            app: Rc::downgrade(app),
-            dialog: dialog.clone(),
-            ai: ai.clone(),
-            demos_size,
-            demos_row,
-            clean_button,
-            demos: RefCell::default(),
-            models_row,
-            models_size,
-            change_button,
-            reset_button,
-        });
-        general.count_demos();
-        general.show_models();
-        // A model downloaded or deleted changes the models folder's size.
-        let weak = Rc::downgrade(&general);
-        app.on_models_changed(move || {
-            let Some(general) = weak.upgrade() else { return false };
-            general.show_models();
-            true
-        });
-
-        general.clean_button.connect_clicked(glib::clone!(
-            #[weak]
-            general,
-            move |_| general.ask_clean()
-        ));
-        general.change_button.connect_clicked(glib::clone!(
-            #[weak]
-            general,
-            move |_| general.pick_models_dir()
-        ));
-        general.reset_button.connect_clicked(glib::clone!(
-            #[weak]
-            general,
-            move |_| {
-                if let Ok(dir) = local::default_models_dir() {
-                    general.move_models(dir);
-                }
-            }
-        ));
-        general
-    }
-
-    /// In the dialog while it is open, else in the window.
-    fn toast(&self, text: &str) {
-        match self.app.upgrade().filter(|_| self.dialog.root().is_none()) {
-            Some(app) => app.toast(text),
-            None => self.dialog.add_toast(adw::Toast::new(text)),
-        }
-    }
-
-    /// Count the demos in the download folder, and show them.
-    fn count_demos(self: &Rc<Self>) {
-        self.demos_size.show(local::fetched_demos_dir());
-        let (Some(app), Ok(dir)) = (self.app.upgrade(), local::fetched_demos_dir()) else {
-            self.demos_row.set_subtitle("No demos folder");
-            return;
-        };
-        let db = app.db.clone();
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let counted = background(move || {
-                if db.exists() {
-                    sync::Downloaded::find(&dir, &cs2_store::Store::open(&db)?)
-                } else {
-                    sync::Downloaded::find_with(&dir, &HashSet::new(), |_| Ok(false))
-                }
-            })
-            .await;
-            let Some(general) = weak.upgrade() else { return };
-            match counted {
-                Ok(demos) => {
-                    let mut subtitle = match demos.analyzed.len() {
-                        0 => "None".to_string(),
-                        n => format!("{} · {}", ui::plural(n, "demo", "demos"), ui::size(demos.analyzed_size())),
-                    };
-                    if demos.unanalyzed > 0 {
-                        let kept = if demos.unanalyzed == 1 { "is kept" } else { "are kept" };
-                        subtitle.push_str(&format!(" · {} not analyzed yet {kept}", demos.unanalyzed));
-                    }
-                    general.demos_row.set_subtitle(&escape(&subtitle));
-                    general.clean_button.set_sensitive(!demos.analyzed.is_empty());
-                    general.demos.replace(Some(demos));
-                }
-                Err(e) => general.demos_row.set_subtitle(&escape(&format!("Couldn't count them: {e:#}"))),
-            }
-        });
-    }
-
-    fn ask_clean(self: &Rc<Self>) {
-        let (count, bytes) = match &*self.demos.borrow() {
-            Some(demos) if !demos.analyzed.is_empty() => (demos.analyzed.len(), demos.analyzed_size()),
-            _ => return,
-        };
-        let body = format!(
-            "This deletes {} and frees {}. Their matches stay in your history, but can't be \
-             replayed, watched in CS2 or updated any more. Valve keeps demos for a few weeks \
-             only, so older ones can't be downloaded again.",
-            ui::plural(count, "demo", "demos"),
-            ui::size(bytes)
-        );
-        let ask = delete_dialog("Delete the Analyzed Demos?", &body);
-        ask.connect_response(
-            Some("delete"),
-            glib::clone!(
-                #[weak(rename_to = general)]
-                self,
-                move |_, _| general.clean()
-            ),
-        );
-        ask.present(Some(&self.dialog));
-    }
-
-    /// Delete the analyzed demos as last counted.
-    fn clean(self: &Rc<Self>) {
-        let Some(app) = self.app.upgrade() else { return };
-        // A sync may be analyzing one of them right now.
-        if app.syncing() {
-            self.toast("Wait until the sync is done");
-            return;
-        }
-        let Some(demos) = self.demos.take() else { return };
-        self.clean_button.set_sensitive(false);
-        self.demos_row.set_subtitle("Deleting…");
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let deleted = background(move || sync::remove_demos(&demos.analyzed)).await;
-            let Some(general) = weak.upgrade() else { return };
-            match deleted {
-                Ok((count, bytes)) => general.toast(&format!("Deleted {}, freeing {}", ui::plural(count, "demo", "demos"), ui::size(bytes))),
-                Err(e) => general.toast(&format!("Couldn't delete them all: {e:#}")),
-            }
-            general.count_demos();
-            // Replays are no longer offered for those matches.
-            if let Some(app) = general.app.upgrade() {
-                app.invalidate();
-            }
-        });
-    }
-
-    /// Show the models folder as the AI settings have it.
-    fn show_models(&self) {
-        let config = self.ai.config.borrow();
-        let subtitle = match config.models_dir() {
-            Ok(dir) if config.models_dir.is_none() => format!("{} (the default)", dir.display()),
-            Ok(dir) => dir.display().to_string(),
-            Err(e) => format!("{e:#}"),
-        };
-        self.models_row.set_subtitle(&escape(&subtitle));
-        let moving = self.ai.moving.get();
-        if moving {
-            self.models_row.set_subtitle("Moving the models…");
-        } else {
-            self.models_size.show(config.models_dir());
-        }
-        let editable = self.ai.unreadable.is_none() && !moving;
-        self.change_button.set_sensitive(editable);
-        self.reset_button.set_sensitive(editable);
-        self.reset_button.set_visible(config.models_dir.is_some());
-    }
-
-    fn pick_models_dir(self: &Rc<Self>) {
-        let chooser = gtk::FileDialog::builder().title("Choose the Models Folder").modal(true).build();
-        if let Ok(dir) = self.ai.config.borrow().models_dir()
-            && dir.is_dir()
-        {
-            chooser.set_initial_folder(Some(&gio::File::for_path(dir)));
-        }
-        let window = self.dialog.root().and_downcast::<gtk::Window>();
-        let weak = Rc::downgrade(self);
-        chooser.select_folder(window.as_ref(), gio::Cancellable::NONE, move |folder| {
-            if let (Some(general), Ok(Some(dir))) = (weak.upgrade(), folder.map(|f| f.path())) {
-                general.move_models(dir);
-            }
-        });
-    }
-
-    /// Make `dir` the models folder, asking first whether the model files
-    /// in the folder now go along.
-    fn move_models(self: &Rc<Self>, dir: PathBuf) {
-        let Ok(from) = self.ai.config.borrow().models_dir() else { return };
-        if dir == from {
-            return;
-        }
-        if self.app.upgrade().is_some_and(|app| !app.downloads.borrow().is_empty()) {
-            self.toast("Wait until the model downloads are done, or stop them");
-            return;
-        }
-        // A review or suggestions read their model's file, and keep its path.
-        if self.app.upgrade().is_some_and(|app| app.models_in_use.get() > 0) {
-            self.toast("Wait until the model is done writing");
-            return;
-        }
-        let files = models::files_to_move(&from);
-        if files.is_empty() {
-            self.use_models_dir(&dir);
-            return;
-        }
-        let bytes = files.iter().map(|(_, size)| size).sum();
-        let ask = adw::AlertDialog::builder()
-            .heading("Move Your Models Too?")
-            .body(format!(
-                "{} ({}) {} in {}. Moved, they keep working; left there, the app doesn't find \
-                 them any more.",
-                ui::plural(files.len(), "model file", "model files"),
-                ui::size(bytes),
-                if files.len() == 1 { "is" } else { "are" },
-                from.display()
-            ))
-            .default_response("move")
-            .close_response("cancel")
-            .build();
-        ask.add_responses(&[("cancel", "_Cancel"), ("leave", "_Leave Them"), ("move", "_Move")]);
-        ask.set_response_appearance("move", adw::ResponseAppearance::Suggested);
-        let weak = Rc::downgrade(self);
-        ask.connect_response(None, move |_, response| {
-            let Some(general) = weak.upgrade() else { return };
-            match response {
-                "leave" => general.use_models_dir(&dir),
-                "move" => general.move_files(from.clone(), dir.clone()),
-                _ => {}
-            }
-        });
-        ask.present(Some(&self.dialog));
-    }
-
-    /// Move the model files from `from` to `to`, then make it the models
-    /// folder. The page is held until then, should the dialog close meanwhile.
-    fn move_files(self: &Rc<Self>, from: PathBuf, to: PathBuf) {
-        // Until it is over, the AI page starts nothing in the old folder.
-        self.ai.moving.set(true);
-        if let Some(app) = self.app.upgrade() {
-            app.moving_models.set(true);
-        }
-        self.show_models();
-        let spinner = adw::Spinner::new();
-        self.models_row.add_prefix(&spinner);
-        let general = self.clone();
-        glib::spawn_future_local(async move {
-            let (source, target) = (from.clone(), to.clone());
-            match background(move || models::move_files(&source, &target)).await {
-                Ok(done) => match general.set_models_dir(&to, &done.moved) {
-                    Ok(()) if done.left.is_empty() => {}
-                    Ok(()) => general.toast(&format!(
-                        "{} stayed in {}: the new folder has {} of the same name",
-                        ui::plural(done.left.len(), "file", "files"),
-                        from.display(),
-                        if done.left.len() == 1 { "one" } else { "files" }
-                    )),
-                    // The settings still name the old folder: the files go back there.
-                    Err(e) => {
-                        let moved = done.moved;
-                        let _ = background(move || {
-                            models::move_back(&moved);
-                            Ok(())
-                        })
-                        .await;
-                        general.toast(&format!("Couldn't save the AI settings, so the models stay where they were: {e:#}"));
-                    }
-                },
-                Err(e) => general.toast(&format!("Couldn't move the models: {e:#}")),
-            }
-            general.models_row.remove(&spinner);
-            general.ai.moving.set(false);
-            if let Some(app) = general.app.upgrade() {
-                app.moving_models.set(false);
-            }
-            general.show_models();
-        });
-    }
-
-    /// Make `dir` the models folder, leaving the model files where they are.
-    fn use_models_dir(self: &Rc<Self>, dir: &Path) {
-        if let Err(e) = self.set_models_dir(dir, &[]) {
-            self.toast(&format!("Couldn't save the AI settings: {e:#}"));
-        }
-    }
-
-    /// Make `dir` the models folder in the AI settings, with the files
-    /// `moved` there. Nothing changes if the settings can't be saved.
-    fn set_models_dir(self: &Rc<Self>, dir: &Path, moved: &[(PathBuf, PathBuf)]) -> Result<()> {
-        self.ai.try_change(|config| config.set_models_dir(dir, moved))?;
-        // Shows the new folder here too.
-        if let Some(app) = self.app.upgrade() {
-            app.models_changed();
-        }
-        Ok(())
-    }
-}
-
 // ---------------------------------------------------------------- Steam
 
 type LoginShown = Box<dyn Fn(bool)>;
 
-/// The Steam settings and login. Its rows are put on a page by
-/// [`Steam::page`] in the preferences, and by the setup on several.
+/// The Steam settings and login. Its rows are on one page in the
+/// preferences, and on several in the setup.
 pub struct Steam {
     app: Weak<App>,
     host: Host,
@@ -647,11 +288,8 @@ impl Steam {
         Ok(steam)
     }
 
-    /// Everything on one page, for the preferences.
-    fn page(&self) -> adw::PreferencesPage {
-        let page = adw::PreferencesPage::builder().title("Steam").icon_name("network-server-symbolic").name("steam").build();
-        page.add(&self.login_group("Login"));
-
+    /// The settings finding new matches needs, and their check.
+    fn history_group(&self) -> adw::PreferencesGroup {
         let history = ui::group(
             "Match history",
             Some(
@@ -665,8 +303,7 @@ impl Steam {
             history.add(row);
         }
         history.add(&self.check_row);
-        page.add(&history);
-        page
+        history
     }
 
     /// The login name and the login, under `title`.
@@ -997,6 +634,149 @@ fn expired(saved: &SavedLoginInfo) -> bool {
     saved.expires.is_some_and(|at| crate::data::now().is_ok_and(|now| at < now))
 }
 
+// ---------------------------------------------------------------- Demos
+
+/// The folder Sync downloads demos to, and deleting the analyzed ones.
+struct Demos {
+    app: Weak<App>,
+    host: Host,
+    group: adw::PreferencesGroup,
+    size: FolderSize,
+    row: adw::ActionRow,
+    clean_button: gtk::Button,
+    /// The demos in the download folder, as last counted.
+    counted: RefCell<Option<sync::Downloaded>>,
+}
+
+impl Demos {
+    fn new(app: &Rc<App>, host: &Host) -> Rc<Demos> {
+        let (folder, size) = folder_row(host, local::fetched_demos_dir);
+        match local::fetched_demos_dir() {
+            Ok(dir) => folder.set_subtitle(&escape(&dir.display().to_string())),
+            Err(e) => folder.set_subtitle(&escape(&format!("{e:#}"))),
+        }
+        let row = adw::ActionRow::builder().title("Analyzed demos").subtitle("Counting…").build();
+        let clean_button = gtk::Button::builder().label("Clean Up…").valign(gtk::Align::Center).sensitive(false).build();
+        row.add_suffix(&clean_button);
+        let group = ui::group(
+            "Demos",
+            Some(
+                "Sync downloads your matches' demos here. A match keeps its stats and reviews \
+                 without its demo, but replaying it, watching it in CS2 and updating it when the \
+                 analysis improves need the demo.",
+            ),
+        );
+        group.add(&folder);
+        group.add(&row);
+
+        let demos = Rc::new(Demos {
+            app: Rc::downgrade(app),
+            host: host.clone(),
+            group,
+            size,
+            row,
+            clean_button,
+            counted: RefCell::default(),
+        });
+        demos.count();
+        demos.clean_button.connect_clicked(glib::clone!(
+            #[weak]
+            demos,
+            move |_| demos.ask_clean()
+        ));
+        demos
+    }
+
+    /// Count the demos in the download folder, and show them.
+    fn count(self: &Rc<Self>) {
+        self.size.show(local::fetched_demos_dir());
+        let (Some(app), Ok(dir)) = (self.app.upgrade(), local::fetched_demos_dir()) else {
+            self.row.set_subtitle("No demos folder");
+            return;
+        };
+        let db = app.db.clone();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let counted = background(move || {
+                if db.exists() {
+                    sync::Downloaded::find(&dir, &cs2_store::Store::open(&db)?)
+                } else {
+                    sync::Downloaded::find_with(&dir, &HashSet::new(), |_| Ok(false))
+                }
+            })
+            .await;
+            let Some(demos) = weak.upgrade() else { return };
+            match counted {
+                Ok(counted) => {
+                    let mut subtitle = match counted.analyzed.len() {
+                        0 => "None".to_string(),
+                        n => format!("{} · {}", ui::plural(n, "demo", "demos"), ui::size(counted.analyzed_size())),
+                    };
+                    if counted.unanalyzed > 0 {
+                        let kept = if counted.unanalyzed == 1 { "is kept" } else { "are kept" };
+                        subtitle.push_str(&format!(" · {} not analyzed yet {kept}", counted.unanalyzed));
+                    }
+                    demos.row.set_subtitle(&escape(&subtitle));
+                    demos.clean_button.set_sensitive(!counted.analyzed.is_empty());
+                    demos.counted.replace(Some(counted));
+                }
+                Err(e) => demos.row.set_subtitle(&escape(&format!("Couldn't count them: {e:#}"))),
+            }
+        });
+    }
+
+    fn ask_clean(self: &Rc<Self>) {
+        let (count, bytes) = match &*self.counted.borrow() {
+            Some(counted) if !counted.analyzed.is_empty() => (counted.analyzed.len(), counted.analyzed_size()),
+            _ => return,
+        };
+        let body = format!(
+            "This deletes {} and frees {}. Their matches stay in your history, but can't be \
+             replayed, watched in CS2 or updated any more. Valve keeps demos for a few weeks \
+             only, so older ones can't be downloaded again.",
+            ui::plural(count, "demo", "demos"),
+            ui::size(bytes)
+        );
+        let ask = delete_dialog("Delete the Analyzed Demos?", &body);
+        ask.connect_response(
+            Some("delete"),
+            glib::clone!(
+                #[weak(rename_to = demos)]
+                self,
+                move |_, _| demos.clean()
+            ),
+        );
+        ask.present(Some(&self.host.dialog));
+    }
+
+    /// Delete the analyzed demos as last counted. This is held until then,
+    /// should the dialog close meanwhile: the window says how it went.
+    fn clean(self: &Rc<Self>) {
+        let Some(app) = self.app.upgrade() else { return };
+        // A sync may be analyzing one of them right now.
+        if app.syncing() {
+            self.host.say("Wait until the sync is done");
+            return;
+        }
+        let Some(counted) = self.counted.take() else { return };
+        self.clean_button.set_sensitive(false);
+        self.row.set_subtitle("Deleting…");
+        let demos = self.clone();
+        glib::spawn_future_local(async move {
+            let deleted = background(move || sync::remove_demos(&counted.analyzed)).await;
+            match deleted {
+                Ok((count, bytes)) => demos.host.say(&format!("Deleted {}, freeing {}", ui::plural(count, "demo", "demos"), ui::size(bytes))),
+                Err(e) => demos.host.say(&format!("Couldn't delete them all: {e:#}")),
+            }
+            demos.count();
+            // Replays are no longer offered for those matches.
+            if let Some(app) = demos.app.upgrade() {
+                app.invalidate();
+            }
+        });
+    }
+}
+
 // ---------------------------------------------------------------- AI models
 
 /// A model file's test: running, or what it found.
@@ -1011,7 +791,7 @@ pub struct AiPage {
     app: Weak<App>,
     host: Host,
     pub page: adw::PreferencesPage,
-    /// Show the settings and your own model files too.
+    /// Show the settings, your own model files and the models folder too.
     everything: bool,
     groups: RefCell<Vec<adw::PreferencesGroup>>,
     /// The AI settings as last read or saved.
@@ -1023,9 +803,6 @@ pub struct AiPage {
     expanded: RefCell<HashSet<PathBuf>>,
     /// While a page is rebuilt, its combo rows report a selection: not a change.
     filling: Cell<bool>,
-    /// The models are being moved to another folder (on the General page):
-    /// nothing is downloaded, deleted or tested until they are there.
-    moving: Cell<bool>,
 }
 
 impl AiPage {
@@ -1055,9 +832,19 @@ impl AiPage {
             tests: RefCell::default(),
             expanded: RefCell::default(),
             filling: Cell::new(false),
-            moving: Cell::new(false),
         });
         ai.fill();
+        // A download or a move started by an earlier dialog may end now; a
+        // move changes the settings too.
+        let weak = Rc::downgrade(&ai);
+        app.on_models_changed(move || {
+            let Some(ai) = weak.upgrade() else { return false };
+            if let (None, Ok(config)) = (&ai.unreadable, ai::Config::load()) {
+                ai.config.replace(config);
+            }
+            ai.fill_later();
+            true
+        });
         // Looked up once a run: `nvidia-smi` takes a moment.
         if app.gpu.get().is_none() {
             let (weak_app, weak) = (Rc::downgrade(app), Rc::downgrade(&ai));
@@ -1076,10 +863,6 @@ impl AiPage {
     /// The graphics card: `None` until looked up, then the card if there is one.
     fn gpu(&self) -> Option<Option<Gpu>> {
         self.app.upgrade()?.gpu.get().cloned()
-    }
-
-    fn toast(&self, text: &str) {
-        self.host.say(text);
     }
 
     /// Build the page from what is installed and set now.
@@ -1103,7 +886,13 @@ impl AiPage {
             // Nothing to download for a build that can't run it.
             Ok(_) if !self.everything && !CAN_RUN_MODELS => vec![self.computer()],
             Ok(dir) if !self.everything => vec![self.computer(), self.suggested(&dir)],
-            Ok(dir) => vec![self.computer(), self.defaults(&config, &dir), self.suggested(&dir), self.own(&config, &dir)],
+            Ok(dir) => vec![
+                self.computer(),
+                self.defaults(&config, &dir),
+                self.suggested(&dir),
+                self.folder(&config, &dir),
+                self.own(&config, &dir),
+            ],
             Err(e) => {
                 let group = ui::group("AI models", None);
                 group.add(&adw::ActionRow::builder().title(escape(&format!("{e:#}")).as_str()).build());
@@ -1193,23 +982,9 @@ impl AiPage {
         }
         edit(&mut self.config.borrow_mut());
         if let Err(e) = self.config.borrow().save() {
-            self.toast(&format!("Couldn't save: {e:#}"));
+            self.host.say(&format!("Couldn't save: {e:#}"));
         }
         self.fill_later();
-    }
-
-    /// Change the AI settings only if the change can be saved, and show the
-    /// page again: for a change that mustn't be shown without being kept.
-    fn try_change(self: &Rc<Self>, edit: impl FnOnce(&mut ai::Config)) -> Result<()> {
-        if let Some(why) = &self.unreadable {
-            anyhow::bail!("{why}");
-        }
-        let mut config = self.config.borrow().clone();
-        edit(&mut config);
-        config.save()?;
-        self.config.replace(config);
-        self.fill_later();
-        Ok(())
     }
 
     /// Rebuild the page once the handler running now (a combo row's own, say) is done.
@@ -1222,12 +997,19 @@ impl AiPage {
         });
     }
 
+    /// Whether the models are being moved to another folder: nothing is
+    /// downloaded, deleted or tested until they are there.
+    fn moving(&self) -> bool {
+        self.app.upgrade().is_some_and(|app| app.moving_models.get())
+    }
+
     /// Whether the models are being moved, saying so if they are.
     fn busy_moving(&self) -> bool {
-        if self.moving.get() {
-            self.toast("Wait until the models are moved");
+        let moving = self.moving();
+        if moving {
+            self.host.say("Wait until the models are moved");
         }
-        self.moving.get()
+        moving
     }
 
     fn suggested(self: &Rc<Self>, dir: &Path) -> adw::PreferencesGroup {
@@ -1300,21 +1082,18 @@ impl AiPage {
             bar.set_text(Some(&format!("{what} {:.0}%", 100.0 * done as f64 / model.size as f64)));
         };
         update();
-        let (weak, weak_ai) = (row.downgrade(), Rc::downgrade(self));
+        let (weak, weak_app) = (row.downgrade(), self.app.clone());
         glib::timeout_add_local(Duration::from_millis(250), move || {
             // Stops when the page is rebuilt or the dialog closes.
             if weak.upgrade().filter(|row| row.root().is_some()).is_none() {
                 return glib::ControlFlow::Break;
             }
-            let Some(ai) = weak_ai.upgrade() else { return glib::ControlFlow::Break };
-            let running = ai.app.upgrade().is_some_and(|app| app.downloads.borrow().contains_key(model.name));
-            if running {
-                update();
-                return glib::ControlFlow::Continue;
+            let running = weak_app.upgrade().is_some_and(|app| app.downloads.borrow().contains_key(model.name));
+            if !running {
+                return glib::ControlFlow::Break;
             }
-            // Over, and whoever started it (an earlier dialog) can't say so here.
-            ai.fill();
-            glib::ControlFlow::Break
+            update();
+            glib::ControlFlow::Continue
         });
     }
 
@@ -1346,12 +1125,8 @@ impl AiPage {
                 Err(_) if download.cancel.load(Ordering::Relaxed) => format!("Stopped downloading {}", model.title),
                 Err(e) => format!("Couldn't download {}: {e:#}", model.title),
             };
-            // In the dialog if it is still open, else in the window.
-            match weak.upgrade().filter(|ai| ai.page.root().is_some()) {
-                Some(ai) => {
-                    ai.toast(&said);
-                    ai.fill();
-                }
+            match weak.upgrade() {
+                Some(ai) => ai.host.say(&said),
                 None => app.toast(&said),
             }
             app.models_changed();
@@ -1369,7 +1144,7 @@ impl AiPage {
             let Some(ai) = weak.upgrade() else { return };
             let dir = ai.config.borrow().models_dir();
             if let Err(e) = dir.and_then(|dir| models::remove(&dir, model)) {
-                ai.toast(&format!("Couldn't delete it: {e:#}"));
+                ai.host.say(&format!("Couldn't delete it: {e:#}"));
                 ai.fill();
                 return;
             }
@@ -1415,12 +1190,16 @@ impl AiPage {
         if self.busy_moving() {
             return;
         }
+        // The models stay where they are until the test is over, even if the
+        // dialog closes meanwhile.
+        let Some(in_use) = self.app.upgrade().and_then(|app| app.use_model().ok()) else { return };
         self.tests.borrow_mut().insert(path.clone(), Test::Running);
         self.fill();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let file = path.clone();
             let result = background(move || models::test(&file)).await;
+            drop(in_use);
             let Some(ai) = weak.upgrade() else { return };
             let found = result.map(|t| format!("Works: {}", t.summary())).map_err(|e| format!("{e:#}"));
             ai.tests.borrow_mut().insert(path, Test::Done(found));
@@ -1530,6 +1309,177 @@ impl AiPage {
                 ai.test(path);
             }
         });
+    }
+
+    fn folder(self: &Rc<Self>, config: &ai::Config, dir: &Path) -> adw::PreferencesGroup {
+        let group = ui::group(
+            "Models folder",
+            Some("Models are downloaded here, and model files you put here are found by themselves."),
+        );
+        let path = dir.to_path_buf();
+        let (row, size) = folder_row(&self.host, move || Ok(path.clone()));
+        let moving = self.moving();
+        if moving {
+            row.set_subtitle("Moving the models…");
+            row.add_prefix(&adw::Spinner::new());
+        } else {
+            let default = if config.models_dir.is_none() { " (the default)" } else { "" };
+            row.set_subtitle(&escape(&format!("{}{default}", dir.display())));
+            size.show(Ok(dir.to_path_buf()));
+        }
+        if config.models_dir.is_some() {
+            let reset = ui::icon_button("edit-undo-symbolic", "Use the Default Folder");
+            reset.set_sensitive(!moving);
+            let weak = Rc::downgrade(self);
+            reset.connect_clicked(move |_| {
+                if let (Some(ai), Ok(dir)) = (weak.upgrade(), local::default_models_dir()) {
+                    ai.move_models(dir);
+                }
+            });
+            row.add_suffix(&reset);
+        }
+        let change = gtk::Button::builder().label("Change…").valign(gtk::Align::Center).sensitive(!moving).build();
+        let weak = Rc::downgrade(self);
+        change.connect_clicked(move |_| {
+            if let Some(ai) = weak.upgrade() {
+                ai.pick_models_dir();
+            }
+        });
+        row.add_suffix(&change);
+        group.add(&row);
+        group
+    }
+
+    fn pick_models_dir(self: &Rc<Self>) {
+        let chooser = gtk::FileDialog::builder().title("Choose the Models Folder").modal(true).build();
+        if let Ok(dir) = self.config.borrow().models_dir()
+            && dir.is_dir()
+        {
+            chooser.set_initial_folder(Some(&gio::File::for_path(dir)));
+        }
+        let window = self.host.dialog.root().and_downcast::<gtk::Window>();
+        let weak = Rc::downgrade(self);
+        chooser.select_folder(window.as_ref(), gio::Cancellable::NONE, move |folder| {
+            if let (Some(ai), Ok(Some(dir))) = (weak.upgrade(), folder.map(|f| f.path())) {
+                ai.move_models(dir);
+            }
+        });
+    }
+
+    /// Make `dir` the models folder, asking first whether the model files
+    /// in the folder now go along.
+    fn move_models(self: &Rc<Self>, dir: PathBuf) {
+        let Ok(from) = self.config.borrow().models_dir() else { return };
+        if dir == from {
+            return;
+        }
+        if self.app.upgrade().is_some_and(|app| !app.downloads.borrow().is_empty()) {
+            self.host.say("Wait until the model downloads are done, or stop them");
+            return;
+        }
+        // A review, suggestions or a test read their model's file, and keep its path.
+        if self.app.upgrade().is_some_and(|app| app.models_in_use.get() > 0) {
+            self.host.say("Wait until the model is done writing or being tested");
+            return;
+        }
+        let files = models::files_to_move(&from);
+        if files.is_empty() {
+            self.use_models_dir(&dir);
+            return;
+        }
+        let bytes = files.iter().map(|(_, size)| size).sum();
+        let ask = adw::AlertDialog::builder()
+            .heading("Move Your Models Too?")
+            .body(format!(
+                "{} ({}) {} in {}. Moved, they keep working; left there, the app doesn't find \
+                 them any more.",
+                ui::plural(files.len(), "model file", "model files"),
+                ui::size(bytes),
+                if files.len() == 1 { "is" } else { "are" },
+                from.display()
+            ))
+            .default_response("move")
+            .close_response("cancel")
+            .build();
+        ask.add_responses(&[("cancel", "_Cancel"), ("leave", "_Leave Them"), ("move", "_Move")]);
+        ask.set_response_appearance("move", adw::ResponseAppearance::Suggested);
+        let weak = Rc::downgrade(self);
+        ask.connect_response(None, move |_, response| {
+            let Some(ai) = weak.upgrade() else { return };
+            match response {
+                "leave" => ai.use_models_dir(&dir),
+                "move" => ai.move_files(from.clone(), dir.clone()),
+                _ => {}
+            }
+        });
+        ask.present(Some(&self.host.dialog));
+    }
+
+    /// Move the model files from `from` to `to`, then make it the models
+    /// folder. The page is held until then, should the dialog close meanwhile.
+    fn move_files(self: &Rc<Self>, from: PathBuf, to: PathBuf) {
+        // Until it is over, nothing is started in the old folder.
+        if let Some(app) = self.app.upgrade() {
+            app.moving_models.set(true);
+        }
+        self.fill();
+        let ai = self.clone();
+        glib::spawn_future_local(async move {
+            let (source, target) = (from.clone(), to.clone());
+            match background(move || models::move_files(&source, &target)).await {
+                Ok(done) => match ai.set_models_dir(&to, &done.moved) {
+                    Ok(()) if done.left.is_empty() => {}
+                    Ok(()) => ai.host.say(&format!(
+                        "{} stayed in {}: the new folder has {} of the same name",
+                        ui::plural(done.left.len(), "file", "files"),
+                        from.display(),
+                        if done.left.len() == 1 { "one" } else { "files" }
+                    )),
+                    // The settings still name the old folder: the files go back there.
+                    Err(e) => {
+                        let moved = done.moved;
+                        let _ = background(move || {
+                            models::move_back(&moved);
+                            Ok(())
+                        })
+                        .await;
+                        ai.host.say(&format!("Couldn't save the AI settings, so the models stay where they were: {e:#}"));
+                    }
+                },
+                Err(e) => ai.host.say(&format!("Couldn't move the models: {e:#}")),
+            }
+            if let Some(app) = ai.app.upgrade() {
+                app.moving_models.set(false);
+                app.models_changed();
+            }
+        });
+    }
+
+    /// Make `dir` the models folder, leaving the model files where they are.
+    fn use_models_dir(self: &Rc<Self>, dir: &Path) {
+        match self.set_models_dir(dir, &[]) {
+            Ok(()) => {
+                if let Some(app) = self.app.upgrade() {
+                    app.models_changed();
+                }
+            }
+            Err(e) => self.host.say(&format!("Couldn't save the AI settings: {e:#}")),
+        }
+    }
+
+    /// Make `dir` the models folder in the AI settings, with the files
+    /// `moved` there. Nothing changes if the settings can't be saved. They
+    /// are read again first: preferences opened during a move may have
+    /// changed them. The caller says that the models changed.
+    fn set_models_dir(&self, dir: &Path, moved: &[(PathBuf, PathBuf)]) -> Result<()> {
+        if let Some(why) = &self.unreadable {
+            anyhow::bail!("{why}");
+        }
+        let mut config = ai::Config::load()?;
+        config.set_models_dir(dir, moved);
+        config.save()?;
+        self.config.replace(config);
+        Ok(())
     }
 }
 

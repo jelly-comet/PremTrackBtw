@@ -29,47 +29,6 @@ pub struct Settings {
     /// The setup was finished, or there were matches already: it isn't
     /// offered again until there is a new database.
     pub setup_done: bool,
-    /// Light or dark, or as the system has it.
-    pub style: Style,
-}
-
-/// The app's look: as the system has it, or always light or dark.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Style {
-    #[default]
-    System,
-    Light,
-    Dark,
-}
-
-impl Style {
-    pub const ALL: [Style; 3] = [Style::System, Style::Light, Style::Dark];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Style::System => "system",
-            Style::Light => "light",
-            Style::Dark => "dark",
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Style::System => "System",
-            Style::Light => "Light",
-            Style::Dark => "Dark",
-        }
-    }
-
-    /// Show the app in this style.
-    pub fn apply(self) {
-        adw::StyleManager::default().set_color_scheme(match self {
-            Style::System => adw::ColorScheme::Default,
-            Style::Light => adw::ColorScheme::ForceLight,
-            Style::Dark => adw::ColorScheme::ForceDark,
-        });
-    }
 }
 
 impl Default for Settings {
@@ -85,7 +44,6 @@ impl Default for Settings {
             weapons_sprays: Vec::new(),
             told_about_faceit_demos: false,
             setup_done: false,
-            style: Style::default(),
         }
     }
 }
