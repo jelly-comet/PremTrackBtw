@@ -29,4 +29,5 @@ cp -a %{stage}/. %{buildroot}/usr/
 /usr/share/applications/io.github.PremTrackBtw.desktop
 /usr/share/icons/hicolor/scalable/apps/io.github.PremTrackBtw.svg
 /usr/share/icons/hicolor/symbolic/apps/io.github.PremTrackBtw-symbolic.svg
+%license /usr/share/licenses/prem-track-btw/LICENSE
 /usr/share/metainfo/io.github.PremTrackBtw.metainfo.xml

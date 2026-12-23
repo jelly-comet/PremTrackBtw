@@ -46,6 +46,8 @@ cp -r "$root"/share/icons/{Adwaita,hicolor} "$out/share/icons/"
 own "$root/share/icons/Adwaita/index.theme"
 own "$root/bin/librsvg-2-2.dll"
 
+mkdir -p "$out/share/licenses/prem-track-btw"
+cp "$repo/LICENSE" "$out/share/licenses/prem-track-btw/"
 # The licences of what is bundled ask to be passed on with it.
 for package in "${!packages[@]}"; do
   licence="$root/share/licenses/${package#mingw-w64-ucrt-x86_64-}"

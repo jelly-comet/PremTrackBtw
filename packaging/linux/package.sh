@@ -36,6 +36,7 @@ make_stage() {
   install -Dm644 "$data/$app_id.desktop" "$stage/share/applications/$app_id.desktop"
   install -Dm644 "$data/icons/scalable/apps/$app_id.svg" "$stage/$icons/scalable/apps/$app_id.svg"
   install -Dm644 "$data/icons/symbolic/apps/$app_id-symbolic.svg" "$stage/$icons/symbolic/apps/$app_id-symbolic.svg"
+  install -Dm644 "$repo/LICENSE" "$stage/share/licenses/$name/LICENSE"
   mkdir -p "$stage/share/metainfo"
   sed "s/@VERSION@/$version/; s/@DATE@/$(date -u +%F)/" "$here/$app_id.metainfo.xml" \
     > "$stage/share/metainfo/$app_id.metainfo.xml"
@@ -56,6 +57,10 @@ pack_deb() {
   rm -rf "${work:?}/deb"
   mkdir -p "$root/usr" "$root/DEBIAN" "$work/deb/debian"
   cp -a "$stage/." "$root/usr/"
+  # Where Debian keeps licences.
+  mkdir -p "$root/usr/share/doc/$name"
+  mv "$root/usr/share/licenses/$name/LICENSE" "$root/usr/share/doc/$name/copyright"
+  rm -r "${root:?}/usr/share/licenses"
   # dpkg-shlibdeps finds the libraries' packages and the versions needed; it
   # wants to run beside a debian/control.
   printf 'Source: %s\n\nPackage: %s\nArchitecture: amd64\n' "$name" "$name" > "$work/deb/debian/control"

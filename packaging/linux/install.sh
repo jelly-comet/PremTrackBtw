@@ -30,6 +30,7 @@ files=(
   "share/applications/$app_id.desktop"
   "share/icons/hicolor/scalable/apps/$app_id.svg"
   "share/icons/hicolor/symbolic/apps/$app_id-symbolic.svg"
+  share/licenses/prem-track-btw/LICENSE
   "share/metainfo/$app_id.metainfo.xml"
 )
 

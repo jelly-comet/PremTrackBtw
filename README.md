@@ -561,3 +561,7 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 4. ~~Fetch new matchmaking demos automatically~~ (run by hand; a timer can come later)
 5. ~~Import FACEIT demos to build baselines per skill level~~ (removed again: comparisons use the players in your own matches; demos unpacked to `~/.local/share/prem-track-btw/faceit` can be deleted)
 6. ~~Dashboard~~ (now the `prem-track-gui` desktop app)
+
+## License
+
+MIT, see [LICENSE](LICENSE).
