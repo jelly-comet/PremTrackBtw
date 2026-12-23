@@ -86,6 +86,7 @@ jobs:
         run: |
           export VULKAN_SDK="$(cygpath -m /ucrt64)" LIBCLANG_PATH="$(cygpath -m /ucrt64/bin)"
           export CMAKE_GENERATOR=Ninja
+          export CMAKE_PROJECT_ggml_INCLUDE="$(cygpath -m "$PWD/packaging/windows/ggml-names.cmake")"
           # llama.cpp's folders are nested too deep for Windows' path limit elsewhere.
           export CARGO_TARGET_DIR=C:/t
           cargo build --release --locked -p prem-track-btw -p prem-track-gui
