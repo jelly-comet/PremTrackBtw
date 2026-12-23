@@ -1,0 +1,11 @@
+#!/bin/sh
+# Starts the app from the AppImage, or with `cli` first the prem-track-btw command:
+#   PremTrackBtw-x86_64.AppImage cli analyze match.dem
+here="$(dirname "$(readlink -f "$0")")"
+if [ "${1:-}" = cli ]; then
+  shift
+  exec "$here/usr/bin/prem-track-btw" "$@"
+fi
+export XDG_DATA_DIRS="$here/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export GDK_PIXBUF_MODULE_FILE="$here/usr/lib/loaders.cache"
+exec "$here/usr/bin/prem-track-gui" "$@"

@@ -57,15 +57,38 @@ fn libraries_in_vdf(text: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether the app runs in its Flatpak's sandbox, which hides the computer's
+/// processes and programs.
+fn in_flatpak() -> bool {
+    cfg!(target_os = "linux") && Path::new("/.flatpak-info").exists()
+}
+
+/// A command run on the computer itself, outside the sandbox if there is one.
+fn host_command(program: &str) -> std::process::Command {
+    if !in_flatpak() {
+        return std::process::Command::new(program);
+    }
+    let mut command = std::process::Command::new("flatpak-spawn");
+    command.args(["--host", program]);
+    command
+}
+
 /// Whether CS2 is running on this machine.
 #[cfg(not(windows))]
 pub fn cs2_running() -> bool {
+    if in_flatpak() {
+        // It fails on the processes of other users, and still lists the rest.
+        let programs = host_command("sh").args(["-c", "readlink /proc/[0-9]*/exe"]).output();
+        return programs.is_ok_and(|out| String::from_utf8_lossy(&out.stdout).lines().any(|exe| is_cs2(Path::new(exe))));
+    }
     let Ok(procs) = std::fs::read_dir("/proc") else { return false };
-    procs.filter_map(|p| p.ok()).any(|p| {
-        std::fs::read_link(p.path().join("exe")).is_ok_and(|exe| {
-            exe.file_name().is_some_and(|n| n == "cs2") && exe.to_string_lossy().contains("Counter-Strike")
-        })
-    })
+    procs.filter_map(|p| p.ok()).any(|p| std::fs::read_link(p.path().join("exe")).is_ok_and(|exe| is_cs2(&exe)))
+}
+
+/// Whether `exe`, a running program, is CS2.
+#[cfg(not(windows))]
+fn is_cs2(exe: &Path) -> bool {
+    exe.file_name().is_some_and(|n| n == "cs2") && exe.to_string_lossy().contains("Counter-Strike")
 }
 
 /// Whether CS2 is running on this machine.
@@ -269,7 +292,7 @@ impl Gpu {
 /// NVIDIA cards through `nvidia-smi`, others as [`system_gpus`] finds them.
 pub fn gpu() -> Option<Gpu> {
     let mut found = Vec::new();
-    let mut nvidia_smi = std::process::Command::new("nvidia-smi");
+    let mut nvidia_smi = host_command("nvidia-smi");
     nvidia_smi.args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]);
     // Without this, the app would flash a console window.
     #[cfg(windows)]
@@ -453,6 +476,15 @@ fn steamids_in_vdf(text: &str) -> Result<String, ()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn cs2_is_known_by_its_program() {
+        let linux = "/mnt/games/steamapps/common/Counter-Strike Global Offensive/game/bin/linuxsteamrt64/cs2";
+        assert!(is_cs2(Path::new(linux)));
+        assert!(!is_cs2(Path::new("/usr/bin/cs2")));
+        assert!(!is_cs2(Path::new("/mnt/Counter-Strike Global Offensive/game/cs2.sh")));
+    }
 
     #[test]
     fn folder_size_counts_files_at_any_depth() -> Result<()> {
