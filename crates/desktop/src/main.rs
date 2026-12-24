@@ -74,6 +74,14 @@ fn main() -> anyhow::Result<()> {
             ..TitleBar::window_options()
         };
         let state = cx.new(|cx| State::new(db, settings, cx));
+        // The page and the window's size: the title bar's button closes the
+        // window without asking, so there is no earlier moment for all ways.
+        let closing = state.clone();
+        cx.on_app_quit(move |cx| {
+            closing.read(cx).settings.save();
+            async {}
+        })
+        .detach();
         // On the app: they work wherever the focus is.
         let shared = state.clone();
         cx.on_action(move |_: &Sync, cx| shared.update(cx, |state, cx| state.sync(cx)));

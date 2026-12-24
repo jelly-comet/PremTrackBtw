@@ -94,7 +94,7 @@ pub struct Shell {
     /// Whose matches the open pages show.
     player: Option<u64>,
     focus: FocusHandle,
-    _events: [Subscription; 2],
+    _events: [Subscription; 3],
 }
 
 
@@ -104,16 +104,14 @@ impl Shell {
             cx.subscribe_in(&state, window, |shell, _, event, window, cx| shell.on(event, window, cx)),
             // A sync gets further.
             cx.observe(&state, |_, _, cx| cx.notify()),
+            // Saved as the app quits. A maximized window keeps the size it had before.
+            cx.observe_window_bounds(window, |shell, window, cx| {
+                let size = window.inner_window_bounds().get_bounds().size;
+                shell.state.update(cx, |state, _| {
+                    (state.settings.width, state.settings.height) = (size.width.as_f32() as i32, size.height.as_f32() as i32);
+                });
+            }),
         ];
-        let saving = state.clone();
-        window.on_window_should_close(cx, move |window, cx| {
-            let size = window.viewport_size();
-            saving.update(cx, |state, _| {
-                (state.settings.width, state.settings.height) = (size.width.as_f32() as i32, size.height.as_f32() as i32);
-                state.settings.save();
-            });
-            true
-        });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let tab = find(&state.read(cx).settings.tab);
