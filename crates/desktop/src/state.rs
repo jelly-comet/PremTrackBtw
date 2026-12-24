@@ -96,8 +96,28 @@ impl State {
         cx.emit(Event::Reloaded);
     }
 
+    /// Change a setting nothing else goes by, and save it.
+    pub fn remember(&mut self, change: impl FnOnce(&mut Settings)) {
+        change(&mut self.settings);
+        self.settings.save();
+    }
+
+    /// Change something of your account in the database, then have everything
+    /// read again. A failure shows as a toast.
+    pub fn write(&self, cx: &mut Context<Self>, f: impl FnOnce(&std::path::Path, u64) -> Result<()> + Send + 'static) {
+        let written = self.mine(cx, f);
+        cx.spawn(async move |state, cx| {
+            let written = written.await;
+            let _ = state.update(cx, |state, cx| match written {
+                Ok(_) => state.reload(cx),
+                Err(Failed(why)) => cx.emit(Event::Toast(why)),
+            });
+        })
+        .detach();
+    }
+
     /// A read about your account, or an error saying where to enter it.
-    fn read<T: Send + Sync + 'static>(&self, cx: &App, f: impl FnOnce(&std::path::Path, u64) -> Result<T> + Send + 'static) -> Reading<T> {
+    pub fn mine<T: Send + Sync + 'static>(&self, cx: &App, f: impl FnOnce(&std::path::Path, u64) -> Result<T> + Send + 'static) -> Reading<T> {
         let (db, player) = (self.db.clone(), self.player);
         background(cx, move || {
             let player = player.ok_or_else(|| {
@@ -111,7 +131,7 @@ impl State {
     /// Your matches.
     pub fn summary(&mut self, cx: &App) -> Reading<Summary> {
         if self.summary.is_none() {
-            self.summary = Some(self.read(cx, data::summary));
+            self.summary = Some(self.mine(cx, data::summary));
         }
         self.summary.clone().expect("just set")
     }
@@ -121,7 +141,7 @@ impl State {
         if let Some(reading) = self.skills.get(&last) {
             return reading.clone();
         }
-        let reading = self.read(cx, move |db, player| data::skills(db, player, last));
+        let reading = self.mine(cx, move |db, player| data::skills(db, player, last));
         self.skills.insert(last, reading.clone());
         reading
     }
@@ -129,7 +149,7 @@ impl State {
     /// The other players in your matches.
     pub fn reference(&mut self, cx: &App) -> Reading<Group> {
         if self.reference.is_none() {
-            self.reference = Some(self.read(cx, data::reference));
+            self.reference = Some(self.mine(cx, data::reference));
         }
         self.reference.clone().expect("just set")
     }

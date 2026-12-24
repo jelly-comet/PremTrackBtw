@@ -5,12 +5,12 @@ use cs2_analysis::rank::{Rank, Standing};
 use cs2_analysis::trends::{Better, Metric, Unit};
 use cs2_analysis::{Insight, MatchResult, Verdict};
 pub use cs2_view::format::*;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, IconName};
+use gpui_kit::component::{Icon, IconName, WindowExt as _};
 
 use crate::prelude::*;
 
@@ -151,6 +151,82 @@ pub fn row(title: impl IntoElement, subtitle: Option<SharedString>, end: impl In
         .child(v_flex().flex_1().min_w_0().text_sm().child(title).children(subtitle.map(|s| caption(s, cx))))
         .child(div().flex_none().child(end))
         .into_any_element()
+}
+
+/// A number of a row: what it is, itself, and when a narrow list drops it: 1
+/// goes first, 0 always stays.
+pub struct Number {
+    name: SharedString,
+    value: String,
+    drop: usize,
+}
+
+impl Number {
+    pub fn new(name: impl Into<SharedString>, value: String, drop: usize) -> Self {
+        Number { name: name.into(), value, drop }
+    }
+}
+
+/// How wide a number of a row is, and what stays for the row's title.
+const NUMBER: f32 = 76.;
+const NUMBER_TITLE: f32 = 190.;
+
+/// The numbers that fit in a row `width` wide, by index.
+fn numbers_fitting(numbers: &[Number], width: f32) -> Vec<usize> {
+    let mut shown: Vec<usize> = (0..numbers.len()).collect();
+    for drop in 1..=numbers.iter().map(|n| n.drop).max().unwrap_or(0) {
+        if NUMBER_TITLE + shown.len() as f32 * NUMBER <= width {
+            break;
+        }
+        shown.retain(|&i| numbers[i].drop != drop);
+    }
+    shown
+}
+
+/// A title over a dim line, then numbers over their names, in columns that
+/// line up from row to row.
+pub fn number_row(title: impl Into<SharedString>, about: impl Into<SharedString>, numbers: Vec<Number>, width: Pixels, cx: &App) -> AnyElement {
+    let shown = numbers_fitting(&numbers, width.as_f32());
+    let columns = numbers.into_iter().enumerate().filter(|(i, _)| shown.contains(i)).map(|(_, n)| {
+        v_flex()
+            .flex_none()
+            .w(px(NUMBER))
+            .items_end()
+            .child(div().text_sm().font_semibold().font_features(tnum()).child(n.value))
+            .child(caption(n.name, cx).whitespace_nowrap())
+    });
+    h_flex()
+        .px_4()
+        .py_2()
+        .child(v_flex().flex_1().min_w_0().child(div().text_sm().child(title.into())).child(caption(about, cx)))
+        .children(columns)
+        .into_any_element()
+}
+
+/// Ask before doing something: `ok` names what is done, in red if it `deletes`.
+pub fn confirm(
+    title: impl Into<SharedString>,
+    about: impl Into<SharedString>,
+    ok: &'static str,
+    deletes: bool,
+    window: &mut Window,
+    cx: &mut App,
+    act: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    let (title, about, act) = (title.into(), about.into(), std::rc::Rc::new(act));
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let act = act.clone();
+        alert
+            .title(title.clone())
+            .description(about.clone())
+            .show_cancel(true)
+            .ok_text(ok)
+            .ok_variant(if deletes { ButtonVariant::Danger } else { ButtonVariant::Primary })
+            .on_ok(move |_, window, cx| {
+                act(window, cx);
+                true
+            })
+    });
 }
 
 /// A button over the whole width of what it opens, as a flat link.
@@ -332,4 +408,19 @@ pub fn insights<'a>(list: impl IntoIterator<Item = &'a Insight>, empty: &'static
         rows.push(div().px_4().py_3().child(dim(empty, cx)).into_any_element());
     }
     boxed(rows, cx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // GPUI has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_narrow_row_drops_numbers_in_their_order() {
+        let numbers: Vec<Number> = [0, 2, 1, 1].map(|drop| Number::new("", String::new(), drop)).into();
+        assert_eq!(numbers_fitting(&numbers, 1000.0), [0, 1, 2, 3]);
+        assert_eq!(numbers_fitting(&numbers, NUMBER_TITLE + 3.0 * NUMBER), [0, 1]);
+        assert_eq!(numbers_fitting(&numbers, 0.0), [0]);
+    }
 }

@@ -41,7 +41,7 @@ the repository is public).
 - [x] 2. Overview, Matches
 - [ ] 3. Match page: scoreboards and player breakdown
 - [ ] 4. Impact, Aim, Utility with trend charts; Compare; Economy
-- [ ] 5. Weapons with recoil plots, Crosshair, Gear
+- [x] 5. Weapons with recoil plots, Crosshair, Gear
 - [ ] 6. Maps with heatmaps
 - [ ] 7. Replay
 - [ ] 8. AI: match review, round explanations, Report, Ask, Profile

@@ -1,12 +1,16 @@
 //! The sidebar's pages, and the match page over them.
 
 mod compare;
+mod crosshair;
+mod economy;
+mod gear;
 pub mod match_detail;
 mod matches;
 mod overview;
 mod skills;
+mod weapons;
 
-use cs2_view::data::{MatchRow, metric};
+use cs2_view::data::{MatchRow, Missing, Played, metric};
 use cs2_view::format::{date, fmt, map_name, plural};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::tab::TabBar;
@@ -31,6 +35,10 @@ pub fn open(tab: &'static Tab, state: &Entity<State>, window: &mut Window, cx: &
         "impact" => cx.new(|cx| skills::Skills::new(state, skills::Page::Impact, cx)).into(),
         "aim" => cx.new(|cx| skills::Skills::new(state, skills::Page::Aim, cx)).into(),
         "utility" => cx.new(|cx| skills::Skills::new(state, skills::Page::Utility, cx)).into(),
+        "economy" => cx.new(|cx| economy::Economy::new(state, cx)).into(),
+        "weapons" => cx.new(|cx| weapons::Weapons::new(state, cx)).into(),
+        "crosshair" => cx.new(|cx| crosshair::Crosshair::new(state, cx)).into(),
+        "gear" => cx.new(|cx| gear::GearPage::new(state, cx)).into(),
         "compare" => cx.new(|cx| compare::Compare::new(state, cx)).into(),
         _ => cx.new(|_| NotYet(tab.title)).into(),
     }
@@ -175,4 +183,77 @@ fn match_row(row: &MatchRow, state: &Entity<State>, width: Pixels, cx: &App) -> 
 /// "10 matches", for headings about your last ones.
 fn matches(n: usize) -> String {
     plural(n, "match", "matches")
+}
+
+/// What a page says about matches saved before what it shows was recorded:
+/// those a sync reads again, and those whose demo is gone.
+fn missing(missing: Missing, what: &str, cx: &App) -> Option<Div> {
+    let mut lines = Vec::new();
+    if missing.readable > 0 {
+        lines.push(format!("{} without {what}: saved before it was recorded. A sync reads their demos again.", matches(missing.readable)));
+    }
+    if missing.lost > 0 {
+        let count = plural(missing.lost, "match is", "matches are");
+        lines.push(format!("{count} without {what}: saved before it was recorded, and the demo is gone or can't be read again."));
+    }
+    (!lines.is_empty()).then(|| v_flex().children(lines.into_iter().map(|line| ui::caption(line, cx))))
+}
+
+/// The numbers of what you aim with, a crosshair or a mouse, beside its win rate.
+const AIM_TILES: [&str; 6] = ["rating", "hs_kills", "kd", "adr", "spray_accuracy", "crosshair"];
+
+/// How you did over the matches played with something: its win rate, then
+/// the metrics `keys` that have a value.
+fn performance(p: &Played, keys: &[&str], width: Pixels, cx: &App) -> Div {
+    let tile = |key: &str, note: String| {
+        let metric = metric(key).expect("known metric");
+        ui::tile(metric.label, ui::metric_value(metric, p.values.get(metric)), ui::caption(note, cx), cx)
+    };
+    let tiles = keys.iter().filter(|key| p.values.key(key).is_some()).map(|key| tile(key, matches(p.matches)));
+    ui::grid(ui::fitting(width, px(150.), 3), std::iter::once(tile("win_rate", record(p))).chain(tiles))
+}
+
+/// The same in short, for a card: matches, win rate and the metrics `keys`.
+fn performance_lines(p: &Played, keys: &[&str], cx: &App) -> Div {
+    let win_rate = fmt(metric("win_rate").expect("known metric").unit, p.values.key("win_rate"));
+    let win_rate = if p.matches > 0 { format!("{win_rate} ({})", record(p)) } else { win_rate };
+    v_flex()
+        .gap_1()
+        .child(fact("Matches", div().child(p.matches.to_string()), cx))
+        .child(fact("Win rate", div().child(win_rate), cx))
+        .children(keys.iter().map(|key| {
+            let metric = metric(key).expect("known metric");
+            fact(metric.label, ui::metric_value(metric, p.values.get(metric)), cx)
+        }))
+}
+
+/// A small line of a card: a dim title, its value at the far end.
+fn fact(title: impl Into<SharedString>, value: Div, cx: &App) -> Div {
+    h_flex().gap_2().child(ui::caption(title, cx).flex_1().min_w_0()).child(value.flex_none().text_xs())
+}
+
+/// The dates of the first and last match.
+fn when(p: &Played) -> String {
+    if date(p.first) == date(p.last) { date(p.last) } else { format!("{} – {}", date(p.first), date(p.last)) }
+}
+
+fn record(p: &Played) -> String {
+    ui::record(p.wins, p.losses, p.ties)
+}
+
+/// A card to pick one of several things with.
+fn choice(picked: bool, cx: &App) -> Div {
+    let border = if picked { cx.theme().blue } else { cx.theme().border };
+    ui::card(cx).border_color(border).cursor_pointer().hover(|d| d.bg(cx.theme().list_hover))
+}
+
+/// `main`, given its width, with `side` to its right, or under it where that
+/// leaves too little room.
+fn beside(width: Pixels, main: impl FnOnce(Pixels) -> Div, side: Div) -> Div {
+    const SIDE: Pixels = px(340.);
+    const GAP: Pixels = px(12.);
+    if width < px(720.) {
+        return v_flex().gap(GAP).child(main(width)).child(side);
+    }
+    h_flex().items_start().gap(GAP).child(main(width - SIDE - GAP).flex_1().min_w_0()).child(side.flex_none().w(SIDE))
 }

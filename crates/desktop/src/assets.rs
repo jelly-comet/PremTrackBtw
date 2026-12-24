@@ -2,13 +2,14 @@
 
 use std::borrow::Cow;
 
+pub use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::assets::{Assets as Components, icon_assets};
 use gpui_kit::component::Icon;
 use gpui_kit::{AssetSource, Result, SharedString};
 
-icon_assets!(Lucide, [
-    Banknote, Bomb, ChartNoAxesCombined, CircleQuestionMark, Crosshair, House, Info, List, MapPin, Mouse, Scale, ScrollText, Target,
-    Trophy, Zap,
+icon_assets!(Chosen, [
+    Banknote, Bomb, ChartNoAxesCombined, CircleQuestionMark, Crosshair, House, Info, List, MapPin, Mouse, Pencil, Scale, ScrollText,
+    Target, Trash, Trophy, Zap,
 ]);
 
 /// The app's own icons, by path.
@@ -26,7 +27,7 @@ impl AssetSource for Assets {
         if let Some((_, svg)) = OWN.iter().find(|(own, _)| *own == path) {
             return Ok(Some(Cow::Borrowed(svg)));
         }
-        match Lucide.load(path)? {
+        match Chosen.load(path)? {
             Some(svg) => Ok(Some(svg)),
             None => Components.load(path),
         }
@@ -34,7 +35,7 @@ impl AssetSource for Assets {
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut all = Components.list(path)?;
-        all.extend(Lucide.list(path)?);
+        all.extend(Chosen.list(path)?);
         all.extend(OWN.iter().filter(|(own, _)| own.starts_with(path)).map(|(own, _)| SharedString::from(*own)));
         Ok(all)
     }

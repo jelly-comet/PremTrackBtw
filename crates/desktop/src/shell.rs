@@ -67,7 +67,7 @@ impl Shell {
         let events = cx.subscribe_in(&state, window, |shell, _, event, window, cx| match event {
             Event::ShowTab(name) => shell.show(find(name), window, cx),
             Event::OpenMatch(id) => {
-                shell.open = Some(cx.new(|cx| MatchPage::new(shell.state.clone(), *id, cx)));
+                shell.open = Some(cx.new(|cx| MatchPage::new(shell.state.clone(), *id, window, cx)));
                 cx.notify();
             }
             Event::Toast(text) => window.push_notification(text.clone(), cx),

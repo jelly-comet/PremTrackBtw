@@ -16,6 +16,7 @@ use crate::prelude::*;
 use crate::state::{Failed, Load, State, background, follow, load};
 use crate::ui::{self, Badge};
 use crate::assets;
+use super::gear::MatchGear;
 
 /// How wide the scoreboards get.
 const WIDTH: Pixels = px(1200.);
@@ -40,14 +41,16 @@ pub struct MatchPage {
     data: Load<Data>,
     /// The player whose breakdown shows.
     picked: Option<u64>,
+    gear: Entity<MatchGear>,
     _load: Task<()>,
     _reload: Subscription,
 }
 
 impl MatchPage {
-    pub fn new(state: Entity<State>, id: i64, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<State>, id: i64, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let reload = follow(&state, cx, Self::load);
-        let mut page = MatchPage { state, id, data: Load::Loading, picked: None, _load: Task::ready(()), _reload: reload };
+        let gear = cx.new(|cx| MatchGear::new(state.clone(), id, window, cx));
+        let mut page = MatchPage { state, id, data: Load::Loading, picked: None, gear, _load: Task::ready(()), _reload: reload };
         page.load(cx);
         page
     }
@@ -182,14 +185,14 @@ impl Render for MatchPage {
             .children(average)
             .child(self.boards(&data, width, cx))
             .child(ui::caption("Pick a player to see their breakdown.", cx))
-            .children(picked.map(|r| breakdown(r, &data, width, cx)));
+            .children(picked.map(|r| breakdown(r, &data, &self.gear, width, cx)));
         self.data = Load::Ready(data);
         ui::page("match", WIDTH, content)
     }
 }
 
 /// `r` is one of the match's players.
-fn breakdown(r: &PlayerReport, data: &Data, width: Pixels, cx: &App) -> impl IntoElement + use<> {
+fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, width: Pixels, cx: &App) -> impl IntoElement + use<> {
     let mine = data.summary.as_ref().filter(|s| s.steamid == r.steamid && s.matches.len() > 1);
     let values = Values::of([r]);
     let premier = r.rank.and_then(|rank| Some((rank, rank.standing_before()?))).map(|(rank, standing)| {
@@ -241,7 +244,9 @@ fn breakdown(r: &PlayerReport, data: &Data, width: Pixels, cx: &App) -> impl Int
         .pt_2()
         .child(h_flex().flex_wrap().gap_3().child(div().text_xl().font_semibold().child(r.name.clone())).children(premier))
         .children(parts)
+        .children(data.summary.as_ref().filter(|s| s.steamid == r.steamid).map(|_| gear.clone()))
         .child(ui::group("Insights", None, ui::insights(&r.insights, "No insights.", cx), cx))
+        .children(data.timeline.as_ref().and_then(|t| cs2_analysis::economy::rounds(t, r.steamid)).map(|rounds| super::economy::match_section(&rounds, cx)))
         .child(ui::masonry(ui::fitting(width, px(340.), 3), groups))
 }
 
