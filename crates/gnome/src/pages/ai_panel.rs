@@ -19,7 +19,7 @@ use cs2_cli::review::{Engine, model_title};
 use cs2_cli::texts::Written;
 use gtk::glib;
 
-use crate::data::{self, TextState};
+use cs2_view::data::{self, TextState};
 use crate::pages::replay;
 use crate::{App, background, ui};
 

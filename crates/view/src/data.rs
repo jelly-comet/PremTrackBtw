@@ -1,5 +1,5 @@
 //! Everything the pages show, read from the match database on a worker
-//! thread. Nothing here touches GTK, so it can all be sent between threads.
+//! thread. Nothing here touches a toolkit, so it can all be sent between threads.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -367,7 +367,6 @@ fn replay_demo(db: &Path, match_id: i64) -> Result<ReplayDemo> {
 }
 
 /// Read round `round` of a stored match from its demo.
-#[cfg(test)]
 pub fn replay(db: &Path, match_id: i64, round: i32) -> Result<ReplayData> {
     replay_demo(db, match_id)?.round(round)
 }

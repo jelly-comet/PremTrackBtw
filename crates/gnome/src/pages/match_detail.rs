@@ -12,7 +12,7 @@ use cs2_analysis::timeline::Timeline;
 use cs2_store::StoredMatch;
 use gtk::glib;
 
-use crate::data::{self, Summary, Teams, Values, metric};
+use cs2_view::data::{self, Summary, Teams, Values, metric};
 use crate::pages::replay;
 use crate::ui::{self, AREAS, date, map_name};
 use crate::{App, background};

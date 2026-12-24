@@ -1,0 +1,15 @@
+[package]
+name = "cs2-view"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "What the desktop apps show, without a toolkit: reads, settings, wording and grades"
+
+[dependencies]
+cs2-analysis = { path = "../analysis" }
+cs2-cli = { package = "prem-track-btw", path = "../cli", default-features = false }
+cs2-store = { path = "../store" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+jiff = "1.1"

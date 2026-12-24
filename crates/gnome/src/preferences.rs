@@ -639,7 +639,7 @@ fn id_of(typed: &str, accounts: &[(u64, String)]) -> Result<Option<u64>> {
 
 /// Whether a saved login is past the time its token says it works until.
 fn expired(saved: &SavedLoginInfo) -> bool {
-    saved.expires.is_some_and(|at| crate::data::now().is_ok_and(|now| at < now))
+    saved.expires.is_some_and(|at| cs2_view::data::now().is_ok_and(|now| at < now))
 }
 
 // ---------------------------------------------------------------- Demos

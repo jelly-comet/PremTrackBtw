@@ -11,7 +11,7 @@ use cs2_analysis::weapons::{display_name, magazine};
 use gtk::{cairo, gdk};
 
 use crate::chart::{accent, set};
-use crate::data::{self, Weapons};
+use cs2_view::data::{self, Weapons};
 use crate::ui::{self, plural};
 use crate::{App, LocalFuture, background};
 

@@ -22,7 +22,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use crate::App;
-use crate::data::{MatchRow, Missing, Played, metric};
+use cs2_view::data::{MatchRow, Missing, Played, metric};
 use crate::ui::{self, date, fmt, map_name, plural};
 
 /// How wide the pages under the sidebar's Skills heading get.
@@ -210,7 +210,7 @@ pub fn no_matches(icon: &str, other_modes: usize) -> gtk::Widget {
 pub fn match_row(row: &MatchRow) -> gtk::ListBoxRow {
     let m = &row.m;
     let r = &m.report;
-    let metric = |key| crate::data::metric(key).expect("known metric");
+    let metric = |key| cs2_view::data::metric(key).expect("known metric");
     let before = format!("{} · {}-{}-{}", date(m.played_at), r.stats.kills, r.stats.deaths, r.stats.assists);
     let shown = |key| fmt(metric(key).unit, row.values.key(key));
     let after = format!("ADR {} · HS {} · Xhair {}", shown("adr"), shown("hs_kills"), shown("crosshair"));

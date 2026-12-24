@@ -1,0 +1,178 @@
+//! The sidebar's pages, and the match page over them.
+
+mod compare;
+pub mod match_detail;
+mod matches;
+mod overview;
+mod skills;
+
+use cs2_view::data::{MatchRow, metric};
+use cs2_view::format::{date, fmt, map_name, plural};
+use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::tab::TabBar;
+use gpui_kit::component::{Icon, IconName};
+
+use crate::prelude::*;
+use crate::shell::Tab;
+use crate::state::{Event, State};
+use crate::ui::{self, Badge};
+
+/// How wide a page's content gets.
+const WIDTH: Pixels = px(1100.);
+/// The same for those with a chart or a row per skill.
+const SKILL_WIDTH: Pixels = px(1300.);
+
+/// The view of a tab's page.
+pub fn open(tab: &'static Tab, state: &Entity<State>, window: &mut Window, cx: &mut App) -> AnyView {
+    let state = state.clone();
+    match tab.name {
+        "overview" => cx.new(|cx| overview::Overview::new(state, cx)).into(),
+        "matches" => cx.new(|cx| matches::Matches::new(state, window, cx)).into(),
+        "impact" => cx.new(|cx| skills::Skills::new(state, skills::Page::Impact, cx)).into(),
+        "aim" => cx.new(|cx| skills::Skills::new(state, skills::Page::Aim, cx)).into(),
+        "utility" => cx.new(|cx| skills::Skills::new(state, skills::Page::Utility, cx)).into(),
+        "compare" => cx.new(|cx| compare::Compare::new(state, cx)).into(),
+        _ => cx.new(|_| NotYet(tab.title)).into(),
+    }
+}
+
+/// A page the GTK app has and this one doesn't, for now.
+struct NotYet(&'static str);
+
+impl Render for NotYet {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        ui::status(Lucide::Info, self.0, "This page isn't ported yet: it is still in the GTK app.", None, cx)
+    }
+}
+
+/// The page of a player without matches to show. Says so when they have
+/// saved matches of other modes: the app leaves those out, and importing
+/// them again would change nothing.
+fn no_matches(other_modes: usize, cx: &App) -> AnyElement {
+    if other_modes == 0 {
+        let about = "Once Steam is set up, Sync fetches your matches. To add demos you already have, run prem-track-btw import.";
+        return ui::status(Lucide::Trophy, "No matches yet", about, None, cx);
+    }
+    let yours = match other_modes {
+        1 => "Your 1 saved match is".to_string(),
+        n => format!("Your {n} saved matches are"),
+    };
+    let about = format!("{yours} from other modes (Competitive, Wingman or unranked). Only Premier matches are shown here.");
+    ui::status(Lucide::Trophy, "No Premier matches yet", about, None, cx)
+}
+
+/// The choices of how many recent matches the stats count.
+const LAST: [usize; 4] = [5, 10, 20, 30];
+
+/// "Your last N matches": the one choice the Overview and every skill page
+/// share, so picking it here changes it there too.
+fn last_picker(state: &Entity<State>, cx: &App) -> impl IntoElement {
+    let last = state.read(cx).settings.last;
+    picker("last", &LAST, last, state, |settings, last| settings.last = last)
+}
+
+fn picker(
+    id: &'static str,
+    choices: &'static [usize],
+    picked: usize,
+    state: &Entity<State>,
+    set: fn(&mut cs2_view::settings::Settings, usize),
+) -> impl IntoElement + use<> {
+    let state = state.clone();
+    let selected = choices.iter().position(|&n| n == picked).unwrap_or(1);
+    TabBar::new(id)
+        .segmented()
+        .small()
+        .selected_index(selected)
+        .children(choices.iter().map(|n| format!("Last {n}")))
+        .on_click(move |i, _, cx| state.update(cx, |state, cx| state.set(|s| set(s, choices[*i]), cx)))
+}
+
+/// A page's title, a line about it, and what goes at the far end.
+fn heading(title: impl Into<SharedString>, about: impl Into<SharedString>, end: impl IntoElement, cx: &App) -> Div {
+    h_flex()
+        .gap_4()
+        .items_end()
+        .justify_between()
+        .child(v_flex().flex_1().min_w_0().gap_1().child(ui::title(title)).child(ui::dim(about, cx)))
+        .child(div().flex_none().child(end))
+}
+
+/// How high a match's row is: every one the same, so a long list only draws
+/// those in view.
+const MATCH_ROW: Pixels = px(56.);
+
+/// One match as a list row that opens its page. A narrow list drops the
+/// match's average rating first, then yours.
+fn match_row(row: &MatchRow, state: &Entity<State>, width: Pixels, cx: &App) -> AnyElement {
+    let m = &row.m;
+    let r = &m.report;
+    let dim = cx.theme().muted_foreground;
+    let shown = |key: &str| {
+        let metric = metric(key).expect("known metric");
+        fmt(metric.unit, row.values.key(key))
+    };
+    let rating = row.values.key("rating");
+    let about = h_flex()
+        .text_xs()
+        .text_color(dim)
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .child(format!("{} · {}-{}-{} · Rating\u{a0}", date(m.played_at), r.stats.kills, r.stats.deaths, r.stats.assists))
+        .child(ui::rated(rating, shown("rating")))
+        .child(format!("\u{a0}· ADR {} · HS {} · Xhair {}", shown("adr"), shown("hs_kills"), shown("crosshair")));
+    let color = ui::result_color(r.result, cx);
+    let id = m.match_id;
+
+    // Matches saved before ranks were read have no badges; the columns stay.
+    let yours = h_flex().w(px(116.)).gap_2().when_some(row.standing, |d, standing| {
+        d.child(ui::standing_badge(standing, Badge::Row, cx)).children(r.rank.and_then(|rank| rank.change()).map(|c| ui::premier_change(c, cx)))
+    });
+    let mut note = row
+        .standing
+        .map(|s| ui::standing_note(s).unwrap_or_else(|| "Your Premier rating after this match, and what you won or lost in it".into()));
+    if let Some(note) = note.as_mut().filter(|_| r.rank.is_some_and(|rank| rank.earlier_season)) {
+        note.push_str(" (an earlier season)");
+    }
+    let average = h_flex()
+        .w(px(92.))
+        .gap_2()
+        .justify_end()
+        .when_some(row.premier_average, |d, rating| d.child(ui::caption("avg", cx)).child(ui::premier_badge(rating, Badge::Row)));
+
+    let state = state.clone();
+    h_flex()
+        .id(("match", id as u64))
+        .w_full()
+        .h(MATCH_ROW)
+        .px_4()
+        .gap_4()
+        .cursor_pointer()
+        .hover(|d| d.bg(cx.theme().list_hover))
+        .role(Role::Button)
+        .aria_label(format!("{}, {} {}–{}", map_name(&m.map), ui::result_word(r.result), r.rounds_won, r.rounds_lost))
+        .on_click(move |_, _, cx| state.update(cx, |_, cx| cx.emit(Event::OpenMatch(id))))
+        .child(
+            div()
+                .flex_none()
+                .w(px(52.))
+                .text_center()
+                .font_bold()
+                .font_features(ui::tnum())
+                .text_color(color)
+                .child(format!("{}–{}", r.rounds_won, r.rounds_lost)),
+        )
+        .child(v_flex().flex_1().min_w_0().child(div().text_sm().font_medium().child(map_name(&m.map))).child(about))
+        .when(width >= px(520.), |d| d.child(yours.id("yours").when_some(note, |d, note| d.tooltip(ui::tooltip(note)))))
+        .when(width >= px(640.), |d| {
+            d.child(average.id("average").tooltip(ui::tooltip("Average Premier rating in this match, going into it")))
+        })
+        .child(div().flex_none().w(px(36.)).text_right().text_sm().font_semibold().text_color(color).child(ui::result_word(r.result)))
+        .child(Icon::new(IconName::ChevronRight).small().text_color(dim))
+        .into_any_element()
+}
+
+/// "10 matches", for headings about your last ones.
+fn matches(n: usize) -> String {
+    plural(n, "match", "matches")
+}

@@ -1,0 +1,335 @@
+//! Elements the pages share, in the components' own dark theme. Only colours
+//! that mean something in CS2 are set here: Premier tiers and grades.
+
+use cs2_analysis::rank::{Rank, Standing};
+use cs2_analysis::trends::{Better, Metric, Unit};
+use cs2_analysis::{Insight, MatchResult, Verdict};
+pub use cs2_view::format::*;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::progress::Progress;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, IconName};
+
+use crate::prelude::*;
+
+/// How wide the sidebar is, and as only icons.
+pub const SIDEBAR: Pixels = px(220.);
+pub const SIDEBAR_ICONS: Pixels = px(48.);
+/// Up to this window width the sidebar shows only its icons.
+pub const NARROW: Pixels = px(860.);
+/// Between cards.
+const GAP: Pixels = px(12.);
+/// Around a page's content.
+const PAGE_PADDING: Pixels = px(24.);
+
+/// How wide a page's content is, when it gets at most `max`.
+pub fn content_width(window: &Window, max: Pixels) -> Pixels {
+    let window = window.viewport_size().width;
+    let sidebar = if window < NARROW { SIDEBAR_ICONS } else { SIDEBAR };
+    (window - sidebar).min(max) - PAGE_PADDING * 2.
+}
+
+/// How many cards at least `min` wide fit next to each other, up to `most`.
+pub fn fitting(width: Pixels, min: Pixels, most: usize) -> usize {
+    (((width + GAP) / (min + GAP)).floor() as usize).clamp(1, most)
+}
+
+/// Digits that are all as wide, so numbers line up.
+pub fn tnum() -> FontFeatures {
+    FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
+}
+
+/// A page: scrolls, centred, at most `max` wide.
+pub fn page(id: &'static str, max: Pixels, content: impl IntoElement) -> AnyElement {
+    div()
+        .id(id)
+        .size_full()
+        .child(
+            div()
+                .size_full()
+                .overflow_y_scrollbar()
+                .id(id)
+                .child(h_flex().w_full().justify_center().items_start().child(div().w_full().max_w(max).p(PAGE_PADDING).pb(px(48.)).child(content))),
+        )
+        .into_any_element()
+}
+
+pub fn spinner_page() -> AnyElement {
+    div().size_full().flex().items_center().justify_center().child(Spinner::new().large()).into_any_element()
+}
+
+/// A page that says something instead of showing it, with what to do about it.
+pub fn status(icon: impl Into<Icon>, title: impl Into<SharedString>, about: impl Into<SharedString>, action: Option<AnyElement>, cx: &App) -> AnyElement {
+    v_flex()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .p_8()
+        .child(Icon::new(icon).size_10().text_color(cx.theme().muted_foreground))
+        .child(div().text_xl().font_semibold().child(title.into()))
+        .child(div().max_w(px(480.)).text_center().text_sm().text_color(cx.theme().muted_foreground).child(about.into()))
+        .children(action.map(|a| div().pt_2().child(a)))
+        .into_any_element()
+}
+
+pub fn error_page(why: &SharedString, cx: &App) -> AnyElement {
+    status(IconName::TriangleAlert, "Couldn't load this", why.clone(), None, cx)
+}
+
+pub fn title(text: impl Into<SharedString>) -> Div {
+    div().text_2xl().font_semibold().child(text.into())
+}
+
+pub fn section_title(text: impl Into<SharedString>) -> Div {
+    div().pt_4().text_lg().font_semibold().child(text.into())
+}
+
+pub fn dim(text: impl Into<SharedString>, cx: &App) -> Div {
+    div().text_sm().text_color(cx.theme().muted_foreground).child(text.into())
+}
+
+pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
+    div().text_xs().text_color(cx.theme().muted_foreground).child(text.into())
+}
+
+/// A bordered box.
+pub fn card(cx: &App) -> Div {
+    v_flex().min_w_0().p_4().gap_2().rounded(cx.theme().radius_lg).border_1().border_color(cx.theme().border).bg(cx.theme().list_even)
+}
+
+/// `items` in `columns` columns as wide as each other, row by row.
+pub fn grid(columns: usize, items: impl IntoIterator<Item = AnyElement>) -> Div {
+    div().grid().grid_cols(columns as u16).gap(GAP).children(items)
+}
+
+/// `items` in `columns` columns, each as high as it is: the next one goes
+/// under the one above it.
+pub fn masonry(columns: usize, items: impl IntoIterator<Item = AnyElement>) -> Div {
+    let mut stacks: Vec<Vec<AnyElement>> = (0..columns).map(|_| Vec::new()).collect();
+    for (i, item) in items.into_iter().enumerate() {
+        stacks[i % columns].push(item);
+    }
+    h_flex().items_start().gap(GAP).children(stacks.into_iter().map(|stack| v_flex().flex_1().min_w_0().gap(GAP).children(stack)))
+}
+
+/// A stat: a small label, a big value and a note under it.
+pub fn tile(label: impl Into<SharedString>, value: impl IntoElement, note: impl IntoElement, cx: &App) -> AnyElement {
+    card(cx)
+        .gap_1()
+        .child(caption(label, cx).truncate())
+        .child(div().text_2xl().font_bold().font_features(tnum()).child(value))
+        .child(div().text_xs().child(note))
+        .into_any_element()
+}
+
+/// Rows in a bordered box, a line between them.
+pub fn boxed(rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
+    let border = cx.theme().border;
+    v_flex().rounded(cx.theme().radius_lg).border_1().border_color(border).bg(cx.theme().list_even).overflow_hidden().children(
+        rows.into_iter().enumerate().map(|(i, row)| div().when(i > 0, |d| d.border_t_1().border_color(border)).child(row)),
+    )
+}
+
+/// A titled list, with a line about it.
+pub fn group(title: impl Into<SharedString>, about: Option<SharedString>, content: impl IntoElement, cx: &App) -> Div {
+    v_flex()
+        .gap_2()
+        .child(v_flex().child(div().font_semibold().child(title.into())).children(about.map(|a| caption(a, cx))))
+        .child(content)
+}
+
+/// A row: a title over a dim line, and what is at its end.
+pub fn row(title: impl IntoElement, subtitle: Option<SharedString>, end: impl IntoElement, cx: &App) -> AnyElement {
+    h_flex()
+        .px_4()
+        .py_2()
+        .gap_3()
+        .min_h(px(44.))
+        .child(v_flex().flex_1().min_w_0().text_sm().child(title).children(subtitle.map(|s| caption(s, cx))))
+        .child(div().flex_none().child(end))
+        .into_any_element()
+}
+
+/// A button over the whole width of what it opens, as a flat link.
+pub fn more(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id).ghost().small().label(label)
+}
+
+pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
+}
+
+/// What is better or worse than something is green or red.
+pub fn good(better: bool, cx: &App) -> Hsla {
+    if better { cx.theme().green } else { cx.theme().red }
+}
+
+pub fn result_color(r: MatchResult, cx: &App) -> Hsla {
+    match r {
+        MatchResult::Win => cx.theme().green,
+        MatchResult::Loss => cx.theme().red,
+        MatchResult::Tie => cx.theme().muted_foreground,
+    }
+}
+
+/// The colour of a rating's step: gold, green, light green, then light red,
+/// red, dark red; none near average.
+pub fn rating_color(rating: Option<f64>) -> Option<Hsla> {
+    const COLOURS: [u32; 6] = [0xf6d32d, 0x33d17a, 0x8ff0a4, 0xff9f9f, 0xf66151, 0xd0353f];
+    rating.and_then(rating_step).map(|step| rgb(COLOURS[step]).into())
+}
+
+/// `text` in the colour of `rating`'s step, and bold when it has one.
+pub fn rated(rating: Option<f64>, text: impl Into<SharedString>) -> Div {
+    let text = div().font_features(tnum()).child(text.into());
+    match rating_color(rating) {
+        Some(color) => text.text_color(color).font_bold(),
+        None => text,
+    }
+}
+
+/// A metric's value, coloured when it is the rating.
+pub fn metric_value(m: &Metric, v: Option<f64>) -> Div {
+    rated(v.filter(|_| m.key == "rating"), fmt(m.unit, v))
+}
+
+/// A scoreboard value in the colour of how good it is for the metric `m`:
+/// dark green, green, light green, plain near average, then light red, red,
+/// dark red.
+pub fn graded(m: &Metric, v: Option<f64>) -> Div {
+    const COLOURS: [u32; 6] = [0x26a269, 0x33d17a, 0x8ff0a4, 0xff9f9f, 0xf66151, 0xe5383f];
+    let text = grades(m.key).map_or_else(|| fmt(m.unit, v), |(decimals, _)| fmt_to(m.unit, v, decimals));
+    let step = v.and_then(|v| grade_step(m, v));
+    div().when_some(step, |d, step| d.text_color(rgb(COLOURS[step]))).child(text)
+}
+
+/// "▲ 1.2% better" comparing `mine` with `theirs`, coloured by which way is better.
+pub fn delta(m: &Metric, mine: Option<f64>, theirs: Option<f64>, cx: &App) -> Div {
+    delta_in(m.unit, m.better, mine, theirs, cx)
+}
+
+/// [`delta`] for a number that isn't one of the tracked metrics.
+pub fn delta_in(unit: Unit, better: Better, mine: Option<f64>, theirs: Option<f64>, cx: &App) -> Div {
+    let dim = cx.theme().muted_foreground;
+    let (text, color) = match (mine, theirs) {
+        (Some(mine), Some(theirs)) => {
+            let diff = mine - theirs;
+            if diff.abs() < 0.005 * theirs.abs().max(1.0) {
+                ("≈ same".to_string(), dim)
+            } else {
+                let better = match better {
+                    Better::Higher => diff > 0.0,
+                    Better::Lower => diff < 0.0,
+                };
+                let arrow = if diff > 0.0 { "▲" } else { "▼" };
+                let word = if better { "better" } else { "worse" };
+                (format!("{arrow} {} {word}", fmt(unit, Some(diff.abs()))), good(better, cx))
+            }
+        }
+        _ => ("–".to_string(), dim),
+    };
+    div().flex_none().text_xs().whitespace_nowrap().text_color(color).child(text)
+}
+
+/// How large a Premier badge is.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Badge {
+    Row,
+    Tile,
+}
+
+/// A Premier rating as the game shows it: the number without a thousands
+/// separator, on a badge in the colour of its tier.
+pub fn premier_badge(rating: i32, at: Badge) -> Div {
+    const TIERS: [(u32, bool); 7] = [
+        (0xb0c3d9, false),
+        (0x5e98d9, false),
+        (0x4b69ff, true),
+        (0x8847ff, true),
+        (0xd32ce6, true),
+        (0xeb4b4b, true),
+        (0xffd700, false),
+    ];
+    let (tier, light) = TIERS[premier_tier(rating) as usize];
+    badge(at).bg(rgb(tier)).text_color(rgb(if light { 0xffffff } else { 0x16181d })).child(rating.to_string())
+}
+
+fn badge(at: Badge) -> Div {
+    let badge = div().flex_none().flex().items_center().justify_center().rounded(px(4.)).font_bold().font_features(tnum());
+    match at {
+        Badge::Row => badge.w(px(58.)).h(px(22.)).text_sm(),
+        Badge::Tile => badge.w(px(92.)).h(px(32.)).text_xl(),
+    }
+}
+
+/// Where a player stands in Premier: their rating's badge, or in its place
+/// how far the placements are, or that the rating has expired.
+pub fn standing_badge(standing: Standing, at: Badge, cx: &App) -> Div {
+    let text = match standing {
+        Standing::Rated(rating) => return premier_badge(rating, at),
+        Standing::Placement(wins) => format!("{wins}/{}", Rank::PLACEMENT_WINS),
+        Standing::Placed => format!("{0}/{0}", Rank::PLACEMENT_WINS),
+        Standing::Expired => "Expired".into(),
+        Standing::Back => "Back".into(),
+    };
+    badge(at).text_xs().bg(cx.theme().secondary).text_color(cx.theme().secondary_foreground).child(text)
+}
+
+/// Premier rating won (green) or lost (red) in a match.
+pub fn premier_change(change: i32, cx: &App) -> Div {
+    let (text, color) = match change {
+        c if c > 0 => (format!("+{c}"), cx.theme().green),
+        c if c < 0 => (format!("−{}", c.abs()), cx.theme().red),
+        _ => ("±0".into(), cx.theme().muted_foreground),
+    };
+    div().text_sm().font_features(tnum()).text_color(color).child(text)
+}
+
+/// "▲ Good", coloured by how good, always with its word.
+pub fn verdict(word: &'static str, cx: &App) -> Div {
+    let (icon, color) = match word {
+        "Poor" | "Subpar" => ("▼", cx.theme().red),
+        "Average" => ("●", cx.theme().muted_foreground),
+        _ => ("▲", cx.theme().green),
+    };
+    div().flex_none().text_xs().font_semibold().text_color(color).child(format!("{icon} {word}"))
+}
+
+/// A 0–100 bar: yellow when weak, blue when fine, green when strong.
+pub fn percentile_bar(id: impl Into<ElementId>, p: Option<f64>, cx: &App) -> Progress {
+    let p = p.unwrap_or(0.0);
+    let color = match p {
+        p if p < 40.0 => cx.theme().yellow,
+        p if p < 80.0 => cx.theme().blue,
+        _ => cx.theme().green,
+    };
+    Progress::new(id).value(p as f32).color(color).accessibility_label(format!("Better than {p:.0}%"))
+}
+
+/// Insights as a list, or a line when there are none.
+pub fn insights<'a>(list: impl IntoIterator<Item = &'a Insight>, empty: &'static str, cx: &App) -> Div {
+    let mut rows: Vec<AnyElement> = list
+        .into_iter()
+        .map(|i| {
+            let (icon, color) = match i.verdict {
+                Verdict::Improve => (IconName::TriangleAlert, cx.theme().yellow),
+                Verdict::Strength => (IconName::Check, cx.theme().green),
+            };
+            h_flex()
+                .px_4()
+                .py_2()
+                .gap_3()
+                .child(Icon::new(icon).small().text_color(color))
+                .child(v_flex().flex_1().min_w_0().text_sm().child(i.message.clone()).child(caption(area_name(i.area), cx)))
+                .into_any_element()
+        })
+        .collect();
+    if rows.is_empty() {
+        rows.push(div().px_4().py_3().child(dim(empty, cx)).into_any_element());
+    }
+    boxed(rows, cx)
+}

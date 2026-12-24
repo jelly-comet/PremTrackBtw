@@ -1,0 +1,46 @@
+//! The icons: Lucide's, those the components draw, and the app's own.
+
+use std::borrow::Cow;
+
+use gpui_kit::assets::{Assets as Components, icon_assets};
+use gpui_kit::component::Icon;
+use gpui_kit::{AssetSource, Result, SharedString};
+
+icon_assets!(Lucide, [
+    Banknote, Bomb, ChartNoAxesCombined, CircleQuestionMark, Crosshair, House, Info, List, MapPin, Mouse, Scale, ScrollText, Target,
+    Trophy, Zap,
+]);
+
+/// The app's own icons, by path.
+const OWN: [(&str, &[u8]); 4] = [
+    ("app/logo.svg", include_bytes!("../assets/icons/app.svg")),
+    ("app/logo-symbolic.svg", include_bytes!("../assets/icons/app-symbolic.svg")),
+    ("app/weapons.svg", include_bytes!("../assets/icons/prem-track-weapons-symbolic.svg")),
+    ("app/steam.svg", include_bytes!("../assets/icons/prem-track-steam-symbolic.svg")),
+];
+
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some((_, svg)) = OWN.iter().find(|(own, _)| *own == path) {
+            return Ok(Some(Cow::Borrowed(svg)));
+        }
+        match Lucide.load(path)? {
+            Some(svg) => Ok(Some(svg)),
+            None => Components.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut all = Components.list(path)?;
+        all.extend(Lucide.list(path)?);
+        all.extend(OWN.iter().filter(|(own, _)| own.starts_with(path)).map(|(own, _)| SharedString::from(*own)));
+        Ok(all)
+    }
+}
+
+/// One of the app's own icons: "weapons" or "steam", say.
+pub fn own(name: &str) -> Icon {
+    Icon::empty().path(format!("app/{name}.svg"))
+}
