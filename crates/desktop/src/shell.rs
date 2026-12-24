@@ -2,15 +2,18 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::assets::IconName as Lucide;
+use cs2_view::sync::{sync_step, sync_tooltip};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::sidebar::{Sidebar, SidebarGroup, SidebarMenu, SidebarMenuItem};
 use gpui_kit::component::{Icon, IconName, TitleBar, WindowExt as _};
 
+use crate::assets::Lucide;
 use crate::prelude::*;
 use crate::pages::{self, match_detail::MatchPage, replay::ReplayPage};
+use crate::preferences::Preferences;
+use crate::setup::{Finished, Setup};
 use crate::state::{Event, State};
-use crate::{Back, assets, ui};
+use crate::{Back, Sync, assets, ui};
 
 /// A page of the sidebar: its name (as the settings save it), title, the
 /// heading it is under, and its icon.
@@ -51,34 +54,57 @@ pub fn find(name: &str) -> &'static Tab {
     TABS.iter().find(|t| t.name == name).unwrap_or(&TABS[0])
 }
 
+/// A page over the sidebar's, with a way back.
+#[derive(Clone)]
+enum Over {
+    Match(Entity<MatchPage>),
+    Replay(Entity<ReplayPage>),
+    Preferences(Entity<Preferences>),
+    Setup(Entity<Setup>),
+}
+
+impl Over {
+    /// Its title, and a line about it.
+    fn title(&self, cx: &App) -> (SharedString, SharedString) {
+        match self {
+            Over::Match(page) => page.read(cx).title(),
+            Over::Replay(page) => page.read(cx).title(),
+            Over::Preferences(_) => ("Preferences".into(), "".into()),
+            Over::Setup(_) => ("Set Up".into(), "".into()),
+        }
+    }
+
+    fn view(&self) -> AnyElement {
+        match self {
+            Over::Match(page) => page.clone().into_any_element(),
+            Over::Replay(page) => page.clone().into_any_element(),
+            Over::Preferences(page) => page.clone().into_any_element(),
+            Over::Setup(page) => page.clone().into_any_element(),
+        }
+    }
+}
+
 pub struct Shell {
     state: Entity<State>,
     tab: &'static Tab,
     /// The pages opened so far, by tab.
     pages: HashMap<&'static str, AnyView>,
-    /// The match open over the page.
-    open: Option<Entity<MatchPage>>,
-    /// The replay open over that.
-    replay: Option<Entity<ReplayPage>>,
+    /// What is open over the page, the one shown last.
+    over: Vec<Over>,
+    /// Whose matches the open pages show.
+    player: Option<u64>,
     focus: FocusHandle,
-    _events: Subscription,
+    _events: [Subscription; 2],
 }
+
 
 impl Shell {
     pub fn new(state: Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let events = cx.subscribe_in(&state, window, |shell, _, event, window, cx| match event {
-            Event::ShowTab(name) => shell.show(find(name), window, cx),
-            Event::OpenMatch(id) => {
-                shell.open = Some(cx.new(|cx| MatchPage::new(shell.state.clone(), *id, window, cx)));
-                cx.notify();
-            }
-            Event::Watch(watch) => {
-                shell.replay = Some(cx.new(|cx| ReplayPage::new(shell.state.clone(), watch.clone(), window, cx)));
-                cx.notify();
-            }
-            Event::Toast(text) => window.push_notification(text.clone(), cx),
-            Event::Reloaded | Event::ModelsChanged => {}
-        });
+        let events = [
+            cx.subscribe_in(&state, window, |shell, _, event, window, cx| shell.on(event, window, cx)),
+            // A sync gets further.
+            cx.observe(&state, |_, _, cx| cx.notify()),
+        ];
         let saving = state.clone();
         window.on_window_should_close(cx, move |window, cx| {
             let size = window.viewport_size();
@@ -91,14 +117,53 @@ impl Shell {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let tab = find(&state.read(cx).settings.tab);
-        let mut shell = Shell { state, tab, pages: HashMap::new(), open: None, replay: None, focus, _events: events };
+        let player = state.read(cx).player;
+        let mut shell = Shell { state, tab, pages: HashMap::new(), over: Vec::new(), player, focus, _events: events };
         shell.show(tab, window, cx);
         shell
     }
 
+    fn on(&mut self, event: &Event, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.clone();
+        match event {
+            Event::ShowTab(name) => return self.show(find(name), window, cx),
+            Event::OpenMatch(id) => self.over.push(Over::Match(cx.new(|cx| MatchPage::new(state, *id, window, cx)))),
+            Event::Watch(watch) => self.over.push(Over::Replay(cx.new(|cx| ReplayPage::new(state, watch.clone(), window, cx)))),
+            Event::Preferences(page) => {
+                let open = self.over.iter().find_map(|over| match over {
+                    Over::Preferences(open) => Some(open.clone()),
+                    _ => None,
+                });
+                match open {
+                    Some(open) => open.update(cx, |open, cx| open.show(*page, cx)),
+                    None => self.over.push(Over::Preferences(cx.new(|cx| Preferences::new(state, *page, window, cx)))),
+                }
+            }
+            Event::SetUp => {
+                if !self.over.iter().any(|over| matches!(over, Over::Setup(_))) {
+                    let setup = cx.new(|cx| Setup::new(state, window, cx));
+                    cx.subscribe_in(&setup, window, |shell, _, _: &Finished, window, cx| shell.back(&Back, window, cx)).detach();
+                    self.over.push(Over::Setup(setup));
+                }
+            }
+            Event::Toast(text) => window.push_notification(text.clone(), cx),
+            Event::Reloaded => {
+                let player = state.read(cx).player;
+                if self.player != player {
+                    // A match open for the account before would go on showing
+                    // that one as you.
+                    self.player = player;
+                    self.over.retain(|over| !matches!(over, Over::Match(_) | Over::Replay(_)));
+                }
+            }
+            Event::ModelsChanged => {}
+        }
+        cx.notify();
+    }
+
     fn show(&mut self, tab: &'static Tab, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = tab;
-        (self.open, self.replay) = (None, None);
+        self.over.clear();
         if !self.pages.contains_key(tab.name) {
             let page = pages::open(tab, &self.state, window, cx);
             self.pages.insert(tab.name, page);
@@ -108,10 +173,7 @@ impl Shell {
     }
 
     fn back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
-        // The replay is over the match, if both are open.
-        if self.replay.take().is_none() {
-            self.open = None;
-        }
+        self.over.pop();
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -132,18 +194,30 @@ impl Shell {
 
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         // What is shown, and what is under it to go back to.
-        let (title, about) = match (&self.replay, &self.open) {
-            (Some(replay), _) => replay.read(cx).title(),
-            (None, Some(page)) => page.read(cx).title(),
-            (None, None) => (self.tab.title.into(), SharedString::default()),
-        };
-        let under: Option<SharedString> = match (&self.replay, &self.open) {
-            (Some(_), Some(page)) => Some(page.read(cx).title().0),
-            (Some(_), None) | (None, Some(_)) => Some(self.tab.title.into()),
-            (None, None) => None,
-        };
+        let page = (SharedString::from(self.tab.title), SharedString::default());
+        let mut titles: Vec<_> = std::iter::once(page).chain(self.over.iter().map(|over| over.title(cx))).collect();
+        let (title, about) = titles.pop().expect("the page's own");
+        let under = titles.pop().map(|(title, _)| title);
+        let step = self.state.read(cx).sync.step;
+        let sync = Button::new("sync")
+            .ghost()
+            .xsmall()
+            .icon(Lucide::RefreshCw)
+            .label(step.map_or_else(|| "Sync".into(), sync_step))
+            .loading(step.is_some())
+            .tooltip(step.map_or_else(|| "New matches from Steam (Ctrl+S)".into(), sync_tooltip))
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(Sync), cx));
+        let preferences = Button::new("preferences")
+            .ghost()
+            .xsmall()
+            .icon(Lucide::Settings)
+            .tooltip("Preferences (Ctrl+,)")
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::Preferences), cx));
+        let about_app = Button::new("about").ghost().xsmall().icon(Lucide::Info).tooltip("About PremTrackBtw").on_click(|_, window, cx| show_about(window, cx));
         TitleBar::new().child(
             h_flex()
+                .w_full()
+                .pr_2()
                 .gap_2()
                 .text_sm()
                 .child(assets::own("logo-symbolic").small())
@@ -162,7 +236,11 @@ impl Shell {
                     .child(div().text_color(cx.theme().muted_foreground).child("/"))
                 })
                 .child(div().font_semibold().child(title))
-                .child(ui::caption(about, cx)),
+                .child(ui::caption(about, cx))
+                .child(div().flex_1())
+                .child(sync)
+                .child(preferences)
+                .child(about_app),
         )
     }
 }
@@ -170,21 +248,36 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = window.viewport_size().width < ui::NARROW;
-        let page = match (&self.replay, &self.open) {
-            (Some(replay), _) => replay.clone().into_any_element(),
-            (None, Some(page)) => page.clone().into_any_element(),
-            (None, None) => self.pages[self.tab.name].clone().into_any_element(),
+        let page = match self.over.last() {
+            Some(over) => over.view(),
+            None => self.pages[self.tab.name].clone().into_any_element(),
         };
         v_flex()
             .size_full()
             .track_focus(&self.focus)
-            .key_context(if self.open.is_some() || self.replay.is_some() { "Match" } else { "Shell" })
+            .key_context(if self.over.is_empty() { "Shell" } else { "Over" })
             .on_action(cx.listener(Self::back))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.title_bar(cx))
             .child(h_flex().flex_1().min_h_0().items_stretch().child(self.sidebar(narrow, cx)).child(div().flex_1().min_w_0().h_full().child(page)))
     }
+}
+
+/// What the app is, and its version.
+fn show_about(window: &mut Window, cx: &mut App) {
+    window.open_dialog(cx, |dialog, _, cx| {
+        let about = v_flex()
+            .items_center()
+            .gap_2()
+            .pb_4()
+            .child(img("app/logo.svg").size(px(72.)))
+            .child(div().text_xl().font_semibold().child("PremTrackBtw"))
+            .child(ui::caption(concat!("Version ", env!("CARGO_PKG_VERSION")), cx))
+            .child(ui::dim("Your CS2 matches, skills and trends, from your own demos.", cx).text_center())
+            .child(ui::caption("MIT licence. Drawn with GPUI and GPUI Kit (Apache-2.0), with icons from Lucide (ISC).", cx).text_center());
+        dialog.title("About").w(px(380.)).child(about)
+    });
 }
 
 #[cfg(test)]

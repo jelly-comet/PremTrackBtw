@@ -6,16 +6,19 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use cs2_analysis::duels::Duels;
+use cs2_cli::local::Gpu;
+use cs2_cli::models::{self, Model};
 use cs2_cli::skills::Report;
 use cs2_store::Store;
 use cs2_view::data::{self, Group, Summary};
 use cs2_view::settings::Settings;
 use futures::FutureExt as _;
+use crate::sync::Syncing;
 use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
 
 /// How often the app checks whether something else, such as `prem-track-btw
@@ -47,7 +50,26 @@ pub enum Event {
     Watch(Watch),
     /// The installed models or the AI settings changed.
     ModelsChanged,
+    /// Open the preferences, on this page.
+    Preferences(PreferencesPage),
+    /// Open the setup.
+    SetUp,
     Toast(SharedString),
+}
+
+/// The pages of the preferences.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreferencesPage {
+    Steam,
+    Models,
+}
+
+/// A model download. It carries on when the page it was started on closes.
+#[derive(Default)]
+pub struct Download {
+    pub done: AtomicU64,
+    pub checking: AtomicBool,
+    pub cancel: AtomicBool,
 }
 
 /// What to watch in the replay.
@@ -97,6 +119,15 @@ pub struct State {
     /// The models are being moved to another folder: none is run until they
     /// are there.
     pub moving_models: bool,
+    /// The model downloads running, by the model's name.
+    pub downloads: HashMap<&'static str, Arc<Download>>,
+    /// The graphics card, if there is one; `None` until it was looked up.
+    pub gpu: Option<Option<Gpu>>,
+    pub sync: Syncing,
+    /// The setup is open: it says itself how a sync ended.
+    pub setup_open: bool,
+    /// The app wrote to the database itself since the last check.
+    own_write: bool,
     _watch: Task<()>,
 }
 
@@ -121,6 +152,11 @@ impl State {
             clocks: HashMap::new(),
             model: Arc::new(()),
             moving_models: false,
+            downloads: HashMap::new(),
+            gpu: None,
+            sync: Syncing::default(),
+            setup_open: false,
+            own_write: false,
             _watch: cx.spawn(async move |this, cx| watch_database(this, cx).await),
         }
     }
@@ -155,8 +191,89 @@ impl State {
         cx.spawn(async move |state, cx| {
             let written = written.await;
             let _ = state.update(cx, |state, cx| match written {
-                Ok(_) => state.reload(cx),
+                Ok(_) => {
+                    state.own_write = true;
+                    state.reload(cx);
+                }
                 Err(Failed(why)) => cx.emit(Event::Toast(why)),
+            });
+        })
+        .detach();
+    }
+
+    /// What there is to say as the app opens: `carried_over` from an earlier
+    /// version, and once, that FACEIT matches are gone from the history but
+    /// their demos aren't.
+    pub fn notes(&mut self, carried_over: Option<String>, cx: &mut Context<Self>) {
+        if let Some(note) = carried_over {
+            cx.emit(Event::Toast(note.into()));
+        }
+        if !self.settings.told_about_faceit_demos
+            && let Some(dir) = cs2_cli::local::leftover_faceit_demos()
+        {
+            cx.emit(Event::Toast(format!("FACEIT demos are no longer used: you can delete {}", dir.display()).into()));
+            self.remember(|settings| settings.told_about_faceit_demos = true);
+        }
+    }
+
+    /// Reload if your account is another one now, after a change to the Steam
+    /// settings or login: the pages show that one's matches.
+    pub fn follow_account(&mut self, cx: &mut Context<Self>) {
+        if cs2_cli::local::my_steamid() != self.player {
+            self.reload(cx);
+        }
+    }
+
+    /// Look the graphics card up, once a run: `nvidia-smi` takes a moment.
+    pub fn look_up_gpu(&self, cx: &mut Context<Self>) {
+        if self.gpu.is_some() {
+            return;
+        }
+        let gpu = cx.background_spawn(async { cs2_cli::local::gpu() });
+        cx.spawn(async move |state, cx| {
+            let gpu = gpu.await;
+            let _ = state.update(cx, |state, cx| {
+                state.gpu = Some(gpu);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Download `model` to `dir`.
+    pub fn download(&mut self, model: &'static Model, dir: PathBuf, cx: &mut Context<Self>) {
+        let download = Arc::new(Download::default());
+        self.downloads.insert(model.name, download.clone());
+        cx.notify();
+        let state = download.clone();
+        let pulled = background(cx, move || {
+            models::pull(&dir, model, &state.cancel, |progress| match progress {
+                models::Progress::Downloading(n) => state.done.store(n, Ordering::Relaxed),
+                models::Progress::Checking(n) => {
+                    state.checking.store(true, Ordering::Relaxed);
+                    state.done.store(n, Ordering::Relaxed);
+                }
+            })
+        });
+        cx.spawn(async move |state: WeakEntity<State>, cx| {
+            let mut pulled = pulled.fuse();
+            let pulled = loop {
+                let mut tick = cx.background_executor().timer(Duration::from_millis(250)).fuse();
+                futures::select_biased! {
+                    pulled = pulled => break pulled,
+                    _ = tick => { let _ = state.update(cx, |_, cx| cx.notify()); }
+                }
+            };
+            let said = match pulled {
+                Ok(_) => format!("{} is ready", model.title),
+                Err(_) if download.cancel.load(Ordering::Relaxed) => format!("Stopped downloading {}", model.title),
+                Err(Failed(why)) => format!("Couldn't download {}: {why}", model.title),
+            };
+            let _ = state.update(cx, |state, cx| {
+                state.downloads.remove(model.name);
+                cx.emit(Event::Toast(said.into()));
+                cx.emit(Event::ModelsChanged);
+                cx.notify();
             });
         })
         .detach();
@@ -214,7 +331,11 @@ impl State {
         cx.spawn(async move |state, cx| {
             let result = written.await.map(|_| ());
             drop(in_use);
-            let _ = state.update(cx, |state, _| state.runs.remove(&key));
+            let _ = state.update(cx, |state, _| {
+                state.runs.remove(&key);
+                // No other page shows it: no reason to read everything again.
+                state.own_write |= result.is_ok();
+            });
             writing.update(cx, |run, cx| {
                 run.over = Some(result);
                 run._tick = Task::ready(());
@@ -319,6 +440,18 @@ async fn watch_database(this: WeakEntity<State>, cx: &mut AsyncApp) {
         // On an error, try again with a new connection next time.
         let Ok((open, version)) = checked else { continue };
         store = Some(open);
+        let Ok((own_write, syncing)) = this.update(cx, |state, _| (std::mem::take(&mut state.own_write), state.syncing())) else { return };
+        if syncing {
+            // It reloads by itself: start counting again once it is done.
+            (seen, changed) = (None, false);
+            continue;
+        }
+        if own_write {
+            // Its own write is no change to show. One from outside that was
+            // seen before it still is, and the next round reloads for it.
+            seen = None;
+            continue;
+        }
         if seen.is_some_and(|s| s != version) {
             changed = true;
         } else if changed {

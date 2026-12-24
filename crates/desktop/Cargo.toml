@@ -20,6 +20,7 @@ vulkan = ["ai", "cs2-cli/vulkan"]
 cs2-analysis = { path = "../analysis" }
 cs2-coach = { path = "../coach" }
 cs2-cli = { package = "prem-track-btw", path = "../cli", default-features = false }
+cs2-fetch = { path = "../fetch" }
 cs2-store = { path = "../store" }
 cs2-view = { path = "../view" }
 anyhow.workspace = true

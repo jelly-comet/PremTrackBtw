@@ -87,6 +87,64 @@ pub fn sync_report(synced: &Synced) -> Vec<String> {
     lines
 }
 
+/// How a sync ended.
+pub struct SyncEnd {
+    /// Whether it got what there was from Steam (see [`Synced::fetched`]).
+    pub fetched: bool,
+    /// What it did, a line each (see [`sync_report`]).
+    pub lines: Vec<String>,
+}
+
+/// Where the first sync is, and what there is to say about it.
+pub enum SyncState {
+    NotStarted,
+    Running(String),
+    /// It fetched what there was.
+    Done(String),
+    Failed(String),
+}
+
+impl SyncState {
+    /// `step`: how far a running one is; `end`: how the last one ended.
+    pub fn of(step: Option<Step>, end: Option<&SyncEnd>) -> SyncState {
+        match (step, end) {
+            (Some(step), _) => SyncState::Running(sync_tooltip(step)),
+            (None, Some(end)) if end.fetched => SyncState::Done(end.lines.join("\n")),
+            (None, Some(end)) => SyncState::Failed(end.lines.join("\n")),
+            (None, None) => SyncState::NotStarted,
+        }
+    }
+
+    /// Whether the setup can go on: the sync runs by itself, or is done.
+    pub fn goes_on(&self) -> bool {
+        matches!(self, SyncState::Running(_) | SyncState::Done(_))
+    }
+
+    pub fn button(&self) -> &'static str {
+        match self {
+            SyncState::NotStarted => "Start the First Sync",
+            SyncState::Running(_) | SyncState::Done(_) => "Next",
+            SyncState::Failed(_) => "Try Again",
+        }
+    }
+
+    pub fn title(&self) -> &'static str {
+        match self {
+            SyncState::NotStarted => "Not synced yet",
+            SyncState::Running(_) => "The first sync is running",
+            SyncState::Done(_) => "The first sync is done",
+            SyncState::Failed(_) => "The first sync couldn't fetch your matches",
+        }
+    }
+
+    pub fn details(&self) -> &str {
+        match self {
+            SyncState::NotStarted => "Your matches show up in the app once they are analyzed.",
+            SyncState::Running(said) | SyncState::Done(said) | SyncState::Failed(said) => said,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +178,15 @@ mod tests {
         let lines = report(playing);
         assert!(lines[0].starts_with("Close CS2"));
         assert_eq!(lines[1], "3 saved matches are updated once CS2 is closed: sync again then");
+    }
+
+    #[test]
+    fn the_setup_goes_on_while_the_sync_runs_but_not_without_matches() {
+        assert!(!SyncState::NotStarted.goes_on());
+        assert!(SyncState::Running("Syncing".into()).goes_on());
+        assert_eq!(SyncState::Done("3 new matches".into()).button(), "Next");
+        let failed = SyncState::Failed("Couldn't fetch new matches: no network".into());
+        assert_eq!((failed.goes_on(), failed.button()), (false, "Try Again"));
+        assert!(failed.details().contains("no network"), "it says why");
     }
 }

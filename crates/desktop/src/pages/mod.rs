@@ -9,6 +9,7 @@ mod maps;
 pub mod match_detail;
 mod matches;
 mod overview;
+mod profile;
 pub mod replay;
 mod review;
 mod skills;
@@ -18,9 +19,11 @@ mod weapons;
 use cs2_view::data::{MatchRow, Missing, Played, metric};
 use cs2_view::format::{date, fmt, map_name, plural};
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{Icon, IconName};
 
+use crate::SetUp;
 use crate::prelude::*;
 use crate::shell::Tab;
 use crate::state::{Event, State};
@@ -32,7 +35,7 @@ const WIDTH: Pixels = px(1100.);
 const SKILL_WIDTH: Pixels = px(1300.);
 
 /// The same for those under Coaching, which are mostly text.
-const COACHING_WIDTH: Pixels = px(820.);
+pub const COACHING_WIDTH: Pixels = px(820.);
 
 /// The view of a tab's page.
 pub fn open(tab: &'static Tab, state: &Entity<State>, window: &mut Window, cx: &mut App) -> AnyView {
@@ -51,16 +54,8 @@ pub fn open(tab: &'static Tab, state: &Entity<State>, window: &mut Window, cx: &
         "crosshair" => cx.new(|cx| crosshair::Crosshair::new(state, cx)).into(),
         "gear" => cx.new(|cx| gear::GearPage::new(state, cx)).into(),
         "compare" => cx.new(|cx| compare::Compare::new(state, cx)).into(),
-        _ => cx.new(|_| NotYet(tab.title)).into(),
-    }
-}
-
-/// A page the GTK app has and this one doesn't, for now.
-struct NotYet(&'static str);
-
-impl Render for NotYet {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        ui::status(Lucide::Info, self.0, "This page isn't ported yet: it is still in the GTK app.", None, cx)
+        "profile" => cx.new(|cx| profile::ProfilePage::new(state, cx)).into(),
+        _ => unreachable!("every tab has a page"),
     }
 }
 
@@ -70,7 +65,8 @@ impl Render for NotYet {
 fn no_matches(other_modes: usize, cx: &App) -> AnyElement {
     if other_modes == 0 {
         let about = "Once Steam is set up, Sync fetches your matches. To add demos you already have, run prem-track-btw import.";
-        return ui::status(Lucide::Trophy, "No matches yet", about, None, cx);
+        let set_up = Button::new("set-up").primary().label("Set Up").on_click(|_, window, cx| window.dispatch_action(Box::new(SetUp), cx));
+        return ui::status(Lucide::Trophy, "No matches yet", about, Some(set_up.into_any_element()), cx);
     }
     let yours = match other_modes {
         1 => "Your 1 saved match is".to_string(),

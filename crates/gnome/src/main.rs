@@ -31,7 +31,8 @@ use gtk::{gio, glib};
 
 use cs2_view::data::{self, Summary};
 use cs2_view::settings::Settings;
-use cs2_view::sync::{sync_report, sync_step, sync_tooltip};
+use cs2_view::steam::carry_over_player;
+use cs2_view::sync::{SyncEnd, sync_report, sync_step, sync_tooltip};
 
 const APP_ID: &str = "io.github.PremTrackBtw";
 /// The app's own icon in one colour, for rows and buttons.
@@ -145,14 +146,6 @@ impl Handlers {
         handlers.append(&mut self.0.borrow_mut());
         self.0.replace(handlers);
     }
-}
-
-/// How a sync ended.
-pub struct SyncEnd {
-    /// Whether it got what there was from Steam (see [`cs2_cli::sync::Synced::fetched`]).
-    pub fetched: bool,
-    /// What it did, a line each (see [`sync_report`]).
-    pub lines: Vec<String>,
 }
 
 /// What a sync goes by: `fetch.toml`, and your SteamID64.
@@ -949,28 +942,6 @@ fn sidebar_row(title: &str, icon: &str, size: i32) -> gtk::ListBoxRow {
 
 const SYNC_ICON: &str = "view-refresh-symbolic";
 const SYNC_TOOLTIP: &str = "Sync: new matches from Steam (Ctrl+S)";
-
-/// An earlier version showed the player picked in the app, `picked`. Now the
-/// app shows your own account: when nothing else says which that is, it is
-/// the one picked, written to `fetch.toml` like the SteamID64 under
-/// Preferences → Steam. Returns what there is to say about it, if anything.
-fn carry_over_player(picked: u64) -> Option<String> {
-    use cs2_cli::local;
-    match local::my_steamid() {
-        Some(mine) if mine == picked => None,
-        Some(_) => Some(
-            "The app now shows your own Steam account: for another one, enter its SteamID64 under Preferences → Steam"
-                .into(),
-        ),
-        None if local::is_steamid64(&picked.to_string()) => local::set_my_steamid(picked)
-            .err()
-            .map(|e| format!("Couldn't keep the account picked before: {e:#}. Enter its SteamID64 under Preferences → Steam")),
-        None => None,
-    }
-}
-
-
-
 
 /// Run `f` on a worker thread, so the window stays responsive.
 pub async fn background<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {

@@ -198,7 +198,6 @@ pub fn number_row(title: impl Into<SharedString>, about: impl Into<SharedString>
             .flex_none()
             .w(px(NUMBER))
             .items_end()
-            
             .child(div().text_sm().font_semibold().child(rated(n.rating, n.value)))
             .child(caption(n.name, cx).whitespace_nowrap())
     });
@@ -234,6 +233,56 @@ pub fn confirm(
                 true
             })
     });
+}
+
+/// A row that shows `inside` when it is `open`, toggled by a click.
+pub fn expander(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    open: bool,
+    inside: Vec<AnyElement>,
+    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let chevron = Icon::new(if open { IconName::ChevronUp } else { IconName::ChevronDown }).small().text_color(cx.theme().muted_foreground);
+    let hover = cx.theme().list_hover;
+    let head = div()
+        .id(id)
+        .cursor_pointer()
+        .role(Role::Button)
+        .hover(move |d| d.bg(hover))
+        .on_click(toggle)
+        .child(row(title.into(), Some(subtitle.into()), chevron, cx));
+    let border = cx.theme().border;
+    v_flex()
+        .child(head)
+        .when(open, |d| d.children(inside.into_iter().map(|row| div().pl_4().border_t_1().border_color(border).child(row))))
+        .into_any_element()
+}
+
+/// A text field under its name, and what is next to it.
+pub fn field(name: &'static str, input: impl IntoElement, end: Option<AnyElement>, cx: &App) -> AnyElement {
+    v_flex()
+        .px_4()
+        .py_2()
+        .gap_1()
+        .child(caption(name, cx))
+        .child(h_flex().gap_2().child(div().flex_1().min_w_0().child(input)).children(end))
+        .into_any_element()
+}
+
+/// An icon, a title and a line about it.
+pub fn info(icon: impl Into<Icon>, title: &'static str, about: &'static str, cx: &App) -> AnyElement {
+    crate::ai::with_icon(icon, cx.theme().muted_foreground, row(title, Some(about.into()), div(), cx))
+}
+
+/// Open a folder with the desktop's app for it, creating it if need be.
+pub fn open_folder(dir: &std::path::Path, cx: &App) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    cx.open_with_system(dir);
+    Ok(())
 }
 
 /// A button over the whole width of what it opens, as a flat link.

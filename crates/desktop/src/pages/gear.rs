@@ -501,7 +501,7 @@ impl Render for MatchGear {
         if self.rows.is_empty() {
             return div();
         }
-        let rows = self.rows.iter().map(|(kind, select)| ui::row(title(*kind), None, div().w(px(320.)).child(Select::new(select).small()), cx));
+        let rows = self.rows.iter().map(|(kind, select)| ui::row(title(*kind), None, div().w(px(360.)).child(Select::new(select).small()), cx));
         let about = "What you played this match with. It counts there on the Gear page.";
         ui::group("Your gear", Some(about.into()), ui::boxed(rows.collect::<Vec<_>>(), cx), cx)
     }

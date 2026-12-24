@@ -806,6 +806,11 @@ pub fn stored_match(db: &Path, id: i64) -> Result<(StoredMatch, Option<cs2_analy
     Ok((m, store.timeline(id)?))
 }
 
+/// Whether no match is saved. Asking doesn't create the database.
+pub fn is_empty(db: &Path) -> Result<bool> {
+    Ok(!db.exists() || Store::open(db)?.match_count()? == 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -911,5 +916,16 @@ mod tests {
         assert_eq!(seen, [(3, true, 0, 0), (1, false, 2, 2), (2, false, 1, 0), (4, false, 0, 0)]);
         assert_eq!(uses[1].played.values.key("win_rate"), Some(100.0));
         assert_eq!(uses[0].played.values.key("win_rate"), None);
+    }
+
+    #[test]
+    fn a_database_without_matches_is_empty() -> Result<()> {
+        let db = std::env::temp_dir().join(format!("prem-track-setup-{}.db", std::process::id()));
+        assert!(is_empty(&db)?, "none yet");
+        assert!(!db.exists(), "asking doesn't create it");
+        drop(Store::open(&db)?);
+        assert!(is_empty(&db)?, "created, but nothing saved");
+        std::fs::remove_file(db)?;
+        Ok(())
     }
 }

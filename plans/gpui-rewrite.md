@@ -44,8 +44,8 @@ the repository is public).
 - [x] 5. Weapons with recoil plots, Crosshair, Gear
 - [x] 6. Maps with heatmaps
 - [x] 7. Replay
-- [ ] 8. AI: match review, round explanations, Report, Ask, Profile
-- [ ] 9. Sync, Preferences, first-run setup, About
+- [x] 8. AI: match review, round explanations, Report, Ask, Profile
+- [x] 9. Sync, Preferences, first-run setup, About
 - [ ] 10. Parity check against the GTK app, page by page
 - [ ] 11. Packaging: Windows without the GTK bundle, deb, rpm, AppImage, Flatpak, CI
 - [ ] 12. Remove `crates/gnome`, rename the program to `prem-track-gui`, update README and the install skill

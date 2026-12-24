@@ -6377,6 +6377,7 @@ dependencies = [
  "anyhow",
  "cs2-analysis",
  "cs2-coach",
+ "cs2-fetch",
  "cs2-store",
  "cs2-view",
  "futures",

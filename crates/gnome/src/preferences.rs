@@ -19,6 +19,7 @@ use cs2_cli::review::{CAN_RUN_MODELS, Engine, model_title};
 use cs2_cli::{ai, models, sync};
 use cs2_fetch::config::Config as SteamConfig;
 use cs2_fetch::gc::{self, CodeSender, CodeWanted, LoginFiles, SavedLoginInfo};
+use cs2_view::steam::{id_of, name_of};
 use gtk::{gio, glib};
 
 use crate::ui::{self, escape};
@@ -612,29 +613,6 @@ impl Steam {
         }
         result.map(drop)
     }
-}
-
-/// The login name of the account `typed`, which is that name or a SteamID64
-/// of one of `accounts`. Steam logs in by name only, so a SteamID64 that
-/// isn't among them stays as it is.
-fn name_of(typed: &str, accounts: &[(u64, String)]) -> String {
-    let known = accounts.iter().find(|(id, _)| id.to_string() == typed);
-    known.map_or(typed, |(_, name)| name).to_string()
-}
-
-/// The SteamID64 of the account `typed`, which is that ID or the login name
-/// of one of `accounts`; `None` when empty.
-fn id_of(typed: &str, accounts: &[(u64, String)]) -> Result<Option<u64>> {
-    if typed.is_empty() {
-        return Ok(None);
-    }
-    if local::is_steamid64(typed) {
-        return Ok(Some(typed.parse()?));
-    }
-    let known = accounts.iter().find(|(_, name)| name.eq_ignore_ascii_case(typed));
-    known.map(|(id, _)| Some(*id)).context(
-        "the SteamID64 is a 17-digit number starting with 7656; a login name works for an account Steam remembers on this computer",
-    )
 }
 
 /// Whether a saved login is past the time its token says it works until.
@@ -1579,24 +1557,5 @@ impl AiPage {
         config.save()?;
         self.config.replace(config);
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_account_is_known_by_its_login_name_or_steamid() {
-        let accounts = [(76561198000000001, "me".to_string())];
-        assert_eq!(name_of("me", &accounts), "me");
-        assert_eq!(name_of("76561198000000001", &accounts), "me");
-        assert_eq!(name_of("someone", &accounts), "someone", "typed for the first time");
-        assert_eq!(name_of("76561198000000002", &accounts), "76561198000000002", "unknown");
-
-        assert_eq!(id_of("", &accounts).unwrap(), None);
-        assert_eq!(id_of("76561198000000002", &accounts).unwrap(), Some(76561198000000002));
-        assert_eq!(id_of("Me", &accounts).unwrap(), Some(76561198000000001));
-        assert!(id_of("someone", &accounts).is_err());
     }
 }

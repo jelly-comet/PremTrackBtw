@@ -4,4 +4,5 @@
 pub mod data;
 pub mod format;
 pub mod settings;
+pub mod steam;
 pub mod sync;
