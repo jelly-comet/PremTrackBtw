@@ -192,18 +192,26 @@ fn matches(n: usize) -> String {
     plural(n, "match", "matches")
 }
 
+/// A row saying that matches lack what a page shows because an older version
+/// saved them, with a button to sync, which reads their demos again.
+fn resync_row(title: String, about: &'static str, cx: &App) -> Div {
+    let button = Button::new("resync").outline().small().label("Sync").on_click(|_, window, cx| window.dispatch_action(Box::new(crate::Sync), cx));
+    let row = ui::row(title, Some(about.into()), button, cx);
+    ui::boxed([crate::ai::with_icon(Lucide::Info, cx.theme().muted_foreground, row)], cx)
+}
+
 /// What a page says about matches saved before what it shows was recorded:
-/// those a sync reads again, and those whose demo is gone.
+/// a sync row for those it reads again, a note for those whose demo is gone.
 fn missing(missing: Missing, what: &str, cx: &App) -> Option<Div> {
-    let mut lines = Vec::new();
-    if missing.readable > 0 {
-        lines.push(format!("{} without {what}: saved before it was recorded. A sync reads their demos again.", matches(missing.readable)));
-    }
-    if missing.lost > 0 {
+    let again = (missing.readable > 0).then(|| {
+        let about = "They were saved before it was recorded. A sync reads their demos again.";
+        resync_row(format!("{} without {what}", matches(missing.readable)), about, cx)
+    });
+    let gone = (missing.lost > 0).then(|| {
         let count = plural(missing.lost, "match is", "matches are");
-        lines.push(format!("{count} without {what}: saved before it was recorded, and the demo is gone or can't be read again."));
-    }
-    (!lines.is_empty()).then(|| v_flex().children(lines.into_iter().map(|line| ui::caption(line, cx))))
+        ui::caption(format!("{count} without {what}: saved before it was recorded, and the demo is gone or can't be read again."), cx)
+    });
+    (again.is_some() || gone.is_some()).then(|| v_flex().gap_2().children(again).children(gone))
 }
 
 /// The numbers of what you aim with, a crosshair or a mouse, beside its win rate.

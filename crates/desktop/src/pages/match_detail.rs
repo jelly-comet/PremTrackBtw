@@ -297,7 +297,13 @@ fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, review: Op
         .children(parts)
         .children(data.summary.as_ref().filter(|s| s.steamid == r.steamid).map(|_| gear.clone()))
         .child(ui::group("Insights", None, ui::insights(&r.insights, "No insights.", cx), cx))
-        .children(data.timeline.as_ref().and_then(|t| cs2_analysis::economy::rounds(t, r.steamid)).map(|rounds| super::economy::match_section(&rounds, cx)))
+        .children(match data.timeline.as_ref().and_then(|t| cs2_analysis::economy::rounds(t, r.steamid)) {
+            Some(rounds) => Some(super::economy::match_section(&rounds, cx)),
+            None => data.m.can_reanalyze.then(|| {
+                let about = "It was saved before they were. A sync reads its demo again.";
+                super::resync_row("Buys weren't recorded for this match".into(), about, cx).into_any_element()
+            }),
+        })
         .child(ui::masonry(ui::fitting(width, px(340.), 3), groups))
 }
 

@@ -46,7 +46,10 @@ the repository is public).
 - [x] 7. Replay
 - [x] 8. AI: match review, round explanations, Report, Ask, Profile
 - [x] 9. Sync, Preferences, first-run setup, About
-- [ ] 10. Parity check against the GTK app, page by page
+- [x] 10. Parity check against the GTK app: its texts, shortcuts and actions compared with this app's
+  - Still to try by hand, since tests can't: logging in to Steam and its Steam Guard code, a sync that
+    fetches new matches, downloading a model, and the file and folder pickers
+  - Not tried on Windows yet
 - [ ] 11. Packaging: Windows without the GTK bundle, deb, rpm, AppImage, Flatpak, CI
 - [ ] 12. Remove `crates/gnome`, rename the program to `prem-track-gui`, update README and the install skill
 
