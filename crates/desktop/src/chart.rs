@@ -85,6 +85,13 @@ pub fn dot(window: &mut Window, center: gpui_kit::Point<Pixels>, radius: f32, co
     });
 }
 
+/// An ✕ reaching `r` to each side.
+pub fn cross(window: &mut Window, center: gpui_kit::Point<Pixels>, r: f32, width: f32, color: Hsla) {
+    for (x, y) in [(r, r), (r, -r)] {
+        line(window, &[center - point(px(x), px(y)), center + point(px(x), px(y))], width, color, None);
+    }
+}
+
 /// A line through `points`, dashed if asked.
 pub fn line(window: &mut Window, points: &[gpui_kit::Point<Pixels>], width: f32, color: Hsla, dash: Option<[f32; 2]>) {
     let Some((first, rest)) = points.split_first() else { return };

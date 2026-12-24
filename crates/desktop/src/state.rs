@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
@@ -42,7 +43,39 @@ pub enum Event {
     Reloaded,
     ShowTab(&'static str),
     OpenMatch(i64),
+    /// Watch a match on the map, or one moment of it.
+    Watch(Watch),
+    /// The installed models or the AI settings changed.
+    ModelsChanged,
     Toast(SharedString),
+}
+
+/// What to watch in the replay.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Watch {
+    pub match_id: i64,
+    /// Who is drawn larger, with their deaths marked, and followed in CS2.
+    pub steamid: u64,
+    /// The moment to start at; else the first round, with all to pick from.
+    pub moment: Option<Moment>,
+}
+
+/// A moment a model points at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Moment {
+    pub round: i32,
+    /// Time into the round, `m:ss`.
+    pub time: String,
+    pub why: String,
+}
+
+/// A text a model is writing. It outlives the panel that started it.
+pub struct Run {
+    /// Pieces of text written so far.
+    pub pieces: Arc<AtomicUsize>,
+    /// Set once it is over, with what went wrong if anything did.
+    pub over: Option<std::result::Result<(), Failed>>,
+    _tick: Task<()>,
 }
 
 pub struct State {
@@ -55,6 +88,15 @@ pub struct State {
     skills: HashMap<usize, Reading<Report>>,
     reference: Option<Reading<Group>>,
     duels: Option<Reading<Vec<Duels>>>,
+    /// The texts being written, by [`crate::ai::Text::key`].
+    pub runs: HashMap<String, Entity<Run>>,
+    /// What the game's clock showed at moments, once read.
+    clocks: HashMap<(i64, i32, String), Option<String>>,
+    /// Held by everything that runs a model.
+    model: Arc<()>,
+    /// The models are being moved to another folder: none is run until they
+    /// are there.
+    pub moving_models: bool,
     _watch: Task<()>,
 }
 
@@ -75,6 +117,10 @@ impl State {
             skills: HashMap::new(),
             reference: None,
             duels: None,
+            runs: HashMap::new(),
+            clocks: HashMap::new(),
+            model: Arc::new(()),
+            moving_models: false,
             _watch: cx.spawn(async move |this, cx| watch_database(this, cx).await),
         }
     }
@@ -126,6 +172,81 @@ impl State {
             f(&db, player)
         })
         .shared()
+    }
+
+    /// Mark a model file as in use for as long as what this gives is held, so
+    /// the models aren't moved meanwhile; an error while they are being moved.
+    pub fn use_model(&self) -> std::result::Result<Arc<()>, Failed> {
+        if self.moving_models {
+            return Err(Failed("the models are being moved to another folder: try again once they are there".into()));
+        }
+        Ok(self.model.clone())
+    }
+
+    /// Whether a model is running.
+    pub fn model_in_use(&self) -> bool {
+        Arc::strong_count(&self.model) > 1
+    }
+
+    /// Have a model write something, which `key` tells from everything else.
+    /// `write` counts the pieces of text it has written.
+    pub fn write_text(
+        &mut self,
+        key: &str,
+        cx: &mut Context<Self>,
+        write: impl FnOnce(&std::path::Path, &AtomicUsize) -> Result<()> + Send + 'static,
+    ) -> std::result::Result<Entity<Run>, Failed> {
+        let in_use = self.use_model()?;
+        let pieces: Arc<AtomicUsize> = Arc::default();
+        let (db, count) = (self.db.clone(), pieces.clone());
+        let written = background(cx, move || write(&db, &count));
+        let run = cx.new(|cx| Run {
+            pieces,
+            over: None,
+            _tick: cx.spawn(async move |run: WeakEntity<Run>, cx| {
+                while run.update(cx, |_, cx| cx.notify()).is_ok() {
+                    cx.background_executor().timer(Duration::from_millis(150)).await;
+                }
+            }),
+        });
+        self.runs.insert(key.into(), run.clone());
+        let (key, writing) = (key.to_string(), run.clone());
+        cx.spawn(async move |state, cx| {
+            let result = written.await.map(|_| ());
+            drop(in_use);
+            let _ = state.update(cx, |state, _| state.runs.remove(&key));
+            writing.update(cx, |run, cx| {
+                run.over = Some(result);
+                run._tick = Task::ready(());
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(run)
+    }
+
+    /// What the game's clock showed `time` into a round of a match. Models
+    /// point at moments by the time since the round began; how long the clock
+    /// runs and when the bomb was planted, which restarts it, are read from
+    /// the match: `None` until then, and if it can't be.
+    pub fn clock(&mut self, match_id: i64, round: i32, time: &str, cx: &mut Context<Self>) -> Option<String> {
+        let key = (match_id, round, time.to_string());
+        if let Some(known) = self.clocks.get(&key) {
+            return known.clone();
+        }
+        self.clocks.insert(key.clone(), None);
+        let seconds = cs2_cli::deaths::parse_clock(time)?;
+        let db = self.db.clone();
+        let read = background(cx, move || data::moment_time(&db, match_id, round, seconds));
+        cx.spawn(async move |state, cx| {
+            let Ok(time) = read.await else { return };
+            let _ = state.update(cx, |state, cx| {
+                state.clocks.insert(key, (*time).clone());
+                cx.notify();
+            });
+        })
+        .detach();
+        None
     }
 
     /// Your matches.

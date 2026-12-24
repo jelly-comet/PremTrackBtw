@@ -5,10 +5,12 @@
 // No console window beside the app's own on Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod ai;
 mod assets;
 mod chart;
 mod pages;
 mod prelude;
+mod radar;
 mod shell;
 mod state;
 mod ui;

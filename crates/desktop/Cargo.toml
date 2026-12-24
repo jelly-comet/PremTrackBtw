@@ -18,9 +18,12 @@ vulkan = ["ai", "cs2-cli/vulkan"]
 
 [dependencies]
 cs2-analysis = { path = "../analysis" }
+cs2-coach = { path = "../coach" }
 cs2-cli = { package = "prem-track-btw", path = "../cli", default-features = false }
 cs2-store = { path = "../store" }
 cs2-view = { path = "../view" }
 anyhow.workspace = true
 futures = "0.3"
 gpui-kit = "1.1"
+# The version GPUI uses, for the radar images and the heatmaps.
+image = { version = "0.25", default-features = false, features = ["png"] }

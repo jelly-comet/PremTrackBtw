@@ -39,11 +39,11 @@ the repository is public).
 
 - [x] 1. Shared crate, window, sidebar, dark theme, reload when the database changes
 - [x] 2. Overview, Matches
-- [ ] 3. Match page: scoreboards and player breakdown
-- [ ] 4. Impact, Aim, Utility with trend charts; Compare; Economy
+- [x] 3. Match page: scoreboards and player breakdown
+- [x] 4. Impact, Aim, Utility with trend charts; Compare; Economy
 - [x] 5. Weapons with recoil plots, Crosshair, Gear
-- [ ] 6. Maps with heatmaps
-- [ ] 7. Replay
+- [x] 6. Maps with heatmaps
+- [x] 7. Replay
 - [ ] 8. AI: match review, round explanations, Report, Ask, Profile
 - [ ] 9. Sync, Preferences, first-run setup, About
 - [ ] 10. Parity check against the GTK app, page by page

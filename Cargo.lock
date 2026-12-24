@@ -6376,10 +6376,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cs2-analysis",
+ "cs2-coach",
  "cs2-store",
  "cs2-view",
  "futures",
  "gpui-kit",
+ "image",
  "prem-track-btw",
 ]
 

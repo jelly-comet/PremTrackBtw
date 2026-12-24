@@ -8,8 +8,8 @@ use gpui_kit::component::Icon;
 use gpui_kit::{AssetSource, Result, SharedString};
 
 icon_assets!(Chosen, [
-    Banknote, Bomb, ChartNoAxesCombined, CircleQuestionMark, Crosshair, House, Info, List, MapPin, Mouse, Pencil, Scale, ScrollText,
-    Target, Trash, Trophy, Zap,
+    Banknote, Bomb, ChartNoAxesCombined, CircleQuestionMark, Crosshair, House, Info, List, MapPin, Mouse, Pause, Pencil, Play, RefreshCw, Scale,
+    ScrollText, Target, Trash, Trophy, Zap,
 ]);
 
 /// The app's own icons, by path.

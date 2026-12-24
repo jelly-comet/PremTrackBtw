@@ -159,11 +159,17 @@ pub struct Number {
     name: SharedString,
     value: String,
     drop: usize,
+    rating: Option<f64>,
 }
 
 impl Number {
     pub fn new(name: impl Into<SharedString>, value: String, drop: usize) -> Self {
-        Number { name: name.into(), value, drop }
+        Number { name: name.into(), value, drop, rating: None }
+    }
+
+    /// In the colour of this rating's step.
+    pub fn rated(self, rating: Option<f64>) -> Self {
+        Number { rating, ..self }
     }
 }
 
@@ -192,7 +198,8 @@ pub fn number_row(title: impl Into<SharedString>, about: impl Into<SharedString>
             .flex_none()
             .w(px(NUMBER))
             .items_end()
-            .child(div().text_sm().font_semibold().font_features(tnum()).child(n.value))
+            
+            .child(div().text_sm().font_semibold().child(rated(n.rating, n.value)))
             .child(caption(n.name, cx).whitespace_nowrap())
     });
     h_flex()

@@ -8,7 +8,7 @@ use gpui_kit::component::sidebar::{Sidebar, SidebarGroup, SidebarMenu, SidebarMe
 use gpui_kit::component::{Icon, IconName, TitleBar, WindowExt as _};
 
 use crate::prelude::*;
-use crate::pages::{self, match_detail::MatchPage};
+use crate::pages::{self, match_detail::MatchPage, replay::ReplayPage};
 use crate::state::{Event, State};
 use crate::{Back, assets, ui};
 
@@ -58,6 +58,8 @@ pub struct Shell {
     pages: HashMap<&'static str, AnyView>,
     /// The match open over the page.
     open: Option<Entity<MatchPage>>,
+    /// The replay open over that.
+    replay: Option<Entity<ReplayPage>>,
     focus: FocusHandle,
     _events: Subscription,
 }
@@ -70,8 +72,12 @@ impl Shell {
                 shell.open = Some(cx.new(|cx| MatchPage::new(shell.state.clone(), *id, window, cx)));
                 cx.notify();
             }
+            Event::Watch(watch) => {
+                shell.replay = Some(cx.new(|cx| ReplayPage::new(shell.state.clone(), watch.clone(), window, cx)));
+                cx.notify();
+            }
             Event::Toast(text) => window.push_notification(text.clone(), cx),
-            Event::Reloaded => {}
+            Event::Reloaded | Event::ModelsChanged => {}
         });
         let saving = state.clone();
         window.on_window_should_close(cx, move |window, cx| {
@@ -85,14 +91,14 @@ impl Shell {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let tab = find(&state.read(cx).settings.tab);
-        let mut shell = Shell { state, tab, pages: HashMap::new(), open: None, focus, _events: events };
+        let mut shell = Shell { state, tab, pages: HashMap::new(), open: None, replay: None, focus, _events: events };
         shell.show(tab, window, cx);
         shell
     }
 
     fn show(&mut self, tab: &'static Tab, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = tab;
-        self.open = None;
+        (self.open, self.replay) = (None, None);
         if !self.pages.contains_key(tab.name) {
             let page = pages::open(tab, &self.state, window, cx);
             self.pages.insert(tab.name, page);
@@ -101,8 +107,12 @@ impl Shell {
         cx.notify();
     }
 
-    fn back(&mut self, _: &Back, _: &mut Window, cx: &mut Context<Self>) {
-        self.open = None;
+    fn back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
+        // The replay is over the match, if both are open.
+        if self.replay.take().is_none() {
+            self.open = None;
+        }
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
@@ -121,9 +131,16 @@ impl Shell {
     }
 
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (title, about) = match &self.open {
-            Some(page) => page.read(cx).title(),
-            None => (self.tab.title.into(), SharedString::default()),
+        // What is shown, and what is under it to go back to.
+        let (title, about) = match (&self.replay, &self.open) {
+            (Some(replay), _) => replay.read(cx).title(),
+            (None, Some(page)) => page.read(cx).title(),
+            (None, None) => (self.tab.title.into(), SharedString::default()),
+        };
+        let under: Option<SharedString> = match (&self.replay, &self.open) {
+            (Some(_), Some(page)) => Some(page.read(cx).title().0),
+            (Some(_), None) | (None, Some(_)) => Some(self.tab.title.into()),
+            (None, None) => None,
         };
         TitleBar::new().child(
             h_flex()
@@ -132,13 +149,13 @@ impl Shell {
                 .child(assets::own("logo-symbolic").small())
                 .child("PremTrackBtw")
                 .child(div().text_color(cx.theme().muted_foreground).child("/"))
-                .when(self.open.is_some(), |bar| {
+                .when_some(under, |bar, under| {
                     bar.child(
                         Button::new("back")
                             .ghost()
                             .xsmall()
                             .icon(IconName::ArrowLeft)
-                            .label(self.tab.title)
+                            .label(under)
                             .tooltip("Back (Esc)")
                             .on_click(cx.listener(|shell, _, window, cx| shell.back(&Back, window, cx))),
                     )
@@ -153,14 +170,15 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = window.viewport_size().width < ui::NARROW;
-        let page = match &self.open {
-            Some(page) => page.clone().into_any_element(),
-            None => self.pages[self.tab.name].clone().into_any_element(),
+        let page = match (&self.replay, &self.open) {
+            (Some(replay), _) => replay.clone().into_any_element(),
+            (None, Some(page)) => page.clone().into_any_element(),
+            (None, None) => self.pages[self.tab.name].clone().into_any_element(),
         };
         v_flex()
             .size_full()
             .track_focus(&self.focus)
-            .key_context(if self.open.is_some() { "Match" } else { "Shell" })
+            .key_context(if self.open.is_some() || self.replay.is_some() { "Match" } else { "Shell" })
             .on_action(cx.listener(Self::back))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)

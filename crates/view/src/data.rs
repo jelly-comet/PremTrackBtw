@@ -175,7 +175,7 @@ pub enum ReviewState {
 /// share their saved reviews; unless the player has matches of other modes,
 /// which the app leaves out of the comparison (`review::facts` then saves
 /// the review apart).
-fn review_facts(
+pub fn review_facts(
     store: &Store,
     match_id: i64,
     steamid: u64,
@@ -254,8 +254,9 @@ pub type WriteText<T> =
     dyn Fn(&Store, &cs2_cli::review::Engine, &mut dyn FnMut(&str)) -> Result<cs2_cli::texts::Written<T>> + Send + Sync;
 pub type Since = dyn Fn(&Store, i64) -> Result<usize> + Send + Sync;
 
-pub fn text_state<T>(db: &Path, read: &ReadText<T>, since: Option<&Since>) -> Result<TextState<T>> {
-    let engine = match engine_or_why(None) {
+/// `model`: as [`review_engine`] takes it.
+pub fn text_state<T>(db: &Path, model: Option<&str>, read: &ReadText<T>, since: Option<&Since>) -> Result<TextState<T>> {
+    let engine = match engine_or_why(model) {
         Ok(engine) => engine,
         Err(why) => return Ok(TextState::NoEngine(why)),
     };

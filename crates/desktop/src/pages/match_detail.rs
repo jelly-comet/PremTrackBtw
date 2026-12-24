@@ -4,19 +4,22 @@ use std::sync::Arc;
 
 use cs2_analysis::duels::{CLUTCH_SIZES, Clutch, Duels};
 use cs2_analysis::metrics::USEFUL_BLIND_SECONDS;
+use cs2_analysis::rating::Part;
 use cs2_analysis::timeline::Timeline;
 use cs2_analysis::trends::{METRICS, Metric};
 use cs2_analysis::{MatchResult, PlayerReport};
 use cs2_store::StoredMatch;
 use cs2_view::data::{self, Summary, Teams, Values, metric};
 use cs2_view::format::{AREAS, area_name, date, map_name, plural};
+use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 
 use crate::prelude::*;
-use crate::state::{Failed, Load, State, background, follow, load};
+use crate::state::{Event, Failed, Load, State, Watch, background, follow, load};
 use crate::ui::{self, Badge};
 use crate::assets;
 use super::gear::MatchGear;
+use super::review::Review;
 
 /// How wide the scoreboards get.
 const WIDTH: Pixels = px(1200.);
@@ -31,6 +34,8 @@ struct Data {
     m: StoredMatch,
     timeline: Option<Timeline>,
     sides: Teams,
+    /// The demo is still there to watch.
+    has_demo: bool,
     /// Your matches, to compare your numbers with; none when they can't be read.
     summary: Option<Arc<Summary>>,
 }
@@ -42,6 +47,8 @@ pub struct MatchPage {
     /// The player whose breakdown shows.
     picked: Option<u64>,
     gear: Entity<MatchGear>,
+    /// The picked player's review.
+    review: Option<(u64, Entity<Review>)>,
     _load: Task<()>,
     _reload: Subscription,
 }
@@ -50,7 +57,7 @@ impl MatchPage {
     pub fn new(state: Entity<State>, id: i64, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let reload = follow(&state, cx, Self::load);
         let gear = cx.new(|cx| MatchGear::new(state.clone(), id, window, cx));
-        let mut page = MatchPage { state, id, data: Load::Loading, picked: None, gear, _load: Task::ready(()), _reload: reload };
+        let mut page = MatchPage { state, id, data: Load::Loading, picked: None, gear, review: None, _load: Task::ready(()), _reload: reload };
         page.load(cx);
         page
     }
@@ -58,13 +65,13 @@ impl MatchPage {
     fn load(&mut self, cx: &mut Context<Self>) {
         let (db, id) = (self.state.read(cx).db.clone(), self.id);
         let summary = self.state.update(cx, |state, cx| state.summary(cx));
-        let stored = background(cx, move || data::stored_match(&db, id));
+        let stored = background(cx, move || Ok((data::stored_match(&db, id)?, data::has_demo(&db, id))));
         let read = async move {
             let summary = summary.await.ok();
             let stored = stored.await?;
-            let (m, timeline) = Arc::into_inner(stored).ok_or_else(|| Failed("the match is read twice".into()))?;
+            let ((m, timeline), has_demo) = Arc::into_inner(stored).ok_or_else(|| Failed("the match is read twice".into()))?;
             let sides = timeline.as_ref().map(Timeline::teams).unwrap_or_default();
-            Ok(Data { m, timeline, sides, summary })
+            Ok(Data { m, timeline, sides, has_demo, summary })
         };
         self._load = load(cx, read, |page, data, _| {
             if let (Load::Ready(data), None) = (&data, page.picked) {
@@ -81,6 +88,43 @@ impl MatchPage {
         let score = teams(m, sides).iter().map(|t| t.0.to_string()).collect::<Vec<_>>().join(" : ");
         let about = format!("{} · {} rounds · {} min", date(m.played_at), m.rounds, (m.duration_s / 60.0).round());
         (format!("{} · {score}", map_name(&m.map)).into(), about.into())
+    }
+
+    /// Show what is behind the picked player's round swing, or their impact
+    /// rating without the swing's `weight`.
+    fn open_swing(&self, weight: Option<f32>, window: &mut Window, cx: &mut Context<Self>) {
+        let Load::Ready(data) = &self.data else { return };
+        if let Some(r) = data.m.players.iter().find(|p| Some(p.steamid) == self.picked) {
+            super::swing::open(r, weight, &data.m, data.timeline.as_ref(), window, cx);
+        }
+    }
+
+    /// The review of the picked player's match.
+    fn review(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Review>> {
+        let picked = self.picked?;
+        if self.review.as_ref().is_none_or(|(of, _)| *of != picked) {
+            let (state, id) = (self.state.clone(), self.id);
+            self.review = Some((picked, cx.new(|cx| Review::new(state, id, picked, window, cx))));
+        }
+        self.review.as_ref().map(|(_, review)| review.clone())
+    }
+
+    fn watch_button(&self, data: &Data) -> Button {
+        let (state, me) = (self.state.clone(), data.summary.as_ref().map_or(0, |s| s.steamid));
+        let watch = Watch { match_id: self.id, steamid: me, moment: None };
+        let about = if data.has_demo {
+            "Watch the match on the map, round by round"
+        } else {
+            "This match's demo is no longer saved, so it can't be watched"
+        };
+        Button::new("watch")
+            .outline()
+            .small()
+            .icon(assets::Lucide::Play)
+            .label("Watch")
+            .tooltip(about)
+            .disabled(!data.has_demo)
+            .on_click(move |_, _, cx| state.update(cx, |_, cx| cx.emit(Event::Watch(watch.clone()))))
     }
 
     fn boards(&self, data: &Data, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -173,6 +217,8 @@ impl Render for MatchPage {
             Load::Ready(data) => data,
         };
         let width = ui::content_width(window, WIDTH);
+        let review = self.review(window, cx);
+        let page = cx.weak_entity();
         let average = average_rating(&data.m.players).map(|average| {
             h_flex()
                 .gap_2()
@@ -182,17 +228,17 @@ impl Render for MatchPage {
         let picked = data.m.players.iter().find(|p| Some(p.steamid) == self.picked);
         let content = v_flex()
             .gap_4()
-            .children(average)
+            .child(h_flex().justify_between().child(div().children(average)).child(self.watch_button(&data)))
             .child(self.boards(&data, width, cx))
             .child(ui::caption("Pick a player to see their breakdown.", cx))
-            .children(picked.map(|r| breakdown(r, &data, &self.gear, width, cx)));
+            .children(picked.map(|r| breakdown(r, &data, &self.gear, review.clone(), &page, width, cx)));
         self.data = Load::Ready(data);
         ui::page("match", WIDTH, content)
     }
 }
 
 /// `r` is one of the match's players.
-fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, width: Pixels, cx: &App) -> impl IntoElement + use<> {
+fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, review: Option<Entity<Review>>, page: &WeakEntity<MatchPage>, width: Pixels, cx: &App) -> impl IntoElement + use<> {
     let mine = data.summary.as_ref().filter(|s| s.steamid == r.steamid && s.matches.len() > 1);
     let values = Values::of([r]);
     let premier = r.rank.and_then(|rank| Some((rank, rank.standing_before()?))).map(|(rank, standing)| {
@@ -212,8 +258,11 @@ fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, width: Pix
         let total = f64::from(rating.rating);
         let tiles = rating.parts().into_iter().map(|(part, value, weight)| {
             let value = f64::from(value);
-            let note = ui::caption(format!("{:.0}% of the rating", weight * 100.0), cx);
-            ui::tile(part.name(), ui::rated(Some(value), format!("{value:.2}")), note, cx)
+            let opens = part == Part::Swing && r.metrics.impact.rounds > 0;
+            let more = if opens { " ›" } else { "" };
+            let note = ui::caption(format!("{:.0}% of the rating{more}", weight * 100.0), cx);
+            let tile = ui::tile(part.name(), ui::rated(Some(value), format!("{value:.2}")), note, cx);
+            if opens { opening("swing", Some(weight), page, tile) } else { tile }
         });
         v_flex()
             .gap_2()
@@ -231,7 +280,8 @@ fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, width: Pix
                     .gap_3()
                     .children(mine.map(|s| ui::delta(m, values.get(m), s.all.get(m), cx).id(m.key).tooltip(ui::tooltip("vs your average"))))
                     .child(div().min_w(px(52.)).text_right().text_sm().font_semibold().child(ui::metric_value(m, values.get(m))));
-                ui::row(m.label, None, end, cx)
+                let row = ui::row(m.label, None, end, cx);
+                if m.key == "impact" && r.metrics.impact.rounds > 0 { opening("impact", None, page, row) } else { row }
             });
             ui::group(area_name(area), None, ui::boxed(rows, cx), cx).into_any_element()
         })
@@ -243,11 +293,28 @@ fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, width: Pix
         .gap_4()
         .pt_2()
         .child(h_flex().flex_wrap().gap_3().child(div().text_xl().font_semibold().child(r.name.clone())).children(premier))
+        .children(review)
         .children(parts)
         .children(data.summary.as_ref().filter(|s| s.steamid == r.steamid).map(|_| gear.clone()))
         .child(ui::group("Insights", None, ui::insights(&r.insights, "No insights.", cx), cx))
         .children(data.timeline.as_ref().and_then(|t| cs2_analysis::economy::rounds(t, r.steamid)).map(|rounds| super::economy::match_section(&rounds, cx)))
         .child(ui::masonry(ui::fitting(width, px(340.), 3), groups))
+}
+
+/// `shown`, opening the breakdown of the picked player's round swing or
+/// impact rating (see [`MatchPage::open_swing`]).
+fn opening(id: &'static str, weight: Option<f32>, page: &WeakEntity<MatchPage>, shown: AnyElement) -> AnyElement {
+    let page = page.clone();
+    div()
+        .id(id)
+        .cursor_pointer()
+        .role(Role::Button)
+        .tooltip(ui::tooltip("Show the kills, deaths and plants behind it"))
+        .on_click(move |_, window, cx| {
+            let _ = page.update(cx, |page, cx| page.open_swing(weight, window, cx));
+        })
+        .child(shown)
+        .into_any_element()
 }
 
 /// The rounds the player was left alone in: how many they won, then each.

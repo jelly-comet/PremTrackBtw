@@ -1,13 +1,18 @@
 //! The sidebar's pages, and the match page over them.
 
+mod coach;
 mod compare;
 mod crosshair;
 mod economy;
 mod gear;
+mod maps;
 pub mod match_detail;
 mod matches;
 mod overview;
+pub mod replay;
+mod review;
 mod skills;
+mod swing;
 mod weapons;
 
 use cs2_view::data::{MatchRow, Missing, Played, metric};
@@ -26,6 +31,9 @@ const WIDTH: Pixels = px(1100.);
 /// The same for those with a chart or a row per skill.
 const SKILL_WIDTH: Pixels = px(1300.);
 
+/// The same for those under Coaching, which are mostly text.
+const COACHING_WIDTH: Pixels = px(820.);
+
 /// The view of a tab's page.
 pub fn open(tab: &'static Tab, state: &Entity<State>, window: &mut Window, cx: &mut App) -> AnyView {
     let state = state.clone();
@@ -35,6 +43,9 @@ pub fn open(tab: &'static Tab, state: &Entity<State>, window: &mut Window, cx: &
         "impact" => cx.new(|cx| skills::Skills::new(state, skills::Page::Impact, cx)).into(),
         "aim" => cx.new(|cx| skills::Skills::new(state, skills::Page::Aim, cx)).into(),
         "utility" => cx.new(|cx| skills::Skills::new(state, skills::Page::Utility, cx)).into(),
+        "maps" => cx.new(|cx| maps::Maps::new(state, cx)).into(),
+        "report" => cx.new(|cx| coach::Report::new(state, cx)).into(),
+        "ask" => cx.new(|cx| coach::Ask::new(state, window, cx)).into(),
         "economy" => cx.new(|cx| economy::Economy::new(state, cx)).into(),
         "weapons" => cx.new(|cx| weapons::Weapons::new(state, cx)).into(),
         "crosshair" => cx.new(|cx| crosshair::Crosshair::new(state, cx)).into(),
