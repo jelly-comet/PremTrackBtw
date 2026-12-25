@@ -21,7 +21,7 @@ ai = ["cs2-coach/local"]
 vulkan = ["ai", "cs2-coach/vulkan"]
 
 [dependencies]
-cs2-coach = { version = "0.2.0", path = "../coach" }
+cs2-coach = { version = "0.2.1", path = "../coach" }
 cs2-analysis = { path = "../analysis" }
 anyhow.workspace = true
 clap = { workspace = true, features = ["env"] }
@@ -29,12 +29,12 @@ clap = { workspace = true, features = ["env"] }
 serde_json = { workspace = true, features = ["preserve_order"] }
 dirs = "7.0.0"
 dunce = "1.0.5"
-cs2-store = { version = "0.2.0", path = "../store" }
+cs2-store = { version = "0.2.1", path = "../store" }
 ureq = { version = "3.6.0", features = ["json"] }
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 serde = { workspace = true, features = ["derive"] }
 rpassword = "7.5.5"
-cs2-fetch = { version = "0.2.0", path = "../fetch" }
+cs2-fetch = { version = "0.2.1", path = "../fetch" }
 tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 sha2 = "0.11.3"
