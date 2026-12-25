@@ -222,7 +222,10 @@ impl Shell {
         let (title, about) = titles.pop().expect("the page's own");
         let under = titles.pop().map(|(title, _)| title);
         let step = self.state.read(cx).sync.step;
+        // The bar is where Windows drags the window from: without `occlude`, it
+        // takes the press of a button there for the start of that.
         let sync = Button::new("sync")
+            .occlude()
             .ghost()
             .xsmall()
             .map(|button| match step {
@@ -232,12 +235,13 @@ impl Shell {
             .tooltip(step.map_or_else(|| "New matches from Steam (Ctrl+S)".into(), sync_tooltip))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(Sync), cx));
         let preferences = Button::new("preferences")
+            .occlude()
             .ghost()
             .xsmall()
             .icon(Lucide::Settings)
             .tooltip("Preferences (Ctrl+,)")
             .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::Preferences), cx));
-        let about_app = Button::new("about").ghost().xsmall().icon(Lucide::Info).tooltip("About PremTrackBtw").on_click(|_, window, cx| show_about(window, cx));
+        let about_app = Button::new("about").occlude().ghost().xsmall().icon(Lucide::Info).tooltip("About PremTrackBtw").on_click(|_, window, cx| show_about(window, cx));
         TitleBar::new().child(
             h_flex()
                 .w_full()
@@ -250,6 +254,7 @@ impl Shell {
                 .when_some(under, |bar, under| {
                     bar.child(
                         Button::new("back")
+                            .occlude()
                             .ghost()
                             .xsmall()
                             .icon(IconName::ArrowLeft)
