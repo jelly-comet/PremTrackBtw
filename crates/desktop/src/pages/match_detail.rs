@@ -1,7 +1,10 @@
 //! One match: both teams' scoreboards, and a breakdown of the player picked.
 
+use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
+use anyhow::Result;
 use cs2_analysis::duels::{CLUTCH_SIZES, Clutch, Duels};
 use cs2_analysis::metrics::USEFUL_BLIND_SECONDS;
 use cs2_analysis::rating::Part;
@@ -9,13 +12,13 @@ use cs2_analysis::timeline::Timeline;
 use cs2_analysis::trends::{METRICS, Metric};
 use cs2_analysis::{MatchResult, PlayerReport};
 use cs2_store::StoredMatch;
-use cs2_view::data::{self, Summary, Teams, Values, metric};
+use cs2_view::data::{self, Summary, Teams, Values};
 use cs2_view::format::{AREAS, area_name, date, map_name, plural};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 
 use crate::prelude::*;
-use crate::state::{Event, Failed, Load, State, Watch, background, follow, load};
+use crate::state::{Event, Failed, Load, State, Watch, follow, load};
 use crate::ui::{self, Badge};
 use crate::assets;
 use super::gear::MatchGear;
@@ -33,11 +36,44 @@ const COLUMN_GAP: f32 = 8.0;
 struct Data {
     m: StoredMatch,
     timeline: Option<Timeline>,
-    sides: Teams,
+    teams: Vec<Team>,
+    /// Each player's, by SteamID64.
+    numbers: HashMap<u64, Numbers>,
     /// The demo is still there to watch.
     has_demo: bool,
     /// Your matches, to compare your numbers with; none when they can't be read.
     summary: Option<Arc<Summary>>,
+}
+
+impl Data {
+    /// Reads the match: not for the window's thread.
+    fn read(db: &Path, id: i64, summary: Option<Arc<Summary>>) -> Result<Self> {
+        let (m, timeline) = data::stored_match(db, id)?;
+        let sides = timeline.as_ref().map(Timeline::teams).unwrap_or_default();
+        let numbers = |r| Numbers { values: Values::of([r]), duels: duel_counts(r, timeline.as_ref()) };
+        Ok(Data {
+            teams: teams(&m, &sides),
+            numbers: m.players.iter().map(|r| (r.steamid, numbers(r))).collect(),
+            has_demo: data::has_demo(db, id),
+            m,
+            timeline,
+            summary,
+        })
+    }
+}
+
+/// What the scoreboard and the breakdown show of a player.
+struct Numbers {
+    values: Values,
+    duels: DuelCounts,
+}
+
+/// One of the match's teams.
+struct Team {
+    won: i32,
+    lost: i32,
+    /// By their place in the match's players.
+    players: Vec<usize>,
 }
 
 pub struct MatchPage {
@@ -65,14 +101,7 @@ impl MatchPage {
     fn load(&mut self, cx: &mut Context<Self>) {
         let (db, id) = (self.state.read(cx).db.clone(), self.id);
         let summary = self.state.update(cx, |state, cx| state.summary(cx));
-        let stored = background(cx, move || Ok((data::stored_match(&db, id)?, data::has_demo(&db, id))));
-        let read = async move {
-            let summary = summary.await.ok();
-            let stored = stored.await?;
-            let ((m, timeline), has_demo) = Arc::into_inner(stored).ok_or_else(|| Failed("the match is read twice".into()))?;
-            let sides = timeline.as_ref().map(Timeline::teams).unwrap_or_default();
-            Ok(Data { m, timeline, sides, has_demo, summary })
-        };
+        let read = cx.background_spawn(async move { Data::read(&db, id, summary.await.ok()).map_err(Failed::from) });
         self._load = load(cx, read, |page, data, _| {
             if let (Load::Ready(data), None) = (&data, page.picked) {
                 let me = data.summary.as_ref().map(|s| s.steamid);
@@ -84,8 +113,8 @@ impl MatchPage {
 
     /// What the title bar says: the map and score, and when it was.
     pub fn title(&self) -> (SharedString, SharedString) {
-        let Load::Ready(Data { m, sides, .. }) = &self.data else { return ("Match".into(), "".into()) };
-        let score = teams(m, sides).iter().map(|t| t.0.to_string()).collect::<Vec<_>>().join(" : ");
+        let Load::Ready(Data { m, teams, .. }) = &self.data else { return ("Match".into(), "".into()) };
+        let score = teams.iter().map(|t| t.won.to_string()).collect::<Vec<_>>().join(" : ");
         let about = format!("{} · {} rounds · {} min", date(m.played_at), m.rounds, (m.duration_s / 60.0).round());
         (format!("{} · {score}", map_name(&m.map)).into(), about.into())
     }
@@ -136,13 +165,14 @@ impl MatchPage {
         let place = |cell: Div, column: &Column| {
             cell.flex_none().w(px(column.width)).flex().justify_end().whitespace_nowrap().when(column.starts_group, |d| d.ml(px(GROUP_GAP)))
         };
-        let boards = teams(&data.m, &data.sides).into_iter().map(|(won, lost, players)| {
+        let boards = data.teams.iter().map(|&Team { won, lost, ref players }| {
+            let players = players.iter().map(|&i| &data.m.players[i]);
             let (word, result) = match won.cmp(&lost) {
                 std::cmp::Ordering::Greater => ("Won", MatchResult::Win),
                 std::cmp::Ordering::Less => ("Lost", MatchResult::Loss),
                 std::cmp::Ordering::Equal => ("Tied", MatchResult::Tie),
             };
-            let average = average_rating(players.iter().copied()).map(|average| {
+            let average = average_rating(players.clone()).map(|average| {
                 h_flex()
                     .id(("average", won as u64 * 100 + lost as u64))
                     .gap_2()
@@ -160,8 +190,8 @@ impl MatchPage {
                     let name = ui::caption(c.name.clone(), cx);
                     place(name, c).id(SharedString::from(c.name.clone())).when_some(c.about.clone(), |d, about| d.tooltip(ui::tooltip(about)))
                 }));
-            let lines = players.iter().map(|&r| {
-                let line = Line { r, values: Values::of([r]), duels: duel_counts(r, data.timeline.as_ref()) };
+            let lines = players.map(|r| {
+                let line = Line { r, numbers: &data.numbers[&r.steamid] };
                 let (id, uri) = (r.steamid, format!("https://steamcommunity.com/profiles/{}", r.steamid));
                 let steam = Button::new("steam")
                     .ghost()
@@ -208,16 +238,12 @@ impl MatchPage {
 
 impl Render for MatchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let data = match std::mem::replace(&mut self.data, Load::Loading) {
-            Load::Loading => return ui::spinner_page(),
-            Load::Failed(why) => {
-                self.data = Load::Failed(why.clone());
-                return ui::error_page(&why, cx);
-            }
-            Load::Ready(data) => data,
+        let review = self.review(window, cx);
+        let data = match self.data.ready(cx) {
+            Ok(data) => data,
+            Err(page) => return page,
         };
         let width = ui::content_width(window, WIDTH);
-        let review = self.review(window, cx);
         let page = cx.weak_entity();
         let average = average_rating(&data.m.players).map(|average| {
             h_flex()
@@ -228,11 +254,10 @@ impl Render for MatchPage {
         let picked = data.m.players.iter().find(|p| Some(p.steamid) == self.picked);
         let content = v_flex()
             .gap_4()
-            .child(h_flex().justify_between().child(div().children(average)).child(self.watch_button(&data)))
-            .child(self.boards(&data, width, cx))
+            .child(h_flex().justify_between().child(div().children(average)).child(self.watch_button(data)))
+            .child(self.boards(data, width, cx))
             .child(ui::caption("Pick a player to see their breakdown.", cx))
-            .children(picked.map(|r| breakdown(r, &data, &self.gear, review.clone(), &page, width, cx)));
-        self.data = Load::Ready(data);
+            .children(picked.map(|r| breakdown(r, data, &self.gear, review.clone(), &page, width, cx)));
         ui::page("match", WIDTH, content)
     }
 }
@@ -240,7 +265,7 @@ impl Render for MatchPage {
 /// `r` is one of the match's players.
 fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, review: Option<Entity<Review>>, page: &WeakEntity<MatchPage>, width: Pixels, cx: &App) -> impl IntoElement + use<> {
     let mine = data.summary.as_ref().filter(|s| s.steamid == r.steamid && s.matches.len() > 1);
-    let values = Values::of([r]);
+    let values = &data.numbers[&r.steamid].values;
     let premier = r.rank.and_then(|rank| Some((rank, rank.standing_before()?))).map(|(rank, standing)| {
         let about = ui::standing_note(standing)
             .unwrap_or_else(|| "Rating going into the match, and what the game predicted for its result".into());
@@ -352,8 +377,10 @@ struct Column {
     drop: usize,
     starts_group: bool,
     width: f32,
-    cell: Box<dyn Fn(&Line, &App) -> Div>,
+    cell: Cell,
 }
+
+type Cell = Box<dyn Fn(&Line, &App) -> Div>;
 
 impl Column {
     fn new(name: &str, about: &str, drop: usize, width: f32, cell: impl Fn(&Line, &App) -> Div + 'static) -> Self {
@@ -369,8 +396,7 @@ impl Column {
 /// What the cells of a player's line are made from.
 struct Line<'a> {
     r: &'a PlayerReport,
-    values: Values,
-    duels: DuelCounts,
+    numbers: &'a Numbers,
 }
 
 /// The scoreboards' columns, with the Premier ratings if `premier`.
@@ -391,7 +417,7 @@ fn columns(premier: bool) -> Vec<Column> {
         Column::new("K", "Kills", 0, 24.0, |l, _| number(l.r.stats.kills)),
         Column::new("D", "Deaths", 0, 24.0, |l, _| number(l.r.stats.deaths)),
         Column::new("A", "Assists", 4, 20.0, |l, _| number(l.r.stats.assists)),
-        Column::new("K/D", "Kills per death", 4, 36.0, |l, _| ui::graded(metric("kd").expect("metric"), kills_per_death(l.r))),
+        Column::new("K/D", "Kills per death", 4, 36.0, |l, _| ui::graded(super::known("kd"), kills_per_death(l.r))),
         Column::new("ADR", "Average damage per round", 6, 34.0, |l, _| graded(l, "adr")),
         Column::new("HS%", "Headshot kills: the share of kills that were headshots", 5, 40.0, |l, _| graded(l, "hs_kills")),
         Column::new("S. Acc", "Spotted accuracy: shots that hit, of those fired with an enemy in view", 5, 42.0, |l, _| {
@@ -400,16 +426,16 @@ fn columns(premier: bool) -> Vec<Column> {
         Column::new("KAST", "Rounds with a kill, an assist, survived or traded", 4, 40.0, |l, _| graded(l, "kast")),
         Column::new("Xhair", xhair, 5, 44.0, |l, _| graded(l, "crosshair")),
         Column::new("TTD", "Time to damage", 5, 56.0, |l, _| graded(l, "ttd")),
-        Column::new("Rating", "", 0, 42.0, |l, _| ui::metric_value(metric("rating").expect("metric"), l.values.key("rating"))),
+        Column::new("Rating", "", 0, 42.0, |l, _| ui::metric_value(super::known("rating"), l.numbers.values.key("rating"))),
         Column::new("EF", &flashed, 3, 24.0, |l, cx| count(l.r.metrics.utility.enemies_flashed_long as i32, cx)).starting_group(),
-        Column::new("FKD", opened, 3, 30.0, |l, cx| match l.duels.first_kills {
+        Column::new("FKD", opened, 3, 30.0, |l, cx| match l.numbers.duels.first_kills {
             0 => count(0, cx),
             fkd => div().child(format!("{fkd:+}").replace('-', "−")),
         }),
     ]);
     for size in (1..=CLUTCH_SIZES).rev() {
         let about = format!("Clutches won against {size}");
-        let column = Column::new(&format!("1v{size}"), &about, 1, 24.0, move |l, cx| count(l.duels.clutches[size - 1], cx));
+        let column = Column::new(&format!("1v{size}"), &about, 1, 24.0, move |l, cx| count(l.numbers.duels.clutches[size - 1], cx));
         columns.push(if size == CLUTCH_SIZES { column.starting_group() } else { column });
     }
     columns.extend([
@@ -423,15 +449,9 @@ fn columns(premier: bool) -> Vec<Column> {
 /// The columns that fit in `width` next to the names, by index: the least
 /// important ones go first.
 fn shown(columns: &[Column], width: f32) -> Vec<usize> {
-    let mut shown: Vec<usize> = (0..columns.len()).collect();
-    for group in drop_groups(columns) {
-        let gap = |i: &usize| columns[*i].width + COLUMN_GAP + if columns[*i].starts_group { GROUP_GAP } else { 0.0 };
-        if NAME_MIN + shown.iter().map(gap).sum::<f32>() <= width {
-            break;
-        }
-        shown.retain(|i| !group.contains(i));
-    }
-    shown
+    let drops: Vec<usize> = columns.iter().map(|c| c.drop).collect();
+    let taken = |i: &usize| columns[*i].width + COLUMN_GAP + if columns[*i].starts_group { GROUP_GAP } else { 0.0 };
+    ui::fitting_columns(&drops, |shown| NAME_MIN + shown.iter().map(taken).sum::<f32>() <= width)
 }
 
 fn number(n: i32) -> Div {
@@ -445,14 +465,7 @@ fn count(n: i32, cx: &App) -> Div {
 
 /// The player's `key` metric, in the colour of how good it is.
 fn graded(l: &Line, key: &str) -> Div {
-    ui::graded(metric(key).expect("metric"), l.values.key(key))
-}
-
-/// The columns that go together in a narrow window, by index, the first to go first.
-fn drop_groups(columns: &[Column]) -> Vec<Vec<usize>> {
-    let last = columns.iter().map(|c| c.drop).max().unwrap_or(0);
-    let group = |drop| columns.iter().enumerate().filter(|(_, c)| c.drop == drop).map(|(i, _)| i).collect();
-    (1..=last).map(group).collect()
+    ui::graded(super::known(key), l.numbers.values.key(key))
 }
 
 /// A player's opening duels and clutches.
@@ -468,24 +481,26 @@ struct DuelCounts {
 /// `sides` says who played together; a player it doesn't know (a match
 /// analyzed before rounds were recorded) is grouped by their score, which
 /// can't tell the teams of a tie apart.
-fn teams<'a>(m: &'a StoredMatch, sides: &Teams) -> Vec<(i32, i32, Vec<&'a PlayerReport>)> {
-    let mut teams: Vec<(Option<u8>, i32, i32, Vec<&PlayerReport>)> = Vec::new();
-    for p in &m.players {
-        let (w, l) = (p.rounds_won, p.rounds_lost);
+fn teams(m: &StoredMatch, sides: &Teams) -> Vec<Team> {
+    let mut teams: Vec<(Option<u8>, Team)> = Vec::new();
+    for (i, p) in m.players.iter().enumerate() {
+        let (won, lost) = (p.rounds_won, p.rounds_lost);
         let side = sides.get(&p.steamid).copied();
-        match teams.iter_mut().find(|t| if side.is_some() { t.0 == side } else { t.0.is_none() && t.1 == w && t.2 == l }) {
-            Some(t) => {
+        let same = |(of, t): &&mut (Option<u8>, Team)| if side.is_some() { *of == side } else { of.is_none() && (t.won, t.lost) == (won, lost) };
+        match teams.iter_mut().find(same) {
+            Some((_, t)) => {
                 // The score of whoever was there longest: late joiners saw fewer rounds.
-                if w + l > t.1 + t.2 {
-                    (t.1, t.2) = (w, l);
+                if won + lost > t.won + t.lost {
+                    (t.won, t.lost) = (won, lost);
                 }
-                t.3.push(p);
+                t.players.push(i);
             }
-            None => teams.push((side, w, l, vec![p])),
+            None => teams.push((side, Team { won, lost, players: vec![i] })),
         }
     }
-    teams.sort_by_key(|t| std::cmp::Reverse(t.1));
-    teams.into_iter().map(|(_, w, l, players)| (w, l, players)).collect()
+    let mut teams: Vec<Team> = teams.into_iter().map(|(_, team)| team).collect();
+    teams.sort_by_key(|t| std::cmp::Reverse(t.won));
+    teams
 }
 
 /// `r`'s K/D. Without a death it is their kills, as if they had died once:
@@ -533,8 +548,8 @@ mod tests {
     fn a_narrow_scoreboard_drops_the_same_columns_with_and_without_premier() {
         for premier in [false, true] {
             let columns = columns(premier);
-            let names: Vec<Vec<&str>> =
-                drop_groups(&columns).iter().map(|group| group.iter().map(|&i| columns[i].name.as_str()).collect()).collect();
+            let dropped = |at| columns.iter().filter(|c| c.drop == at).map(|c| c.name.as_str()).collect::<Vec<_>>();
+            let names: Vec<Vec<&str>> = (1..=6).map(dropped).collect();
             assert_eq!(
                 names,
                 [

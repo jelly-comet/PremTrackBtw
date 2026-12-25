@@ -8,23 +8,21 @@ use std::sync::Arc;
 use cs2_cli::review::{self, Engine};
 use cs2_coach::Review as Answer;
 use cs2_view::data;
-use gpui_kit::component::IndexPath;
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::select::{Select, SelectEvent};
 
 use crate::ai::{self, Panel, Text};
 use crate::prelude::*;
-use crate::state::{Event, Moment, State};
-use crate::ui;
+use crate::state::{Event, State};
+use crate::ui::{self, Choice, Choices, Picker};
 
 pub struct Review {
     state: Entity<State>,
     match_id: i64,
     steamid: u64,
     /// Picks the model; `None` when there is only one, or none.
-    picker: Option<Entity<SelectState<Vec<String>>>>,
+    picker: Option<(Picker<String>, Subscription)>,
     panel: Entity<Panel<Answer>>,
     _models: Subscription,
-    _pick: Option<Subscription>,
 }
 
 impl Review {
@@ -32,51 +30,52 @@ impl Review {
         let models = cx.subscribe_in(&state, window, |review, _, event, window, cx| {
             // Shown again with the models there are now, unless one is writing.
             if *event == Event::ModelsChanged && !review.panel.read(cx).is_writing() {
-                review.fill(window, cx);
+                let (picker, model) = pick_model(window, cx);
+                review.picker = picker;
+                review.show(model, cx);
             }
         });
-        let panel = cx.new(|cx| Panel::new(state.clone(), text(&state, match_id, steamid, None), false, cx));
-        let mut review = Review { state, match_id, steamid, picker: None, panel, _models: models, _pick: None };
-        review.fill(window, cx);
-        review
-    }
-
-    /// The model picker and the panel, from the models installed and the
-    /// default set now.
-    fn fill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let choices = Engine::choices();
-        let default = data::review_engine(None).ok().and_then(|e| choices.iter().position(|c| *c == e));
-        (self.picker, self._pick) = (None, None);
-        if choices.len() > 1 {
-            let titles: Vec<String> = choices.iter().map(Engine::title).collect();
-            let picked = IndexPath::default().row(default.unwrap_or(0));
-            let picker = cx.new(|cx| SelectState::new(titles.clone(), Some(picked), window, cx));
-            let ids: Vec<String> = choices.iter().map(Engine::id).collect();
-            self._pick = Some(cx.subscribe(&picker, move |review, _, event: &SelectEvent<Vec<String>>, cx| {
-                let SelectEvent::Confirm(Some(title)) = event else { return };
-                let Some(i) = titles.iter().position(|t| t == title) else { return };
-                // Each model keeps its own review of a match.
-                review.show(Some(ids[i].clone()), cx);
-            }));
-            self.picker = Some(picker);
-        }
-        // Without a default among the choices, the picker shows the first
-        // one: that is then the one used.
-        let model = if self.picker.is_some() && default.is_none() { choices.first().map(Engine::id) } else { None };
-        self.show(model, cx);
+        let (picker, model) = pick_model(window, cx);
+        let panel = panel(&state, match_id, steamid, model, cx);
+        Review { state, match_id, steamid, picker, panel, _models: models }
     }
 
     fn show(&mut self, model: Option<String>, cx: &mut Context<Self>) {
-        let (state, text) = (self.state.clone(), text(&self.state, self.match_id, self.steamid, model));
-        self.panel = cx.new(|cx| Panel::new(state, text, false, cx));
+        self.panel = panel(&self.state, self.match_id, self.steamid, model, cx);
         cx.notify();
     }
+}
+
+/// The model picker, from the models installed and the default set now, and
+/// the model to start with; `None` for the default.
+fn pick_model(window: &mut Window, cx: &mut Context<Review>) -> (Option<(Picker<String>, Subscription)>, Option<String>) {
+    let engines = Engine::choices();
+    if engines.len() < 2 {
+        return (None, None);
+    }
+    let default = data::review_engine(None).ok().and_then(|e| engines.iter().position(|c| *c == e));
+    // Without a default among them, the picker shows the first one: that is
+    // then the one used.
+    let model = if default.is_none() { Some(engines[0].id()) } else { None };
+    let choices: Choices<String> = engines.iter().map(|engine| Choice::new(engine.title(), engine.id())).collect();
+    let picker = ui::picker(choices, default.unwrap_or(0), window, cx);
+    let pick = cx.subscribe(&picker, |review, _, event: &SelectEvent<Choices<String>>, cx| {
+        // Each model keeps its own review of a match.
+        let SelectEvent::Confirm(Some(model)) = event else { return };
+        review.show(Some(model.clone()), cx);
+    });
+    (Some((picker, pick)), model)
+}
+
+fn panel(state: &Entity<State>, match_id: i64, steamid: u64, model: Option<String>, cx: &mut App) -> Entity<Panel<Answer>> {
+    let text = text(state, match_id, steamid, model);
+    cx.new(|cx| Panel::new(state.clone(), text, false, cx))
 }
 
 impl Render for Review {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let writing = self.panel.read(cx).is_writing();
-        let picker = self.picker.as_ref().map(|picker| div().w(px(260.)).child(Select::new(picker).small().disabled(writing)));
+        let picker = self.picker.as_ref().map(|(picker, _)| div().w(px(260.)).child(Select::new(picker).small().disabled(writing)));
         v_flex()
             .gap_2()
             .child(h_flex().min_h(px(28.)).justify_between().child(div().font_semibold().child("AI review")).children(picker))
@@ -109,18 +108,11 @@ fn show(state: &Entity<State>, match_id: i64, steamid: u64, review: &Answer, cx:
             [one] => format!(" · round {one}"),
             many => format!(" · rounds {}", many.iter().map(i32::to_string).collect::<Vec<_>>().join(", ")),
         };
-        let area = ui::caption(format!("{}{rounds}", capitalize(&focus.area)), cx).max_w(px(180.)).text_right();
+        let area = ui::caption(format!("{}{rounds}", super::capitalize(&focus.area)), cx).max_w(px(180.)).text_right();
         rows.push(ai::focus(&focus.title, &focus.evidence, &focus.advice, area, cx));
     }
-    rows.extend(review.strengths.iter().map(|s| ai::good_line(s, cx)));
-    let rewatch: Vec<AnyElement> = review
-        .rewatch
-        .iter()
-        .map(|r| {
-            let moment = Moment { round: r.round, time: r.time.clone(), why: r.why.clone() };
-            ai::rewatch(state, match_id, steamid, "", moment, cx)
-        })
-        .collect();
+    rows.extend(review.strengths.iter().map(|s| ui::good_line(s, cx)));
+    let rewatch: Vec<AnyElement> = review.rewatch.iter().map(|moment| ai::rewatch(state, match_id, steamid, "", moment.clone(), cx)).collect();
     let plan = review.plan.iter().enumerate().map(|(i, step)| {
         let number = ui::dim((i + 1).to_string(), cx).pl_4().font_semibold();
         h_flex().child(number).child(div().flex_1().min_w_0().child(ui::row(step.clone(), None, div(), cx))).into_any_element()
@@ -128,14 +120,9 @@ fn show(state: &Entity<State>, match_id: i64, steamid: u64, review: &Answer, cx:
     let plan: Vec<AnyElement> = plan.collect();
     v_flex()
         .gap_3()
-        .child(ai::paragraph(&review.summary))
+        .child(ui::paragraph(&review.summary))
         .child(ui::boxed(rows, cx))
         .when(!rewatch.is_empty(), |d| d.child(ui::group("Rewatch in the demo", None, ui::boxed(rewatch, cx), cx)))
         .when(!plan.is_empty(), |d| d.child(ui::group("Next match", None, ui::boxed(plan, cx), cx)))
         .into_any_element()
-}
-
-fn capitalize(word: &str) -> String {
-    let mut chars = word.chars();
-    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }

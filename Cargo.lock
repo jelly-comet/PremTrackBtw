@@ -6402,7 +6402,6 @@ dependencies = [
  "libadwaita",
  "pangocairo",
  "prem-track-btw",
- "serde_json",
  "winresource",
 ]
 

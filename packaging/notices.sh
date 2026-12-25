@@ -12,7 +12,7 @@ sources="${CARGO_HOME:-$HOME/.cargo}"
 if command -v cygpath >/dev/null; then sources="$(cygpath -u "${CARGO_HOME:-$USERPROFILE/.cargo}")"; fi
 sources="$sources/registry/src"
 
-declare -A users texts # by a licence text's checksum: the crates with it, and a file with it
+files=() names=() # the licence texts found, and whose each is
 crates="$(cargo tree --locked -p prem-track-btw -p prem-track-desktop -e normal --target "$target" --prefix none \
   -f '{p}|{l}' | tr -d '\r' | sed -E 's/ \((proc-macro|\*)\)//g' | grep -v ' (' | sort -u)"
 
@@ -23,28 +23,27 @@ while IFS='|' read -r crate licence; do
   crate="${crate/ v/ }"
   echo "  $crate: $licence"
   for file in "$sources"/*/"${crate/ /-}"/{LICEN[SC]E,COPYING,NOTICE,UNLICENSE,licen[sc]e}*; do
-    [ -f "$file" ] || continue
-    sum="$(sha256sum < "$file" | cut -d' ' -f1)"
-    texts[$sum]="$file"
-    users[$sum]+="${users[$sum]:+, }${crate% *}"
+    if [ -f "$file" ]; then files+=("$file") names+=("${crate% *}"); fi
   done
 done <<< "$crates"
-[ ${#texts[@]} -gt 0 ] || { echo "no licence texts found below $sources" >&2; exit 1; }
+[ ${#files[@]} -gt 0 ] || { echo "no licence texts found below $sources" >&2; exit 1; }
 
 # llama.cpp, which the AI features are built with, comes inside a crate.
 for file in "$sources"/*/llama-cpp-sys-2-*/llama.cpp/LICENSE; do
-  if [ -f "$file" ]; then
-    sum="$(sha256sum < "$file" | cut -d' ' -f1)"
-    texts[$sum]="$file"
-    users[$sum]="llama.cpp"
-  fi
+  if [ -f "$file" ]; then files+=("$file") names+=("llama.cpp"); fi
 done
 
 # The font for Linux systems that have none.
-font=crates/desktop/assets/fonts/OFL.txt
-sum="$(sha256sum < "$font" | cut -d' ' -f1)"
-texts[$sum]="$font"
-users[$sum]="Noto Sans"
+files+=(crates/desktop/assets/fonts/OFL.txt) names+=("Noto Sans")
+
+declare -A users texts # by a text's checksum: whose it is, and a file with it
+i=0
+while read -r sum _; do
+  sum="${sum#\\}" # before the checksum of a file whose name has a backslash
+  texts[$sum]="${files[i]}"
+  users[$sum]+="${users[$sum]:+, }${names[i]}"
+  i=$((i + 1))
+done < <(sha256sum "${files[@]}")
 
 for sum in $(printf '%s\n' "${!texts[@]}" | sort); do
   printf '\n%s\n%s\n\n' "--------------------------------------------------------------------------------" "${users[$sum]}:"

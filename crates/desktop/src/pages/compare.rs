@@ -41,16 +41,19 @@ impl Compare {
 
 impl Render for Compare {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (s, g) = match &self.data {
-            Load::Loading => return ui::spinner_page(),
-            Load::Failed(why) => return ui::error_page(why, cx),
-            Load::Ready((s, _)) if s.matches.is_empty() => return super::no_matches(s.other_modes, cx),
-            Load::Ready(data) => data,
+        let (s, g) = match self.data.ready(cx) {
+            Ok((s, _)) if s.matches.is_empty() => return super::no_matches(s.other_modes, cx),
+            Ok(data) => data,
+            Err(page) => return page,
         };
         let last = self.state.read(cx).settings.compare_last;
         let yours = s.window(0, last);
         let about = format!("Your last {} vs the other players in your matches", super::matches(last.min(s.matches.len())));
-        let picker = super::picker("compare-last", &LAST, last, &self.state, |settings, last| settings.compare_last = last);
+        // Everything to compare is read already: the window only draws itself again.
+        let picker = super::picker("compare-last", &LAST, last, &self.state, |state, last, cx| {
+            state.remember(|settings| settings.compare_last = last);
+            cx.notify();
+        });
         let head = super::heading("Compare", about, picker, cx);
         if !g.enough {
             let why = format!("There aren't enough matches to compare with yet: {} of {MIN_BASELINE_PLAYERS} player-matches.", g.players);

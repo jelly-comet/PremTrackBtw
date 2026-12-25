@@ -98,12 +98,7 @@ impl State {
                     // How this one ended says nothing about the settings now.
                     return state.sync(cx);
                 }
-                // The setup says itself how it ended.
-                if !state.setup_open {
-                    for line in &end.lines {
-                        cx.emit(Event::Toast(line.clone().into()));
-                    }
-                }
+                cx.emit(Event::Synced(end.lines.clone()));
                 state.sync.end = Some(end);
                 cx.notify();
             });

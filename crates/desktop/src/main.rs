@@ -25,7 +25,7 @@ use gpui_kit::component::{Theme, ThemeMode, TitleBar};
 use gpui_kit::{AppContext as _, Bounds, TaskExt as _, KeyBinding, WindowBounds, WindowOptions, actions, px, size};
 
 use crate::shell::Shell;
-use crate::state::{Event, PreferencesPage, State};
+use crate::state::{Event, State};
 
 const APP_ID: &str = "io.github.PremTrackBtw";
 
@@ -88,7 +88,7 @@ fn main() -> anyhow::Result<()> {
         let shared = state.clone();
         cx.on_action(move |_: &Sync, cx| shared.update(cx, |state, cx| state.sync(cx)));
         let shared = state.clone();
-        cx.on_action(move |_: &Preferences, cx| shared.update(cx, |_, cx| cx.emit(Event::Preferences(PreferencesPage::Steam))));
+        cx.on_action(move |_: &Preferences, cx| shared.update(cx, |_, cx| cx.emit(Event::Preferences)));
         let shared = state.clone();
         cx.on_action(move |_: &SetUp, cx| shared.update(cx, |_, cx| cx.emit(Event::SetUp)));
         gpui_kit::open_window(options, cx, move |window, cx| {

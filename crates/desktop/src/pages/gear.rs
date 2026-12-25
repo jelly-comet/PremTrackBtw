@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use cs2_view::data::{self, Gear, GearChoice, GearKind, GearSettings, GearUse, GearUses};
-use cs2_view::format::plural;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogButtonProps, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
@@ -17,7 +16,7 @@ use gpui_kit::component::{Disableable as _, IconName, IndexPath, WindowExt as _}
 
 use crate::prelude::*;
 use crate::state::{Load, State, follow, load};
-use crate::ui;
+use crate::ui::{self, Choice, Choices};
 
 /// The numbers of a keyboard, beside its win rate: how well you stop before
 /// you shoot in place of a mouse's aim.
@@ -171,10 +170,9 @@ impl GearPage {
 
 impl Render for GearPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let gear = match &self.data {
-            Load::Loading => return ui::spinner_page(),
-            Load::Failed(why) => return ui::error_page(why, cx),
-            Load::Ready(gear) => gear.clone(),
+        let gear = match self.data.ready(cx) {
+            Ok(gear) => gear.clone(),
+            Err(page) => return page,
         };
         let width = ui::content_width(window, super::WIDTH);
         let about = "The mouse and keyboard settings you play with, and how you did with each. \
@@ -240,10 +238,7 @@ fn deleting(kind: GearKind, matches: usize, current: bool) -> String {
     let kind = noun(kind);
     let mut body = match matches {
         0 => "No match was played with it.".to_string(),
-        n => format!(
-            "{} played with it will count for no {kind}. The matches themselves stay.",
-            plural(n, "match", "matches")
-        ),
+        n => format!("{} played with it will count for no {kind}. The matches themselves stay.", super::matches(n)),
     };
     if current {
         // The one in use before it does not come back into use.
@@ -431,23 +426,25 @@ fn edit(state: &Entity<State>, kind: GearKind, gear: Option<Gear>, like: Option<
 
 /// What one of your matches can count for, as a picker names it, and which
 /// of these it counts for.
-fn options(choice: &GearChoice) -> (Vec<(String, Option<i64>)>, usize) {
+fn options(choice: &GearChoice) -> (Choices<Option<i64>>, usize) {
     let label = |g: &Gear| format!("{} · {}", g.name, summary(&g.settings));
     let (in_use, others): (Vec<&Gear>, Vec<&Gear>) = choice.gear.iter().partition(|g| Some(g.id) == choice.with.in_use);
-    let mut options: Vec<_> = in_use.iter().map(|g| (format!("{} (in use then)", label(g)), Some(g.id))).collect();
-    options.extend(others.iter().map(|g| (label(g), Some(g.id))));
-    options.push(("None".into(), None));
-    let selected = options.iter().position(|(_, gear)| *gear == choice.with.gear);
+    let mut options: Choices<_> = in_use.iter().map(|g| Choice::new(format!("{} (in use then)", label(g)), Some(g.id))).collect();
+    options.extend(others.iter().map(|g| Choice::new(label(g), Some(g.id))));
+    options.push(Choice::new("None", None));
+    let selected = options.iter().position(|option| option.value == choice.with.gear);
     let last = options.len() - 1;
     (options, selected.unwrap_or(last))
 }
+
+type GearOptions = SearchableVec<Choice<Option<i64>>>;
 
 /// The mouse and keyboard one of your matches was played with, to change.
 /// Nothing while none are configured.
 pub struct MatchGear {
     state: Entity<State>,
     match_id: i64,
-    rows: Vec<(GearKind, Entity<SelectState<SearchableVec<String>>>)>,
+    rows: Vec<(GearKind, Entity<SelectState<GearOptions>>)>,
     _load: Task<()>,
     _reload: Subscription,
     _picks: Vec<Subscription>,
@@ -480,13 +477,11 @@ impl MatchGear {
             .iter()
             .map(|choice| {
                 let (options, selected) = options(choice);
-                let (labels, picks): (Vec<String>, Vec<Option<i64>>) = options.iter().cloned().unzip();
-                let select = cx.new(|cx| SelectState::new(SearchableVec::new(labels.clone()), Some(IndexPath::default().row(selected)), window, cx));
+                let select = cx.new(|cx| SelectState::new(SearchableVec::new(options), Some(IndexPath::default().row(selected)), window, cx));
                 let kind = choice.kind;
-                let pick = cx.subscribe(&select, move |section, _, event: &SelectEvent<SearchableVec<String>>, cx| {
-                    let SelectEvent::Confirm(Some(label)) = event else { return };
-                    let Some(pick) = labels.iter().position(|l| l == label).map(|i| picks[i]) else { return };
-                    let id = section.match_id;
+                let pick = cx.subscribe(&select, move |section, _, event: &SelectEvent<GearOptions>, cx| {
+                    let SelectEvent::Confirm(Some(pick)) = event else { return };
+                    let (id, pick) = (section.match_id, *pick);
                     change(&section.state, cx, move |db, me| data::pick_match_gear(db, me, id, kind, pick));
                 });
                 ((kind, select), pick)
@@ -552,7 +547,7 @@ mod tests {
             with: With { in_use, gear: gear_of_match },
         };
         let (all, selected) = options(&choice(Some(1), Some(1)));
-        let all: Vec<_> = all.iter().map(|(label, gear)| (label.as_str(), *gear)).collect();
+        let all: Vec<_> = all.iter().map(|option| (option.title.as_ref(), option.value)).collect();
         assert_eq!(all, [("A · 800 DPI · 0.85 (in use then)", Some(1)), ("B · 800 DPI · 0.85", Some(2)), ("None", None)]);
         assert_eq!(selected, 0);
         assert_eq!(options(&choice(Some(1), Some(2))).1, 1);

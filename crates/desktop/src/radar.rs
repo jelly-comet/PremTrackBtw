@@ -43,6 +43,13 @@ impl Level {
         }
     }
 
+    /// Have the graphics card forget the images, which it keeps until told.
+    pub fn release(&self, cx: &mut App) {
+        for image in std::iter::once(&self.image).chain(self.lower.as_ref().map(|(image, _)| image)) {
+            cx.drop_image(image.clone(), None);
+        }
+    }
+
     /// How wide and high the images are, in pixels.
     pub fn size(&self) -> f32 {
         i32::from(self.image.size(0).width) as f32

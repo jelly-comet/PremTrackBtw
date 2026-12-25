@@ -118,11 +118,10 @@ fn offered(w: &Data) -> Vec<(&Trace, &Trace)> {
 
 impl Render for Weapons {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let w = match &self.data {
-            Load::Loading => return ui::spinner_page(),
-            Load::Failed(why) => return ui::error_page(why, cx),
-            Load::Ready((s, _)) if s.matches.is_empty() => return super::no_matches(s.other_modes, cx),
-            Load::Ready((_, w)) => w.clone(),
+        let w = match self.data.ready(cx) {
+            Ok((s, _)) if s.matches.is_empty() => return super::no_matches(s.other_modes, cx),
+            Ok((_, w)) => w.clone(),
+            Err(page) => return page,
         };
         let width = ui::content_width(window, super::WIDTH);
         let about = format!(

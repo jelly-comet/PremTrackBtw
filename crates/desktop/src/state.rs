@@ -14,12 +14,15 @@ use cs2_analysis::duels::Duels;
 use cs2_cli::local::Gpu;
 use cs2_cli::models::{self, Model};
 use cs2_cli::skills::Report;
+use cs2_coach::Rewatch;
 use cs2_store::Store;
 use cs2_view::data::{self, Group, Summary};
 use cs2_view::settings::Settings;
 use futures::FutureExt as _;
+use gpui_kit::{AnyElement, App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
+
 use crate::sync::Syncing;
-use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
+use crate::ui;
 
 /// How often the app checks whether something else, such as `prem-track-btw
 /// fetch`, wrote to the database.
@@ -41,27 +44,23 @@ type Reading<T> = futures::future::Shared<Task<Read<T>>>;
 /// What the pages and the window follow.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// Something in the database or the choices of what counts changed:
-    /// everything shown is read again.
+    /// Something in the database changed: everything shown is read again.
     Reloaded,
+    /// Another number of recent matches counts.
+    LastChanged,
     ShowTab(&'static str),
     OpenMatch(i64),
     /// Watch a match on the map, or one moment of it.
     Watch(Watch),
     /// The installed models or the AI settings changed.
     ModelsChanged,
-    /// Open the preferences, on this page.
-    Preferences(PreferencesPage),
+    /// Open the preferences.
+    Preferences,
     /// Open the setup.
     SetUp,
+    /// A sync ended, and what it says about that, a line each.
+    Synced(Vec<String>),
     Toast(SharedString),
-}
-
-/// The pages of the preferences.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PreferencesPage {
-    Steam,
-    Models,
 }
 
 /// A model download. It carries on when the page it was started on closes.
@@ -79,16 +78,7 @@ pub struct Watch {
     /// Who is drawn larger, with their deaths marked, and followed in CS2.
     pub steamid: u64,
     /// The moment to start at; else the first round, with all to pick from.
-    pub moment: Option<Moment>,
-}
-
-/// A moment a model points at.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Moment {
-    pub round: i32,
-    /// Time into the round, `m:ss`.
-    pub time: String,
-    pub why: String,
+    pub moment: Option<Rewatch>,
 }
 
 /// A text a model is writing. It outlives the panel that started it.
@@ -124,8 +114,6 @@ pub struct State {
     /// The graphics card, if there is one; `None` until it was looked up.
     pub gpu: Option<Option<Gpu>>,
     pub sync: Syncing,
-    /// The setup is open: it says itself how a sync ended.
-    pub setup_open: bool,
     /// The app wrote to the database itself since the last check.
     own_write: bool,
     _watch: Task<()>,
@@ -155,7 +143,6 @@ impl State {
             downloads: HashMap::new(),
             gpu: None,
             sync: Syncing::default(),
-            setup_open: false,
             own_write: false,
             _watch: cx.spawn(async move |this, cx| watch_database(this, cx).await),
         }
@@ -171,14 +158,13 @@ impl State {
         cx.emit(Event::Reloaded);
     }
 
-    /// Change a setting and save it; the pages that go by it read again.
-    pub fn set(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
-        change(&mut self.settings);
-        self.settings.save();
-        cx.emit(Event::Reloaded);
+    /// Count your last `last` matches; the pages that go by it read again.
+    pub fn count_last(&mut self, last: usize, cx: &mut Context<Self>) {
+        self.remember(|settings| settings.last = last);
+        cx.emit(Event::LastChanged);
     }
 
-    /// Change a setting nothing else goes by, and save it.
+    /// Change a setting nothing is read again for, and save it.
     pub fn remember(&mut self, change: impl FnOnce(&mut Settings)) {
         change(&mut self.settings);
         self.settings.save();
@@ -471,6 +457,31 @@ pub enum Load<T> {
     Failed(SharedString),
 }
 
+impl<T> Load<T> {
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Load<U> {
+        match self {
+            Load::Loading => Load::Loading,
+            Load::Ready(read) => Load::Ready(f(read)),
+            Load::Failed(why) => Load::Failed(why),
+        }
+    }
+
+    /// What was read, or what a page shows while there is nothing.
+    pub fn ready(&self, cx: &App) -> std::result::Result<&T, AnyElement> {
+        match self {
+            Load::Loading => Err(ui::spinner_page()),
+            Load::Failed(why) => Err(ui::error_page(why, cx)),
+            Load::Ready(read) => Ok(read),
+        }
+    }
+}
+
+/// Show `text` as a message over the window.
+pub fn toast(state: &Entity<State>, text: impl Into<SharedString>, cx: &mut App) {
+    let text = text.into();
+    state.update(cx, |_, cx| cx.emit(Event::Toast(text)));
+}
+
 /// Wait for `read`, then have `view` show it. Dropping the task drops the
 /// load: a page keeps only its latest, so an older one never shows last.
 pub fn load<V: 'static, T: 'static>(
@@ -490,10 +501,19 @@ pub fn load<V: 'static, T: 'static>(
     })
 }
 
-/// Have `reload` run now and whenever everything is to be read again.
+/// Have `reload` run whenever everything is to be read again.
 pub fn follow<V: 'static>(state: &Entity<State>, cx: &mut Context<V>, reload: fn(&mut V, &mut Context<V>)) -> gpui_kit::Subscription {
     cx.subscribe(state, move |view, _, event, cx| {
         if *event == Event::Reloaded {
+            reload(view, cx);
+        }
+    })
+}
+
+/// [`follow`] for a page that goes by how many recent matches count.
+pub fn follow_last<V: 'static>(state: &Entity<State>, cx: &mut Context<V>, reload: fn(&mut V, &mut Context<V>)) -> gpui_kit::Subscription {
+    cx.subscribe(state, move |view, _, event, cx| {
+        if matches!(event, Event::Reloaded | Event::LastChanged) {
             reload(view, cx);
         }
     })

@@ -9,13 +9,13 @@ use cs2_analysis::rank::{Rank, Standing};
 use cs2_analysis::trends::{Better, Unit};
 use cs2_analysis::Verdict;
 use cs2_cli::skills::{Baseline, Report};
-use cs2_view::data::{Summary, metric};
+use cs2_view::data::{Summary};
 use cs2_view::format::{date, fmt, map_name, plural};
 use gpui_kit::component::tab::TabBar;
 
 use super::skills::{Page, focus_card};
 use crate::prelude::*;
-use crate::state::{Event, Load, State, follow, load};
+use crate::state::{Event, Load, State, follow_last, load};
 use crate::ui::{self, Badge};
 
 /// Matches in the list at the bottom.
@@ -50,7 +50,7 @@ pub struct Overview {
 
 impl Overview {
     pub fn new(state: Entity<State>, cx: &mut Context<Self>) -> Self {
-        let reload = follow(&state, cx, Self::load);
+        let reload = follow_last(&state, cx, Self::load);
         let mut page = Overview {
             state,
             summary: Load::Loading,
@@ -78,7 +78,7 @@ impl Overview {
         let baseline = Baseline::of(s.matches.len(), last);
         let then = baseline.map(|b| (s.window(b.range().start, b.range().end), b.label()));
         let now = s.window(0, last);
-        let stats = TILES.into_iter().map(|key| metric(key).expect("known metric")).filter(|m| s.all.get(m).is_some()).map(|m| {
+        let stats = TILES.into_iter().map(|key| super::known(key)).filter(|m| s.all.get(m).is_some()).map(|m| {
             let note = match &then {
                 None => ui::caption("no earlier matches to compare", cx),
                 Some((then, against)) => {
@@ -189,10 +189,9 @@ impl Overview {
 
 impl Render for Overview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let s = match &self.summary {
-            Load::Loading => return ui::spinner_page(),
-            Load::Failed(why) => return ui::error_page(why, cx),
-            Load::Ready(s) => s.clone(),
+        let s = match self.summary.ready(cx) {
+            Ok(s) => s.clone(),
+            Err(page) => return page,
         };
         let Some(latest) = s.matches.first() else { return super::no_matches(s.other_modes, cx) };
         let width = ui::content_width(window, super::WIDTH);

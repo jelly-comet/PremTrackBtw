@@ -14,12 +14,12 @@ use cs2_view::data;
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, Icon, IconName};
+use gpui_kit::component::{Disableable as _, IconName};
 
 use crate::ai::{self, MatchNames, Panel, Text};
 use crate::assets::Lucide;
 use crate::prelude::*;
-use crate::state::{Event, Failed, Load, State, background, follow, load};
+use crate::state::{Failed, Load, State, background, follow, follow_last, load, toast};
 use crate::ui;
 
 /// More matches than this and the report is about how you used to play.
@@ -38,7 +38,7 @@ pub struct Report {
 
 impl Report {
     pub fn new(state: Entity<State>, cx: &mut Context<Self>) -> Self {
-        let reload = follow(&state, cx, Self::load);
+        let reload = follow_last(&state, cx, Self::load);
         let mut page =
             Report { state, panel: Load::Loading, goals: Load::Loading, _load: [Task::ready(()), Task::ready(())], _reload: reload };
         page.load(cx);
@@ -50,18 +50,17 @@ impl Report {
         let last = self.state.read(cx).settings.last.clamp(coach::MIN_MATCHES, MOST_MATCHES);
         let summary = self.state.update(cx, |state, cx| state.summary(cx));
         self._load[0] = load(cx, summary, move |page, summary, cx| {
-            let summary = match summary {
-                Load::Ready(summary) => summary,
-                Load::Failed(why) => return page.panel = Load::Failed(why),
-                Load::Loading => return,
-            };
-            let me = summary.steamid;
             // The panel reads its text again by itself.
-            if !matches!(&page.panel, Load::Ready((of, over, _)) if (*of, *over) == (me, last)) {
-                let text = page.text(me, last, ai::match_names(&summary), cx);
-                let state = page.state.clone();
-                page.panel = Load::Ready((me, last, cx.new(|cx| Panel::new(state, text, false, cx))));
+            if let (Load::Ready((of, over, _)), Load::Ready(now)) = (&page.panel, &summary)
+                && (*of, *over) == (now.steamid, last)
+            {
+                return;
             }
+            page.panel = summary.map(|summary| {
+                let (me, state) = (summary.steamid, page.state.clone());
+                let text = page.text(me, last, ai::match_names(&summary), cx);
+                (me, last, cx.new(|cx| Panel::new(state, text, false, cx)))
+            });
         });
     }
 
@@ -145,14 +144,13 @@ impl Report {
 
 impl Render for Report {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let panel = match &self.panel {
-            Load::Loading => return ui::spinner_page(),
-            Load::Failed(why) => return ui::error_page(why, cx),
-            Load::Ready((_, _, panel)) => panel.clone(),
+        let panel = match self.panel.ready(cx) {
+            Ok((_, _, panel)) => panel.clone(),
+            Err(page) => return page,
         };
         let goals = match &self.goals {
             Load::Loading => Vec::new(),
-            Load::Failed(why) => vec![ai::warning_line(&format!("Couldn't read your goals: {why}"), cx)],
+            Load::Failed(why) => vec![ui::warning_line(&format!("Couldn't read your goals: {why}"), cx)],
             Load::Ready(goals) if goals.is_empty() => {
                 let about = "Track one of the report's priorities, and your next matches show whether it gets better.";
                 vec![ui::row("No goals yet", Some(about.into()), div(), cx)]
@@ -170,9 +168,9 @@ impl Render for Report {
 }
 
 fn show_report(page: &WeakEntity<Report>, state: &Entity<State>, me: u64, names: &MatchNames, report: &Answer, cx: &mut App) -> AnyElement {
-    let mut content = v_flex().gap_3().child(ai::paragraph(&report.summary));
+    let mut content = v_flex().gap_3().child(ui::paragraph(&report.summary));
     if !report.follow_up.is_empty() {
-        let lines = report.follow_up.iter().map(|text| ai::line(text, Lucide::MapPin, cx.theme().blue, cx));
+        let lines = report.follow_up.iter().map(|text| ui::line(text, Lucide::MapPin, cx.theme().blue, cx));
         content = content.child(ui::section_title("On your goals")).child(ui::boxed(lines, cx));
     }
     content = content.child(ui::section_title("Work on"));
@@ -183,11 +181,11 @@ fn show_report(page: &WeakEntity<Report>, state: &Entity<State>, me: u64, names:
         content = content.child(ui::boxed(rows, cx));
     }
     if !report.strengths.is_empty() {
-        let lines = report.strengths.iter().map(|text| ai::good_line(text, cx));
+        let lines = report.strengths.iter().map(|text| ui::good_line(text, cx));
         content = content.child(ui::section_title("Keep doing")).child(ui::boxed(lines, cx));
     }
     if !report.plan.is_empty() {
-        let lines = report.plan.iter().map(|text| ai::line(text, IconName::ChevronRight, cx.theme().muted_foreground, cx));
+        let lines = report.plan.iter().map(|text| ui::line(text, IconName::ChevronRight, cx.theme().muted_foreground, cx));
         content = content.child(ui::section_title("Next matches")).child(ui::boxed(lines, cx));
     }
     content.into_any_element()
@@ -245,11 +243,7 @@ impl Ask {
     fn load(&mut self, cx: &mut Context<Self>) {
         let summary = self.state.update(cx, |state, cx| state.summary(cx));
         self._load = load(cx, async move { summary.await.map(|s| (s.steamid, s)) }, |page, read, _| {
-            let now = match read {
-                Load::Ready((me, summary)) => Load::Ready((me, ai::match_names(&summary))),
-                Load::Failed(why) => Load::Failed(why),
-                Load::Loading => Load::Loading,
-            };
+            let now = read.map(|(me, summary)| (me, ai::match_names(&summary)));
             // Another player's answers aren't this one's; a question still
             // being answered is dropped with them.
             if let (Load::Ready((before, _)), Load::Ready((me, _))) = (&page.names, &now)
@@ -278,7 +272,7 @@ impl Ask {
         let (engine, in_use) = match ready {
             Ok(ready) => ready,
             Err(Failed(why)) => {
-                self.state.update(cx, |_, cx| cx.emit(Event::Toast(why)));
+                toast(&self.state, why, cx);
                 return false;
             }
         };
@@ -319,7 +313,7 @@ impl Ask {
         let content = v_flex().gap_2().child(div().font_semibold().child(question.to_string()));
         let reply = match reply {
             Ok(reply) => reply,
-            Err(why) => return content.child(ui::boxed([ai::warning_line(&format!("Couldn't answer: {why}"), cx)], cx)).into_any_element(),
+            Err(why) => return content.child(ui::boxed([ui::warning_line(&format!("Couldn't answer: {why}"), cx)], cx)).into_any_element(),
         };
         let Load::Ready((me, names)) = &self.names else { return div().into_any_element() };
         let rounds: Vec<AnyElement> = reply.rewatch.iter().map(|moment| ai::moment(&self.state, *me, names, moment, cx)).collect();
@@ -331,7 +325,7 @@ impl Ask {
             note.push_str(&format!(" It mentions numbers that weren't looked up, so check them: {}.", reply.unsupported.join(", ")));
         }
         content
-            .child(ai::paragraph(&reply.answer))
+            .child(ui::paragraph(&reply.answer))
             .when(!rounds.is_empty(), |d| d.child(ui::boxed(rounds, cx)))
             .child(ui::caption(note, cx))
             .into_any_element()
@@ -340,10 +334,8 @@ impl Ask {
 
 impl Render for Ask {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match &self.names {
-            Load::Loading => return ui::spinner_page(),
-            Load::Failed(why) => return ui::error_page(why, cx),
-            Load::Ready(_) => {}
+        if let Err(page) = self.names.ready(cx) {
+            return page;
         }
         let about = "Ask about your matches, your habits or one round. The model on this computer looks up your stats, then answers. \
                      It can be wrong: the rounds it names open in the replay.";
@@ -353,22 +345,14 @@ impl Render for Ask {
             .disabled(self.pending.is_some())
             .on_click(cx.listener(|page, _, window, cx| page.ask_typed(window, cx)));
         let bar = h_flex().gap_2().child(div().flex_1().child(Input::new(&self.question).aria_label("Your question"))).child(send);
-        let pending = self.pending.as_ref().map(|(question, stage)| ui::boxed([ai::working(question.clone(), Some(stage.text().into()), cx)], cx));
-        let done = std::mem::take(&mut self.done);
-        let answers: Vec<AnyElement> = done.iter().rev().map(|(question, reply)| self.answer(question, reply, cx)).collect();
-        self.done = done;
+        let pending = self.pending.as_ref().map(|(question, stage)| ui::boxed([ui::working(question.clone(), Some(stage.text().into()), cx)], cx));
+        let answers: Vec<AnyElement> = self.done.iter().rev().map(|(question, reply)| self.answer(question, reply, cx)).collect();
         let examples = (self.pending.is_none() && answers.is_empty()).then(|| {
             let rows = EXAMPLES.into_iter().enumerate().map(|(i, example)| {
-                let chevron = Icon::new(IconName::ChevronRight).small().text_color(cx.theme().muted_foreground);
-                div()
-                    .id(("example", i))
-                    .cursor_pointer()
-                    .role(Role::Button)
-                    .hover(|d| d.bg(cx.theme().list_hover))
+                ui::clickable(("example", i), ui::row(example, None, ui::chevron(cx), cx), cx)
                     .on_click(cx.listener(move |page, _, _, cx| {
                         page.ask(example.into(), cx);
                     }))
-                    .child(ui::row(example, None, chevron, cx))
                     .into_any_element()
             });
             ui::boxed(rows.collect::<Vec<_>>(), cx)

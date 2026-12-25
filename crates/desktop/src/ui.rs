@@ -8,11 +8,14 @@ pub use cs2_view::format::*;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::select::{SelectItem, SelectState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, IconName, WindowExt as _};
+use gpui_kit::component::{Icon, IconName, IndexPath, WindowExt as _};
 
+use crate::assets::Lucide;
 use crate::prelude::*;
+use crate::state::{State, toast};
 
 /// How wide the sidebar is, and as only icons.
 pub const SIDEBAR: Pixels = px(220.);
@@ -153,6 +156,112 @@ pub fn row(title: impl IntoElement, subtitle: Option<SharedString>, end: impl In
         .into_any_element()
 }
 
+/// `row` after an icon.
+pub fn with_icon(icon: impl Into<Icon>, color: Hsla, row: AnyElement) -> AnyElement {
+    h_flex()
+        .pl_4()
+        .child(Icon::new(icon).small().flex_none().text_color(color))
+        .child(div().flex_1().min_w_0().child(row))
+        .into_any_element()
+}
+
+/// An icon, a title and a line about it.
+pub fn info(icon: impl Into<Icon>, title: impl Into<SharedString>, about: impl Into<SharedString>, cx: &App) -> AnyElement {
+    with_icon(icon, cx.theme().muted_foreground, row(title.into(), Some(about.into()), div(), cx))
+}
+
+/// The same for something that went wrong.
+pub fn warning(title: impl Into<SharedString>, about: impl Into<SharedString>, cx: &App) -> AnyElement {
+    with_icon(IconName::TriangleAlert, cx.theme().yellow, row(title.into(), Some(about.into()), div(), cx))
+}
+
+/// A line of a list, after an icon.
+pub fn line(text: &str, icon: impl Into<Icon>, color: Hsla, cx: &App) -> AnyElement {
+    with_icon(icon, color, row(text.to_string(), None, div(), cx))
+}
+
+pub fn good_line(text: &str, cx: &App) -> AnyElement {
+    line(text, IconName::Check, cx.theme().green, cx)
+}
+
+pub fn warning_line(text: &str, cx: &App) -> AnyElement {
+    line(text, IconName::TriangleAlert, cx.theme().yellow, cx)
+}
+
+/// A row for something that takes a while.
+pub fn working(title: impl Into<SharedString>, about: Option<SharedString>, cx: &App) -> AnyElement {
+    h_flex()
+        .pl_4()
+        .child(Spinner::new().small())
+        .child(div().flex_1().min_w_0().child(row(title.into(), about, div(), cx)))
+        .into_any_element()
+}
+
+/// What a list says when nothing is in it.
+pub fn nothing(text: &'static str, cx: &App) -> AnyElement {
+    div().px_4().py_3().child(dim(text, cx)).into_any_element()
+}
+
+pub fn paragraph(text: &str) -> Div {
+    div().text_sm().line_height(relative(1.6)).child(text.to_string())
+}
+
+/// `row` as something to click: what a click does is up to the caller.
+pub fn clickable(id: impl Into<ElementId>, row: impl IntoElement, cx: &App) -> Stateful<Div> {
+    div().id(id).cursor_pointer().role(Role::Button).hover(|d| d.bg(cx.theme().list_hover)).child(row)
+}
+
+/// At the end of a row that opens something.
+pub fn chevron(cx: &App) -> Icon {
+    Icon::new(IconName::ChevronRight).small().text_color(cx.theme().muted_foreground)
+}
+
+/// Something to pick in a select: its title, and what picking it gives.
+#[derive(Clone)]
+pub struct Choice<T> {
+    pub title: SharedString,
+    pub value: T,
+}
+
+impl<T> Choice<T> {
+    pub fn new(title: impl Into<SharedString>, value: T) -> Self {
+        Choice { title: title.into(), value }
+    }
+}
+
+impl<T: Clone + PartialEq> SelectItem for Choice<T> {
+    type Value = T;
+
+    fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+
+    fn value(&self) -> &T {
+        &self.value
+    }
+}
+
+pub type Choices<T> = Vec<Choice<T>>;
+pub type Picker<T> = Entity<SelectState<Choices<T>>>;
+
+/// A select of `choices`, with the one at `picked` picked.
+pub fn picker<T: Clone + PartialEq + 'static>(choices: Choices<T>, picked: usize, window: &mut Window, cx: &mut App) -> Picker<T> {
+    cx.new(|cx| SelectState::new(choices, Some(IndexPath::default().row(picked)), window, cx))
+}
+
+/// The columns that fit, by index, given when each is dropped: 1 goes first,
+/// 0 always stays. Those with the same number go together.
+pub fn fitting_columns(drops: &[usize], fits: impl Fn(&[usize]) -> bool) -> Vec<usize> {
+    let mut shown: Vec<usize> = (0..drops.len()).collect();
+    for drop in 1..=drops.iter().copied().max().unwrap_or(0) {
+        if fits(&shown) {
+            break;
+        }
+        shown.retain(|&i| drops[i] != drop);
+    }
+    shown
+}
+
 /// A number of a row: what it is, itself, and when a narrow list drops it: 1
 /// goes first, 0 always stays.
 pub struct Number {
@@ -179,14 +288,8 @@ const NUMBER_TITLE: f32 = 190.;
 
 /// The numbers that fit in a row `width` wide, by index.
 fn numbers_fitting(numbers: &[Number], width: f32) -> Vec<usize> {
-    let mut shown: Vec<usize> = (0..numbers.len()).collect();
-    for drop in 1..=numbers.iter().map(|n| n.drop).max().unwrap_or(0) {
-        if NUMBER_TITLE + shown.len() as f32 * NUMBER <= width {
-            break;
-        }
-        shown.retain(|&i| numbers[i].drop != drop);
-    }
-    shown
+    let drops: Vec<usize> = numbers.iter().map(|n| n.drop).collect();
+    fitting_columns(&drops, |shown| NUMBER_TITLE + shown.len() as f32 * NUMBER <= width)
 }
 
 /// A title over a dim line, then numbers over their names, in columns that
@@ -246,14 +349,7 @@ pub fn expander(
     cx: &App,
 ) -> AnyElement {
     let chevron = Icon::new(if open { IconName::ChevronUp } else { IconName::ChevronDown }).small().text_color(cx.theme().muted_foreground);
-    let hover = cx.theme().list_hover;
-    let head = div()
-        .id(id)
-        .cursor_pointer()
-        .role(Role::Button)
-        .hover(move |d| d.bg(hover))
-        .on_click(toggle)
-        .child(row(title.into(), Some(subtitle.into()), chevron, cx));
+    let head = clickable(id, row(title.into(), Some(subtitle.into()), chevron, cx), cx).on_click(toggle);
     let border = cx.theme().border;
     v_flex()
         .child(head)
@@ -272,20 +368,17 @@ pub fn field(name: &'static str, input: impl IntoElement, end: Option<AnyElement
         .into_any_element()
 }
 
-/// An icon, a title and a line about it.
-pub fn info(icon: impl Into<Icon>, title: &'static str, about: &'static str, cx: &App) -> AnyElement {
-    crate::ai::with_icon(icon, cx.theme().muted_foreground, row(title, Some(about.into()), div(), cx))
+/// A button that opens a folder with the desktop's app for it, creating it
+/// if need be.
+pub fn folder_button(state: &Entity<State>, dir: std::path::PathBuf) -> Button {
+    let state = state.clone();
+    Button::new("open-folder").ghost().small().icon(Lucide::FolderOpen).on_click(move |_, _, cx| match std::fs::create_dir_all(&dir) {
+        Ok(()) => cx.open_with_system(&dir),
+        Err(e) => toast(&state, format!("Couldn't open it: creating {}: {e}", dir.display()), cx),
+    })
 }
 
-/// Open a folder with the desktop's app for it, creating it if need be.
-pub fn open_folder(dir: &std::path::Path, cx: &App) -> anyhow::Result<()> {
-    use anyhow::Context as _;
-    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    cx.open_with_system(dir);
-    Ok(())
-}
-
-/// A button over the whole width of what it opens, as a flat link.
+/// A flat button that leads to more of what it is next to.
 pub fn more(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     Button::new(id).ghost().small().label(label)
 }
@@ -461,7 +554,7 @@ pub fn insights<'a>(list: impl IntoIterator<Item = &'a Insight>, empty: &'static
         })
         .collect();
     if rows.is_empty() {
-        rows.push(div().px_4().py_3().child(dim(empty, cx)).into_any_element());
+        rows.push(nothing(empty, cx));
     }
     boxed(rows, cx)
 }

@@ -17,7 +17,7 @@ use gpui_kit::component::{Disableable as _, WindowExt as _};
 
 use crate::assets::Lucide;
 use crate::prelude::*;
-use crate::state::{Event, State, background};
+use crate::state::{State, background, toast};
 use crate::ui;
 
 const API_KEY_PAGE: &str = "https://steamcommunity.com/dev/apikey";
@@ -82,7 +82,7 @@ impl Steam {
         // Saved as the page closes too.
         cx.on_release(|steam, cx| {
             if let Err(e) = steam.save(cx) {
-                steam.say(&format!("Not saved: {e:#}"), cx);
+                steam.say(format!("Not saved: {e:#}"), cx);
             }
         })
         .detach();
@@ -105,9 +105,8 @@ impl Steam {
         }
     }
 
-    fn say(&self, text: &str, cx: &mut App) {
-        let text = SharedString::from(text.to_string());
-        self.state.update(cx, |_, cx| cx.emit(Event::Toast(text)));
+    fn say(&self, text: impl Into<SharedString>, cx: &mut App) {
+        toast(&self.state, text, cx);
     }
 
     /// Whether there is a login that still works for the account typed.
@@ -183,7 +182,7 @@ impl Steam {
     fn save_or_say(&mut self, cx: &mut Context<Self>) -> Option<SteamConfig> {
         let saved = self.save(cx);
         cx.notify();
-        saved.map_err(|e| self.say(&format!("Not saved: {e:#}"), cx)).ok()
+        saved.map_err(|e| self.say(format!("Not saved: {e:#}"), cx)).ok()
     }
 
     /// Read the saved login again, after logging in or out.
@@ -196,7 +195,7 @@ impl Steam {
 
     fn log_out(&mut self, cx: &mut Context<Self>) {
         if let Err(e) = gc::log_out(&self.paths.login) {
-            self.say(&format!("Couldn't log out: {e:#}"), cx);
+            self.say(format!("Couldn't log out: {e:#}"), cx);
         }
         self.reread_login(cx);
     }
@@ -306,7 +305,7 @@ impl Steam {
     fn login_row(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.logging_in {
             let about = "If you use the Steam Guard mobile app, approve the login there.";
-            return crate::ai::working("Logging in…", Some(about.into()), cx);
+            return ui::working("Logging in…", Some(about.into()), cx);
         }
         let account = self.account_name(cx);
         let log_in = |label: &'static str, primary: bool| {

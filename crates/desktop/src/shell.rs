@@ -1,6 +1,7 @@
 //! The window: title bar, sidebar, and the page picked in it or a match.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use cs2_view::sync::{sync_step, sync_tooltip};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -8,9 +9,9 @@ use gpui_kit::component::sidebar::{Sidebar, SidebarGroup, SidebarMenu, SidebarMe
 use gpui_kit::component::{Icon, IconName, TitleBar, WindowExt as _};
 
 use crate::assets::Lucide;
-use crate::prelude::*;
 use crate::pages::{self, match_detail::MatchPage, replay::ReplayPage};
-use crate::preferences::Preferences;
+use crate::preferences::{self, Preferences};
+use crate::prelude::*;
 use crate::setup::{Finished, Setup};
 use crate::state::{Event, State};
 use crate::{Back, Sync, assets, ui};
@@ -97,7 +98,6 @@ pub struct Shell {
     _events: [Subscription; 3],
 }
 
-
 impl Shell {
     pub fn new(state: Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let events = [
@@ -127,23 +127,26 @@ impl Shell {
             Event::ShowTab(name) => return self.show(find(name), window, cx),
             Event::OpenMatch(id) => self.over.push(Over::Match(cx.new(|cx| MatchPage::new(state, *id, window, cx)))),
             Event::Watch(watch) => self.over.push(Over::Replay(cx.new(|cx| ReplayPage::new(state, watch.clone(), window, cx)))),
-            Event::Preferences(page) => {
+            Event::Preferences => {
                 let open = self.over.iter().find_map(|over| match over {
                     Over::Preferences(open) => Some(open.clone()),
                     _ => None,
                 });
                 match open {
-                    Some(open) => open.update(cx, |open, cx| open.show(*page, cx)),
-                    None => self.over.push(Over::Preferences(cx.new(|cx| Preferences::new(state, *page, window, cx)))),
+                    Some(open) => open.update(cx, |open, cx| open.show(preferences::Page::Steam, cx)),
+                    None => self.over.push(Over::Preferences(cx.new(|cx| Preferences::new(state, window, cx)))),
                 }
             }
             Event::SetUp => {
-                if !self.over.iter().any(|over| matches!(over, Over::Setup(_))) {
+                if !self.setting_up() {
                     let setup = cx.new(|cx| Setup::new(state, window, cx));
                     cx.subscribe_in(&setup, window, |shell, _, _: &Finished, window, cx| shell.back(&Back, window, cx)).detach();
                     self.over.push(Over::Setup(setup));
                 }
             }
+            // The setup says itself how a sync ended.
+            Event::Synced(_) if self.setting_up() => {}
+            Event::Synced(lines) => lines.iter().for_each(|line| window.push_notification(line.clone(), cx)),
             Event::Toast(text) => window.push_notification(text.clone(), cx),
             Event::Reloaded => {
                 let player = state.read(cx).player;
@@ -154,9 +157,13 @@ impl Shell {
                     self.over.retain(|over| !matches!(over, Over::Match(_) | Over::Replay(_)));
                 }
             }
-            Event::ModelsChanged => {}
+            Event::LastChanged | Event::ModelsChanged => {}
         }
         cx.notify();
+    }
+
+    fn setting_up(&self) -> bool {
+        self.over.iter().any(|over| matches!(over, Over::Setup(_)))
     }
 
     fn show(&mut self, tab: &'static Tab, window: &mut Window, cx: &mut Context<Self>) {
@@ -200,9 +207,10 @@ impl Shell {
         let sync = Button::new("sync")
             .ghost()
             .xsmall()
-            .icon(Lucide::RefreshCw)
-            .label(step.map_or_else(|| "Sync".into(), sync_step))
-            .loading(step.is_some())
+            .map(|button| match step {
+                None => button.icon(Lucide::RefreshCw).label("Sync"),
+                Some(step) => button.accessibility_label(sync_step(step)).opacity(0.8).child(turning()).child(sync_step(step)),
+            })
             .tooltip(step.map_or_else(|| "New matches from Steam (Ctrl+S)".into(), sync_tooltip))
             .on_click(|_, window, cx| window.dispatch_action(Box::new(Sync), cx));
         let preferences = Button::new("preferences")
@@ -260,6 +268,13 @@ impl Render for Shell {
             .child(self.title_bar(cx))
             .child(h_flex().flex_1().min_h_0().items_stretch().child(self.sidebar(narrow, cx)).child(div().flex_1().min_w_0().h_full().child(page)))
     }
+}
+
+/// The icon of a sync that is running. The whole window is drawn again for
+/// each of its frames, for minutes: it gets fewer than the kit's spinner.
+fn turning() -> impl IntoElement {
+    let turn = Animation::new(Duration::from_millis(800)).repeat().with_easing(ease_in_out).with_max_fps(15.);
+    Icon::new(IconName::Loader).xsmall().with_animation("turning", turn, |icon, done| icon.transform(Transformation::rotate(percentage(done))))
 }
 
 /// What the app is, and its version.

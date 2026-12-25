@@ -240,7 +240,7 @@ pub fn write_review(
     })
 }
 
-/// What a panel of the coach's has to show (see `pages::ai_panel`).
+/// What a panel for a text a model writes has to show.
 pub enum TextState<T> {
     NoEngine(String),
     /// None written yet; the engine would write it.

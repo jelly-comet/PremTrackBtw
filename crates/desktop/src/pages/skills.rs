@@ -13,7 +13,7 @@ use cs2_view::format::{date, fmt, map_name};
 
 use crate::prelude::*;
 use crate::chart::{Point, Trend};
-use crate::state::{Load, State, follow, load};
+use crate::state::{Load, State, follow_last, load};
 use crate::ui;
 
 /// A skill page. Positioning is part of Impact's and Movement of Aim's.
@@ -78,7 +78,7 @@ pub struct Skills {
 
 impl Skills {
     pub fn new(state: Entity<State>, page: Page, cx: &mut Context<Self>) -> Self {
-        let reload = follow(&state, cx, Self::load);
+        let reload = follow_last(&state, cx, Self::load);
         let mut view = Skills { state, page, data: Load::Loading, _load: Task::ready(()), _reload: reload };
         view.load(cx);
         view
@@ -91,16 +91,13 @@ impl Skills {
         });
         let read = async move { Ok((summary.await?, report.await?, reference.await?)) };
         self._load = load(cx, read, move |view, loaded, cx| {
-            view.data = match loaded {
-                Load::Ready((summary, report, reference)) => {
-                    let shown = &summary.matches[..summary.matches.len().min(last)];
-                    let reference = Some(&*reference).filter(|g| g.enough);
-                    let trends = METRICS.iter().filter(|m| Page::of(m.area) == view.page).map(|m| trend(shown, m, reference, cx)).collect();
-                    Load::Ready(Data { summary, report, last, trends })
-                }
-                Load::Failed(why) => Load::Failed(why),
-                Load::Loading => Load::Loading,
-            };
+            let page = view.page;
+            view.data = loaded.map(|(summary, report, reference)| {
+                let shown = &summary.matches[..summary.matches.len().min(last)];
+                let reference = Some(&*reference).filter(|g| g.enough);
+                let trends = METRICS.iter().filter(|m| Page::of(m.area) == page).map(|m| trend(shown, m, reference, cx)).collect();
+                Data { summary, report, last, trends }
+            });
         });
     }
 }
@@ -137,11 +134,10 @@ fn trend(shown: &[MatchRow], metric: &'static Metric, reference: Option<&Group>,
 
 impl Render for Skills {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let data = match &self.data {
-            Load::Loading => return ui::spinner_page(),
-            Load::Failed(why) => return ui::error_page(why, cx),
-            Load::Ready(data) if data.summary.matches.is_empty() => return super::no_matches(data.summary.other_modes, cx),
-            Load::Ready(data) => data,
+        let data = match self.data.ready(cx) {
+            Ok(data) if data.summary.matches.is_empty() => return super::no_matches(data.summary.other_modes, cx),
+            Ok(data) => data,
+            Err(page) => return page,
         };
         let r = &data.report;
         let width = ui::content_width(window, super::SKILL_WIDTH);

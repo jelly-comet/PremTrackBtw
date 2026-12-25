@@ -12,14 +12,15 @@ use cs2_cli::habits;
 use cs2_cli::review::{Engine, model_title};
 use cs2_cli::texts::Written;
 use cs2_view::data::{self, TextState};
-use cs2_view::format::{date, map_name, plural};
+use cs2_coach::Rewatch;
+use cs2_view::format::{date, map_name};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Icon, IconName};
+use gpui_kit::component::IconName;
 
 use crate::assets::Lucide;
+use crate::pages::matches;
 use crate::prelude::*;
-use crate::state::{Event, Failed, Load, Moment, Run, State, Watch, background, load};
+use crate::state::{Event, Failed, Load, Run, State, Watch, background, load};
 use crate::ui;
 
 type Show<T> = Rc<dyn Fn(&Written<T>, &mut App) -> AnyElement>;
@@ -148,13 +149,13 @@ impl<T: Send + Sync + 'static> Panel<T> {
             cx.notify();
         }));
         let row = ui::row(format!("Couldn't write the {}", self.text.what), Some(why), again, cx);
-        ui::boxed([with_icon(IconName::TriangleAlert, cx.theme().red, row)], cx).into_any_element()
+        ui::boxed([ui::with_icon(IconName::TriangleAlert, cx.theme().red, row)], cx).into_any_element()
     }
 
     fn written(&self, written: &Written<T>, newer: usize, cx: &mut Context<Self>) -> AnyElement {
         let mut note = format!("Written by {} on {}.", model_title(&written.model), date(written.created_at));
         if newer > 0 {
-            note.push_str(&format!(" You played {} since.", plural(newer, "match", "matches")));
+            note.push_str(&format!(" You played {} since.", matches(newer)));
         }
         if !written.unsupported.is_empty() {
             note.push_str(&format!(" It mentions numbers that aren't in your stats, so check them: {}.", written.unsupported.join(", ")));
@@ -202,42 +203,7 @@ fn progress(what: &str, pieces: usize, cx: &App) -> AnyElement {
         // A piece is most of a word; round so the number doesn't flicker.
         n => (format!("Writing the {what}…"), Some(format!("About {} words so far", (n * 7 / 10).div_ceil(10) * 10).into())),
     };
-    working(title, about, cx)
-}
-
-/// A row for something that takes a while.
-pub fn working(title: impl Into<SharedString>, about: Option<SharedString>, cx: &App) -> AnyElement {
-    h_flex()
-        .pl_4()
-        .child(Spinner::new().small())
-        .child(div().flex_1().min_w_0().child(ui::row(title.into(), about, div(), cx)))
-        .into_any_element()
-}
-
-/// `row` after an icon.
-pub fn with_icon(icon: impl Into<Icon>, color: Hsla, row: AnyElement) -> AnyElement {
-    h_flex()
-        .pl_4()
-        .child(Icon::new(icon).small().flex_none().text_color(color))
-        .child(div().flex_1().min_w_0().child(row))
-        .into_any_element()
-}
-
-pub fn paragraph(text: &str) -> Div {
-    div().text_sm().line_height(relative(1.6)).child(text.to_string())
-}
-
-/// A line of a list, after an icon.
-pub fn line(text: &str, icon: impl Into<Icon>, color: Hsla, cx: &App) -> AnyElement {
-    with_icon(icon, color, ui::row(text.to_string(), None, div(), cx))
-}
-
-pub fn good_line(text: &str, cx: &App) -> AnyElement {
-    line(text, IconName::Check, cx.theme().green, cx)
-}
-
-pub fn warning_line(text: &str, cx: &App) -> AnyElement {
-    line(text, IconName::TriangleAlert, cx.theme().yellow, cx)
+    ui::working(title, about, cx)
 }
 
 /// Something to work on: what shows it, and what to do about it.
@@ -247,7 +213,7 @@ pub fn focus(title: &str, evidence: &str, advice: &str, end: impl IntoElement, c
         .child(div().font_medium().child(title.to_string()))
         .child(ui::caption(evidence.to_string(), cx))
         .child(h_flex().items_start().gap_1().text_xs().child(div().flex_none().font_semibold().child("Try:")).child(div().flex_1().min_w_0().child(advice.to_string())));
-    with_icon(IconName::TriangleAlert, cx.theme().yellow, ui::row(text, None, end, cx))
+    ui::with_icon(IconName::TriangleAlert, cx.theme().yellow, ui::row(text, None, end, cx))
 }
 
 /// What each match is called in a row: "Mirage, 12 Dec 2026".
@@ -260,34 +226,28 @@ pub fn match_names(summary: &data::Summary) -> MatchNames {
 
 /// A row for a round the model points at, which opens it in the replay.
 /// `place` is what goes before the round, for texts about several matches.
-pub fn rewatch(state: &Entity<State>, match_id: i64, steamid: u64, place: &str, moment: Moment, cx: &mut App) -> AnyElement {
+pub fn rewatch(state: &Entity<State>, match_id: i64, steamid: u64, place: &str, moment: Rewatch, cx: &mut App) -> AnyElement {
     let time = state.update(cx, |state, cx| state.clock(match_id, moment.round, &moment.time, cx));
     let round = if place.is_empty() { "Round" } else { "round" };
     let mut name = format!("{place}{round} {}", moment.round);
     if let Some(time) = time {
         name.push_str(&format!(" at {time}"));
     }
-    let chevron = Icon::new(IconName::ChevronRight).small().text_color(cx.theme().muted_foreground);
-    let row = with_icon(Lucide::Play, cx.theme().blue, ui::row(name, Some(moment.why.clone().into()), chevron, cx));
+    let row = ui::with_icon(Lucide::Play, cx.theme().blue, ui::row(name, Some(moment.why.clone().into()), ui::chevron(cx), cx));
     let id = SharedString::from(format!("watch-{match_id}-{}-{}", moment.round, moment.time));
     let state = state.clone();
-    div()
-        .id(id)
-        .cursor_pointer()
-        .role(Role::Button)
-        .hover(|d| d.bg(cx.theme().list_hover))
+    ui::clickable(id, row, cx)
         .tooltip(ui::tooltip("Watch the round on the map"))
         .on_click(move |_, _, cx| {
             let watch = Watch { match_id, steamid, moment: Some(moment.clone()) };
             state.update(cx, |_, cx| cx.emit(Event::Watch(watch)));
         })
-        .child(row)
         .into_any_element()
 }
 
 /// A [`rewatch`] row for a moment of one of several matches.
 pub fn moment(state: &Entity<State>, steamid: u64, names: &MatchNames, m: &habits::Moment, cx: &mut App) -> AnyElement {
     let place = names.get(&m.match_id).map(|n| format!("{n} · ")).unwrap_or_default();
-    let moment = Moment { round: m.round, time: m.time.clone(), why: m.why.clone() };
+    let moment = Rewatch { round: m.round, time: m.time.clone(), why: m.why.clone() };
     rewatch(state, m.match_id, steamid, &place, moment, cx)
 }

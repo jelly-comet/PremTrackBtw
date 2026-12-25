@@ -10,7 +10,7 @@ use gpui_kit::component::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 
 use crate::prelude::*;
-use crate::state::{Event, Load, State, follow, load};
+use crate::state::{Load, State, follow, load, toast};
 use crate::ui;
 
 /// How much larger than on a 1080p screen the crosshairs are drawn.
@@ -50,7 +50,7 @@ impl Crosshair {
             .tooltip("Copy the crosshair code, to paste it into the game")
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-                state.update(cx, |_, cx| cx.emit(Event::Toast("Crosshair code copied".into())));
+                toast(&state, "Crosshair code copied", cx);
             });
         let shown = ui::card(cx).child(preview(u.crosshair.clone(), px(220.), ZOOM_LARGE, cx)).child(
             h_flex()
@@ -72,11 +72,10 @@ impl Crosshair {
 
 impl Render for Crosshair {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let x = match &self.data {
-            Load::Loading => return ui::spinner_page(),
-            Load::Failed(why) => return ui::error_page(why, cx),
-            Load::Ready((s, _)) if s.matches.is_empty() => return super::no_matches(s.other_modes, cx),
-            Load::Ready((_, x)) => x.clone(),
+        let x = match self.data.ready(cx) {
+            Ok((s, _)) if s.matches.is_empty() => return super::no_matches(s.other_modes, cx),
+            Ok((_, x)) => x.clone(),
+            Err(page) => return page,
         };
         let width = ui::content_width(window, super::WIDTH);
         let about = match x.uses.len() {

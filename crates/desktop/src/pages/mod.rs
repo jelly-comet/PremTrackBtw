@@ -16,12 +16,12 @@ mod skills;
 mod swing;
 mod weapons;
 
+use cs2_analysis::trends::Metric;
 use cs2_view::data::{MatchRow, Missing, Played, metric};
 use cs2_view::format::{date, fmt, map_name, plural};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tab::TabBar;
-use gpui_kit::component::{Icon, IconName};
 
 use crate::SetUp;
 use crate::prelude::*;
@@ -54,7 +54,7 @@ pub fn open(tab: &'static Tab, state: &Entity<State>, window: &mut Window, cx: &
         "crosshair" => cx.new(|cx| crosshair::Crosshair::new(state, cx)).into(),
         "gear" => cx.new(|cx| gear::GearPage::new(state, cx)).into(),
         "compare" => cx.new(|cx| compare::Compare::new(state, cx)).into(),
-        "profile" => cx.new(|cx| profile::ProfilePage::new(state, cx)).into(),
+        "profile" => cx.new(|cx| profile::ProfilePage::new(state, window, cx)).into(),
         _ => unreachable!("every tab has a page"),
     }
 }
@@ -83,7 +83,7 @@ const LAST: [usize; 4] = [5, 10, 20, 30];
 /// share, so picking it here changes it there too.
 fn last_picker(state: &Entity<State>, cx: &App) -> impl IntoElement {
     let last = state.read(cx).settings.last;
-    picker("last", &LAST, last, state, |settings, last| settings.last = last)
+    picker("last", &LAST, last, state, State::count_last)
 }
 
 fn picker(
@@ -91,7 +91,7 @@ fn picker(
     choices: &'static [usize],
     picked: usize,
     state: &Entity<State>,
-    set: fn(&mut cs2_view::settings::Settings, usize),
+    pick: fn(&mut State, usize, &mut Context<State>),
 ) -> impl IntoElement + use<> {
     let state = state.clone();
     let selected = choices.iter().position(|&n| n == picked).unwrap_or(1);
@@ -100,7 +100,7 @@ fn picker(
         .small()
         .selected_index(selected)
         .children(choices.iter().map(|n| format!("Last {n}")))
-        .on_click(move |i, _, cx| state.update(cx, |state, cx| state.set(|s| set(s, choices[*i]), cx)))
+        .on_click(move |i, _, cx| state.update(cx, |state, cx| pick(state, choices[*i], cx)))
 }
 
 /// A page's title, a line about it, and what goes at the far end.
@@ -111,6 +111,11 @@ fn heading(title: impl Into<SharedString>, about: impl Into<SharedString>, end: 
         .justify_between()
         .child(v_flex().flex_1().min_w_0().gap_1().child(ui::title(title)).child(ui::dim(about, cx)))
         .child(div().flex_none().child(end))
+}
+
+/// One of the metrics, by its key.
+fn known(key: &str) -> &'static Metric {
+    metric(key).expect("a metric's key")
 }
 
 /// How high a match's row is: every one the same, so a long list only draws
@@ -124,7 +129,7 @@ fn match_row(row: &MatchRow, state: &Entity<State>, width: Pixels, cx: &App) -> 
     let r = &m.report;
     let dim = cx.theme().muted_foreground;
     let shown = |key: &str| {
-        let metric = metric(key).expect("known metric");
+        let metric = known(key);
         fmt(metric.unit, row.values.key(key))
     };
     let rating = row.values.key("rating");
@@ -183,13 +188,18 @@ fn match_row(row: &MatchRow, state: &Entity<State>, width: Pixels, cx: &App) -> 
             d.child(average.id("average").tooltip(ui::tooltip("Average Premier rating in this match, going into it")))
         })
         .child(div().flex_none().w(px(36.)).text_right().text_sm().font_semibold().text_color(color).child(ui::result_word(r.result)))
-        .child(Icon::new(IconName::ChevronRight).small().text_color(dim))
+        .child(ui::chevron(cx))
         .into_any_element()
 }
 
 /// "10 matches", for headings about your last ones.
-fn matches(n: usize) -> String {
+pub fn matches(n: usize) -> String {
     plural(n, "match", "matches")
+}
+
+fn capitalize(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 /// A row saying that matches lack what a page shows because an older version
@@ -197,7 +207,7 @@ fn matches(n: usize) -> String {
 fn resync_row(title: String, about: &'static str, cx: &App) -> Div {
     let button = Button::new("resync").outline().small().label("Sync").on_click(|_, window, cx| window.dispatch_action(Box::new(crate::Sync), cx));
     let row = ui::row(title, Some(about.into()), button, cx);
-    ui::boxed([crate::ai::with_icon(Lucide::Info, cx.theme().muted_foreground, row)], cx)
+    ui::boxed([ui::with_icon(Lucide::Info, cx.theme().muted_foreground, row)], cx)
 }
 
 /// What a page says about matches saved before what it shows was recorded:
@@ -221,7 +231,7 @@ const AIM_TILES: [&str; 6] = ["rating", "hs_kills", "kd", "adr", "spray_accuracy
 /// the metrics `keys` that have a value.
 fn performance(p: &Played, keys: &[&str], width: Pixels, cx: &App) -> Div {
     let tile = |key: &str, note: String| {
-        let metric = metric(key).expect("known metric");
+        let metric = known(key);
         ui::tile(metric.label, ui::metric_value(metric, p.values.get(metric)), ui::caption(note, cx), cx)
     };
     let tiles = keys.iter().filter(|key| p.values.key(key).is_some()).map(|key| tile(key, matches(p.matches)));
@@ -230,14 +240,14 @@ fn performance(p: &Played, keys: &[&str], width: Pixels, cx: &App) -> Div {
 
 /// The same in short, for a card: matches, win rate and the metrics `keys`.
 fn performance_lines(p: &Played, keys: &[&str], cx: &App) -> Div {
-    let win_rate = fmt(metric("win_rate").expect("known metric").unit, p.values.key("win_rate"));
+    let win_rate = fmt(known("win_rate").unit, p.values.key("win_rate"));
     let win_rate = if p.matches > 0 { format!("{win_rate} ({})", record(p)) } else { win_rate };
     v_flex()
         .gap_1()
         .child(fact("Matches", div().child(p.matches.to_string()), cx))
         .child(fact("Win rate", div().child(win_rate), cx))
         .children(keys.iter().map(|key| {
-            let metric = metric(key).expect("known metric");
+            let metric = known(key);
             fact(metric.label, ui::metric_value(metric, p.values.get(metric)), cx)
         }))
 }

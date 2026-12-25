@@ -10,10 +10,10 @@ use cs2_cli::skills::Baseline;
 use cs2_view::data::{self, EconomyMatch, Summary};
 use cs2_view::format::{date, fmt, map_name, plural};
 use gpui_kit::component::tab::TabBar;
-use gpui_kit::component::{Icon, IconName};
+use gpui_kit::component::IconName;
 
 use crate::prelude::*;
-use crate::state::{Event, Load, State, follow, load};
+use crate::state::{Event, Load, State, follow_last, load};
 use crate::ui::{self, Number};
 
 /// Mistakes listed under "Latest".
@@ -31,7 +31,7 @@ pub struct Economy {
 
 impl Economy {
     pub fn new(state: Entity<State>, cx: &mut Context<Self>) -> Self {
-        let reload = follow(&state, cx, Self::load);
+        let reload = follow_last(&state, cx, Self::load);
         let mut page = Economy { state, data: Load::Loading, side: 0, _load: Task::ready(()), _reload: reload };
         page.load(cx);
         page
@@ -48,11 +48,10 @@ impl Economy {
 
 impl Render for Economy {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let e = match &self.data {
-            Load::Loading => return ui::spinner_page(),
-            Load::Failed(why) => return ui::error_page(why, cx),
-            Load::Ready((s, _)) if s.matches.is_empty() => return super::no_matches(s.other_modes, cx),
-            Load::Ready((_, e)) => e.clone(),
+        let e = match self.data.ready(cx) {
+            Ok((s, _)) if s.matches.is_empty() => return super::no_matches(s.other_modes, cx),
+            Ok((_, e)) => e.clone(),
+            Err(page) => return page,
         };
         let mut about = match e.recent {
             0 => "How your rounds go by what you bought, and the buys that cost your team.".to_string(),
@@ -105,8 +104,7 @@ fn stats<'a>(rounds: impl IntoIterator<Item = &'a RoundBuy>) -> BuyStats {
 
 /// "Before" or "Your average": the column of the matches compared with.
 fn column_caption(b: Baseline) -> String {
-    let noun = b.noun();
-    noun[..1].to_uppercase() + &noun[1..]
+    super::capitalize(b.noun())
 }
 
 fn won_word(r: &RoundBuy) -> &'static str {
@@ -198,11 +196,11 @@ fn mistakes(matches: &[EconomyMatch], state: &Entity<State>, width: Pixels, cx: 
         .into_iter()
         .map(|(kind, n)| {
             let count = div().text_sm().font_semibold().font_features(ui::tnum()).child(format!("{n}×"));
-            with_icon(kind, ui::row(kind.title(), Some(kind.advice().into()), count, cx), cx)
+            marked(kind, ui::row(kind.title(), Some(kind.advice().into()), count, cx), cx)
         })
         .collect();
     if rows.is_empty() {
-        rows.push(div().px_4().py_3().child(ui::dim("No buy mistakes in these matches.", cx)).into_any_element());
+        rows.push(ui::nothing("No buy mistakes in these matches.", cx));
     }
     let about = "Judged from what you and your teammates had each round. Pistol rounds aren't judged, and drops you bought for a teammate count as spent.";
     let mut sections = vec![
@@ -214,15 +212,10 @@ fn mistakes(matches: &[EconomyMatch], state: &Entity<State>, width: Pixels, cx: 
         let latest = all.iter().take(LATEST).enumerate().map(|(i, (m, r, x))| {
             let about = format!("Round {} · {} · {} · {}", r.number, map_name(&m.map), date(m.played_at), won_word(r));
             let (state, id) = (state.clone(), m.match_id);
-            let row = ui::row(x.detail.clone(), Some(about.into()), Icon::new(IconName::ChevronRight).small().text_color(cx.theme().muted_foreground), cx);
-            div()
-                .id(("mistake", i))
-                .cursor_pointer()
-                .hover(|d| d.bg(cx.theme().list_hover))
-                .role(Role::Button)
+            let row = ui::row(x.detail.clone(), Some(about.into()), ui::chevron(cx), cx);
+            ui::clickable(("mistake", i), marked(x.kind, row, cx), cx)
                 .tooltip(ui::tooltip("Open the match"))
                 .on_click(move |_, _, cx| state.update(cx, |_, cx| cx.emit(Event::OpenMatch(id))))
-                .child(with_icon(x.kind, row, cx))
                 .into_any_element()
         });
         sections.push(ui::section_title("Latest").into_any_element());
@@ -232,10 +225,10 @@ fn mistakes(matches: &[EconomyMatch], state: &Entity<State>, width: Pixels, cx: 
 }
 
 /// `row` after a warning for a mistake that costs rounds, or a note for a small one.
-fn with_icon(kind: MistakeKind, row: AnyElement, cx: &App) -> AnyElement {
+fn marked(kind: MistakeKind, row: AnyElement, cx: &App) -> AnyElement {
     let (icon, color) =
         if kind.minor() { (IconName::Info, cx.theme().muted_foreground) } else { (IconName::TriangleAlert, cx.theme().yellow) };
-    h_flex().pl_4().child(Icon::new(icon).small().flex_none().text_color(color)).child(div().flex_1().min_w_0().child(row)).into_any_element()
+    ui::with_icon(icon, color, row)
 }
 
 /// A match's rounds as a strip of buys, won ones green and lost ones red,
@@ -286,11 +279,11 @@ pub fn match_section(rounds: &[RoundBuy], cx: &App) -> AnyElement {
         .into_iter()
         .map(|(r, x)| {
             let about = format!("Round {} · {} · {}", r.number, x.kind.title(), won_word(r));
-            with_icon(x.kind, ui::row(x.detail.clone(), Some(about.into()), div(), cx), cx)
+            marked(x.kind, ui::row(x.detail.clone(), Some(about.into()), div(), cx), cx)
         })
         .collect();
     if rows.is_empty() {
-        rows.push(div().px_4().py_3().child(ui::dim("No buy mistakes.", cx)).into_any_element());
+        rows.push(ui::nothing("No buy mistakes.", cx));
     }
     let content = v_flex()
         .gap_2()

@@ -4,19 +4,18 @@ use std::sync::Arc;
 
 use cs2_view::data::Summary;
 use cs2_view::format::map_name;
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::IndexPath;
+use gpui_kit::component::select::{Select, SelectEvent};
 
 use crate::prelude::*;
 use crate::state::{Load, State};
-use crate::ui;
-
-const ALL: &str = "All maps";
+use crate::ui::{self, Choice, Choices, Picker};
 
 pub struct Matches {
     state: Entity<State>,
     summary: Load<Arc<Summary>>,
-    maps: Entity<SelectState<Vec<String>>>,
+    maps: Picker<Option<String>>,
+    /// The map picked; `None` for all of them.
     map: Option<String>,
     _load: Task<()>,
     _events: [Subscription; 2],
@@ -24,16 +23,16 @@ pub struct Matches {
 
 impl Matches {
     pub fn new(state: Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let maps = cx.new(|cx| SelectState::new(vec![ALL.to_string()], Some(IndexPath::default()), window, cx));
+        let maps = ui::picker(vec![Choice::new("All maps", None)], 0, window, cx);
         let events = [
             cx.subscribe_in(&state, window, |page, _, event, window, cx| {
                 if *event == crate::state::Event::Reloaded {
                     page.load(window, cx);
                 }
             }),
-            cx.subscribe(&maps, |page, _, event: &SelectEvent<Vec<String>>, cx| {
+            cx.subscribe(&maps, |page, _, event: &SelectEvent<Choices<Option<String>>>, cx| {
                 let SelectEvent::Confirm(picked) = event;
-                page.map = picked.clone().filter(|map| map != ALL);
+                page.map = picked.clone().flatten();
                 cx.notify();
             }),
         ];
@@ -52,13 +51,12 @@ impl Matches {
                         let mut maps: Vec<String> = summary.matches.iter().map(|m| map_name(&m.m.map)).collect();
                         maps.sort();
                         maps.dedup();
-                        maps.insert(0, ALL.into());
-                        let picked = page.map.as_ref().and_then(|map| maps.iter().position(|m| m == map)).unwrap_or(0);
-                        if picked == 0 {
-                            page.map = None;
-                        }
+                        let mut choices = vec![Choice::new("All maps", None)];
+                        choices.extend(maps.into_iter().map(|map| Choice::new(map.clone(), Some(map))));
+                        let picked = choices.iter().position(|choice| choice.value == page.map).unwrap_or(0);
+                        page.map = choices[picked].value.clone();
                         page.maps.update(cx, |select, cx| {
-                            select.set_items(maps, window, cx);
+                            select.set_items(choices, window, cx);
                             select.set_selected_index(Some(IndexPath::default().row(picked)), window, cx);
                         });
                         page.summary = Load::Ready(summary);
@@ -73,11 +71,10 @@ impl Matches {
 
 impl Render for Matches {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let summary = match &self.summary {
-            Load::Loading => return ui::spinner_page(),
-            Load::Failed(why) => return ui::error_page(why, cx),
-            Load::Ready(summary) if summary.matches.is_empty() => return super::no_matches(summary.other_modes, cx),
-            Load::Ready(summary) => summary.clone(),
+        let summary = match self.summary.ready(cx) {
+            Ok(summary) if summary.matches.is_empty() => return super::no_matches(summary.other_modes, cx),
+            Ok(summary) => summary.clone(),
+            Err(page) => return page,
         };
         let shown: Vec<usize> =
             (0..summary.matches.len()).filter(|&i| self.map.as_ref().is_none_or(|map| *map == map_name(&summary.matches[i].m.map))).collect();

@@ -8,9 +8,8 @@ use cs2_view::format::{plural, size as bytes};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::Button;
 
-use super::folder_button;
 use crate::prelude::*;
-use crate::state::{Event, Load, State, background, load};
+use crate::state::{Event, Load, State, background, load, toast};
 use crate::ui;
 
 pub struct Demos {
@@ -59,7 +58,7 @@ impl Demos {
         let state = self.state.clone();
         // A sync may be analyzing one of them right now.
         if state.read(cx).syncing() {
-            return state.update(cx, |_, cx| cx.emit(Event::Toast("Wait until the sync is done".into())));
+            return toast(&state, "Wait until the sync is done", cx);
         }
         let Load::Ready(counted) = &self.counted else { return };
         let counted = counted.clone();
@@ -109,7 +108,7 @@ impl Render for Demos {
         };
         let folder = match local::fetched_demos_dir() {
             Ok(dir) => {
-                let end = h_flex().gap_2().child(ui::dim(total, cx)).child(folder_button(&self.state, dir.clone()));
+                let end = h_flex().gap_2().child(ui::dim(total, cx)).child(ui::folder_button(&self.state, dir.clone()).tooltip("Open the folder"));
                 ui::row("Folder", Some(dir.display().to_string().into()), end, cx)
             }
             Err(e) => ui::row("Folder", Some(format!("{e:#}").into()), div(), cx),

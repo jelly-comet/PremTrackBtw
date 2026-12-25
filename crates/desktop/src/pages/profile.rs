@@ -5,24 +5,23 @@
 //! Below it, the other note files in the knowledge folder.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cs2_cli::profile::{self, MAX_LINES, MapNotes, Profile, Queue, Saved, Stats};
 use cs2_cli::{knowledge, local};
 use cs2_view::data;
-use cs2_view::format::{map_name, plural, size as bytes};
+use cs2_view::format::{map_name, size as bytes};
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-use gpui_kit::component::{Disableable as _, IndexPath};
+use gpui_kit::component::select::{Select, SelectEvent};
+use gpui_kit::component::Disableable as _;
 
-use crate::ai;
 use crate::assets::Lucide;
 use crate::prelude::*;
-use crate::state::{Event, Failed, Load, State, background, load};
-use crate::ui;
+use crate::state::{Event, Failed, Load, State, background, load, toast};
+use crate::ui::{self, Choice, Choices, Picker};
 
 const SUGGEST: &str = "Have the local model suggest your role, what to work on and your strengths from your stats";
 
@@ -40,7 +39,7 @@ enum Status {
 
 /// The entries, made again when something else fills the answers in.
 struct Form {
-    queue: Entity<SelectState<Vec<String>>>,
+    queue: Picker<Option<Queue>>,
     /// Your spots on each map, on T and on CT, and how many matches you have there.
     maps: Vec<(String, usize, [Entity<InputState>; 2])>,
     working_on: [Entity<InputState>; MAX_LINES],
@@ -49,8 +48,37 @@ struct Form {
     _typed: Vec<Subscription>,
 }
 
+/// What is on this computer that the page goes by.
+#[derive(Default)]
+struct Found {
+    /// Why no model can suggest anything, if so.
+    cannot: Option<&'static str>,
+    /// The notes folder, and the files in it next to your profile with their sizes.
+    notes: Option<(PathBuf, Vec<(PathBuf, String)>)>,
+}
+
+impl Found {
+    fn look() -> Self {
+        let cannot = if !cs2_cli::review::CAN_RUN_MODELS {
+            Some("This build of PremTrackBtw can't run models")
+        } else if cs2_cli::review::Engine::choices().is_empty() {
+            Some("No model installed yet: download one under Preferences → AI Models")
+        } else {
+            None
+        };
+        let notes = local::knowledge_dir().ok().map(|dir| {
+            let files = knowledge::note_files(&dir).into_iter().filter(|f| f.file_name().is_none_or(|n| n != profile::FILE_NAME));
+            let size = |file: &Path| std::fs::metadata(file).map(|m| bytes(m.len())).unwrap_or_default();
+            let files = files.map(|file| (file.clone(), size(&file))).collect();
+            (dir, files)
+        });
+        Found { cannot, notes }
+    }
+}
+
 pub struct ProfilePage {
     state: Entity<State>,
+    found: Found,
     /// Your stats, which fill in what is empty.
     stats: Load<Stats>,
     /// The answers as saved; `None` before the first save.
@@ -68,18 +96,28 @@ pub struct ProfilePage {
     /// The rows that show what is in them.
     open: HashSet<String>,
     _load: Task<()>,
-    _follow: Subscription,
+    _look: Task<()>,
+    _follow: [Subscription; 2],
 }
 
 impl ProfilePage {
-    pub fn new(state: Entity<State>, cx: &mut Context<Self>) -> Self {
-        let follow = cx.subscribe(&state, |page, _, event, cx| match event {
-            Event::Reloaded => page.load(cx),
-            Event::ModelsChanged => cx.notify(),
-            _ => {}
-        });
+    pub fn new(state: Entity<State>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let follow = [
+            cx.subscribe(&state, |page, _, event, cx| match event {
+                Event::Reloaded | Event::LastChanged => page.load(cx),
+                Event::ModelsChanged => page.look(cx),
+                _ => {}
+            }),
+            // Notes are added and changed in other apps.
+            cx.observe_window_activation(window, |page, window, cx| {
+                if window.is_window_active() {
+                    page.look(cx);
+                }
+            }),
+        ];
         let mut page = ProfilePage {
             state,
+            found: Found::default(),
             stats: Load::Loading,
             saved: None,
             profile: None,
@@ -89,10 +127,23 @@ impl ProfilePage {
             why: None,
             open: HashSet::new(),
             _load: Task::ready(()),
+            _look: Task::ready(()),
             _follow: follow,
         };
         page.load(cx);
+        page.look(cx);
         page
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let found = cx.background_spawn(async { Found::look() });
+        self._look = cx.spawn(async move |page, cx| {
+            let found = found.await;
+            let _ = page.update(cx, |page, cx| {
+                page.found = found;
+                cx.notify();
+            });
+        });
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -105,17 +156,18 @@ impl ProfilePage {
             // Answers that can't be read don't stand in the way of the page.
             Ok((stats, Profile::load().map_err(|e| SharedString::from(format!("{e:#}")))))
         });
-        self._load = load(cx, read, move |page, read, _| match read {
-            Load::Ready((stats, saved)) => page.fill(me, stats, saved),
-            Load::Failed(why) => page.stats = Load::Failed(why),
-            Load::Loading => {}
+        self._load = load(cx, read, move |page, read, _| {
+            page.stats = read.map(|(stats, saved)| {
+                page.fill(me, &stats, saved);
+                stats
+            });
         });
     }
 
     /// Show what was read. A first visit starts from your stats, and so does
     /// the first with another player picked, while those of the one before
     /// are untouched.
-    fn fill(&mut self, me: u64, stats: Stats, saved: std::result::Result<Option<Profile>, SharedString>) {
+    fn fill(&mut self, me: u64, stats: &Stats, saved: std::result::Result<Option<Profile>, SharedString>) {
         match saved {
             Ok(saved) => {
                 self.saved = saved.map(|mut p| {
@@ -135,7 +187,7 @@ impl ProfilePage {
             self.form = None;
             let start = self.saved.clone().unwrap_or_else(|| {
                 let mut p = Profile::default();
-                if profile::prefill(&mut p, &stats) && matches!(self.status, Status::Nothing) {
+                if profile::prefill(&mut p, stats) && matches!(self.status, Status::Nothing) {
                     self.status = Status::Note("Filled in from your stats. Check it, change what isn't right, then save.".into());
                 }
                 self.prefill = Some((me, p.clone()));
@@ -145,11 +197,10 @@ impl ProfilePage {
         }
         // The maps to fill in go by the stats: made again if they changed.
         if let Some(form) = &self.form
-            && !form.maps.iter().map(|(map, n, _)| (map, *n)).eq(maps(&stats, self.profile.as_ref()).iter().map(|(map, n)| (map, *n)))
+            && !form.maps.iter().map(|(map, n, _)| (map, *n)).eq(maps(stats, self.profile.as_ref()).iter().map(|(map, n)| (map, *n)))
         {
             self.form = None;
         }
-        self.stats = Load::Ready(stats);
     }
 
     fn make_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -180,14 +231,13 @@ impl ProfilePage {
                 page.read_form(cx);
             }
         }));
-        let mut queues = vec!["Not said".to_string()];
-        queues.extend(Queue::ALL.iter().map(|q| q.label().to_string()));
-        let at = p.queue.and_then(|q| Queue::ALL.iter().position(|x| *x == q)).map_or(0, |i| i + 1);
-        let queue = cx.new(|cx| SelectState::new(queues, Some(IndexPath::default().row(at)), window, cx));
-        typed.push(cx.subscribe(&queue, |page, _, event: &SelectEvent<Vec<String>>, cx| {
-            let SelectEvent::Confirm(Some(picked)) = event else { return };
-            let queue = Queue::ALL.into_iter().find(|q| q.label() == picked);
-            page.edit(|p| p.queue = queue, cx);
+        let mut queues: Choices<_> = vec![Choice::new("Not said", None)];
+        queues.extend(Queue::ALL.into_iter().map(|queue| Choice::new(queue.label(), Some(queue))));
+        let at = queues.iter().position(|choice| choice.value == p.queue).unwrap_or(0);
+        let queue = ui::picker(queues, at, window, cx);
+        typed.push(cx.subscribe(&queue, |page, _, event: &SelectEvent<Choices<Option<Queue>>>, cx| {
+            let SelectEvent::Confirm(Some(queue)) = event else { return };
+            page.edit(|p| p.queue = *queue, cx);
         }));
         self.form = Some(Form { queue, maps, working_on, strengths, notes, _typed: typed });
     }
@@ -221,8 +271,7 @@ impl ProfilePage {
     }
 
     fn say(&self, text: impl Into<SharedString>, cx: &mut App) {
-        let text = text.into();
-        self.state.update(cx, |_, cx| cx.emit(Event::Toast(text)));
+        toast(&self.state, text, cx);
     }
 
     fn fill_from_stats(&mut self, cx: &mut Context<Self>) {
@@ -324,7 +373,14 @@ impl ProfilePage {
     // ------------------------------------------------------------ the groups
 
     /// A row that shows `inside` when it was opened.
-    fn expander(&self, key: String, title: String, about: String, inside: Vec<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+    fn expander(
+        &self,
+        key: String,
+        title: String,
+        about: String,
+        inside: impl FnOnce(&mut Context<Self>) -> Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let open = self.open.contains(&key);
         let id = SharedString::from(key.clone());
         let toggle = cx.listener(move |page: &mut Self, _: &ClickEvent, _, cx| {
@@ -333,18 +389,13 @@ impl ProfilePage {
             }
             cx.notify();
         });
-        ui::expander(id, title, about, open, if open { inside } else { Vec::new() }, toggle, cx)
+        let inside = if open { inside(cx) } else { Vec::new() };
+        ui::expander(id, title, about, open, inside, toggle, cx)
     }
 
     fn buttons(&self, p: &Profile, cx: &mut Context<Self>) -> Div {
         let drafting = matches!(self.status, Status::Drafting(..));
-        let cannot = if !cs2_cli::review::CAN_RUN_MODELS {
-            Some("This build of PremTrackBtw can't run models")
-        } else if cs2_cli::review::Engine::choices().is_empty() {
-            Some("No model installed yet: download one under Preferences → AI Models")
-        } else {
-            None
-        };
+        let cannot = self.found.cannot;
         let dirty = match &self.saved {
             Some(saved) => saved != p,
             None => p.to_markdown().is_some(),
@@ -392,26 +443,25 @@ impl ProfilePage {
             Some(why) => format!("What you do in a team. Suggested because: {why}"),
             None => "What you do in a team. Reviews judge your play against it.".into(),
         };
-        let inside = knowledge::roles()
-            .map(|(name, what)| {
-                let check = Checkbox::new(name)
-                    .checked(p.roles.iter().any(|r| r == name))
-                    .accessibility_label(name)
-                    .on_click(cx.listener(move |page, on: &bool, _, cx| {
-                        let on = *on;
-                        page.edit(
-                            |p| {
-                                p.roles.retain(|r| r != name);
-                                if on {
-                                    p.roles.push(name.to_string());
-                                }
-                            },
-                            cx,
-                        );
-                    }));
-                ui::row(name, Some(what.into()), check, cx)
-            })
-            .collect();
+        let role = |(name, what): (&'static str, &'static str), cx: &mut Context<Self>| {
+            let check = Checkbox::new(name)
+                .checked(p.roles.iter().any(|r| r == name))
+                .accessibility_label(name)
+                .on_click(cx.listener(move |page, on: &bool, _, cx| {
+                    let on = *on;
+                    page.edit(
+                        |p| {
+                            p.roles.retain(|r| r != name);
+                            if on {
+                                p.roles.push(name.to_string());
+                            }
+                        },
+                        cx,
+                    );
+                }));
+            ui::row(name, Some(what.into()), check, cx)
+        };
+        let inside = |cx: &mut Context<Self>| knowledge::roles().map(|named| role(named, cx)).collect();
         let picked = if p.roles.is_empty() { "None picked".to_string() } else { p.roles.join(", ") };
         let roles = self.expander("roles".into(), "Roles".into(), picked, inside, cx);
         let queue = ui::row("You queue", None, div().w(px(220.)).child(Select::new(&form.queue).small()), cx);
@@ -426,16 +476,15 @@ impl ProfilePage {
             .map(|(map, matches, [t, ct])| {
                 let played = match matches {
                     0 => "No matches saved".to_string(),
-                    n => plural(*n, "match", "matches"),
+                    n => super::matches(*n),
                 };
                 let none = MapNotes::default();
                 let notes = p.maps.iter().find(|m| m.map == *map).unwrap_or(&none);
                 let sides = notes.sides().map(|(side, text)| format!("{side}: {text}"));
                 let about = std::iter::once(played).chain(sides).collect::<Vec<_>>().join(" · ");
-                let inside = vec![
-                    ui::field("On T", Input::new(t).small().aria_label("On T"), None, cx),
-                    ui::field("On CT", Input::new(ct).small().aria_label("On CT"), None, cx),
-                ];
+                let inside = |cx: &mut Context<Self>| {
+                    [("On T", t), ("On CT", ct)].map(|(name, input)| ui::field(name, Input::new(input).small().aria_label(name), None, cx)).into()
+                };
                 self.expander(format!("map-{map}"), map_name(map), about, inside, cx)
             })
             .collect();
@@ -445,23 +494,15 @@ impl ProfilePage {
 
     /// The other note files in the knowledge folder, which full reviews read too.
     fn other_notes(&self, cx: &App) -> Option<Div> {
-        let dir = local::knowledge_dir().ok()?;
-        let files = knowledge::note_files(&dir);
+        let (dir, files) = self.found.notes.as_ref()?;
         let mut rows: Vec<AnyElement> = files
-            .into_iter()
-            .filter(|f| f.file_name().is_none_or(|n| n != profile::FILE_NAME))
+            .iter()
             .enumerate()
-            .map(|(i, file)| {
+            .map(|(i, (file, size))| {
                 let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                let size = std::fs::metadata(&file).map(|m| bytes(m.len())).unwrap_or_default();
-                let row = ai::with_icon(Lucide::FileText, cx.theme().muted_foreground, ui::row(name, Some(size.into()), div(), cx));
-                div()
-                    .id(("note", i))
-                    .cursor_pointer()
-                    .role(Role::Button)
-                    .hover(|d| d.bg(cx.theme().list_hover))
+                let file = file.clone();
+                ui::clickable(("note", i), ui::info(Lucide::FileText, name, size.clone(), cx), cx)
                     .on_click(move |_, _, cx| cx.open_with_system(&file))
-                    .child(row)
                     .into_any_element()
             })
             .collect();
@@ -469,12 +510,7 @@ impl ProfilePage {
             let about = format!("Put .md or .txt files in {}: map callouts, line-ups, anything you want reviews to know.", dir.display());
             rows.push(ui::row("No other notes", Some(about.into()), div(), cx));
         }
-        let state = self.state.clone();
-        let open = Button::new("open-notes").ghost().small().icon(Lucide::FolderOpen).label("Open the notes folder").on_click(move |_, _, cx| {
-            if let Err(e) = ui::open_folder(&dir, cx) {
-                state.update(cx, |_, cx| cx.emit(Event::Toast(format!("Couldn't open it: {e:#}").into())));
-            }
-        });
+        let open = ui::folder_button(&self.state, dir.clone()).label("Open the notes folder");
         rows.push(h_flex().justify_center().py_1().child(open).into_any_element());
         let about = "Every .md and .txt file in your notes folder is read by full reviews, next to your profile.";
         Some(ui::group("Your other notes", Some(about.into()), ui::boxed(rows, cx), cx))
@@ -513,25 +549,25 @@ impl Render for ProfilePage {
         let status = match &self.status {
             Status::Nothing => None,
             Status::Note(note) => Some(ui::caption(note.clone(), cx).into_any_element()),
-            Status::Drafting(_, true) => Some(ui::boxed([ai::working("Writing suggestions…", None, cx)], cx).into_any_element()),
+            Status::Drafting(_, true) => Some(ui::boxed([ui::working("Writing suggestions…", None, cx)], cx).into_any_element()),
             Status::Drafting(model, false) => {
                 let about = "Uses the graphics card for about half a minute. Nothing leaves this computer.";
-                Some(ui::boxed([ai::working(format!("Loading {model}…"), Some(about.into()), cx)], cx).into_any_element())
+                Some(ui::boxed([ui::working(format!("Loading {model}…"), Some(about.into()), cx)], cx).into_any_element())
             }
             Status::Failed(what, why) => {
-                let row = ui::row(*what, Some(why.clone()), div(), cx);
-                let row = ai::with_icon(gpui_kit::component::IconName::TriangleAlert, cx.theme().yellow, row);
-                Some(ui::boxed([row], cx).into_any_element())
+                Some(ui::boxed([ui::warning(*what, why.clone(), cx)], cx).into_any_element())
             }
         };
         let about = "What full AI reviews know about you. Saving writes my-profile.md to your notes folder, which every full review reads next \
                      to the match.";
         let notes = ui::boxed([div().p_2().child(Textarea::new(&form.notes).h(px(140.)).aria_label("Other notes")).into_any_element()], cx);
         let notes_about = "Callouts your team uses, line-ups you know, how your team plays: anything else a coach should know.";
-        let file = p.to_markdown().unwrap_or_else(|| "Nothing to write yet.".into());
-        let file = file.lines().map(|line| div().min_h(px(18.)).child(line.to_string())).collect::<Vec<_>>();
-        let file = v_flex().p_4().text_xs().font_family(cx.theme().mono_font_family.clone()).children(file).into_any_element();
-        let preview = self.expander("preview".into(), "Show the file".into(), "my-profile.md as full reviews will read it".into(), vec![file], cx);
+        let file = |cx: &mut Context<Self>| {
+            let file = p.to_markdown().unwrap_or_else(|| "Nothing to write yet.".into());
+            let lines = file.lines().map(|line| div().min_h(px(18.)).child(line.to_string()));
+            vec![v_flex().p_4().text_xs().font_family(cx.theme().mono_font_family.clone()).children(lines).into_any_element()]
+        };
+        let preview = self.expander("preview".into(), "Show the file".into(), "my-profile.md as full reviews will read it".into(), file, cx);
         let content = v_flex()
             .gap_6()
             .child(v_flex().gap_1().child(ui::title("Profile")).child(ui::dim(about, cx)))

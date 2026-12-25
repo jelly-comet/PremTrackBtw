@@ -9,8 +9,8 @@ use std::sync::Arc;
 use cs2_analysis::trends::Unit;
 use cs2_cli::briefing::{self, Briefing};
 use cs2_cli::{habits, maps::Radar};
-use cs2_view::data::{self, EventKind, MapEvent, MapStats, Maps as Data, Side, Summary, metric};
-use cs2_view::format::{date, fmt, map_name, plural};
+use cs2_view::data::{self, EventKind, MapEvent, MapStats, Maps as Data, Side, Summary};
+use cs2_view::format::{date, fmt, map_name};
 use gpui_kit::component::tab::TabBar;
 use image::{Rgba, RgbaImage};
 
@@ -91,11 +91,10 @@ impl Maps {
         let level = background(cx, move || radar.map(|radar| Ok::<_, anyhow::Error>((Level::load(&radar)?, radar))).transpose());
         self.heat = Load::Loading;
         self._load[1] = load(cx, level, move |page, level, cx| {
-            page.heat = match level {
-                Load::Ready(level) => Load::Ready(level.as_ref().as_ref().map(|(level, radar)| cx.new(|cx| Heat::new(maps, index, radar.clone(), level.clone(), cx)))),
-                Load::Failed(why) => Load::Failed(why),
-                Load::Loading => Load::Loading,
-            };
+            page.heat = level.map(|level| {
+                let (level, radar) = level.as_ref().as_ref()?;
+                Some(cx.new(|cx| Heat::new(maps, index, radar.clone(), level.clone(), cx)))
+            });
         });
         self.state.update(cx, |state, _| {
             if state.settings.maps_map.as_ref() != Some(&map) {
@@ -109,7 +108,7 @@ impl Maps {
     fn detail(&self, m: &MapStats, radar_error: Option<&str>, width: Pixels, cx: &App) -> Div {
         let p = &m.played;
         let number = |key: &str| {
-            let metric = metric(key).expect("known metric");
+            let metric = super::known(key);
             (metric.label, ui::metric_value(metric, p.values.get(metric)))
         };
         let (label, win_rate) = number("win_rate");
@@ -151,10 +150,9 @@ impl Maps {
 
 impl Render for Maps {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (summary, maps) = match &self.data {
-            Load::Loading => return ui::spinner_page(),
-            Load::Failed(why) => return ui::error_page(why, cx),
-            Load::Ready(data) => data.clone(),
+        let (summary, maps) = match self.data.ready(cx) {
+            Ok(data) => data.clone(),
+            Err(page) => return page,
         };
         let Some(picked) = maps.maps.get(self.picked) else { return super::no_matches(summary.other_modes, cx) };
         let width = ui::content_width(window, super::WIDTH);
@@ -162,14 +160,9 @@ impl Render for Maps {
         let about = format!("{played} matches on {} maps. Pick a map to see where you get kills and where you die.", maps.maps.len());
         let missing = data::Missing { readable: maps.unplaced, lost: maps.lost };
         let rows = maps.maps.iter().enumerate().map(|(i, m)| {
-            div()
-                .id(("map", i))
-                .cursor_pointer()
-                .role(Role::Button)
+            ui::clickable(("map", i), map_row(m, width, cx), cx)
                 .when(i == self.picked, |d| d.bg(cx.theme().list_active))
-                .hover(|d| d.bg(cx.theme().list_hover))
                 .on_click(cx.listener(move |page, _, _, cx| page.pick(i, cx)))
-                .child(map_row(m, width, cx))
                 .into_any_element()
         });
         let rows = rows.collect::<Vec<_>>();
@@ -191,8 +184,8 @@ fn percent(v: Option<f64>) -> String {
 /// list drops the CT and T columns first, then K/D and ADR.
 fn map_row(m: &MapStats, width: Pixels, cx: &App) -> AnyElement {
     let p = &m.played;
-    let played = format!("{} · {} · last played {}", plural(p.matches, "match", "matches"), super::record(p), date(p.last));
-    let shown = |key: &str| fmt(metric(key).expect("known metric").unit, p.values.key(key));
+    let played = format!("{} · {} · last played {}", super::matches(p.matches), super::record(p), date(p.last));
+    let shown = |key: &str| fmt(super::known(key).unit, p.values.key(key));
     let numbers = vec![
         Number::new("Win rate", shown("win_rate"), 0),
         Number::new("CT rounds", percent(m.ct.win_rate()), 1),
@@ -218,13 +211,13 @@ fn briefing_text(state: &Entity<State>, steamid: u64, names: MatchNames, map: &s
         since: Some(Arc::new(move |store, written| habits::matches_since(store, steamid, Some(&since), written))),
         write: Arc::new(move |store, engine, on_text| briefing::write(store, steamid, &write, engine, on_text)),
         show: Rc::new(move |written, cx| {
-            let mut content = v_flex().gap_3().child(ai::paragraph(&written.answer.summary));
+            let mut content = v_flex().gap_3().child(ui::paragraph(&written.answer.summary));
             for (side, plan) in written.answer.sides() {
                 let word = div().w(px(28.)).font_bold().child(side.short());
                 let focus = div().font_semibold().child(plan.focus.clone());
                 let mut rows = vec![h_flex().px_4().py_2().gap_2().text_sm().child(word).child(focus.flex_1().min_w_0()).into_any_element()];
-                rows.extend(plan.dos.iter().map(|text| ai::good_line(text, cx)));
-                rows.extend(plan.avoid.iter().map(|text| ai::warning_line(text, cx)));
+                rows.extend(plan.dos.iter().map(|text| ui::good_line(text, cx)));
+                rows.extend(plan.avoid.iter().map(|text| ui::warning_line(text, cx)));
                 rows.extend(plan.rewatch.iter().map(|m| ai::moment(&state, steamid, &names, m, cx)));
                 content = content.child(ui::boxed(rows, cx));
             }
@@ -306,8 +299,8 @@ impl Heat {
         heat.update(cx);
         // The graphics card keeps the pictures until told otherwise.
         cx.on_release(|heat, cx| {
-            let level = [Some(heat.level.image.clone()), heat.level.lower.take().map(|(image, _)| image)];
-            for image in std::mem::take(&mut heat.layers).into_iter().chain(level).flatten() {
+            heat.level.release(cx);
+            for image in std::mem::take(&mut heat.layers).into_iter().flatten() {
                 cx.drop_image(image, None);
             }
         })
@@ -408,43 +401,12 @@ impl Heat {
     }
 
     fn filters(&self, cx: &mut Context<Self>) -> Div {
-        let kinds = TabBar::new("kinds")
-            .segmented()
-            .small()
-            .selected_index(match self.show {
-                None => 0,
-                Some(EventKind::Kill) => 1,
-                Some(EventKind::Death) => 2,
-            })
-            .children(["Kills and deaths", "Kills", "Deaths"])
-            .on_click(cx.listener(|heat, i: &usize, _, cx| {
-                heat.show = [None, Some(EventKind::Kill), Some(EventKind::Death)][*i];
-                heat.update(cx);
-            }));
-        let sides = TabBar::new("sides")
-            .segmented()
-            .small()
-            .selected_index(match self.side {
-                None => 0,
-                Some(Side::Ct) => 1,
-                Some(Side::T) => 2,
-            })
-            .children(["Both sides", "CT", "T"])
-            .on_click(cx.listener(|heat, i: &usize, _, cx| {
-                heat.side = [None, Some(Side::Ct), Some(Side::T)][*i];
-                heat.update(cx);
-            }));
-        let levels = self.level.lower.is_some().then(|| {
-            TabBar::new("levels")
-                .segmented()
-                .small()
-                .selected_index(usize::from(self.lower))
-                .children(["Upper level", "Lower level"])
-                .on_click(cx.listener(|heat, i: &usize, _, cx| {
-                    heat.lower = *i == 1;
-                    heat.update(cx);
-                }))
-        });
+        let kinds = [("Kills and deaths", None), ("Kills", Some(EventKind::Kill)), ("Deaths", Some(EventKind::Death))];
+        let kinds = segments("kinds", kinds, self.show, |heat, kind| heat.show = kind, cx);
+        let sides = [("Both sides", None), ("CT", Some(Side::Ct)), ("T", Some(Side::T))];
+        let sides = segments("sides", sides, self.side, |heat, side| heat.side = side, cx);
+        let levels = [("Upper level", false), ("Lower level", true)];
+        let levels = self.level.lower.is_some().then(|| segments("levels", levels, self.lower, |heat, lower| heat.lower = lower, cx));
         h_flex().flex_wrap().gap_3().child(kinds).child(sides).children(levels)
     }
 
@@ -507,6 +469,25 @@ impl Heat {
                 }
             }))
     }
+}
+
+/// One of the filters: what there is to pick, and which is `picked`.
+fn segments<T: Copy + PartialEq + 'static, const N: usize>(
+    id: &'static str,
+    choices: [(&'static str, T); N],
+    picked: T,
+    set: fn(&mut Heat, T),
+    cx: &mut Context<Heat>,
+) -> TabBar {
+    TabBar::new(id)
+        .segmented()
+        .small()
+        .selected_index(choices.iter().position(|(_, value)| *value == picked).unwrap_or(0))
+        .children(choices.map(|(name, _)| name))
+        .on_click(cx.listener(move |heat, i: &usize, _, cx| {
+            set(heat, choices[*i].1);
+            heat.update(cx);
+        }))
 }
 
 impl Render for Heat {

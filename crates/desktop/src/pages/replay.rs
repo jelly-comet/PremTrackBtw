@@ -19,16 +19,17 @@ use cs2_view::data::{self, ReplayDemo};
 use cs2_view::format::map_name;
 use gpui_kit::component::button::{Button, ButtonVariants as _, Toggle};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::select::{Select, SelectEvent};
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{Disableable as _, IconName, IndexPath};
 
-use crate::ai::{self, Panel, Text};
+use crate::ai::{Panel, Text};
 use crate::assets::Lucide;
 use crate::prelude::*;
 use crate::radar::{self, Level};
-use crate::state::{Event, Load, State, Watch, background};
-use crate::{chart, ui};
+use crate::state::{Load, State, Watch, background, toast};
+use crate::chart;
+use crate::ui::{self, Choice, Choices, Picker};
 
 const T_COLOR: u32 = 0xebb54a;
 const CT_COLOR: u32 = 0x5ea8ed;
@@ -55,6 +56,8 @@ struct Opened {
 
 /// A round being shown.
 struct Round {
+    /// The demo it was read from.
+    demo: PathBuf,
     replay: Replay,
     radar: Radar,
     level: Level,
@@ -90,12 +93,11 @@ pub struct ReplayPage {
     playing: Option<Instant>,
     /// Which of [`SPEEDS`].
     speed: usize,
-    rounds: Entity<SelectState<Vec<String>>>,
+    rounds: Picker<i32>,
     /// Where the pointer was as the map was last dragged.
     drag: Option<gpui_kit::Point<Pixels>>,
     map: Rc<Cell<Bounds<Pixels>>>,
     timeline: Rc<Cell<Bounds<Pixels>>>,
-    demo_path: PathBuf,
     /// The next copy is the command that follows the player.
     follow: bool,
     explanation: Option<Entity<Panel<Explanation>>>,
@@ -104,19 +106,22 @@ pub struct ReplayPage {
     _pick: Subscription,
 }
 
-fn round_names(count: usize) -> Vec<String> {
-    (1..=count.max(1)).map(|r| format!("Round {r}")).collect()
+/// The number of a demo's last round.
+fn last_round(opened: &Opened) -> i32 {
+    i32::try_from(opened.demo.rounds()).unwrap_or(1).max(1)
+}
+
+fn choices(rounds: impl Iterator<Item = i32>) -> Choices<i32> {
+    rounds.map(|round| Choice::new(format!("Round {round}"), round)).collect()
 }
 
 impl ReplayPage {
     pub fn new(state: Entity<State>, watch: Watch, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let number = watch.moment.as_ref().map_or(1, |m| m.round);
-        let rounds = cx.new(|cx| SelectState::new(vec![format!("Round {number}")], Some(IndexPath::default()), window, cx));
-        let pick = cx.subscribe_in(&rounds, window, |page, _, event: &SelectEvent<Vec<String>>, window, cx| {
-            let SelectEvent::Confirm(Some(name)) = event else { return };
-            if let Some(round) = name.strip_prefix("Round ").and_then(|n| n.parse().ok()) {
-                page.show(round, "0:00", window, cx);
-            }
+        let rounds = ui::picker(choices(number..=number), 0, window, cx);
+        let pick = cx.subscribe_in(&rounds, window, |page, _, event: &SelectEvent<Choices<i32>>, window, cx| {
+            let SelectEvent::Confirm(Some(round)) = event else { return };
+            page.show(*round, "0:00", window, cx);
         });
         let slot: Arc<data::OpenDemo> = Arc::default();
         let (demo, db, id) = (slot.clone(), state.read(cx).db.clone(), watch.match_id);
@@ -132,8 +137,8 @@ impl ReplayPage {
             let _ = page.update_in(cx, |page: &mut ReplayPage, window, cx| {
                 match read {
                     Ok(opened) => {
-                        let names = round_names(opened.demo.rounds());
-                        page.rounds.update(cx, |rounds, cx| rounds.set_items(names, window, cx));
+                        let all = choices(1..=last_round(&opened));
+                        page.rounds.update(cx, |rounds, cx| rounds.set_items(all, window, cx));
                         page.opened = Load::Ready(opened);
                         let start = page.watch.moment.as_ref().map_or_else(|| "0:00".into(), |m| m.time.clone());
                         page.show(page.number, &start, window, cx);
@@ -144,11 +149,8 @@ impl ReplayPage {
             });
         });
         cx.on_release(|page, cx| {
-            // The graphics card keeps the pictures until told otherwise.
-            let Load::Ready(opened) = &page.opened else { return };
-            let level = opened.level.clone();
-            for image in std::iter::once(level.image).chain(level.lower.map(|(image, _)| image)) {
-                cx.drop_image(image, None);
+            if let Load::Ready(opened) = &page.opened {
+                opened.level.release(cx);
             }
         })
         .detach();
@@ -167,7 +169,6 @@ impl ReplayPage {
             drag: None,
             map: Rc::default(),
             timeline: Rc::default(),
-            demo_path: PathBuf::new(),
             follow: false,
             explanation: None,
             focus,
@@ -203,9 +204,8 @@ impl ReplayPage {
                 let size = opened.level.size();
                 let tick = f64::from(data.replay.tick_at(parse_clock(time).unwrap_or(0.0)));
                 self.view = View { tick, lower: false, zoom: 1.0, center: (size / 2.0, size / 2.0) };
-                self.demo_path = data.demo;
                 let focus = data.replay.player_index(self.watch.steamid);
-                self.round = Some(Rc::new(Round { replay: data.replay, radar: data.radar, level: opened.level.clone(), focus }));
+                self.round = Some(Rc::new(Round { demo: data.demo, replay: data.replay, radar: data.radar, level: opened.level.clone(), focus }));
                 self.follow_level();
             }
             Err(e) => self.error = Some(format!("{e:#}").into()),
@@ -219,8 +219,7 @@ impl ReplayPage {
     /// The next or previous round, if there is one.
     fn step_round(&mut self, by: i32, window: &mut Window, cx: &mut Context<Self>) {
         let Load::Ready(opened) = &self.opened else { return };
-        let last = i32::try_from(opened.demo.rounds()).unwrap_or(1).max(1);
-        let to = (self.number + by).clamp(1, last);
+        let to = (self.number + by).clamp(1, last_round(opened));
         if to != self.number {
             self.show(to, "0:00", window, cx);
         }
@@ -348,7 +347,7 @@ impl ReplayPage {
                     Some(_) => "Copied: paste it into CS2's console (~), then copy the follow command",
                     None => "Copied: paste it into CS2's console (~)",
                 };
-                (cs2_cli::cs2::play_command(&self.demo_path, (self.view.tick - lead_in) as i32), note.to_string())
+                (cs2_cli::cs2::play_command(&round.demo, (self.view.tick - lead_in) as i32), note.to_string())
             }
         };
         let note = match command {
@@ -359,7 +358,7 @@ impl ReplayPage {
             }
             Err(e) => format!("Nothing copied: {e:#}"),
         };
-        self.state.update(cx, |_, cx| cx.emit(Event::Toast(note.into())));
+        toast(&self.state, note, cx);
         cx.notify();
     }
 
@@ -395,7 +394,7 @@ impl ReplayPage {
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
         let shown = self.round.is_some();
         let last = match &self.opened {
-            Load::Ready(opened) => opened.demo.rounds() as i32,
+            Load::Ready(opened) => last_round(opened),
             _ => 1,
         };
         let copy = if self.follow {
@@ -598,24 +597,19 @@ fn explanation(page: &WeakEntity<ReplayPage>, e: &Explanation, cx: &mut App) -> 
         // The model's time may not be one.
         let Some(time) = time.filter(|time| parse_clock(time).is_some()).cloned() else { return row };
         let page = page.clone();
-        div()
-            .id(("moment", i))
-            .cursor_pointer()
-            .role(Role::Button)
-            .hover(|d| d.bg(cx.theme().list_hover))
+        ui::clickable(("moment", i), row, cx)
             .tooltip(ui::tooltip("Show this moment"))
             .on_click(move |_, window, cx| {
                 let _ = page.update(cx, |page, cx| page.jump(&time, window, cx));
             })
-            .child(row)
             .into_any_element()
     };
     let turning = ui::row("Turning point", Some(e.turning_point.clone().into()), div(), cx);
-    let turning = ai::with_icon(Lucide::Zap, cx.theme().blue, turning);
+    let turning = ui::with_icon(Lucide::Zap, cx.theme().blue, turning);
     let mut rows = vec![at(0, turning, e.turning_time.as_ref(), cx)];
-    rows.extend(e.better.iter().enumerate().map(|(i, b)| at(i + 1, ai::warning_line(&b.advice, cx), Some(&b.time), cx)));
-    rows.extend(e.done_well.iter().map(|text| ai::good_line(text, cx)));
-    v_flex().gap_3().child(ai::paragraph(&e.what_happened)).child(ui::boxed(rows, cx)).into_any_element()
+    rows.extend(e.better.iter().enumerate().map(|(i, b)| at(i + 1, ui::warning_line(&b.advice, cx), Some(&b.time), cx)));
+    rows.extend(e.done_well.iter().map(|text| ui::good_line(text, cx)));
+    v_flex().gap_3().child(ui::paragraph(&e.what_happened)).child(ui::boxed(rows, cx)).into_any_element()
 }
 
 /// Screen pixels per radar image pixel.

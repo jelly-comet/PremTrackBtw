@@ -8,10 +8,8 @@
 use cs2_view::data::is_empty;
 use cs2_view::sync::SyncState;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable as _, IconName};
 
-use crate::ai::{warning_line, with_icon};
 use crate::assets::Lucide;
 use crate::pages::COACHING_WIDTH;
 use crate::preferences::models::Models;
@@ -88,8 +86,6 @@ impl Setup {
             follow.push(cx.observe(steam, |_, _, cx| cx.notify()));
             steam.update(cx, |steam, cx| steam.suggest_account(window, cx));
         }
-        state.update(cx, |state, _| state.setup_open = true);
-        cx.on_release(|setup, cx| setup.state.update(cx, |state, _| state.setup_open = false)).detach();
         let models = cx.new(|cx| Models::new(state.clone(), false, cx));
         Setup { state, step: Step::Welcome, steam, models, _follow: follow }
     }
@@ -132,10 +128,10 @@ impl Setup {
         let sync = self.state.read(cx).sync.state();
         let row = ui::row(sync.title(), None, div(), cx);
         let row = match &sync {
-            SyncState::Running(_) => h_flex().pl_4().child(Spinner::new().small()).child(div().flex_1().child(row)).into_any_element(),
-            SyncState::NotStarted => with_icon(Lucide::RefreshCw, cx.theme().muted_foreground, row),
-            SyncState::Done(_) => with_icon(IconName::Check, cx.theme().green, row),
-            SyncState::Failed(_) => with_icon(IconName::TriangleAlert, cx.theme().yellow, row),
+            SyncState::Running(_) => ui::working(sync.title(), None, cx),
+            SyncState::NotStarted => ui::with_icon(Lucide::RefreshCw, cx.theme().muted_foreground, row),
+            SyncState::Done(_) => ui::with_icon(IconName::Check, cx.theme().green, row),
+            SyncState::Failed(_) => ui::with_icon(IconName::TriangleAlert, cx.theme().yellow, row),
         };
         // It may be several lines.
         let details = sync.details().lines().map(|line| ui::caption(line.to_string(), cx)).collect::<Vec<_>>();
@@ -145,12 +141,10 @@ impl Setup {
     fn content(&self, cx: &mut Context<Self>) -> Div {
         let steam = match (&self.steam, self.step) {
             (Err(why), Step::Login | Step::History) => {
-                let row = ui::row("The Steam settings can't be read", Some(why.clone()), div(), cx);
-                return v_flex().child(ui::boxed([with_icon(IconName::TriangleAlert, cx.theme().yellow, row)], cx));
+                return v_flex().child(ui::boxed([ui::warning("The Steam settings can't be read", why.clone(), cx)], cx));
             }
             (steam, _) => steam.as_ref().ok().cloned(),
         };
-        let info = |icon: Lucide, title, about, cx: &App| ui::info(icon, title, about, cx);
         match self.step {
             Step::Welcome => v_flex()
                 .gap_4()
@@ -159,28 +153,28 @@ impl Setup {
                 .child(ui::dim("Your CS2 Premier matches, from your own demos: how you aim, move and trade, and what to work on next.", cx).text_center())
                 .child(div().w_full().child(ui::boxed(
                     [
-                        info(
+                        ui::info(
                             Lucide::ShieldCheck,
                             "Connect Steam",
                             "With your Steam login, a Web API key and two codes from Steam's match history page. You do this once.",
                             cx,
                         ),
-                        info(Lucide::RefreshCw, "Fetch your matches", "The app downloads their demos from Valve and analyzes them here.", cx),
-                        info(Lucide::Cpu, "Choose an AI coach", "Optional: a model that runs on your graphics card.", cx),
+                        ui::info(Lucide::RefreshCw, "Fetch your matches", "The app downloads their demos from Valve and analyzes them here.", cx),
+                        ui::info(Lucide::Cpu, "Choose an AI coach", "Optional: a model that runs on your graphics card.", cx),
                     ],
                     cx,
                 ))),
             Step::Login => {
                 let login = steam.map(|steam| steam.update(cx, |steam, cx| steam.login_group("Your Steam login", cx)));
                 let know = [
-                    info(
+                    ui::info(
                         Lucide::UserRound,
                         "Use the account you play on",
                         "Type the name you log in to Steam with, not your profile name. The SteamID64 works too for an account Steam \
                          remembers on this computer.",
                         cx,
                     ),
-                    info(
+                    ui::info(
                         Lucide::ShieldCheck,
                         "Your settings stay on this computer",
                         "The key, the codes and the login are saved in files only you can read, and are sent to Steam only.",
@@ -200,7 +194,7 @@ impl Setup {
                              one, the codes above must be that account's.";
                 v_flex()
                     .gap_6()
-                    .children(steam.rejected().map(|why| ui::boxed([warning_line(&why, cx)], cx)))
+                    .children(steam.rejected().map(|why| ui::boxed([ui::warning_line(&why, cx)], cx)))
                     .child(ui::group("Steam Web API key", Some(key.into()), ui::boxed([steam.api_key_row(cx)], cx), cx))
                     .child(ui::group("Match history codes", Some(codes.into()), ui::boxed(steam.code_rows(cx), cx), cx))
                     .child(ui::group("Another account", Some(other.into()), ui::boxed([steam.steam_id_row(cx)], cx), cx))
@@ -215,13 +209,13 @@ impl Setup {
                         "The app logs your account in to CS2 for a few seconds, which could drop you from a match.",
                         cx,
                     ),
-                    info(
+                    ui::info(
                         Lucide::Calendar,
                         "The first one takes a while",
                         "Go on with the setup meanwhile. A demo takes 100 to 300 MB; you can delete analyzed ones under Preferences → Steam.",
                         cx,
                     ),
-                    info(
+                    ui::info(
                         Lucide::List,
                         "Only Premier matches are shown",
                         "Competitive and Wingman matches are saved, but left out of your stats. FACEIT matches can't be fetched.",
@@ -237,19 +231,19 @@ impl Setup {
                 let about = "Your stats need no AI. With a model, the app also puts them into words. The app counts the facts; the model picks \
                              what matters and explains it. It writes only when you ask it to.";
                 let what = [
-                    info(Lucide::List, "Match review", "On a match's page: what to work on, with the rounds it showed in, and rounds to rewatch.", cx),
-                    info(Lucide::Play, "Explain a round", "In a match's replay: what decided the round, and what you could have done.", cx),
-                    info(
+                    ui::info(Lucide::List, "Match review", "On a match's page: what to work on, with the rounds it showed in, and rounds to rewatch.", cx),
+                    ui::info(Lucide::Play, "Explain a round", "In a match's replay: what decided the round, and what you could have done.", cx),
+                    ui::info(
                         Lucide::ScrollText,
                         "Report",
                         "What repeats over your last matches. Track a priority as a goal, and the app checks whether it gets better.",
                         cx,
                     ),
-                    info(Lucide::CircleQuestionMark, "Ask", "Answers questions about your matches, such as “Why do I lose my T sides?”", cx),
-                    info(Lucide::MapPin, "Map briefing", "On the Maps page: a short plan for both sides, before you queue.", cx),
-                    info(Lucide::UserRound, "Profile", "Tell it your role and your spots on each map: reviews and reports take them into account.", cx),
+                    ui::info(Lucide::CircleQuestionMark, "Ask", "Answers questions about your matches, such as “Why do I lose my T sides?”", cx),
+                    ui::info(Lucide::MapPin, "Map briefing", "On the Maps page: a short plan for both sides, before you queue.", cx),
+                    ui::info(Lucide::UserRound, "Profile", "Tell it your role and your spots on each map: reviews and reports take them into account.", cx),
                 ];
-                let trust = info(
+                let trust = ui::info(
                     Lucide::Info,
                     "Check it against the rounds it names",
                     "A small model can misread its facts. Numbers in a review that aren't in the facts are flagged below it.",
@@ -263,12 +257,12 @@ impl Setup {
             }
             Step::Tour => {
                 let places = [
-                    info(Lucide::House, "Overview", "Your last matches at a glance, and what to work on first.", cx),
-                    info(Lucide::List, "Matches", "Every match, with its scoreboard, your deaths, replays and the AI review.", cx),
-                    info(Lucide::Target, "Skills", "Impact, aim, utility and economy, next to the other players in your matches.", cx),
-                    info(Lucide::ScrollText, "Coaching", "The AI report, your questions and your profile.", cx),
-                    info(Lucide::RefreshCw, "Sync", "The button at the top, or Ctrl+S: fetches the matches you played since.", cx),
-                    info(Lucide::Settings, "Preferences", "Everything you set up here, to change later.", cx),
+                    ui::info(Lucide::House, "Overview", "Your last matches at a glance, and what to work on first.", cx),
+                    ui::info(Lucide::List, "Matches", "Every match, with its scoreboard, your deaths, replays and the AI review.", cx),
+                    ui::info(Lucide::Target, "Skills", "Impact, aim, utility and economy, next to the other players in your matches.", cx),
+                    ui::info(Lucide::ScrollText, "Coaching", "The AI report, your questions and your profile.", cx),
+                    ui::info(Lucide::RefreshCw, "Sync", "The button at the top, or Ctrl+S: fetches the matches you played since.", cx),
+                    ui::info(Lucide::Settings, "Preferences", "Everything you set up here, to change later.", cx),
                 ];
                 v_flex()
                     .gap_6()

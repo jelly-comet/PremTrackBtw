@@ -13,15 +13,14 @@ use cs2_view::format::{plural, size as bytes};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogButtonProps, DialogFooter};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::select::{Select, SelectEvent};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, IconName, IndexPath, WindowExt as _};
+use gpui_kit::component::{Disableable as _, IconName, WindowExt as _};
 
-use super::folder_button;
 use crate::assets::Lucide;
 use crate::prelude::*;
-use crate::state::{Event, State, background};
-use crate::{ai, ui};
+use crate::state::{Event, State, background, toast};
+use crate::ui::{self, Choice, Choices, Picker};
 
 /// A model file's test: running, or what it found.
 enum Test {
@@ -59,7 +58,12 @@ impl Found {
     }
 }
 
-type Picker = Entity<SelectState<Vec<String>>>;
+struct Pickers {
+    /// By [`Engine::id`]; `None` for the best installed.
+    model: Picker<Option<String>>,
+    context: Picker<u32>,
+    _picks: [Subscription; 2],
+}
 
 pub struct Models {
     state: Entity<State>,
@@ -76,7 +80,7 @@ pub struct Models {
     open: HashSet<PathBuf>,
     /// Pick the default model and the context size: made again when what
     /// there is to pick changes.
-    pickers: Option<([Picker; 2], [Subscription; 2])>,
+    pickers: Option<Pickers>,
     _count: Task<()>,
     _follow: [Subscription; 2],
 }
@@ -130,8 +134,7 @@ impl Models {
     }
 
     fn say(&self, text: impl Into<SharedString>, cx: &mut App) {
-        let text = text.into();
-        self.state.update(cx, |_, cx| cx.emit(Event::Toast(text)));
+        toast(&self.state, text, cx);
     }
 
     /// Tell every page, this one too, to look at the models again.
@@ -239,10 +242,10 @@ impl Models {
             Some(Some(gpu)) => format!("{} with {:.0} GB of video memory", gpu.name, gpu.gigabytes()).into(),
             Some(None) => "Not found. The models need a graphics card; on the processor alone a review takes many minutes.".into(),
         };
-        let card = ai::with_icon(Lucide::Cpu, cx.theme().muted_foreground, ui::row("Graphics card", Some(about), div(), cx));
+        let card = ui::info(Lucide::Cpu, "Graphics card", about, cx);
         let cannot = (!CAN_RUN_MODELS).then(|| {
             let about = "Install PremTrackBtw with its default features, which build llama.cpp for the graphics card (Vulkan).";
-            ai::with_icon(IconName::TriangleAlert, cx.theme().yellow, ui::row("This build can't run models", Some(about.into()), div(), cx))
+            ui::warning("This build can't run models", about, cx)
         });
         let about = "Reviews are written by a model running on this computer, so nothing leaves it.";
         ui::group("This computer", Some(about.into()), ui::boxed([card].into_iter().chain(cannot), cx), cx)
@@ -250,36 +253,27 @@ impl Models {
 
     fn make_pickers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Ok(config), Ok(found)) = (&self.config, &self.found) else { return };
-        let mut titles = vec!["Best installed".to_string()];
-        titles.extend(found.choices.iter().map(Engine::title));
-        let default = found.default.map_or(0, |i| i + 1);
-        let contexts: Vec<String> = settings::CONTEXTS.iter().map(|c| format!("{}k", c / 1024)).collect();
-        let context = settings::CONTEXTS.iter().position(|c| *c >= config.context()).unwrap_or(settings::CONTEXTS.len() - 1);
-        let ids: Vec<String> = found.choices.iter().map(Engine::id).collect();
-        let mut picker = |items: &[String], at: usize| {
-            let (items, at) = (items.to_vec(), IndexPath::default().row(at));
-            cx.new(|cx| SelectState::new(items, Some(at), window, cx))
-        };
-        let pickers = [picker(&titles, default), picker(&contexts, context)];
-        let picked = |event: &SelectEvent<Vec<String>>, items: &[String]| match event {
-            SelectEvent::Confirm(Some(title)) => items.iter().position(|t| t == title),
-            _ => None,
-        };
-        let follow = [
-            cx.subscribe(&pickers[0], move |page, _, event, cx| {
-                let Some(i) = picked(event, &titles) else { return };
-                page.change(|config| config.default_model = i.checked_sub(1).and_then(|i| ids.get(i)).cloned(), cx);
+        let mut models: Choices<_> = vec![Choice::new("Best installed", None)];
+        models.extend(found.choices.iter().map(|engine| Choice::new(engine.title(), Some(engine.id()))));
+        let model = ui::picker(models, found.default.map_or(0, |i| i + 1), window, cx);
+        let contexts = settings::CONTEXTS.map(|c| Choice::new(format!("{}k", c / 1024), c)).to_vec();
+        let picked = settings::CONTEXTS.iter().position(|c| *c >= config.context()).unwrap_or(contexts.len() - 1);
+        let context = ui::picker(contexts, picked, window, cx);
+        let picks = [
+            cx.subscribe(&model, |page, _, event: &SelectEvent<Choices<Option<String>>>, cx| {
+                let SelectEvent::Confirm(Some(model)) = event else { return };
+                page.change(|config| config.default_model = model.clone(), cx);
             }),
-            cx.subscribe(&pickers[1], move |page, _, event, cx| {
-                let Some(i) = picked(event, &contexts) else { return };
-                page.change(|config| config.context = settings::CONTEXTS.get(i).copied().filter(|c| *c != settings::DEFAULT_CONTEXT), cx);
+            cx.subscribe(&context, |page, _, event: &SelectEvent<Choices<u32>>, cx| {
+                let SelectEvent::Confirm(Some(context)) = event else { return };
+                page.change(|config| config.context = Some(*context).filter(|c| *c != settings::DEFAULT_CONTEXT), cx);
             }),
         ];
-        self.pickers = Some((pickers, follow));
+        self.pickers = Some(Pickers { model, context, _picks: picks });
     }
 
     fn defaults(&self, found: &Found, cx: &App) -> Option<Div> {
-        let ([model, context], _) = self.pickers.as_ref()?;
+        let Pickers { model, context, .. } = self.pickers.as_ref()?;
         let writes = "Writes the reviews in the app and for prem-track-btw review.";
         let about = match (found.default, &found.best) {
             (None, Some(best)) => format!("Now {best}. {writes}"),
@@ -439,7 +433,7 @@ impl Models {
     fn folder(&self, config: &settings::Config, found: &Found, cx: &mut Context<Self>) -> Div {
         let moving = self.state.read(cx).moving_models;
         let row = if moving {
-            ai::working("Moving the models…", None, cx)
+            ui::working("Moving the models…", None, cx)
         } else {
             let default = if config.models_dir.is_none() { " (the default)" } else { "" };
             let reset = config.models_dir.is_some().then(|| {
@@ -455,7 +449,7 @@ impl Models {
             let end = h_flex()
                 .gap_2()
                 .child(ui::dim(self.folder_size.map(bytes).unwrap_or_default(), cx))
-                .child(folder_button(&self.state, found.dir.clone()))
+                .child(ui::folder_button(&self.state, found.dir.clone()).tooltip("Open the folder"))
                 .children(reset)
                 .child(change);
             ui::row("Folder", Some(format!("{}{default}", found.dir.display()).into()), end, cx)
@@ -586,14 +580,13 @@ impl Render for Models {
             Ok(config) => config,
             Err(why) => {
                 let about = "Fix the file by hand, or delete it to start over, then open the preferences again.";
-                let row = ui::row("The AI settings can't be read", Some(why.clone()), div(), cx);
-                let row = ai::with_icon(IconName::TriangleAlert, cx.theme().yellow, row);
+                let row = ui::warning("The AI settings can't be read", why.clone(), cx);
                 return content.child(ui::group("AI settings", Some(about.into()), ui::boxed([row], cx), cx));
             }
         };
         let found = match &self.found {
             Ok(found) => found,
-            Err(why) => return content.child(ui::boxed([ai::warning_line(why, cx)], cx)),
+            Err(why) => return content.child(ui::boxed([ui::warning_line(why, cx)], cx)),
         };
         if !self.everything {
             // Nothing to download for a build that can't run it.
