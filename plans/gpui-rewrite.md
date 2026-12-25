@@ -50,16 +50,23 @@ the repository is public).
   - Still to try by hand, since tests can't: logging in to Steam and its Steam Guard code, a sync that
     fetches new matches, downloading a model, and the file and folder pickers
   - Not tried on Windows yet
-- [ ] 11. Packaging: Windows without the GTK bundle, deb, rpm, AppImage, Flatpak, CI
+- [x] 11. Packaging: Windows without the GTK bundle, deb, rpm, AppImage, Flatpak, CI.
+      Written; the zip, the AppImage's folder and the Flatpak ran here. The deb,
+      the rpm and the Windows setup are first built by the workflow, which
+      only runs once this branch is on GitHub: look at its `screenshot` too
 - [ ] 12. Remove `crates/gnome`, rename the program to `prem-track-gui`, update README and the install skill
 
 ## Risks
 
 - **Graphics:** GPUI needs a working GPU driver (Vulkan or GL on Linux,
-  DirectX 11 on Windows). GTK could fall back to drawing on the CPU. Decide in
-  step 11 whether that is acceptable.
+  DirectX 11 on Windows). On Linux, Mesa's drivers draw on the CPU where there
+  is no graphics card, which works; the deb and rpm recommend them. Windows
+  without a graphics card is still to be seen in the workflow.
+- **Fonts:** GPUI stops the app when it finds none of a few known fonts, so on
+  Linux the app brings Noto Sans for systems without it.
 - **GPUI is before 1.0:** versions are pinned in `Cargo.lock`; upgrade on purpose.
 - **Accessibility:** GTK gave most of it for free. Buttons, lists and charts
   need labels of their own; checked in step 10.
 - **Licence:** GPUI and GPUI Kit are Apache-2.0, which fits this MIT project;
-  the packages must include their notices.
+  the packages include their notices, and those of all other crates
+  (`packaging/notices.sh`).

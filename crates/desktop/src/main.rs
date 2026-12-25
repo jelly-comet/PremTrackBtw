@@ -48,6 +48,8 @@ fn main() -> anyhow::Result<()> {
         cs2_view::steam::carry_over_player(picked)
     });
     gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
+        #[cfg(target_os = "linux")]
+        assets::add_font(cx);
         gpui_kit::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
         // At the top, messages would cover the pages' buttons, and right at

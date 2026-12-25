@@ -28,3 +28,7 @@ futures = "0.3"
 gpui-kit = "1.1"
 # The version GPUI uses, for the radar images and the heatmaps.
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+[build-dependencies]
+# The icon of the Windows program.
+winresource = "0.1"

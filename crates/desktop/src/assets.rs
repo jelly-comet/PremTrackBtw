@@ -21,6 +21,19 @@ const OWN: [(&str, &[u8]); 4] = [
     ("app/steam.svg", include_bytes!("../assets/icons/prem-track-steam-symbolic.svg")),
 ];
 
+/// The app's own font, for systems without any that GPUI falls back to: it
+/// stops the app when it finds none.
+#[cfg(target_os = "linux")]
+pub fn add_font(cx: &gpui_kit::App) {
+    let fonts = cx.text_system();
+    if !fonts.all_font_names().iter().any(|name| name == "Noto Sans") {
+        let own: &[u8] = include_bytes!("../assets/fonts/NotoSans-Regular.ttf");
+        if let Err(e) = fonts.add_fonts(vec![own.into()]) {
+            eprintln!("prem-track-desktop: {e:#}");
+        }
+    }
+}
+
 pub struct Assets;
 
 impl AssetSource for Assets {

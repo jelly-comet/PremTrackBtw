@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=PremTrackBtw
+GenericName=CS2 Demo Analyzer
+Comment=Your CS2 matches, skill areas and trends
+Exec=prem-track-gui
+Icon=io.github.PremTrackBtw
+Terminal=false
+Type=Application
+Categories=Game;
+Keywords=CS2;Counter-Strike;Premier;demo;stats;
+StartupNotify=true

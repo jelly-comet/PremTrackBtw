@@ -6,6 +6,4 @@ if [ "${1:-}" = cli ]; then
   shift
   exec "$here/usr/bin/prem-track-btw" "$@"
 fi
-export XDG_DATA_DIRS="$here/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-export GDK_PIXBUF_MODULE_FILE="$here/usr/lib/loaders.cache"
 exec "$here/usr/bin/prem-track-gui" "$@"

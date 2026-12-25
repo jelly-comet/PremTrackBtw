@@ -41,8 +41,7 @@ jobs:
     needs: version
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # The oldest system with the GTK and libadwaita the app needs. What is built
-    # here runs on it and everything newer.
+    # What is built here runs on this system and everything newer.
     container: debian:trixie
     steps:
       - name: Install what the build needs
@@ -50,12 +49,12 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates curl git rustup g++ cmake make pkg-config libclang-dev \
-            libgtk-4-dev libadwaita-1-dev libvulkan-dev spirv-headers glslc \
-            zip dpkg-dev rpm patchelf squashfs-tools file binutils librsvg2-common adwaita-icon-theme \
-            libgdk-pixbuf2.0-bin flatpak appstream appstream-compose
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev spirv-headers glslc \
+            zip dpkg-dev rpm patchelf squashfs-tools file binutils librsvg2-common \
+            flatpak appstream appstream-compose
           rustup default stable
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: cargo build --release --locked -p prem-track-btw -p prem-track-gui
+      - run: cargo build --release --locked -p prem-track-btw -p prem-track-desktop
       - run: packaging/linux/package.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -79,7 +78,6 @@ jobs:
           install: git
           pacboy: >-
             rust:p gcc:p libgomp:p clang:p cmake:p ninja:p nasm:p pkgconf:p
-            libadwaita:p librsvg:p
             vulkan-loader:p vulkan-headers:p spirv-headers:p shaderc:p
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
@@ -89,7 +87,10 @@ jobs:
           export CMAKE_PROJECT_ggml_INCLUDE="$(cygpath -m "$PWD/packaging/windows/ggml-names.cmake")"
           # llama.cpp's folders are nested too deep for Windows' path limit elsewhere.
           export CARGO_TARGET_DIR=C:/t
-          cargo build --release --locked -p prem-track-btw -p prem-track-gui
+          # GPUI compiles its shaders with the Windows SDK's compiler.
+          fxc="$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/fxc.exe | sort -V | tail -1)"
+          export GPUI_FXC_PATH="$(cygpath -m "$fxc")"
+          cargo build --release --locked -p prem-track-btw -p prem-track-desktop
       - run: BIN_DIR=/c/t/release packaging/windows/bundle.sh
       - name: Make the setup
         shell: pwsh
@@ -111,7 +112,15 @@ jobs:
           # An error dialog, say of a missing DLL, keeps it open too. The app
           # itself makes its database when it starts.
           if (-not (Test-Path "$env:APPDATA\prem-track-btw\matches.db")) { throw "the app did not get to start" }
+          # To look at: whether it draws can't be told from here.
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+          $picture.Save("$PWD\app.png")
           $app.Kill()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: screenshot, path: app.png }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
@@ -128,9 +137,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { image: "debian:trixie", install: "apt-get update && apt-get install -y xvfb xauth dbus ./*.deb" }
-          - { image: "ubuntu:26.04", install: "apt-get update && apt-get install -y xvfb xauth dbus ./*.deb" }
-          - { image: "fedora:latest", install: "dnf install -y xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon ./*.rpm" }
+          - { image: "debian:trixie", install: "apt-get update && apt-get install -y xvfb xauth dbus mesa-vulkan-drivers libgl1-mesa-dri ./*.deb" }
+          - { image: "ubuntu:26.04", install: "apt-get update && apt-get install -y xvfb xauth dbus mesa-vulkan-drivers libgl1-mesa-dri ./*.deb" }
+          - { image: "fedora:latest", install: "dnf install -y xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon mesa-vulkan-drivers mesa-dri-drivers ./*.rpm" }
     container: ${{ matrix.image }}
     env:
       DEBIAN_FRONTEND: noninteractive
@@ -143,8 +152,7 @@ jobs:
         with: { path: repo }
       - run: repo/packaging/smoke-test.sh prem-track-btw prem-track-gui
 
-  # Ubuntu 24.04 has no libadwaita new enough: the AppImage and the Flatpak
-  # have to bring their own.
+  # The AppImage and the Flatpak, on a system older than the packages are for.
   try-bundles:
     needs: linux
     runs-on: ubuntu-24.04
@@ -153,7 +161,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: linux, path: dist }
-      - run: sudo apt-get update && sudo apt-get install -y xvfb dbus flatpak
+      - run: sudo apt-get update && sudo apt-get install -y xvfb dbus flatpak mesa-vulkan-drivers libgl1-mesa-dri libegl1 libwayland-client0 libwayland-egl1
       - name: AppImage
         run: |
           chmod +x dist/*.AppImage
@@ -174,7 +182,9 @@ jobs:
       contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { path: dist, merge-multiple: true }
+        with: { name: linux, path: dist }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: windows, path: dist }
       - name: Make a draft release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -6384,6 +6384,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "prem-track-btw",
+ "winresource",
 ]
 
 [[package]]
