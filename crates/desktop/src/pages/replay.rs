@@ -77,6 +77,14 @@ struct View {
     center: (f32, f32),
 }
 
+/// What the pointer holds, from the press until the button is let go.
+#[derive(Clone, Copy)]
+enum Drag {
+    /// The map, last seen at this point.
+    Map(gpui_kit::Point<Pixels>),
+    Timeline,
+}
+
 pub struct ReplayPage {
     state: Entity<State>,
     watch: Watch,
@@ -94,8 +102,7 @@ pub struct ReplayPage {
     /// Which of [`SPEEDS`].
     speed: usize,
     rounds: Picker<i32>,
-    /// Where the pointer was as the map was last dragged.
-    drag: Option<gpui_kit::Point<Pixels>>,
+    drag: Option<Drag>,
     map: Rc<Cell<Bounds<Pixels>>>,
     timeline: Rc<Cell<Bounds<Pixels>>>,
     /// The next copy is the command that follows the player.
@@ -198,7 +205,7 @@ impl ReplayPage {
             }
         }
         let Load::Ready(opened) = &self.opened else { return };
-        (self.round, self.error, self.playing, self.follow) = (None, None, None, false);
+        (self.round, self.error, self.playing, self.follow, self.drag) = (None, None, None, false, None);
         match opened.demo.round(number) {
             Ok(data) => {
                 let size = opened.level.size();
@@ -306,22 +313,43 @@ impl ReplayPage {
         cx.notify();
     }
 
-    /// Drag to pan.
+    /// Have what was pressed follow the pointer, wherever it goes.
     fn drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let (Some(drag), Some(round)) = (self.drag, &self.round) else { return };
         if event.pressed_button != Some(MouseButton::Left) {
             self.drag = None;
             return;
         }
-        let (Some(from), Some(round)) = (self.drag.replace(event.position), &self.round) else { return };
-        let k = scale(self.map.get(), round, self.view.zoom);
-        self.view.center.0 -= (event.position.x - from.x).as_f32() / k;
-        self.view.center.1 -= (event.position.y - from.y).as_f32() / k;
-        cx.notify();
+        match drag {
+            Drag::Map(from) => {
+                let k = scale(self.map.get(), round, self.view.zoom);
+                self.view.center.0 -= (event.position.x - from.x).as_f32() / k;
+                self.view.center.1 -= (event.position.y - from.y).as_f32() / k;
+                self.drag = Some(Drag::Map(event.position));
+                cx.notify();
+            }
+            Drag::Timeline => self.seek_to(event.position.x, cx),
+        }
+    }
+
+    /// Jump to where `x` is on the timeline.
+    fn seek_to(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let Some(round) = self.round.clone() else { return };
+        let (area, r) = (self.timeline.get(), &round.replay);
+        let share = f64::from(((x - area.origin.x) / area.size.width).clamp(0.0, 1.0));
+        let length = r.seconds_at(f64::from(r.last_tick)).max(1.0);
+        self.seek(f64::from(r.live_tick) + share * length * f64::from(r.tickrate), cx);
+    }
+
+    /// Give the page the keyboard: its keys play and jump.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.focus.focus(window, cx);
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
-            "space" => self.toggle(cx),
+            // On a button or a row, Space presses that.
+            "space" if self.focus.is_focused(window) => self.toggle(cx),
             "left" => self.step(-STEP_SECONDS, cx),
             "right" => self.step(STEP_SECONDS, cx),
             "pageup" => self.step_round(-1, window, cx),
@@ -467,7 +495,7 @@ impl ReplayPage {
                 MouseButton::Left,
                 cx.listener(|page, event: &MouseDownEvent, window, cx| {
                     page.focus.focus(window, cx);
-                    page.drag = Some(event.position);
+                    page.drag = Some(Drag::Map(event.position));
                     if event.click_count == 2 {
                         // The whole map again.
                         if let Some(round) = &page.round {
@@ -478,8 +506,30 @@ impl ReplayPage {
                     }
                 }),
             )
-            .on_mouse_move(cx.listener(|page, event, _, cx| page.drag(event, cx)))
             .on_scroll(cx.listener(|page, event, _, cx| page.zoom(event, cx)))
+    }
+
+    /// Hears of the pointer in the whole window: an element's own handlers stop
+    /// at its edge.
+    fn follow_pointer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = cx.weak_entity();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let moved = page.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase.capture() {
+                        let _ = moved.update(cx, |page, cx| page.drag(event, cx));
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase.capture() {
+                        let _ = page.update(cx, |page, _| page.drag = None);
+                    }
+                });
+            },
+        )
+        .size_0()
     }
 
     /// Play, the clock, the timeline with everyone's deaths, and the speed.
@@ -525,13 +575,6 @@ impl ReplayPage {
             },
         )
         .size_full();
-        let seek = |page: &mut Self, x: Pixels, cx: &mut Context<Self>| {
-            let Some(round) = page.round.clone() else { return };
-            let (area, r) = (page.timeline.get(), &round.replay);
-            let share = f64::from(((x - area.origin.x) / area.size.width).clamp(0.0, 1.0));
-            let length = r.seconds_at(f64::from(r.last_tick)).max(1.0);
-            page.seek(f64::from(r.live_tick) + share * length * f64::from(r.tickrate), cx);
-        };
         let timeline = div()
             .id("timeline")
             .flex_1()
@@ -541,12 +584,13 @@ impl ReplayPage {
             .aria_label("Where the replay is in the round")
             .tooltip(ui::tooltip("Deaths are marked, yours in red"))
             .child(timeline)
-            .on_mouse_down(MouseButton::Left, cx.listener(move |page, event: &MouseDownEvent, _, cx| seek(page, event.position.x, cx)))
-            .on_mouse_move(cx.listener(move |page, event: &MouseMoveEvent, _, cx| {
-                if event.pressed_button == Some(MouseButton::Left) {
-                    seek(page, event.position.x, cx);
-                }
-            }));
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|page, event: &MouseDownEvent, _, cx| {
+                    page.drag = Some(Drag::Timeline);
+                    page.seek_to(event.position.x, cx);
+                }),
+            );
         let speeds = TabBar::new("speed").segmented().xsmall().selected_index(self.speed).children(SPEEDS.map(|s| s.0)).on_click(
             cx.listener(|page, i: &usize, window, cx| {
                 page.speed = *i;
@@ -580,6 +624,7 @@ impl Render for ReplayPage {
             .child(self.toolbar(cx))
             .children(why.map(|why| ui::dim(why, cx).px_4().pb_2()))
             .child(body)
+            .child(self.follow_pointer(cx))
             .children(self.explanation.clone().map(|panel| {
                 div()
                     .flex_none()
@@ -597,12 +642,12 @@ fn explanation(page: &WeakEntity<ReplayPage>, e: &Explanation, cx: &mut App) -> 
         // The model's time may not be one.
         let Some(time) = time.filter(|time| parse_clock(time).is_some()).cloned() else { return row };
         let page = page.clone();
-        ui::clickable(("moment", i), row, cx)
+        let row = ui::clickable(("moment", i), row, cx)
             .tooltip(ui::tooltip("Show this moment"))
             .on_click(move |_, window, cx| {
                 let _ = page.update(cx, |page, cx| page.jump(&time, window, cx));
-            })
-            .into_any_element()
+            });
+        ui::keyboard(row, cx)
     };
     let turning = ui::row("Turning point", Some(e.turning_point.clone().into()), div(), cx);
     let turning = ui::with_icon(Lucide::Zap, cx.theme().blue, turning);

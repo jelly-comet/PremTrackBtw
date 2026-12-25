@@ -1,5 +1,6 @@
 //! Matches: every saved match, newest first, filterable by map.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use cs2_view::data::Summary;
@@ -17,6 +18,9 @@ pub struct Matches {
     maps: Picker<Option<String>>,
     /// The map picked; `None` for all of them.
     map: Option<String>,
+    /// Of each row shown, to go from one to the next with the arrow keys.
+    rows: Rc<[FocusHandle]>,
+    scroll: UniformListScrollHandle,
     _load: Task<()>,
     _events: [Subscription; 2],
 }
@@ -36,7 +40,7 @@ impl Matches {
                 cx.notify();
             }),
         ];
-        let mut page = Matches { state, summary: Load::Loading, maps, map: None, _load: Task::ready(()), _events: events };
+        let mut page = Matches { state, summary: Load::Loading, maps, map: None, rows: Rc::default(), scroll: UniformListScrollHandle::new(), _load: Task::ready(()), _events: events };
         page.load(window, cx);
         page
     }
@@ -67,6 +71,24 @@ impl Matches {
             });
         });
     }
+
+    /// The arrow keys go from match to match, also to those out of view, which
+    /// Tab doesn't reach.
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.rows.iter().position(|row| row.is_focused(window)) else { return };
+        let last = self.rows.len() - 1;
+        let to = match event.keystroke.key.as_str() {
+            "up" => at.saturating_sub(1),
+            "down" => (at + 1).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
+        self.rows[to].focus(window, cx);
+        cx.stop_propagation();
+        cx.notify();
+    }
 }
 
 impl Render for Matches {
@@ -82,14 +104,20 @@ impl Render for Matches {
         let filter = div().w(px(160.)).child(Select::new(&self.maps).small().accessibility_label("Map"));
         let width = ui::content_width(window, super::WIDTH);
         let (state, border) = (self.state.clone(), cx.theme().border);
+        if self.rows.len() != shown.len() {
+            self.rows = shown.iter().map(|_| cx.focus_handle().tab_index(0).tab_stop(true)).collect();
+        }
+        let rows = self.rows.clone();
         let list = uniform_list("matches", shown.len(), move |range, _, cx| {
             range
                 .map(|i| {
-                    let row = super::match_row(&summary.matches[shown[i]], &state, width, cx);
+                    let row = super::match_row(&summary.matches[shown[i]], &state, width, cx).track_focus(&rows[i]);
+                    let row = ui::keyboard(row, cx);
                     div().w_full().when(i > 0, |d| d.border_t_1().border_color(border)).child(row)
                 })
                 .collect::<Vec<_>>()
         })
+        .track_scroll(&self.scroll)
         .size_full();
         v_flex()
             .size_full()
@@ -110,6 +138,7 @@ impl Render for Matches {
                             .border_color(border)
                             .bg(cx.theme().list_even)
                             .overflow_hidden()
+                            .on_key_down(cx.listener(Self::key))
                             .child(list),
                     ),
             )

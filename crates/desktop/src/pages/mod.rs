@@ -124,7 +124,7 @@ const MATCH_ROW: Pixels = px(56.);
 
 /// One match as a list row that opens its page. A narrow list drops the
 /// match's average rating first, then yours.
-fn match_row(row: &MatchRow, state: &Entity<State>, width: Pixels, cx: &App) -> AnyElement {
+fn match_row(row: &MatchRow, state: &Entity<State>, width: Pixels, cx: &App) -> Stateful<Div> {
     let m = &row.m;
     let r = &m.report;
     let dim = cx.theme().muted_foreground;
@@ -189,7 +189,6 @@ fn match_row(row: &MatchRow, state: &Entity<State>, width: Pixels, cx: &App) -> 
         })
         .child(div().flex_none().w(px(36.)).text_right().text_sm().font_semibold().text_color(color).child(ui::result_word(r.result)))
         .child(ui::chevron(cx))
-        .into_any_element()
 }
 
 /// "10 matches", for headings about your last ones.

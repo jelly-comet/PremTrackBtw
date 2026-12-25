@@ -93,13 +93,15 @@ impl Render for Crosshair {
         let picked = x.uses.iter().position(|u| Some(&u.code) == self.picked.as_ref()).unwrap_or(0);
         let cards = x.uses.iter().enumerate().map(|(i, u)| {
             let code = u.code.clone();
-            card(u, i == 0, i == picked, cx)
+            let card = card(u, i == 0, i == picked, cx)
                 .id(("crosshair", i))
+                .role(Role::Button)
+                .aria_label(format!("Crosshair last used {}", date(u.played.last)))
                 .on_click(cx.listener(move |page, _, _, cx| {
                     page.picked = Some(code.clone());
                     cx.notify();
-                }))
-                .into_any_element()
+                }));
+            ui::keyboard(card, cx)
         });
         let cards = ui::grid(ui::fitting(width, px(220.), 4), cards.collect::<Vec<_>>());
         let content = content

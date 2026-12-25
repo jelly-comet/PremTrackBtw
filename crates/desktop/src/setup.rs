@@ -15,7 +15,7 @@ use crate::pages::COACHING_WIDTH;
 use crate::preferences::models::Models;
 use crate::preferences::steam::Steam;
 use crate::prelude::*;
-use crate::state::{Event, State};
+use crate::state::{Event, State, background};
 use crate::ui;
 
 /// The pages, in order.
@@ -63,10 +63,10 @@ pub fn offer(state: &Entity<State>, new_db: bool, cx: &mut App) {
             return;
         }
         let db = state.db.clone();
-        let empty = cx.background_spawn(async move { is_empty(&db) });
+        let empty = background(cx, move || is_empty(&db));
         cx.spawn(async move |state, cx| {
             let empty = empty.await;
-            let _ = state.update(cx, |state, cx| match empty {
+            let _ = state.update(cx, |state, cx| match empty.as_deref() {
                 Ok(true) => cx.emit(Event::SetUp),
                 Ok(false) => state.remember(|settings| settings.setup_done = true),
                 // The page behind says what is wrong with the database.

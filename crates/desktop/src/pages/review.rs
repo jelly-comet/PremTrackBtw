@@ -112,7 +112,8 @@ fn show(state: &Entity<State>, match_id: i64, steamid: u64, review: &Answer, cx:
         rows.push(ai::focus(&focus.title, &focus.evidence, &focus.advice, area, cx));
     }
     rows.extend(review.strengths.iter().map(|s| ui::good_line(s, cx)));
-    let rewatch: Vec<AnyElement> = review.rewatch.iter().map(|moment| ai::rewatch(state, match_id, steamid, "", moment.clone(), cx)).collect();
+    let rewatch = review.rewatch.iter().enumerate();
+    let rewatch: Vec<AnyElement> = rewatch.map(|(i, moment)| ai::rewatch(state, i, match_id, steamid, "", moment.clone(), cx)).collect();
     let plan = review.plan.iter().enumerate().map(|(i, step)| {
         let number = ui::dim((i + 1).to_string(), cx).pl_4().font_semibold();
         h_flex().child(number).child(div().flex_1().min_w_0().child(ui::row(step.clone(), None, div(), cx))).into_any_element()

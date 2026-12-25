@@ -160,10 +160,10 @@ impl Render for Maps {
         let about = format!("{played} matches on {} maps. Pick a map to see where you get kills and where you die.", maps.maps.len());
         let missing = data::Missing { readable: maps.unplaced, lost: maps.lost };
         let rows = maps.maps.iter().enumerate().map(|(i, m)| {
-            ui::clickable(("map", i), map_row(m, width, cx), cx)
+            let row = ui::clickable(("map", i), map_row(m, width, cx), cx)
                 .when(i == self.picked, |d| d.bg(cx.theme().list_active))
-                .on_click(cx.listener(move |page, _, _, cx| page.pick(i, cx)))
-                .into_any_element()
+                .on_click(cx.listener(move |page, _, _, cx| page.pick(i, cx)));
+            ui::keyboard(row, cx)
         });
         let rows = rows.collect::<Vec<_>>();
         let content = v_flex()
@@ -218,8 +218,8 @@ fn briefing_text(state: &Entity<State>, steamid: u64, names: MatchNames, map: &s
                 let mut rows = vec![h_flex().px_4().py_2().gap_2().text_sm().child(word).child(focus.flex_1().min_w_0()).into_any_element()];
                 rows.extend(plan.dos.iter().map(|text| ui::good_line(text, cx)));
                 rows.extend(plan.avoid.iter().map(|text| ui::warning_line(text, cx)));
-                rows.extend(plan.rewatch.iter().map(|m| ai::moment(&state, steamid, &names, m, cx)));
-                content = content.child(ui::boxed(rows, cx));
+                rows.extend(plan.rewatch.iter().enumerate().map(|(i, m)| ai::moment(&state, i, steamid, &names, m, cx)));
+                content = content.child(ui::boxed(rows, cx).id(side.short()));
             }
             content.into_any_element()
         }),

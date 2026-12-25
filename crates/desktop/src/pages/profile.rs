@@ -20,7 +20,7 @@ use gpui_kit::component::Disableable as _;
 
 use crate::assets::Lucide;
 use crate::prelude::*;
-use crate::state::{Event, Failed, Load, State, background, load, toast};
+use crate::state::{Event, Failed, Load, State, background, caught, load, toast};
 use crate::ui::{self, Choice, Choices, Picker};
 
 const SUGGEST: &str = "Have the local model suggest your role, what to work on and your strengths from your stats";
@@ -136,9 +136,9 @@ impl ProfilePage {
     }
 
     fn look(&mut self, cx: &mut Context<Self>) {
-        let found = cx.background_spawn(async { Found::look() });
+        let found = cx.background_spawn(async { caught(|| Ok(Found::look())) });
         self._look = cx.spawn(async move |page, cx| {
-            let found = found.await;
+            let Ok(found) = found.await else { return };
             let _ = page.update(cx, |page, cx| {
                 page.found = found;
                 cx.notify();
@@ -152,9 +152,11 @@ impl ProfilePage {
         let skills = self.state.update(cx, |state, cx| state.skills(last, cx));
         let read = cx.background_spawn(async move {
             let areas = skills.await?.families.clone();
-            let stats = data::profile_stats(&db, me, areas).map_err(Failed::from)?;
-            // Answers that can't be read don't stand in the way of the page.
-            Ok((stats, Profile::load().map_err(|e| SharedString::from(format!("{e:#}")))))
+            caught(|| {
+                let stats = data::profile_stats(&db, me, areas)?;
+                // Answers that can't be read don't stand in the way of the page.
+                Ok((stats, Profile::load().map_err(|e| SharedString::from(format!("{e:#}")))))
+            })
         });
         self._load = load(cx, read, move |page, read, _| {
             page.stats = read.map(|(stats, saved)| {
@@ -501,9 +503,9 @@ impl ProfilePage {
             .map(|(i, (file, size))| {
                 let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 let file = file.clone();
-                ui::clickable(("note", i), ui::info(Lucide::FileText, name, size.clone(), cx), cx)
-                    .on_click(move |_, _, cx| cx.open_with_system(&file))
-                    .into_any_element()
+                let row = ui::clickable(("note", i), ui::info(Lucide::FileText, name, size.clone(), cx), cx)
+                    .on_click(move |_, _, cx| cx.open_with_system(&file));
+                ui::keyboard(row, cx)
             })
             .collect();
         if rows.is_empty() {

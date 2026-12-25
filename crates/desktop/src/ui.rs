@@ -5,6 +5,7 @@ use cs2_analysis::rank::{Rank, Standing};
 use cs2_analysis::trends::{Better, Metric, Unit};
 use cs2_analysis::{Insight, MatchResult, Verdict};
 pub use cs2_view::format::*;
+use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -206,9 +207,23 @@ pub fn paragraph(text: &str) -> Div {
     div().text_sm().line_height(relative(1.6)).child(text.to_string())
 }
 
-/// `row` as something to click: what a click does is up to the caller.
+/// `row` as something to click: what a click does is up to the caller, who
+/// passes it through [`keyboard`] then.
 pub fn clickable(id: impl Into<ElementId>, row: impl IntoElement, cx: &App) -> Stateful<Div> {
     div().id(id).cursor_pointer().role(Role::Button).hover(|d| d.bg(cx.theme().list_hover)).child(row)
+}
+
+/// Something with a click of its own, reached with Tab and pressed with Enter
+/// or Space like the kit's buttons, and scrolled into view then. A press with
+/// the mouse leaves the focus where it is.
+pub fn keyboard(pressed: Stateful<Div>, cx: &App) -> AnyElement {
+    let ring = BoxShadow::new(px(0.), px(0.), cx.theme().ring).spread_radius(px(2.)).inset();
+    pressed
+        .tab_index(0)
+        .focus_visible(|d| d.shadow(vec![ring]))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .a11y_disabled(false)
+        .into_any_element()
 }
 
 /// At the end of a row that opens something.
@@ -350,6 +365,7 @@ pub fn expander(
 ) -> AnyElement {
     let chevron = Icon::new(if open { IconName::ChevronUp } else { IconName::ChevronDown }).small().text_color(cx.theme().muted_foreground);
     let head = clickable(id, row(title.into(), Some(subtitle.into()), chevron, cx), cx).on_click(toggle);
+    let head = keyboard(head, cx);
     let border = cx.theme().border;
     v_flex()
         .child(head)

@@ -213,7 +213,7 @@ impl Render for Overview {
         });
         let state = self.state.clone();
         let all = ui::more("all-matches", "All matches").on_click(move |_, _, cx| state.update(cx, |_, cx| cx.emit(Event::ShowTab("matches"))));
-        let recent = s.matches.iter().take(RECENT).map(|row| super::match_row(row, &self.state, width, cx)).collect::<Vec<_>>();
+        let recent = s.matches.iter().take(RECENT).map(|row| ui::keyboard(super::match_row(row, &self.state, width, cx), cx)).collect::<Vec<_>>();
         let duels = self.duels(&s, last, width, cx);
 
         let content = v_flex()

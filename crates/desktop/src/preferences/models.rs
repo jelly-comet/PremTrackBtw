@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use cs2_cli::models::{self, Model};
 use cs2_cli::review::{CAN_RUN_MODELS, Engine, model_title};
 use cs2_cli::{ai as settings, local};
@@ -121,11 +121,11 @@ impl Models {
         self.pickers = None;
         if let (true, Ok(found)) = (self.everything, &self.found) {
             let dir = found.dir.clone();
-            let counted = cx.background_spawn(async move { local::folder_size(&dir) });
+            let counted = background(cx, move || Ok(local::folder_size(&dir)));
             self._count = cx.spawn(async move |page, cx| {
-                let counted = counted.await;
+                let Ok(counted) = counted.await else { return };
                 let _ = page.update(cx, |page, cx| {
-                    page.folder_size = Some(counted);
+                    page.folder_size = Some(*counted);
                     cx.notify();
                 });
             });
@@ -521,17 +521,17 @@ impl Models {
             cx.notify();
         });
         let (source, target, state) = (from.clone(), to.clone(), self.state.clone());
-        let moved = cx.background_spawn(async move {
-            let done = models::move_files(&source, &target).map_err(|e| format!("Couldn't move the models: {e:#}"))?;
+        let moved = background(cx, move || {
+            let done = models::move_files(&source, &target).context("Couldn't move the models")?;
             if let Err(e) = set_folder(&target, &done.moved) {
                 // The settings still name the old folder: the files go back there.
                 models::move_back(&done.moved);
-                return Err(format!("Couldn't save the AI settings, so the models stay where they were: {e:#}"));
+                return Err(e.context("Couldn't save the AI settings, so the models stay where they were"));
             }
             Ok(done.left.len())
         });
         cx.spawn(async move |_, cx| {
-            let said = match moved.await {
+            let said = match moved.await.map(|left| *left) {
                 Ok(0) => None,
                 Ok(left) => Some(format!(
                     "{} stayed in {}: the new folder has {} of the same name",
@@ -539,7 +539,7 @@ impl Models {
                     from.display(),
                     if left == 1 { "one" } else { "files" }
                 )),
-                Err(why) => Some(why),
+                Err(why) => Some(why.0.to_string()),
             };
             state.update(cx, |state, cx| {
                 state.moving_models = false;

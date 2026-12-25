@@ -18,7 +18,7 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 
 use crate::prelude::*;
-use crate::state::{Event, Failed, Load, State, Watch, follow, load};
+use crate::state::{Event, Load, State, Watch, caught, follow, load};
 use crate::ui::{self, Badge};
 use crate::assets;
 use super::gear::MatchGear;
@@ -101,7 +101,10 @@ impl MatchPage {
     fn load(&mut self, cx: &mut Context<Self>) {
         let (db, id) = (self.state.read(cx).db.clone(), self.id);
         let summary = self.state.update(cx, |state, cx| state.summary(cx));
-        let read = cx.background_spawn(async move { Data::read(&db, id, summary.await.ok()).map_err(Failed::from) });
+        let read = cx.background_spawn(async move {
+            let summary = summary.await.ok();
+            caught(|| Data::read(&db, id, summary))
+        });
         self._load = load(cx, read, |page, data, _| {
             if let (Load::Ready(data), None) = (&data, page.picked) {
                 let me = data.summary.as_ref().map(|s| s.steamid);
@@ -204,6 +207,8 @@ impl MatchPage {
                     });
                 h_flex()
                     .id(("player", id))
+                    .role(Role::Button)
+                    .aria_label(r.name.clone())
                     .px_4()
                     .h(px(44.))
                     .gap(px(COLUMN_GAP))
@@ -219,7 +224,7 @@ impl MatchPage {
                     }))
                     .child(h_flex().flex_1().min_w_0().gap_1().child(div().min_w_0().truncate().child(r.name.clone())).child(steam))
                     .children(columns.iter().map(|c| place((c.cell)(&line, cx), c)))
-                    .into_any_element()
+                    .map(|line| ui::keyboard(line, cx))
             });
             let rows: Vec<AnyElement> = std::iter::once(header.into_any_element()).chain(lines).collect();
             v_flex()
@@ -287,7 +292,7 @@ fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, review: Op
             let more = if opens { " ›" } else { "" };
             let note = ui::caption(format!("{:.0}% of the rating{more}", weight * 100.0), cx);
             let tile = ui::tile(part.name(), ui::rated(Some(value), format!("{value:.2}")), note, cx);
-            if opens { opening("swing", Some(weight), page, tile) } else { tile }
+            if opens { opening("swing", Some(weight), page, tile, cx) } else { tile }
         });
         v_flex()
             .gap_2()
@@ -306,7 +311,7 @@ fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, review: Op
                     .children(mine.map(|s| ui::delta(m, values.get(m), s.all.get(m), cx).id(m.key).tooltip(ui::tooltip("vs your average"))))
                     .child(div().min_w(px(52.)).text_right().text_sm().font_semibold().child(ui::metric_value(m, values.get(m))));
                 let row = ui::row(m.label, None, end, cx);
-                if m.key == "impact" && r.metrics.impact.rounds > 0 { opening("impact", None, page, row) } else { row }
+                if m.key == "impact" && r.metrics.impact.rounds > 0 { opening("impact", None, page, row, cx) } else { row }
             });
             ui::group(area_name(area), None, ui::boxed(rows, cx), cx).into_any_element()
         })
@@ -334,9 +339,9 @@ fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, review: Op
 
 /// `shown`, opening the breakdown of the picked player's round swing or
 /// impact rating (see [`MatchPage::open_swing`]).
-fn opening(id: &'static str, weight: Option<f32>, page: &WeakEntity<MatchPage>, shown: AnyElement) -> AnyElement {
+fn opening(id: &'static str, weight: Option<f32>, page: &WeakEntity<MatchPage>, shown: AnyElement, cx: &App) -> AnyElement {
     let page = page.clone();
-    div()
+    let shown = div()
         .id(id)
         .cursor_pointer()
         .role(Role::Button)
@@ -344,8 +349,8 @@ fn opening(id: &'static str, weight: Option<f32>, page: &WeakEntity<MatchPage>, 
         .on_click(move |_, window, cx| {
             let _ = page.update(cx, |page, cx| page.open_swing(weight, window, cx));
         })
-        .child(shown)
-        .into_any_element()
+        .child(shown);
+    ui::keyboard(shown, cx)
 }
 
 /// The rounds the player was left alone in: how many they won, then each.

@@ -213,10 +213,10 @@ fn mistakes(matches: &[EconomyMatch], state: &Entity<State>, width: Pixels, cx: 
             let about = format!("Round {} · {} · {} · {}", r.number, map_name(&m.map), date(m.played_at), won_word(r));
             let (state, id) = (state.clone(), m.match_id);
             let row = ui::row(x.detail.clone(), Some(about.into()), ui::chevron(cx), cx);
-            ui::clickable(("mistake", i), marked(x.kind, row, cx), cx)
+            let row = ui::clickable(("mistake", i), marked(x.kind, row, cx), cx)
                 .tooltip(ui::tooltip("Open the match"))
-                .on_click(move |_, _, cx| state.update(cx, |_, cx| cx.emit(Event::OpenMatch(id))))
-                .into_any_element()
+                .on_click(move |_, _, cx| state.update(cx, |_, cx| cx.emit(Event::OpenMatch(id))));
+            ui::keyboard(row, cx)
         });
         sections.push(ui::section_title("Latest").into_any_element());
         sections.push(ui::boxed(latest.collect::<Vec<_>>(), cx).into_any_element());

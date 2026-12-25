@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result};
 use cs2_view::data::{self, Gear, GearChoice, GearKind, GearSettings, GearUse, GearUses};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogButtonProps, DialogFooter};
-use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
+use gpui_kit::component::input::{Input, InputEvent, InputState, MaskPattern, NumberInput};
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, IconName, IndexPath, WindowExt as _};
@@ -81,13 +81,15 @@ impl GearPage {
         }
         let cards = uses.iter().enumerate().map(|(i, u)| {
             let id = u.gear.id;
-            card(u, i == picked, cx)
+            let card = card(u, i == picked, cx)
                 .id(("gear", id as u64))
+                .role(Role::Button)
+                .aria_label(u.gear.name.clone())
                 .on_click(cx.listener(move |page, _, _, cx| {
                     page.picked[slot] = Some(id);
                     cx.notify();
-                }))
-                .into_any_element()
+                }));
+            ui::keyboard(card, cx)
         });
         let cards = ui::grid(ui::fitting(width, px(220.), 4), cards.collect::<Vec<_>>());
         content.child(div().pt_2().font_semibold().child(format!("Every {}", noun(kind)))).child(cards)
@@ -275,6 +277,29 @@ fn parse_number(text: &str) -> Option<f64> {
     text.trim().replace(',', ".").parse().ok().filter(|v: &f64| v.is_finite())
 }
 
+/// An input for a number, typed with a point or a comma. Left to itself, the
+/// kit drops a comma, which makes 085 of 0,85.
+fn number_input(field: &Field, value: f64, window: &mut Window, cx: &mut Context<InputState>) -> InputState {
+    InputState::new(window, cx)
+        .min(field.min)
+        .max(field.max)
+        .step(field.step)
+        .mask_pattern(MaskPattern::None)
+        .validate(|typed, _| MaskPattern::number(None).is_valid(&typed.replace(',', ".")))
+        .default_value(value.to_string())
+}
+
+/// Turn a decimal comma into a point as it is typed: stepping the number up
+/// and down reads only that.
+fn point_for_comma(input: &mut InputState, window: &mut Window, cx: &mut Context<InputState>) {
+    let typed = input.value();
+    if typed.contains(',') {
+        let at = input.cursor_position();
+        input.set_value(typed.replace(',', "."), window, cx);
+        input.set_cursor_position(at, window, cx);
+    }
+}
+
 /// A number to type or step, between `min` and `max`, with at most `digits` decimals.
 #[derive(Clone, Copy)]
 struct Field {
@@ -327,12 +352,18 @@ impl Form {
         let mut fields = fields(kind).into_iter().zip(values);
         let numbers = std::array::from_fn(|_| {
             let (field, value) = fields.next().expect("two of them");
-            cx.new(|cx| InputState::new(window, cx).min(field.min).max(field.max).step(field.step).default_value(value.to_string()))
+            cx.new(|cx| number_input(&field, value, window, cx))
         });
         let mut changes = Vec::new();
-        for input in std::iter::once(&name).chain(&numbers) {
-            changes.push(cx.subscribe(input, |_, _, event: &InputEvent, cx| {
+        changes.push(cx.subscribe(&name, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        }));
+        for input in &numbers {
+            changes.push(cx.subscribe_in(input, window, |_, input, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
+                    input.update(cx, |input, cx| point_for_comma(input, window, cx));
                     cx.notify();
                 }
             }));

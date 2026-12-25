@@ -31,6 +31,8 @@ pub struct Report {
     state: Entity<State>,
     /// Whose report shows, over how many matches, and its panel.
     panel: Load<(u64, usize, Entity<Panel<Answer>>)>,
+    /// What the matches in the report's examples are called now.
+    names: MatchNames,
     goals: Load<Arc<Vec<Progress>>>,
     _load: [Task<()>; 2],
     _reload: Subscription,
@@ -40,7 +42,7 @@ impl Report {
     pub fn new(state: Entity<State>, cx: &mut Context<Self>) -> Self {
         let reload = follow_last(&state, cx, Self::load);
         let mut page =
-            Report { state, panel: Load::Loading, goals: Load::Loading, _load: [Task::ready(()), Task::ready(())], _reload: reload };
+            Report { state, panel: Load::Loading, names: MatchNames::default(), goals: Load::Loading, _load: [Task::ready(()), Task::ready(())], _reload: reload };
         page.load(cx);
         page
     }
@@ -50,15 +52,19 @@ impl Report {
         let last = self.state.read(cx).settings.last.clamp(coach::MIN_MATCHES, MOST_MATCHES);
         let summary = self.state.update(cx, |state, cx| state.summary(cx));
         self._load[0] = load(cx, summary, move |page, summary, cx| {
+            if let Load::Ready(now) = &summary {
+                page.names = ai::match_names(now);
+            }
+            let offer = page.offer(last);
             // The panel reads its text again by itself.
-            if let (Load::Ready((of, over, _)), Load::Ready(now)) = (&page.panel, &summary)
+            if let (Load::Ready((of, over, panel)), Load::Ready(now)) = (&page.panel, &summary)
                 && (*of, *over) == (now.steamid, last)
             {
-                return;
+                return panel.update(cx, |panel, cx| panel.set_offer(offer, cx));
             }
             page.panel = summary.map(|summary| {
                 let (me, state) = (summary.steamid, page.state.clone());
-                let text = page.text(me, last, ai::match_names(&summary), cx);
+                let text = page.text(me, last, offer, cx);
                 (me, last, cx.new(|cx| Panel::new(state, text, false, cx)))
             });
         });
@@ -75,18 +81,22 @@ impl Report {
         });
     }
 
-    fn text(&self, me: u64, last: usize, names: MatchNames, cx: &mut Context<Self>) -> Text<Answer> {
+    fn offer(&self, last: usize) -> String {
+        format!("Find out what to work on from your last {} matches", self.names.len().min(last))
+    }
+
+    fn text(&self, me: u64, last: usize, offer: String, cx: &mut Context<Self>) -> Text<Answer> {
         let (page, state) = (cx.weak_entity(), self.state.clone());
         Text {
             key: format!("report/{me}/{last}"),
             what: "report",
-            offer: format!("Find out what to work on from your last {} matches", names.len().min(last)),
+            offer,
             button: "Write Report",
             model: None,
             read: Arc::new(move |store, engine| coach::saved(store, me, last, engine)),
             since: Some(Arc::new(move |store, written| habits::matches_since(store, me, None, written))),
             write: Arc::new(move |store, engine, on_text| coach::write(store, me, last, engine, on_text)),
-            show: Rc::new(move |written, cx| show_report(&page, &state, me, &names, &written.answer, cx)),
+            show: Rc::new(move |written, cx| show_report(&page, &state, me, &written.answer, cx)),
         }
     }
 
@@ -167,7 +177,8 @@ impl Render for Report {
     }
 }
 
-fn show_report(page: &WeakEntity<Report>, state: &Entity<State>, me: u64, names: &MatchNames, report: &Answer, cx: &mut App) -> AnyElement {
+fn show_report(page: &WeakEntity<Report>, state: &Entity<State>, me: u64, report: &Answer, cx: &mut App) -> AnyElement {
+    let names = page.upgrade().map(|page| page.read(cx).names.clone()).unwrap_or_default();
     let mut content = v_flex().gap_3().child(ui::paragraph(&report.summary));
     if !report.follow_up.is_empty() {
         let lines = report.follow_up.iter().map(|text| ui::line(text, Lucide::MapPin, cx.theme().blue, cx));
@@ -177,8 +188,8 @@ fn show_report(page: &WeakEntity<Report>, state: &Entity<State>, me: u64, names:
     for (i, p) in report.priorities.iter().enumerate() {
         let track = page.upgrade().and_then(|entity| entity.read(cx).track_button(i, p, page));
         let mut rows = vec![ai::focus(&p.title, &p.evidence, &p.advice, div().children(track), cx)];
-        rows.extend(p.examples.iter().map(|example| ai::moment(state, me, names, example, cx)));
-        content = content.child(ui::boxed(rows, cx));
+        rows.extend(p.examples.iter().enumerate().map(|(row, example)| ai::moment(state, row, me, &names, example, cx)));
+        content = content.child(ui::boxed(rows, cx).id(("priority", i)));
     }
     if !report.strengths.is_empty() {
         let lines = report.strengths.iter().map(|text| ui::good_line(text, cx));
@@ -309,14 +320,14 @@ impl Ask {
         true
     }
 
-    fn answer(&self, question: &str, reply: &std::result::Result<Arc<Reply>, SharedString>, cx: &mut Context<Self>) -> AnyElement {
+    fn answer(&self, i: usize, question: &str, reply: &std::result::Result<Arc<Reply>, SharedString>, cx: &mut Context<Self>) -> AnyElement {
         let content = v_flex().gap_2().child(div().font_semibold().child(question.to_string()));
         let reply = match reply {
             Ok(reply) => reply,
             Err(why) => return content.child(ui::boxed([ui::warning_line(&format!("Couldn't answer: {why}"), cx)], cx)).into_any_element(),
         };
         let Load::Ready((me, names)) = &self.names else { return div().into_any_element() };
-        let rounds: Vec<AnyElement> = reply.rewatch.iter().map(|moment| ai::moment(&self.state, *me, names, moment, cx)).collect();
+        let rounds: Vec<AnyElement> = reply.rewatch.iter().enumerate().map(|(row, moment)| ai::moment(&self.state, row, *me, names, moment, cx)).collect();
         let mut note = match reply.looked_at.as_slice() {
             [] => "Answered without looking anything up.".to_string(),
             all => format!("Looked at {}.", all.join("; ")),
@@ -326,7 +337,7 @@ impl Ask {
         }
         content
             .child(ui::paragraph(&reply.answer))
-            .when(!rounds.is_empty(), |d| d.child(ui::boxed(rounds, cx)))
+            .when(!rounds.is_empty(), |d| d.child(ui::boxed(rounds, cx).id(("answer", i))))
             .child(ui::caption(note, cx))
             .into_any_element()
     }
@@ -346,14 +357,15 @@ impl Render for Ask {
             .on_click(cx.listener(|page, _, window, cx| page.ask_typed(window, cx)));
         let bar = h_flex().gap_2().child(div().flex_1().child(Input::new(&self.question).aria_label("Your question"))).child(send);
         let pending = self.pending.as_ref().map(|(question, stage)| ui::boxed([ui::working(question.clone(), Some(stage.text().into()), cx)], cx));
-        let answers: Vec<AnyElement> = self.done.iter().rev().map(|(question, reply)| self.answer(question, reply, cx)).collect();
+        let answers: Vec<AnyElement> = self.done.iter().enumerate().rev().map(|(i, (question, reply))| self.answer(i, question, reply, cx)).collect();
         let examples = (self.pending.is_none() && answers.is_empty()).then(|| {
             let rows = EXAMPLES.into_iter().enumerate().map(|(i, example)| {
-                ui::clickable(("example", i), ui::row(example, None, ui::chevron(cx), cx), cx)
-                    .on_click(cx.listener(move |page, _, _, cx| {
+                let row = ui::clickable(("example", i), ui::row(example, None, ui::chevron(cx), cx), cx).on_click(cx.listener(
+                    move |page, _, _, cx| {
                         page.ask(example.into(), cx);
-                    }))
-                    .into_any_element()
+                    },
+                ));
+                ui::keyboard(row, cx)
             });
             ui::boxed(rows.collect::<Vec<_>>(), cx)
         });

@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -27,6 +28,9 @@ use crate::ui;
 /// How often the app checks whether something else, such as `prem-track-btw
 /// fetch`, wrote to the database.
 const WATCH_EVERY: Duration = Duration::from_secs(1);
+/// How long to wait before a moment's time that couldn't be read is asked for
+/// again.
+const CLOCK_AGAIN: Duration = Duration::from_secs(2);
 
 /// Why something couldn't be read, for everyone who waited for it.
 #[derive(Clone, Debug)]
@@ -90,6 +94,13 @@ pub struct Run {
     _tick: Task<()>,
 }
 
+/// What the game's clock showed at a moment: `None` until it is read, or if
+/// the match doesn't say. Dropping it stops the read.
+struct Clock {
+    time: Option<String>,
+    _read: Task<()>,
+}
+
 pub struct State {
     pub db: PathBuf,
     pub settings: Settings,
@@ -102,8 +113,8 @@ pub struct State {
     duels: Option<Reading<Vec<Duels>>>,
     /// The texts being written, by [`crate::ai::Text::key`].
     pub runs: HashMap<String, Entity<Run>>,
-    /// What the game's clock showed at moments, once read.
-    clocks: HashMap<(i64, i32, String), Option<String>>,
+    /// What the game's clock showed at moments, by match, round and time.
+    clocks: HashMap<(i64, i32, String), Clock>,
     /// Held by everything that runs a model.
     model: Arc<()>,
     /// The models are being moved to another folder: none is run until they
@@ -121,9 +132,22 @@ pub struct State {
 
 impl EventEmitter<Event> for State {}
 
+/// What `f` gives; a panic in it is an error like any other. Everything that
+/// runs on a worker thread goes through this: waiting for a task that
+/// panicked would take the app down.
+pub fn caught<T>(f: impl FnOnce() -> Result<T>) -> std::result::Result<T, Failed> {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(done) => done.map_err(Failed::from),
+        Err(panic) => {
+            let why = panic.downcast_ref::<&str>().map(|why| why.to_string()).or_else(|| panic.downcast_ref::<String>().cloned());
+            Err(Failed(format!("it crashed: {}", why.as_deref().unwrap_or("no reason given")).into()))
+        }
+    }
+}
+
 /// Run `f` on a worker thread, so the window stays responsive.
 pub fn background<T: Send + Sync + 'static>(cx: &App, f: impl FnOnce() -> Result<T> + Send + 'static) -> Task<Read<T>> {
-    cx.background_spawn(async move { f().map(Arc::new).map_err(Failed::from) })
+    cx.background_spawn(async move { caught(f).map(Arc::new) })
 }
 
 impl State {
@@ -154,6 +178,7 @@ impl State {
         self.skills.clear();
         self.reference = None;
         self.duels = None;
+        self.clocks.clear();
         self.player = cs2_cli::local::my_steamid();
         cx.emit(Event::Reloaded);
     }
@@ -215,9 +240,9 @@ impl State {
         if self.gpu.is_some() {
             return;
         }
-        let gpu = cx.background_spawn(async { cs2_cli::local::gpu() });
+        let gpu = background(cx, || Ok(cs2_cli::local::gpu()));
         cx.spawn(async move |state, cx| {
-            let gpu = gpu.await;
+            let gpu = gpu.await.ok().and_then(|gpu| (*gpu).clone());
             let _ = state.update(cx, |state, cx| {
                 state.gpu = Some(gpu);
                 cx.notify();
@@ -339,20 +364,32 @@ impl State {
     pub fn clock(&mut self, match_id: i64, round: i32, time: &str, cx: &mut Context<Self>) -> Option<String> {
         let key = (match_id, round, time.to_string());
         if let Some(known) = self.clocks.get(&key) {
-            return known.clone();
+            return known.time.clone();
         }
-        self.clocks.insert(key.clone(), None);
         let seconds = cs2_cli::deaths::parse_clock(time)?;
         let db = self.db.clone();
         let read = background(cx, move || data::moment_time(&db, match_id, round, seconds));
-        cx.spawn(async move |state, cx| {
-            let Ok(time) = read.await else { return };
+        let asked = key.clone();
+        let read = cx.spawn(async move |state: WeakEntity<State>, cx| {
+            let read = read.await;
+            if read.is_err() {
+                // The database may be busy, with a sync say.
+                cx.background_executor().timer(CLOCK_AGAIN).await;
+            }
             let _ = state.update(cx, |state, cx| {
-                state.clocks.insert(key, (*time).clone());
+                match read {
+                    Ok(time) => {
+                        if let Some(clock) = state.clocks.get_mut(&asked) {
+                            clock.time = (*time).clone();
+                        }
+                    }
+                    // Read again by the next row that shows it.
+                    Err(_) => drop(state.clocks.remove(&asked)),
+                }
                 cx.notify();
             });
-        })
-        .detach();
+        });
+        self.clocks.insert(key, Clock { time: None, _read: read });
         None
     }
 
@@ -392,7 +429,7 @@ impl State {
             .background_spawn(async move {
                 let summary = summary.await?;
                 let ids = summary.matches.iter().map(|r| r.m.match_id).collect();
-                data::duels(&db, summary.steamid, ids).map(Arc::new).map_err(Failed::from)
+                caught(|| data::duels(&db, summary.steamid, ids)).map(Arc::new)
             })
             .shared();
         self.duels = Some(reading.clone());
@@ -415,12 +452,14 @@ async fn watch_database(this: WeakEntity<State>, cx: &mut AsyncApp) {
         let taken = store.take();
         let checked = cx
             .background_spawn(async move {
-                let store = match taken {
-                    Some(store) => store,
-                    None => Store::open(&db)?,
-                };
-                let version = store.data_version()?;
-                Ok::<_, anyhow::Error>((store, version))
+                caught(|| {
+                    let store = match taken {
+                        Some(store) => store,
+                        None => Store::open(&db)?,
+                    };
+                    let version = store.data_version()?;
+                    Ok((store, version))
+                })
             })
             .await;
         // On an error, try again with a new connection next time.
@@ -517,4 +556,20 @@ pub fn follow_last<V: 'static>(state: &Entity<State>, cx: &mut Context<V>, reloa
             reload(view, cx);
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // GPUI has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_panic_is_an_error() {
+        let why = |done: std::result::Result<(), Failed>| done.unwrap_err().0;
+        assert_eq!(why(caught(|| panic!("bad demo"))), "it crashed: bad demo");
+        assert_eq!(why(caught(|| panic!("bad demo {}", 5))), "it crashed: bad demo 5");
+        assert_eq!(why(caught(|| Err(anyhow!("no such match")))), "no such match");
+        assert_eq!(caught(|| Ok(3)).ok(), Some(3));
+    }
 }

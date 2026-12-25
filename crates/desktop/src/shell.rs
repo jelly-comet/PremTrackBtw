@@ -122,9 +122,12 @@ impl Shell {
     }
 
     fn on(&mut self, event: &Event, window: &mut Window, cx: &mut Context<Self>) {
-        let state = self.state.clone();
+        let (state, before) = (self.state.clone(), self.over.len());
         match event {
-            Event::ShowTab(name) => return self.show(find(name), window, cx),
+            Event::ShowTab(name) => {
+                self.show(find(name), window, cx);
+                return self.focus_shown(window, cx);
+            }
             Event::OpenMatch(id) => self.over.push(Over::Match(cx.new(|cx| MatchPage::new(state, *id, window, cx)))),
             Event::Watch(watch) => self.over.push(Over::Replay(cx.new(|cx| ReplayPage::new(state, watch.clone(), window, cx)))),
             Event::Preferences => {
@@ -159,6 +162,9 @@ impl Shell {
             }
             Event::LastChanged | Event::ModelsChanged => {}
         }
+        if self.over.len() != before {
+            self.focus_shown(window, cx);
+        }
         cx.notify();
     }
 
@@ -168,7 +174,10 @@ impl Shell {
 
     fn show(&mut self, tab: &'static Tab, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = tab;
-        self.over.clear();
+        if !self.over.is_empty() {
+            self.over.clear();
+            self.focus_shown(window, cx);
+        }
         if !self.pages.contains_key(tab.name) {
             let page = pages::open(tab, &self.state, window, cx);
             self.pages.insert(tab.name, page);
@@ -179,8 +188,17 @@ impl Shell {
 
     fn back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
         self.over.pop();
-        self.focus.focus(window, cx);
+        self.focus_shown(window, cx);
         cx.notify();
+    }
+
+    /// Give the page shown now the keyboard. What had it before may be gone
+    /// with its page, and Escape with it.
+    fn focus_shown(&self, window: &mut Window, cx: &mut App) {
+        match self.over.last() {
+            Some(Over::Replay(page)) => page.update(cx, |page, cx| page.focus(window, cx)),
+            _ => self.focus.focus(window, cx),
+        }
     }
 
     fn sidebar(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {

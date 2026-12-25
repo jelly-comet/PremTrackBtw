@@ -132,6 +132,12 @@ impl<T: Send + Sync + 'static> Panel<T> {
         cx.notify();
     }
 
+    /// Change what the offer to write one says.
+    pub fn set_offer(&mut self, offer: String, cx: &mut Context<Self>) {
+        self.text.offer = offer;
+        cx.notify();
+    }
+
     pub fn is_writing(&self) -> bool {
         self.run.is_some()
     }
@@ -225,8 +231,11 @@ pub fn match_names(summary: &data::Summary) -> MatchNames {
 }
 
 /// A row for a round the model points at, which opens it in the replay.
-/// `place` is what goes before the round, for texts about several matches.
-pub fn rewatch(state: &Entity<State>, match_id: i64, steamid: u64, place: &str, moment: Rewatch, cx: &mut App) -> AnyElement {
+/// `place` is what goes before the round, for texts about several matches,
+/// and `i` which of the rows in its list this is: a text may name a moment
+/// twice, and rows of the same ID can't both be clicked. Lists of these on one
+/// page need an ID each for the same reason.
+pub fn rewatch(state: &Entity<State>, i: usize, match_id: i64, steamid: u64, place: &str, moment: Rewatch, cx: &mut App) -> AnyElement {
     let time = state.update(cx, |state, cx| state.clock(match_id, moment.round, &moment.time, cx));
     let round = if place.is_empty() { "Round" } else { "round" };
     let mut name = format!("{place}{round} {}", moment.round);
@@ -234,20 +243,19 @@ pub fn rewatch(state: &Entity<State>, match_id: i64, steamid: u64, place: &str, 
         name.push_str(&format!(" at {time}"));
     }
     let row = ui::with_icon(Lucide::Play, cx.theme().blue, ui::row(name, Some(moment.why.clone().into()), ui::chevron(cx), cx));
-    let id = SharedString::from(format!("watch-{match_id}-{}-{}", moment.round, moment.time));
     let state = state.clone();
-    ui::clickable(id, row, cx)
+    let row = ui::clickable(("watch", i), row, cx)
         .tooltip(ui::tooltip("Watch the round on the map"))
         .on_click(move |_, _, cx| {
             let watch = Watch { match_id, steamid, moment: Some(moment.clone()) };
             state.update(cx, |_, cx| cx.emit(Event::Watch(watch)));
-        })
-        .into_any_element()
+        });
+    ui::keyboard(row, cx)
 }
 
 /// A [`rewatch`] row for a moment of one of several matches.
-pub fn moment(state: &Entity<State>, steamid: u64, names: &MatchNames, m: &habits::Moment, cx: &mut App) -> AnyElement {
+pub fn moment(state: &Entity<State>, i: usize, steamid: u64, names: &MatchNames, m: &habits::Moment, cx: &mut App) -> AnyElement {
     let place = names.get(&m.match_id).map(|n| format!("{n} · ")).unwrap_or_default();
     let moment = Rewatch { round: m.round, time: m.time.clone(), why: m.why.clone() };
-    rewatch(state, m.match_id, steamid, &place, moment, cx)
+    rewatch(state, i, m.match_id, steamid, &place, moment, cx)
 }
