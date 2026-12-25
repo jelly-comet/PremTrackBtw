@@ -13,7 +13,7 @@ if command -v cygpath >/dev/null; then sources="$(cygpath -u "${CARGO_HOME:-$USE
 sources="$sources/registry/src"
 
 files=() names=() # the licence texts found, and whose each is
-crates="$(cargo tree --locked -p prem-track-btw -p prem-track-desktop -e normal --target "$target" --prefix none \
+crates="$(cargo tree --locked -p prem-track-btw -p prem-track-gui -e normal --target "$target" --prefix none \
   -f '{p}|{l}' | tr -d '\r' | sed -E 's/ \((proc-macro|\*)\)//g' | grep -v ' (' | sort -u)"
 
 echo "PremTrackBtw contains these Rust crates:"

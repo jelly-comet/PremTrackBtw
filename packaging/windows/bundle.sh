@@ -11,8 +11,7 @@ rm -rf "${repo:?}/dist/windows/PremTrackBtw"
 mkdir -p "$out/bin" "$out/share/licenses/prem-track-btw"
 
 strip -o "$out/bin/prem-track-btw.exe" "$bin_dir/prem-track-btw.exe"
-# The app keeps the name it is installed under, whatever its crate is called.
-strip -o "$out/bin/prem-track-gui.exe" "$bin_dir/prem-track-desktop.exe"
+strip -o "$out/bin/prem-track-gui.exe" "$bin_dir/prem-track-gui.exe"
 
 # Every DLL of MSYS2's the programs load, and those these load: the C++ runtime,
 # OpenMP and the Vulkan loader, for the AI features. The others are Windows' own.

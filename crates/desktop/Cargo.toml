@@ -1,16 +1,16 @@
 [package]
-name = "prem-track-desktop"
+name = "prem-track-gui"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 description = "Desktop app for the PremTrackBtw match history, drawn with GPUI"
 
 [[bin]]
-name = "prem-track-desktop"
+name = "prem-track-gui"
 path = "src/main.rs"
 
 [features]
-# As in the GTK app: AI reviews on the GPU (`vulkan`), on the CPU (`ai`), or
+# AI reviews on the GPU (`vulkan`), on the CPU (`ai`), or
 # not at all (`--no-default-features`).
 default = ["vulkan"]
 ai = ["cs2-cli/ai"]

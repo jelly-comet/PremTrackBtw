@@ -1,12 +1,12 @@
 ---
 name: install
-description: Install, update or uninstall this repo's prem-track-btw CLI and the prem-track-gui desktop app (GTK 4 / libadwaita) on this machine, including the app-grid launcher. Use it whenever the user wants to install, reinstall, update or upgrade PremTrackBtw or "the app", get it into GNOME's app grid/Activities, put the latest build on their system after changes, or remove it, even if they don't say "install".
+description: Install, update or uninstall this repo's prem-track-btw CLI and the prem-track-gui desktop app (GPUI) on this machine, including the app-grid launcher. Use it whenever the user wants to install, reinstall, update or upgrade PremTrackBtw or "the app", get it into GNOME's app grid/Activities, put the latest build on their system after changes, or remove it, even if they don't say "install".
 ---
 
 # Install PremTrackBtw
 
 This repo builds two programs: `prem-track-btw` (the CLI, `crates/cli`) and `prem-track-gui`
-(the desktop app, `crates/gnome`). `scripts/install.sh` installs both with
+(the desktop app, `crates/desktop`). `scripts/install.sh` installs both with
 `cargo install` into `~/.cargo/bin` and puts a launcher in
 `~/.local/share/applications`.
 
@@ -15,7 +15,7 @@ This repo builds two programs: `prem-track-btw` (the CLI, `crates/cli`) and `pre
 1. **Pick the mode from the request.**
    - Both programs (the default, and what "update" or "reinstall" means):
      `.claude/skills/install/scripts/install.sh`
-   - CLI only, e.g. on a machine without GTK: `… install.sh --cli`
+   - CLI only, e.g. on a machine without a desktop: `… install.sh --cli`
    - AI reviews run a model with llama.cpp, which both programs build with
      by default on the GPU through Vulkan (NVIDIA, AMD or Intel). Only if the
      user asks: `--features ai` for CPU only, `--features none` for no AI
@@ -80,10 +80,8 @@ This repo builds two programs: `prem-track-btw` (the CLI, `crates/cli`) and `pre
 
 ## If the build fails
 
-- `system-deps`/`pkg-config` errors naming `gtk4` or `libadwaita-1`: the
-  development packages are missing or too old (GTK 4.18+ and libadwaita 1.7+
-  are needed). Run `--check` and follow its hint.
-- `glib-compile-resources` not found: install the distro's glib2 development
-  package.
+- `pkg-config` errors naming `fontconfig`, or the linker not finding `-lxcb`,
+  `-lxkbcommon` or `-lxkbcommon-x11`: the development packages are missing. Run
+  `--check` and follow its hint.
 - Anything else: show the first error from cargo's output, not the whole log,
   and fix it in the code if it's this repo's.

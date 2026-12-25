@@ -1,7 +1,8 @@
 # Rewrite the desktop app from GTK to GPUI
 
-Started 2026-12-24 on the branch `gpui`. `master` keeps the GTK app until this
-one can replace it.
+Started 2026-12-24 on the branch `gpui`, released as 0.2.0 on 2026-12-25. The
+GTK app is gone since; its last version is in the tag `v0.2.0`, in
+`crates/gnome`.
 
 ## Decisions
 
@@ -49,19 +50,17 @@ the repository is public).
 - [x] 10. Parity check against the GTK app: its texts, shortcuts and actions compared with this app's
   - Still to try by hand, since tests can't: logging in to Steam and its Steam Guard code, a sync that
     fetches new matches, downloading a model, and the file and folder pickers
-  - Not tried on Windows yet
+  - On Windows, only the first page was seen, in the workflow's picture
 - [x] 11. Packaging: Windows without the GTK bundle, deb, rpm, AppImage, Flatpak, CI.
-      Written; the zip, the AppImage's folder and the Flatpak ran here. The deb,
-      the rpm and the Windows setup are first built by the workflow, which
-      only runs once this branch is on GitHub: look at its `screenshot` too
-- [ ] 12. Remove `crates/gnome`, rename the program to `prem-track-gui`, update README and the install skill
+      The workflow built and started all of them for 0.2.0
+- [x] 12. Remove `crates/gnome`, rename the program to `prem-track-gui`, update README and the install skill
 
 ## Risks
 
 - **Graphics:** GPUI needs a working GPU driver (Vulkan or GL on Linux,
   DirectX 11 on Windows). On Linux, Mesa's drivers draw on the CPU where there
   is no graphics card, which works; the deb and rpm recommend them. Windows
-  without a graphics card is still to be seen in the workflow.
+  without a graphics card works too: the workflow's machine has none.
 - **Fonts:** GPUI stops the app when it finds none of a few known fonts, so on
   Linux the app brings Noto Sans for systems without it.
 - **GPUI is before 1.0:** versions are pinned in `Cargo.lock`; upgrade on purpose.

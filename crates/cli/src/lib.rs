@@ -1,4 +1,4 @@
-//! The CLI's building blocks, shared with the GNOME app (`crates/gnome`).
+//! The CLI's building blocks, shared with the desktop app (`crates/desktop`).
 
 pub mod ai;
 pub mod ask;

@@ -1,6 +1,6 @@
 # App icon brief
 
-How `scalable/apps/io.github.PremTrackBtw.svg` and its symbolic variant were
+How `app.svg` and its symbolic variant `app-symbolic.svg` were
 made, so the family can be extended or redrawn later.
 
 Hand-drawn SVG (Recraft wasn't connected when it was made), 2026-12-20.
@@ -29,7 +29,7 @@ Variants:    first round (no JellyComet elements): a crosshair jelly on navy
              1.35× bigger (gap 1.5, arms 4.5, thickness 2.5 in mark units).
 ```
 
-The symbolic icon (`symbolic/apps/…-symbolic.svg`, 16×16, one colour #222) is
+The symbolic icon (`app-symbolic.svg`, 16×16, one colour #222) is
 the same comet: a ring for the bell with donk's gapped cross inside (in the
 app icon's proportions) and three long wavy tentacles reaching the top-right
 corner, strokes converted to fills so GTK can recolour it.

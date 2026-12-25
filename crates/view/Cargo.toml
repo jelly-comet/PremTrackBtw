@@ -3,7 +3,7 @@ name = "cs2-view"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
-description = "What the desktop apps show, without a toolkit: reads, settings, wording and grades"
+description = "What the desktop app shows, without a toolkit: reads, settings, wording and grades"
 
 [dependencies]
 cs2-analysis = { path = "../analysis" }

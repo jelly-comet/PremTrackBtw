@@ -3,7 +3,7 @@
 #
 #   package.sh [zip] [deb] [rpm] [appimage] [flatpak]     all of them by default
 #
-# Build them first: cargo build --release --locked -p prem-track-btw -p prem-track-desktop
+# Build them first: cargo build --release --locked -p prem-track-btw -p prem-track-gui
 # The packages run on systems with the build machine's glibc or newer, so
 # releases are built on Debian 13 (see .github/workflows/release.yml).
 set -euo pipefail
@@ -29,8 +29,7 @@ make_stage() {
   local app="$repo/crates/desktop/assets/icons" icons="share/icons/hicolor"
   rm -rf "${work:?}/stage"
   install -Dm755 "$bin_dir/prem-track-btw" "$stage/bin/prem-track-btw"
-  # The app keeps the name it is installed under, whatever its crate is called.
-  install -Dm755 "$bin_dir/prem-track-desktop" "$stage/bin/prem-track-gui"
+  install -Dm755 "$bin_dir/prem-track-gui" "$stage/bin/prem-track-gui"
   strip "$stage/bin/"*
   install -Dm644 "$here/$app_id.desktop" "$stage/share/applications/$app_id.desktop"
   install -Dm644 "$app/app.svg" "$stage/$icons/scalable/apps/$app_id.svg"

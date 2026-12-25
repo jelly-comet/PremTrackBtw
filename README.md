@@ -271,16 +271,13 @@ To build both programs yourself:
 
 ```bash
 cargo install --path crates/cli       # the `prem-track-btw` command
-cargo install --path crates/desktop   # the app, as `prem-track-desktop`
+cargo install --path crates/desktop   # the app, `prem-track-gui`
 ```
 
-The packages hold the same app under the name `prem-track-gui`. On Linux the build needs the
+On Linux, `.claude/skills/install/scripts/install.sh` (or `/install` in Claude Code) does both
+and adds a launcher. Run it again to update; `--uninstall` removes them. The build needs the
 development packages of libxcb, libxkbcommon, fontconfig and Vulkan;
 [the release workflow](.github/workflows/release.yml) lists them for Debian and for Windows.
-
-The app before version 0.2 was made with GTK. It is still in `crates/gnome`, and
-`.claude/skills/install/scripts/install.sh` (or `/install` in Claude Code) installs that one,
-with a launcher. Don't sync in both apps at the same time.
 
 ## Fetching your demos
 
@@ -555,7 +552,7 @@ analyzed again: `prem-track-btw import` does that for every demo it finds.
 
 ```bash
 cargo install --path crates/cli            # installs the `prem-track-btw` command
-cargo install --path crates/desktop        # optional: the desktop app, as `prem-track-desktop`
+cargo install --path crates/desktop        # optional: the desktop app, `prem-track-gui`
                                            # both build llama.cpp for AI reviews; see "AI review"
 prem-track-btw maps update                 # map meshes for line-of-sight metrics, radars for replays (~50 MB the first time)
 
@@ -683,9 +680,8 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 | `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download and unpacking |
 | `crates/cli` | `prem-track-btw` binary: analyze, fetch, import, history, trends, compare, maps; its modules double as a library for the app |
 | `crates/coach` | what the AI coach reads and writes: prompts, reviews and running the model |
-| `crates/view` | what the desktop apps share: reading the database, settings, wording and grades |
-| `crates/desktop` | `prem-track-desktop`: the desktop app, made with GPUI (pages in `src/pages`, charts in `src/chart.rs`); the packages call it `prem-track-gui` |
-| `crates/gnome` | the desktop app before version 0.2, made with GTK 4 and libadwaita |
+| `crates/view` | what the app shows, without its toolkit: reading the database, settings, wording and grades |
+| `crates/desktop` | `prem-track-gui`: the desktop app, made with GPUI (pages in `src/pages`, charts in `src/chart.rs`) |
 
 Examples in `crates/analysis/examples` help when adding or checking a metric:
 `probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`

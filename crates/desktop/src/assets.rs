@@ -29,7 +29,7 @@ pub fn add_font(cx: &gpui_kit::App) {
     if !fonts.all_font_names().iter().any(|name| name == "Noto Sans") {
         let own: &[u8] = include_bytes!("../assets/fonts/NotoSans-Regular.ttf");
         if let Err(e) = fonts.add_fonts(vec![own.into()]) {
-            eprintln!("prem-track-desktop: {e:#}");
+            eprintln!("prem-track-gui: {e:#}");
         }
     }
 }

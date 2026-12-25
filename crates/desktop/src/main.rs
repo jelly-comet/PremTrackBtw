@@ -38,17 +38,17 @@ actions!(app, [Quit, Back, Sync, Preferences, SetUp]);
 
 fn main() -> anyhow::Result<()> {
     if let Err(e) = cs2_cli::local::move_old_folders() {
-        eprintln!("prem-track-desktop: {e:#}");
+        eprintln!("prem-track-gui: {e:#}");
     }
     let instance = match cs2_cli::local::data_dir().and_then(|dir| Ok(Instance::take(&dir)?)) {
         Ok(Some(instance)) => Some(instance),
         Ok(None) => {
-            eprintln!("prem-track-desktop: already running, so its window is shown");
+            eprintln!("prem-track-gui: already running, so its window is shown");
             return Ok(());
         }
         // Better two copies than none, on a disk that can't lock files.
         Err(e) => {
-            eprintln!("prem-track-desktop: can't tell whether the app already runs: {e:#}");
+            eprintln!("prem-track-gui: can't tell whether the app already runs: {e:#}");
             None
         }
     };
@@ -138,7 +138,7 @@ fn main() -> anyhow::Result<()> {
 fn no_window(why: &anyhow::Error) -> ! {
     let title = "PremTrackBtw can't open its window";
     let about = format!("It needs a graphics driver with Vulkan or OpenGL (Direct3D 11 on Windows). {why:#}");
-    eprintln!("prem-track-desktop: {title}. {about}");
+    eprintln!("prem-track-gui: {title}. {about}");
     show_message(title, &about);
     std::process::exit(1)
 }

@@ -2,7 +2,7 @@
 # Install (or update) the prem-track-btw CLI and the prem-track-gui desktop app from this checkout.
 #
 #   install.sh            CLI and desktop app
-#   install.sh --cli      CLI only (no GTK needed)
+#   install.sh --cli      CLI only
 #   install.sh --check    only check prerequisites, install nothing
 #   install.sh --uninstall
 #   install.sh --features ai      the AI coach on the CPU only, or none for no AI
@@ -21,10 +21,13 @@ icons_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
 # Before the app was named PremTrackBtw: the packages that installed
 # cs2a and cs2a-gnome, and their launcher.
 old_packages=(cs2-gnome cs2-cli)
+# In 0.2.0 the app's crate had a name of its own: the app of this name replaces it.
+old_app=prem-track-desktop
 old_desktop="$apps_dir/io.github.cs2a.Dashboard.desktop"
 
 # Removes the programs and launcher of the old name, if they are installed.
 remove_old() {
+  [ "$mode" = cli ] || old_packages+=("$old_app")
   for pkg in "${old_packages[@]}"; do
     if cargo install --list | grep "^$pkg " >/dev/null; then
       cargo uninstall "$pkg" && echo "removed $pkg (the old name)"
@@ -79,14 +82,14 @@ has() { ok command -v "$1"; }
 need cargo "$(has cargo)" "install Rust from https://rustup.rs"
 if [ "$mode" != cli ]; then
   need pkg-config "$(has pkg-config)" "install pkg-config (Arch: pkgconf)"
-  need glib-compile-resources "$(has glib-compile-resources)" "install glib2 development files"
   if command -v pkg-config >/dev/null; then
-    need "GTK 4.18+ ($(pkg-config --modversion gtk4 2>/dev/null || echo none))" \
-      "$(ok pkg-config --atleast-version=4.18 gtk4)" \
-      "Arch: pacman -S gtk4 · Fedora: dnf install gtk4-devel · Debian/Ubuntu: apt install libgtk-4-dev"
-    need "libadwaita 1.7+ ($(pkg-config --modversion libadwaita-1 2>/dev/null || echo none))" \
-      "$(ok pkg-config --atleast-version=1.7 libadwaita-1)" \
-      "Arch: pacman -S libadwaita · Fedora: dnf install libadwaita-devel · Debian/Ubuntu: apt install libadwaita-1-dev"
+    lib() { # lib <pkg-config name> <Arch> <Fedora> <Debian/Ubuntu>
+      need "$1" "$(ok pkg-config --exists "$1")" "Arch: pacman -S $2 · Fedora: dnf install $3 · Debian/Ubuntu: apt install $4"
+    }
+    lib xcb libxcb libxcb-devel libxcb1-dev
+    lib xkbcommon libxkbcommon libxkbcommon-devel libxkbcommon-dev
+    lib xkbcommon-x11 libxkbcommon-x11 libxkbcommon-x11-devel libxkbcommon-x11-dev
+    lib fontconfig fontconfig fontconfig-devel libfontconfig-dev
   fi
 fi
 if [ "$features" != none ]; then
@@ -121,22 +124,23 @@ cd "$repo"
 install_args=(--locked --force --target-dir "$repo/target" "${feature_args[@]}")
 cargo install "${install_args[@]}" --path crates/cli
 # The new programs move the old data and settings folders on their first run.
-remove_old
 if [ "$mode" = cli ]; then
+  remove_old
   echo "Installed: $cargo_bin/prem-track-btw"
   exit 0
 fi
-cargo install "${install_args[@]}" --path crates/gnome
+cargo install "${install_args[@]}" --path crates/desktop
+remove_old
 
 # The desktop session often has no ~/.cargo/bin on its PATH, so point the
 # launcher at the binary itself.
 mkdir -p "$apps_dir"
-sed "s|^Exec=.*|Exec=$cargo_bin/prem-track-gui|" "crates/gnome/data/$app_id.desktop" > "$desktop"
+sed "s|^Exec=.*|Exec=$cargo_bin/prem-track-gui|" "packaging/linux/$app_id.desktop" > "$desktop"
 chmod 644 "$desktop"
 # The app icon, found by the launcher's Icon= (the app ID) in the user's icon theme.
-install -Dm644 "crates/gnome/data/icons/scalable/apps/$app_id.svg" "$icons_dir/scalable/apps/$app_id.svg"
-install -Dm644 "crates/gnome/data/icons/symbolic/apps/$app_id-symbolic.svg" "$icons_dir/symbolic/apps/$app_id-symbolic.svg"
-# Refresh the theme's cache only if it has one; without one GTK reads the folder.
+install -Dm644 crates/desktop/assets/icons/app.svg "$icons_dir/scalable/apps/$app_id.svg"
+install -Dm644 crates/desktop/assets/icons/app-symbolic.svg "$icons_dir/symbolic/apps/$app_id-symbolic.svg"
+# Refresh the theme's cache only if it has one; without one the desktop reads the folder.
 if [ -f "$icons_dir/icon-theme.cache" ] && command -v gtk-update-icon-cache >/dev/null; then
   gtk-update-icon-cache -qtf "$icons_dir" || true
 else

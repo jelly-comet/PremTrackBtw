@@ -162,15 +162,6 @@ pub fn profile_stats(db: &Path, steamid: u64, areas: Vec<skills::FamilyScore>) -
     cs2_cli::profile::stats(&open(db)?, steamid, areas)
 }
 
-/// What the match page's "AI review" group has to show.
-pub enum ReviewState {
-    /// There is nothing to write one with: no model, or a build without llama.cpp.
-    NoEngine(String),
-    /// None written yet; `engine` would write it.
-    Ready(cs2_cli::review::Engine),
-    Saved(cs2_cli::review::Written),
-}
-
 /// The match is compared the way `prem-track-btw review` does by default, so both
 /// share their saved reviews; unless the player has matches of other modes,
 /// which the app leaves out of the comparison (`review::facts` then saves
@@ -208,35 +199,6 @@ pub fn engine_or_why(model: Option<&str>) -> std::result::Result<cs2_cli::review
         } else {
             format!("{e:#}")
         }
-    })
-}
-
-pub fn review_state(db: &Path, match_id: i64, steamid: u64, model: Option<&str>) -> Result<ReviewState> {
-    let engine = match engine_or_why(model) {
-        Ok(engine) => engine,
-        Err(why) => return Ok(ReviewState::NoEngine(why)),
-    };
-    let store = open(db)?;
-    let facts = review_facts(&store, match_id, steamid, &engine)?;
-    Ok(match cs2_cli::review::saved(&store, &facts, &engine)? {
-        Some(written) => ReviewState::Saved(written),
-        None => ReviewState::Ready(engine),
-    })
-}
-
-/// Write and save a new review, counting the pieces of text the model has
-/// written in `progress`.
-pub fn write_review(
-    db: &Path,
-    match_id: i64,
-    steamid: u64,
-    engine: &cs2_cli::review::Engine,
-    progress: &std::sync::atomic::AtomicUsize,
-) -> Result<cs2_cli::review::Written> {
-    let store = open(db)?;
-    let facts = review_facts(&store, match_id, steamid, engine)?;
-    cs2_cli::review::write(&store, &facts, engine, |_| {
-        progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     })
 }
 
@@ -365,11 +327,6 @@ fn replay_demo(db: &Path, match_id: i64) -> Result<ReplayDemo> {
     let radar = cs2_cli::maps::radar(&maps, demo.map())
         .with_context(|| format!("there is no radar image for {}", demo.map()))?;
     Ok(ReplayDemo { demo, radar, path })
-}
-
-/// Read round `round` of a stored match from its demo.
-pub fn replay(db: &Path, match_id: i64, round: i32) -> Result<ReplayData> {
-    replay_demo(db, match_id)?.round(round)
 }
 
 /// Whether a stored match's demo file is still there to replay.
