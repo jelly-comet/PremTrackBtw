@@ -49,7 +49,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates curl git rustup g++ cmake make pkg-config libclang-dev \
-            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan-dev spirv-headers glslc \
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libvulkan-dev spirv-headers glslc \
             zip dpkg-dev rpm patchelf squashfs-tools file binutils librsvg2-common \
             flatpak appstream appstream-compose
           rustup default stable

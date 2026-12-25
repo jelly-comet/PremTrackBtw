@@ -275,7 +275,7 @@ cargo install --path crates/desktop   # the app, as `prem-track-desktop`
 ```
 
 The packages hold the same app under the name `prem-track-gui`. On Linux the build needs the
-development packages of libxcb, libxkbcommon and Vulkan;
+development packages of libxcb, libxkbcommon, fontconfig and Vulkan;
 [the release workflow](.github/workflows/release.yml) lists them for Debian and for Windows.
 
 The app before version 0.2 was made with GTK. It is still in `crates/gnome`, and
