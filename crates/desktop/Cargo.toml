@@ -1,0 +1,34 @@
+[package]
+name = "prem-track-desktop"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Desktop app for the PremTrackBtw match history, drawn with GPUI"
+
+[[bin]]
+name = "prem-track-desktop"
+path = "src/main.rs"
+
+[features]
+# As in the GTK app: AI reviews on the GPU (`vulkan`), on the CPU (`ai`), or
+# not at all (`--no-default-features`).
+default = ["vulkan"]
+ai = ["cs2-cli/ai"]
+vulkan = ["ai", "cs2-cli/vulkan"]
+
+[dependencies]
+cs2-analysis = { path = "../analysis" }
+cs2-coach = { path = "../coach" }
+cs2-cli = { package = "prem-track-btw", path = "../cli", default-features = false }
+cs2-fetch = { path = "../fetch" }
+cs2-store = { path = "../store" }
+cs2-view = { path = "../view" }
+anyhow.workspace = true
+futures = "0.3"
+gpui-kit = "1.1"
+# The version GPUI uses, for the radar images and the heatmaps.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[build-dependencies]
+# The icon of the Windows program.
+winresource = "0.1"

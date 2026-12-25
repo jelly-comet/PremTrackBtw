@@ -16,7 +16,7 @@ use gtk::glib;
 use crate::{App, background};
 use crate::pages::ai_panel::{caption, failed_row, focus_row, line, no_engine_row, rewatch_row, show_progress};
 use crate::pages::replay;
-use crate::data::{self, ReviewState};
+use cs2_view::data::{self, ReviewState};
 use crate::ui;
 
 /// Whose match to review. Cheap to clone into callbacks.

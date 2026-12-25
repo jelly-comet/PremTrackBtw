@@ -22,9 +22,8 @@ cs2-analysis = { path = "../analysis" }
 cs2-cli = { package = "prem-track-btw", path = "../cli", default-features = false }
 cs2-store = { path = "../store" }
 cs2-fetch = { path = "../fetch" }
+cs2-view = { path = "../view" }
 anyhow.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 dirs = "7.0.0"
 gtk = { package = "gtk4", version = "0.11", features = ["gnome_48"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }

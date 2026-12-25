@@ -14,7 +14,7 @@ use cs2_cli::skills::Baseline;
 use gtk::glib;
 
 use super::areas;
-use crate::data::{self, metric};
+use cs2_view::data::{self, metric};
 use crate::ui::{self, date, map_name};
 use crate::{App, LocalFuture};
 

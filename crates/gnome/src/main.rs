@@ -5,13 +5,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod chart;
-mod data;
 mod layout;
 mod masonry;
 mod onboarding;
 mod pages;
 mod preferences;
-mod settings;
 mod ui;
 
 use std::cell::{Cell, RefCell};
@@ -26,14 +24,15 @@ use std::time::Duration;
 use adw::prelude::*;
 use anyhow::{Result, anyhow};
 use pages::areas::SkillPage;
-use cs2_cli::sync::{Step, Synced};
+use cs2_cli::sync::Step;
 use cs2_fetch::config::Config as SteamConfig;
 use cs2_store::Store;
 use gtk::{gio, glib};
 
-use crate::data::Summary;
-use crate::settings::Settings;
-use crate::ui::plural;
+use cs2_view::data::{self, Summary};
+use cs2_view::settings::Settings;
+use cs2_view::steam::carry_over_player;
+use cs2_view::sync::{SyncEnd, sync_report, sync_step, sync_tooltip};
 
 const APP_ID: &str = "io.github.PremTrackBtw";
 /// The app's own icon in one colour, for rows and buttons.
@@ -147,14 +146,6 @@ impl Handlers {
         handlers.append(&mut self.0.borrow_mut());
         self.0.replace(handlers);
     }
-}
-
-/// How a sync ended.
-pub struct SyncEnd {
-    /// Whether it got what there was from Steam (see [`Synced::fetched`]).
-    pub fetched: bool,
-    /// What it did, a line each (see [`sync_report`]).
-    pub lines: Vec<String>,
 }
 
 /// What a sync goes by: `fetch.toml`, and your SteamID64.
@@ -952,108 +943,6 @@ fn sidebar_row(title: &str, icon: &str, size: i32) -> gtk::ListBoxRow {
 const SYNC_ICON: &str = "view-refresh-symbolic";
 const SYNC_TOOLTIP: &str = "Sync: new matches from Steam (Ctrl+S)";
 
-/// An earlier version showed the player picked in the app, `picked`. Now the
-/// app shows your own account: when nothing else says which that is, it is
-/// the one picked, written to `fetch.toml` like the SteamID64 under
-/// Preferences → Steam. Returns what there is to say about it, if anything.
-fn carry_over_player(picked: u64) -> Option<String> {
-    use cs2_cli::local;
-    match local::my_steamid() {
-        Some(mine) if mine == picked => None,
-        Some(_) => Some(
-            "The app now shows your own Steam account: for another one, enter its SteamID64 under Preferences → Steam"
-                .into(),
-        ),
-        None if local::is_steamid64(&picked.to_string()) => local::set_my_steamid(picked)
-            .err()
-            .map(|e| format!("Couldn't keep the account picked before: {e:#}. Enter its SteamID64 under Preferences → Steam")),
-        None => None,
-    }
-}
-
-/// A sync's step, under the sidebar's title: short, because the sidebar is
-/// narrow.
-fn sync_step(step: Step) -> String {
-    match step {
-        Step::Steam => "Checking Steam…".into(),
-        Step::Demos { done, total } => format!("Demos: {done} of {total}…"),
-        Step::Maps { done, total } => format!("Maps: {done} of {total}…"),
-        Step::Analyzing { done, total } => format!("Analyzing {done} of {total}…"),
-        Step::Updating { done, total } => format!("Updating {done} of {total}…"),
-    }
-}
-
-/// The same in full, for the button's tooltip.
-fn sync_tooltip(step: Step) -> String {
-    match step {
-        Step::Steam => "Syncing: checking Steam for new matches".into(),
-        Step::Demos { done, total } => format!("Syncing: downloading demos, {done} of {total} done"),
-        Step::Maps { done, total } => format!("Syncing: downloading new map data, {done} of {total} done"),
-        Step::Analyzing { done, total } => format!("Syncing: analyzing new matches, {done} of {total} done"),
-        Step::Updating { done, total } => {
-            format!("Syncing: analyzing saved matches again after an update, {done} of {total} done")
-        }
-    }
-}
-
-/// What a sync did, a toast per line.
-fn sync_report(synced: &Synced) -> Vec<String> {
-    let mut lines = Vec::new();
-    // Why nothing was fetched, if so: the rest of the sync still ran.
-    if synced.cs2_running {
-        lines.push("Close CS2 to fetch new matches: fetching logs your account in and could drop you from a match".to_string());
-        if synced.waiting > 0 {
-            lines.push(format!(
-                "{} updated once CS2 is closed: sync again then",
-                match synced.waiting {
-                    1 => "1 saved match is".to_string(),
-                    n => format!("{n} saved matches are"),
-                }
-            ));
-        }
-    } else if let Some(error) = &synced.fetch_error {
-        lines.push(format!("Couldn't fetch new matches: {error}"));
-    }
-    if let Some(error) = &synced.recent_error {
-        lines.push(format!("Couldn't fetch your recent matches: {error}"));
-    }
-    let mut done = Vec::new();
-    if synced.added > 0 {
-        let mut added = plural(synced.added, "new match", "new matches");
-        // The app shows Premier matches only: say so, or they seem lost.
-        if synced.added_other_modes > 0 {
-            added.push_str(&format!(" ({} not Premier, not shown)", synced.added_other_modes));
-        }
-        done.push(added);
-    }
-    if synced.updated > 0 {
-        done.push(format!("{} updated", plural(synced.updated, "saved match", "saved matches")));
-    }
-    if !done.is_empty() {
-        lines.push(done.join(" · "));
-    } else if lines.is_empty() && synced.failed.is_empty() {
-        lines.push("No new matches".to_string());
-    }
-    match synced.maps.as_slice() {
-        [] => {}
-        maps @ ([_] | [_, _] | [_, _, _]) => {
-            let names: Vec<String> = maps.iter().map(|m| ui::map_name(m)).collect();
-            lines.push(format!("New map data for {}", names.join(", ")));
-        }
-        maps => lines.push(format!("New map data for {} maps", maps.len())),
-    }
-    if let Some(error) = &synced.maps_error {
-        lines.push(format!("Couldn't check for new map data: {error}"));
-    }
-    if !synced.failed.is_empty() {
-        lines.push(format!(
-            "{} couldn't be fetched or analyzed; run `prem-track-btw fetch` for details",
-            plural(synced.failed.len(), "match", "matches")
-        ));
-    }
-    lines
-}
-
 /// Run `f` on a worker thread, so the window stays responsive.
 pub async fn background<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     gio::spawn_blocking(f).await.map_err(|_| anyhow!("the database read crashed"))?
@@ -1069,36 +958,5 @@ mod tests {
         assert_eq!(headings, [(SKILLS, "impact"), (COACHING, "report")]);
         let first = TABS.iter().position(|t| t.group.is_some()).unwrap();
         assert!(TABS[first..].iter().all(|t| t.group.is_some()), "a tab without a group would look like one of the group's");
-    }
-
-    #[test]
-    fn a_sync_says_why_nothing_was_fetched_and_what_it_still_did() {
-        let report = |synced: Synced| sync_report(&synced);
-        assert_eq!(report(Synced::default()), ["No new matches"]);
-        assert_eq!(report(Synced { added: 1, updated: 2, ..Default::default() }), ["1 new match · 2 saved matches updated"]);
-        let mixed = Synced { added: 3, added_other_modes: 1, ..Default::default() };
-        assert_eq!(report(mixed), ["3 new matches (1 not Premier, not shown)"]);
-        let offline = Synced { fetch_error: Some("no network".into()), updated: 1, ..Default::default() };
-        assert_eq!(report(offline), ["Couldn't fetch new matches: no network", "1 saved match updated"]);
-        let failed = Synced { fetch_error: Some("no network".into()), failed: vec!["a.dem: broken".into()], ..Default::default() };
-        assert_eq!(report(failed).len(), 2, "no \"No new matches\" when Steam wasn't asked");
-        let failed = Synced { failed: vec!["CSGO-x: no answer".into()], ..Default::default() };
-        assert_eq!(report(failed), ["1 match couldn't be fetched or analyzed; run `prem-track-btw fetch` for details"]);
-        let unlisted = Synced { recent_error: Some("no answer".into()), added: 1, ..Default::default() };
-        assert_eq!(report(unlisted), ["Couldn't fetch your recent matches: no answer", "1 new match"]);
-        let maps = |maps: &[&str]| Synced { maps: maps.iter().map(|m| m.to_string()).collect(), ..Default::default() };
-        assert_eq!(report(maps(&["de_cache", "de_nuke"])), ["No new matches", "New map data for Cache, Nuke"]);
-        assert_eq!(report(maps(&["a", "b", "c", "d"]))[1], "New map data for 4 maps");
-        let no_maps = |fetch_error| Synced { maps_error: Some("no network".into()), fetch_error, ..Default::default() };
-        assert_eq!(report(no_maps(None)), ["No new matches", "Couldn't check for new map data: no network"]);
-        // Whatever kept the matches from being fetched, this is said too.
-        assert_eq!(
-            report(no_maps(Some("no fetch.toml".into()))),
-            ["Couldn't fetch new matches: no fetch.toml", "Couldn't check for new map data: no network"]
-        );
-        let playing = Synced { cs2_running: true, waiting: 3, ..Default::default() };
-        let lines = report(playing);
-        assert!(lines[0].starts_with("Close CS2"));
-        assert_eq!(lines[1], "3 saved matches are updated once CS2 is closed: sync again then");
     }
 }

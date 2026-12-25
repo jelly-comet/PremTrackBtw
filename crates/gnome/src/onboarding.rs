@@ -7,17 +7,16 @@
 //! ([`Steam`], [`AiPage`]), put on the setup's pages.
 
 use std::cell::RefCell;
-use std::path::Path;
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
-use anyhow::Result;
-use cs2_store::Store;
+use cs2_view::data::is_empty;
+use cs2_view::sync::SyncState;
 use gtk::glib;
 
 use crate::preferences::{AiPage, Host, Steam};
 use crate::ui::{self, escape, main_button};
-use crate::{APP_ID, App, SYNC_ICON, background, sync_tooltip};
+use crate::{APP_ID, App, SYNC_ICON, background};
 
 /// The pages after the welcome, in order: their tags and titles.
 const STEPS: [(&str, &str); 5] = [
@@ -51,10 +50,6 @@ pub fn offer(app: &Rc<App>, new_db: bool) {
             Err(_) => {}
         }
     });
-}
-
-fn is_empty(db: &Path) -> Result<bool> {
-    Ok(!db.exists() || Store::open(db)?.match_count()? == 0)
 }
 
 /// Don't offer the setup again.
@@ -238,7 +233,7 @@ impl Setup {
 
     fn sync_or_go_on(&self) {
         let Some(app) = self.app.upgrade() else { return };
-        if SyncState::of(&app).goes_on() {
+        if SyncState::of(app.sync_step.get(), app.sync_end.borrow().as_ref()).goes_on() {
             self.show("ai");
         } else {
             app.sync();
@@ -247,61 +242,12 @@ impl Setup {
 
     fn show_sync(&self) {
         let Some(app) = self.app.upgrade() else { return };
-        let state = SyncState::of(&app);
+        let state = SyncState::of(app.sync_step.get(), app.sync_end.borrow().as_ref());
         for row in &self.sync_rows {
             row.show(&state);
         }
         self.sync_button.set_label(state.button());
         self.skip_button.set_visible(!state.goes_on());
-    }
-}
-
-/// Where the first sync is, and what there is to say about it.
-enum SyncState {
-    NotStarted,
-    Running(String),
-    /// It fetched what there was.
-    Done(String),
-    Failed(String),
-}
-
-impl SyncState {
-    fn of(app: &App) -> SyncState {
-        match (app.sync_step.get(), &*app.sync_end.borrow()) {
-            (Some(step), _) => SyncState::Running(sync_tooltip(step)),
-            (None, Some(end)) if end.fetched => SyncState::Done(end.lines.join("\n")),
-            (None, Some(end)) => SyncState::Failed(end.lines.join("\n")),
-            (None, None) => SyncState::NotStarted,
-        }
-    }
-
-    /// Whether the setup can go on: the sync runs by itself, or is done.
-    fn goes_on(&self) -> bool {
-        matches!(self, SyncState::Running(_) | SyncState::Done(_))
-    }
-
-    fn button(&self) -> &'static str {
-        match self {
-            SyncState::NotStarted => "Start the First Sync",
-            SyncState::Running(_) | SyncState::Done(_) => "Next",
-            SyncState::Failed(_) => "Try Again",
-        }
-    }
-
-    fn title(&self) -> &'static str {
-        match self {
-            SyncState::NotStarted => "Not synced yet",
-            SyncState::Running(_) => "The first sync is running",
-            SyncState::Done(_) => "The first sync is done",
-            SyncState::Failed(_) => "The first sync couldn't fetch your matches",
-        }
-    }
-
-    fn details(&self) -> &str {
-        match self {
-            SyncState::NotStarted => "Your matches show up in the app once they are analyzed.",
-            SyncState::Running(said) | SyncState::Done(said) | SyncState::Failed(said) => said,
-        }
     }
 }
 
@@ -547,30 +493,4 @@ fn info_row(icon: &str, title: &str, subtitle: &str) -> adw::ActionRow {
     let row = adw::ActionRow::builder().title(escape(title).as_str()).subtitle(escape(subtitle).as_str()).build();
     row.add_prefix(&gtk::Image::from_icon_name(icon));
     row
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_database_without_matches_is_empty() -> Result<()> {
-        let db = std::env::temp_dir().join(format!("prem-track-setup-{}.db", std::process::id()));
-        assert!(is_empty(&db)?, "none yet");
-        assert!(!db.exists(), "asking doesn't create it");
-        drop(Store::open(&db)?);
-        assert!(is_empty(&db)?, "created, but nothing saved");
-        std::fs::remove_file(db)?;
-        Ok(())
-    }
-
-    #[test]
-    fn the_setup_goes_on_while_the_sync_runs_but_not_without_matches() {
-        assert!(!SyncState::NotStarted.goes_on());
-        assert!(SyncState::Running("Syncing".into()).goes_on());
-        assert_eq!(SyncState::Done("3 new matches".into()).button(), "Next");
-        let failed = SyncState::Failed("Couldn't fetch new matches: no network".into());
-        assert_eq!((failed.goes_on(), failed.button()), (false, "Try Again"));
-        assert!(failed.details().contains("no network"), "it says why");
-    }
 }

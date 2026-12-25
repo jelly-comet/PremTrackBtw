@@ -137,7 +137,10 @@ command.
 | Linux, without installing | `….AppImage` | Make it executable and run it; `….AppImage cli …` is the command |
 | Debian 13+, Ubuntu 25.04+ | `….deb` | `sudo apt install ./prem-track-btw_….deb` |
 | Fedora 42+ | `….rpm` | `sudo dnf install ./prem-track-btw-….rpm` |
-| Other Linux with GTK 4.18+ and libadwaita 1.7+ | `…-linux-x86_64.zip` | Unpack it and run `./install.sh` (`--help` for more) |
+| Other Linux with glibc 2.41+ | `…-linux-x86_64.zip` | Unpack it and run `./install.sh` (`--help` for more) |
+
+The app draws with your graphics card: it needs a driver with Vulkan or OpenGL on Linux, and
+Direct3D 11 on Windows.
 
 The Flatpak keeps its matches and settings apart from the other packages, in
 `~/.var/app/io.github.PremTrackBtw`. Its command is
@@ -153,9 +156,10 @@ going on), run the first sync, download an AI model if you want one, and see
 where things are. The first sync also fetches your recent matches (see [Older matches](#older-matches)). Closed before its end, the setup comes back at the next start while there are no matches,
 and the empty pages have a button for it.
 
-`prem-track-gui` is a native GNOME app (GTK 4 and libadwaita) over the same match
-database. It is always dark and follows the system's accent colour. In narrow windows
-the sidebar and the page take turns. Its tabs:
+`prem-track-gui` is a native app, drawn with [GPUI](https://gpui.rs), over the same match
+database. It is always dark. In narrow windows the sidebar shows only its icons. Everything
+you can click also works with the keyboard: Tab goes from one to the next, Enter or Space
+opens it, Esc goes back. Starting the app again shows the window that is open. Its pages:
 
 - **Overview:** your last matches against as many before them, focus areas,
   your Premier rating, what your latest match flagged, and recent matches.
@@ -234,7 +238,7 @@ a piece of advice jumps to it.
 Radar images come from awpy-data (`images.zip`, ~3 MB) and are downloaded the
 first time you open a replay, by Sync, or with `prem-track-btw maps update`.
 
-The **Sync** button in the header (Ctrl+S) does what `prem-track-btw fetch` does from the
+The **Sync** button in the title bar (Ctrl+S) does what `prem-track-btw fetch` does from the
 app: it downloads your new matchmaking demos, analyzes them, analyzes saved
 matches again if an update changed the analysis. It also downloads the data of new and changed
 maps, as `prem-track-btw maps update` does. It never asks for your Steam password: if the
@@ -253,7 +257,7 @@ Matches added by `prem-track-btw fetch` or `prem-track-btw import` show up in th
 open app by themselves, a moment after they are saved. It reads `PREMTRACK_DB` like the CLI
 and remembers its choices in `~/.config/prem-track-btw/app.json`.
 
-**Preferences** (Ctrl+, or the main menu) has two pages. **Steam** holds the
+**Preferences** (Ctrl+, or the gear in the title bar) has two pages. **Steam** holds the
 Steam login (see [Fetching your demos](#fetching-your-demos)), the settings Sync needs and a check of
 them with Steam. It also shows the demos folder and deletes the demos whose
 matches are saved (the matches keep their stats and reviews, but can't be
@@ -263,17 +267,20 @@ files with this build's llama.cpp, adds model files from anywhere, and picks
 the default model and the context size. It also shows the models folder and
 moves it elsewhere. A download carries on when the preferences are closed.
 
-To install or update both programs, with a launcher in the app grid:
+To build both programs yourself:
 
 ```bash
-.claude/skills/install/scripts/install.sh   # --cli for the CLI only, --check, --uninstall
+cargo install --path crates/cli       # the `prem-track-btw` command
+cargo install --path crates/desktop   # the app, as `prem-track-desktop`
 ```
 
-It runs `cargo install` for both crates, installs the app icon into
-`~/.local/share/icons`, and writes the launcher with the full path to
-`prem-track-gui`, because GNOME's session PATH usually doesn't include
-`~/.cargo/bin`. In Claude Code, `/install` does the same and checks the
-prerequisites (GTK 4.18+ and libadwaita 1.7+ development packages) first.
+The packages hold the same app under the name `prem-track-gui`. On Linux the build needs the
+development packages of libxcb, libxkbcommon and Vulkan;
+[the release workflow](.github/workflows/release.yml) lists them for Debian and for Windows.
+
+The app before version 0.2 was made with GTK. It is still in `crates/gnome`, and
+`.claude/skills/install/scripts/install.sh` (or `/install` in Claude Code) installs that one,
+with a launcher. Don't sync in both apps at the same time.
 
 ## Fetching your demos
 
@@ -548,7 +555,7 @@ analyzed again: `prem-track-btw import` does that for every demo it finds.
 
 ```bash
 cargo install --path crates/cli            # installs the `prem-track-btw` command
-cargo install --path crates/gnome          # optional: the `prem-track-gui` desktop app (needs GTK 4 and libadwaita)
+cargo install --path crates/desktop        # optional: the desktop app, as `prem-track-desktop`
                                            # both build llama.cpp for AI reviews; see "AI review"
 prem-track-btw maps update                 # map meshes for line-of-sight metrics, radars for replays (~50 MB the first time)
 
@@ -675,7 +682,10 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 | `crates/store` | SQLite match history: save reports, read a player's matches |
 | `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download and unpacking |
 | `crates/cli` | `prem-track-btw` binary: analyze, fetch, import, history, trends, compare, maps; its modules double as a library for the app |
-| `crates/gnome` | `prem-track-gui`: the GTK 4 / libadwaita desktop app (pages in `src/pages`, charts in `src/chart.rs`) |
+| `crates/coach` | what the AI coach reads and writes: prompts, reviews and running the model |
+| `crates/view` | what the desktop apps share: reading the database, settings, wording and grades |
+| `crates/desktop` | `prem-track-desktop`: the desktop app, made with GPUI (pages in `src/pages`, charts in `src/chart.rs`); the packages call it `prem-track-gui` |
+| `crates/gnome` | the desktop app before version 0.2, made with GTK 4 and libadwaita |
 
 Examples in `crates/analysis/examples` help when adding or checking a metric:
 `probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`

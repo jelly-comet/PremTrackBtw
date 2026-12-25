@@ -31,6 +31,7 @@ files=(
   "share/icons/hicolor/scalable/apps/$app_id.svg"
   "share/icons/hicolor/symbolic/apps/$app_id-symbolic.svg"
   share/licenses/prem-track-btw/LICENSE
+  share/licenses/prem-track-btw/THIRD-PARTY.txt
   "share/metainfo/$app_id.metainfo.xml"
 )
 
@@ -57,11 +58,11 @@ if [ -n "$problems" ]; then
   echo "$problems" | head -5 >&2
   cat >&2 <<'HELP'
 
-It needs GTK 4.18 or newer, libadwaita 1.7 or newer and the Vulkan loader:
-  Arch           sudo pacman -S gtk4 libadwaita vulkan-icd-loader
-  Fedora 42+     sudo dnf install gtk4 libadwaita vulkan-loader
+It needs glibc 2.41 or newer, the Vulkan loader, xkbcommon and OpenMP:
+  Arch           sudo pacman -S vulkan-icd-loader libxkbcommon-x11 gcc-libs
+  Fedora 42+     sudo dnf install vulkan-loader libxkbcommon-x11 libgomp
   Debian 13+, Ubuntu 25.04+
-                 sudo apt install libgtk-4-1 libadwaita-1-0 libvulkan1
+                 sudo apt install libvulkan1 libxkbcommon-x11-0 libgomp1
 On an older system, use the Flatpak instead: it brings its own.
 HELP
   exit 1

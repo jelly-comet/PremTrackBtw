@@ -19,7 +19,7 @@ use cs2_cli::review::{Engine, model_title};
 use cs2_cli::texts::Written;
 use gtk::glib;
 
-use crate::data::{self, TextState};
+use cs2_view::data::{self, TextState};
 use crate::pages::replay;
 use crate::{App, background, ui};
 
@@ -126,7 +126,7 @@ impl<T: Send + 'static> Panel<T> {
         let (db, read, since) = (self.db.clone(), self.text.read.clone(), self.text.since.clone());
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let state = background(move || data::text_state(&db, &*read, since.as_deref())).await;
+            let state = background(move || data::text_state(&db, None, &*read, since.as_deref())).await;
             let Some(panel) = weak.upgrade() else { return };
             // Writing one was started meanwhile.
             if RUNS.with_borrow(|runs| runs.contains_key(&panel.text.key)) {

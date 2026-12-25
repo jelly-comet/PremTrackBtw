@@ -8,7 +8,7 @@ use anyhow::Result;
 use cs2_analysis::crosshair::{Crosshair, Outline, Shape};
 use gtk::cairo;
 
-use crate::data::{self, CrosshairUse};
+use cs2_view::data::{self, CrosshairUse};
 use crate::ui::{self, date, plural};
 use crate::{App, LocalFuture, background, layout};
 

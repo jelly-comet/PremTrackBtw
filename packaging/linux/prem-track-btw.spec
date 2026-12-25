@@ -11,7 +11,13 @@ Release:        1
 Summary:        CS2 demo analyzer
 License:        MIT
 URL:            https://github.com/jelly-comet/PremTrackBtw
+# Opened only as the app runs, so rpmbuild doesn't see them.
+Requires:       libEGL.so.1()(64bit)
+Requires:       libwayland-client.so.0()(64bit)
+Requires:       libwayland-egl.so.1()(64bit)
 Recommends:     mesa-vulkan-drivers
+Recommends:     mesa-dri-drivers
+Recommends:     xdg-desktop-portal
 
 %description
 Match stats, aim, movement and utility metrics from your Counter-Strike 2
@@ -30,4 +36,5 @@ cp -a %{stage}/. %{buildroot}/usr/
 /usr/share/icons/hicolor/scalable/apps/io.github.PremTrackBtw.svg
 /usr/share/icons/hicolor/symbolic/apps/io.github.PremTrackBtw-symbolic.svg
 %license /usr/share/licenses/prem-track-btw/LICENSE
+%license /usr/share/licenses/prem-track-btw/THIRD-PARTY.txt
 /usr/share/metainfo/io.github.PremTrackBtw.metainfo.xml

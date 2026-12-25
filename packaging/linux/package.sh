@@ -3,10 +3,9 @@
 #
 #   package.sh [zip] [deb] [rpm] [appimage] [flatpak]     all of them by default
 #
-# Build them first: cargo build --release --locked -p prem-track-btw -p prem-track-gui
-# The packages run on systems with the build machine's glibc, GTK and
-# libadwaita or newer, so releases are built on Debian 13 (see
-# .github/workflows/release.yml), the oldest system with GTK 4.18.
+# Build them first: cargo build --release --locked -p prem-track-btw -p prem-track-desktop
+# The packages run on systems with the build machine's glibc or newer, so
+# releases are built on Debian 13 (see .github/workflows/release.yml).
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -18,8 +17,8 @@ bin_dir="${BIN_DIR:-$repo/target/release}"
 dist="$repo/dist"
 work="$repo/target/packaging"
 stage="$work/stage" # what every package holds, below its prefix
-# GNOME's Flatpak runtime; its glibc has to be as new as the build machine's.
-gnome_runtime="${GNOME_RUNTIME:-50}"
+# The Flatpak runtime; its glibc has to be as new as the build machine's.
+flatpak_runtime="${FLATPAK_RUNTIME:-25.08}"
 # The program an AppImage starts with: https://github.com/AppImage/type2-runtime
 appimage_runtime="https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
 appimage_runtime_sha256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
@@ -27,16 +26,17 @@ appimage_runtime_sha256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873
 [ "$(uname -m)" = x86_64 ] || { echo "only x86_64 is packed" >&2; exit 1; }
 
 make_stage() {
-  local data="$repo/crates/gnome/data" icons="share/icons/hicolor"
+  local app="$repo/crates/desktop/assets/icons" icons="share/icons/hicolor"
   rm -rf "${work:?}/stage"
-  for program in prem-track-btw prem-track-gui; do
-    install -Dm755 "$bin_dir/$program" "$stage/bin/$program"
-    strip "$stage/bin/$program"
-  done
-  install -Dm644 "$data/$app_id.desktop" "$stage/share/applications/$app_id.desktop"
-  install -Dm644 "$data/icons/scalable/apps/$app_id.svg" "$stage/$icons/scalable/apps/$app_id.svg"
-  install -Dm644 "$data/icons/symbolic/apps/$app_id-symbolic.svg" "$stage/$icons/symbolic/apps/$app_id-symbolic.svg"
+  install -Dm755 "$bin_dir/prem-track-btw" "$stage/bin/prem-track-btw"
+  # The app keeps the name it is installed under, whatever its crate is called.
+  install -Dm755 "$bin_dir/prem-track-desktop" "$stage/bin/prem-track-gui"
+  strip "$stage/bin/"*
+  install -Dm644 "$here/$app_id.desktop" "$stage/share/applications/$app_id.desktop"
+  install -Dm644 "$app/app.svg" "$stage/$icons/scalable/apps/$app_id.svg"
+  install -Dm644 "$app/app-symbolic.svg" "$stage/$icons/symbolic/apps/$app_id-symbolic.svg"
   install -Dm644 "$repo/LICENSE" "$stage/share/licenses/$name/LICENSE"
+  "$repo/packaging/notices.sh" > "$stage/share/licenses/$name/THIRD-PARTY.txt"
   mkdir -p "$stage/share/metainfo"
   sed "s/@VERSION@/$version/; s/@DATE@/$(date -u +%F)/" "$here/$app_id.metainfo.xml" \
     > "$stage/share/metainfo/$app_id.metainfo.xml"
@@ -60,9 +60,11 @@ pack_deb() {
   # Where Debian keeps licences.
   mkdir -p "$root/usr/share/doc/$name"
   mv "$root/usr/share/licenses/$name/LICENSE" "$root/usr/share/doc/$name/copyright"
+  mv "$root/usr/share/licenses/$name/THIRD-PARTY.txt" "$root/usr/share/doc/$name/"
   rm -r "${root:?}/usr/share/licenses"
   # dpkg-shlibdeps finds the libraries' packages and the versions needed; it
-  # wants to run beside a debian/control.
+  # wants to run beside a debian/control. The app opens EGL and Wayland's
+  # libraries only as it runs, so those are named below.
   printf 'Source: %s\n\nPackage: %s\nArchitecture: amd64\n' "$name" "$name" > "$work/deb/debian/control"
   depends="$(cd "$work/deb" && dpkg-shlibdeps -O -e root/usr/bin/prem-track-btw -e root/usr/bin/prem-track-gui)"
   cat > "$root/DEBIAN/control" <<CONTROL
@@ -71,8 +73,8 @@ Version: $version
 Architecture: amd64
 Maintainer: jelly-comet <jelly-comet@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: ${depends#shlibs:Depends=}
-Recommends: mesa-vulkan-drivers
+Depends: ${depends#shlibs:Depends=}, libegl1, libwayland-client0, libwayland-egl1
+Recommends: mesa-vulkan-drivers, libgl1-mesa-dri, xdg-desktop-portal
 Section: games
 Priority: optional
 Homepage: https://github.com/jelly-comet/PremTrackBtw
@@ -107,14 +109,7 @@ pack_appimage() {
   cp "$stage/share/icons/hicolor/scalable/apps/$app_id.svg" "$app/"
   ln -s "$app_id.svg" "$app/.DirIcon"
 
-  # GTK draws SVG icons through this gdk-pixbuf plugin, which nothing links to.
-  loaders="$(pkg-config --variable=gdk_pixbuf_moduledir gdk-pixbuf-2.0)"
-  cp "$loaders"/libpixbufloader*svg.so "$app/usr/lib/"
-  # By name only, so they are found next to the other libraries.
-  "$(pkg-config --variable=gdk_pixbuf_query_loaders gdk-pixbuf-2.0)" "$app"/usr/lib/libpixbufloader*svg.so \
-    | sed "s|\"$app/usr/lib/|\"|" > "$app/usr/lib/loaders.cache"
-
-  ldd "$app"/usr/bin/* "$app"/usr/lib/*.so | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u |
+  ldd "$app"/usr/bin/* | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u |
     while read -r lib; do
       if [[ "$(basename "$lib")" =~ $from_host ]]; then continue; fi
       cp -L "$lib" "$app/usr/lib/"
@@ -124,12 +119,6 @@ pack_appimage() {
   chmod 755 "$app"/usr/lib/*.so*
   for lib in "$app"/usr/lib/*.so*; do patchelf --set-rpath "\$ORIGIN" "$lib"; done
   for program in "$app"/usr/bin/*; do patchelf --set-rpath "\$ORIGIN/../lib" "$program"; done
-
-  mkdir -p "$app/usr/share/glib-2.0/schemas" "$app/usr/share/icons"
-  cp /usr/share/glib-2.0/schemas/org.gtk.gtk4.*.xml "$app/usr/share/glib-2.0/schemas/"
-  glib-compile-schemas "$app/usr/share/glib-2.0/schemas"
-  cp -a /usr/share/icons/Adwaita "$app/usr/share/icons/"
-  copy_licence /usr/share/icons/Adwaita/index.theme "$app"
 
   if ! echo "$appimage_runtime_sha256  $runtime" | sha256sum --check --status 2>/dev/null; then
     curl -fsSL --retry 3 -o "$runtime" "$appimage_runtime"
@@ -160,8 +149,8 @@ pack_flatpak() {
   cat > "$app/metadata" <<METADATA
 [Application]
 name=$app_id
-runtime=org.gnome.Platform/x86_64/$gnome_runtime
-sdk=org.gnome.Sdk/x86_64/$gnome_runtime
+runtime=org.freedesktop.Platform/x86_64/$flatpak_runtime
+sdk=org.freedesktop.Sdk/x86_64/$flatpak_runtime
 METADATA
   cp -a "$stage/." "$app/files/"
   # The name, icon and description that software centres show.

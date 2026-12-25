@@ -11,7 +11,7 @@ use anyhow::Result;
 use cs2_cli::{briefing, habits};
 use gtk::{cairo, glib};
 
-use crate::data::{self, EventKind, MapEvent, MapStats, Maps, Side, metric};
+use cs2_view::data::{self, EventKind, MapEvent, MapStats, Maps, Side, metric};
 use crate::ui::{self, boxed_list, date, fmt, map_name, plural};
 use cs2_analysis::trends::Unit;
 use super::ai_panel::{MatchNames, Panel, Text, line, moment_row, paragraph};

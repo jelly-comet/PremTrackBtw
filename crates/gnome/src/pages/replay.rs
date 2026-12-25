@@ -19,7 +19,7 @@ use cs2_cli::explain::{self, Explanation};
 use cs2_cli::maps::Radar;
 use gtk::{cairo, gdk, glib, pango};
 
-use crate::data::{self, ReplayData, ReplayDemo};
+use cs2_view::data::{self, ReplayData, ReplayDemo};
 use crate::pages::ai_panel::{Panel, Text, line, paragraph};
 use crate::{App, background, ui};
 

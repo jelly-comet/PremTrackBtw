@@ -9,7 +9,7 @@ use adw::prelude::*;
 use anyhow::{Context, Result};
 use gtk::glib;
 
-use crate::data::{self, Gear, GearChoice, GearKind, GearSettings, GearUse, GearUses};
+use cs2_view::data::{self, Gear, GearChoice, GearKind, GearSettings, GearUse, GearUses};
 use crate::ui::{self, plural};
 use crate::{App, LocalFuture, background, layout};
 
@@ -443,7 +443,7 @@ pub fn match_section(app: &Rc<App>, match_id: i64, steamid: u64) -> gtk::Widget 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::MatchGear;
+    use cs2_view::data::MatchGear;
 
     #[test]
     fn numbers_are_read_with_a_point_or_a_comma() {

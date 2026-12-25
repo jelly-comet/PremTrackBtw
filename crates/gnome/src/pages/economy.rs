@@ -10,7 +10,7 @@ use cs2_analysis::replay::Side;
 use cs2_analysis::trends::Unit;
 use cs2_cli::skills::Baseline;
 
-use crate::data::{self, EconomyMatch};
+use cs2_view::data::{self, EconomyMatch};
 use crate::ui::{self, date, fmt, map_name, plural};
 use crate::{App, LocalFuture, background};
 

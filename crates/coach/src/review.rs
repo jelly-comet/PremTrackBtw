@@ -47,7 +47,7 @@ pub struct Focus {
     pub rounds: Vec<i32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Rewatch {
     pub round: i32,
     /// Time into the round, as `m:ss`.

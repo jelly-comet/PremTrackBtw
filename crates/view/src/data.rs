@@ -1,5 +1,5 @@
 //! Everything the pages show, read from the match database on a worker
-//! thread. Nothing here touches GTK, so it can all be sent between threads.
+//! thread. Nothing here touches a toolkit, so it can all be sent between threads.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -175,7 +175,7 @@ pub enum ReviewState {
 /// share their saved reviews; unless the player has matches of other modes,
 /// which the app leaves out of the comparison (`review::facts` then saves
 /// the review apart).
-fn review_facts(
+pub fn review_facts(
     store: &Store,
     match_id: i64,
     steamid: u64,
@@ -240,7 +240,7 @@ pub fn write_review(
     })
 }
 
-/// What a panel of the coach's has to show (see `pages::ai_panel`).
+/// What a panel for a text a model writes has to show.
 pub enum TextState<T> {
     NoEngine(String),
     /// None written yet; the engine would write it.
@@ -254,8 +254,9 @@ pub type WriteText<T> =
     dyn Fn(&Store, &cs2_cli::review::Engine, &mut dyn FnMut(&str)) -> Result<cs2_cli::texts::Written<T>> + Send + Sync;
 pub type Since = dyn Fn(&Store, i64) -> Result<usize> + Send + Sync;
 
-pub fn text_state<T>(db: &Path, read: &ReadText<T>, since: Option<&Since>) -> Result<TextState<T>> {
-    let engine = match engine_or_why(None) {
+/// `model`: as [`review_engine`] takes it.
+pub fn text_state<T>(db: &Path, model: Option<&str>, read: &ReadText<T>, since: Option<&Since>) -> Result<TextState<T>> {
+    let engine = match engine_or_why(model) {
         Ok(engine) => engine,
         Err(why) => return Ok(TextState::NoEngine(why)),
     };
@@ -367,7 +368,6 @@ fn replay_demo(db: &Path, match_id: i64) -> Result<ReplayDemo> {
 }
 
 /// Read round `round` of a stored match from its demo.
-#[cfg(test)]
 pub fn replay(db: &Path, match_id: i64, round: i32) -> Result<ReplayData> {
     replay_demo(db, match_id)?.round(round)
 }
@@ -806,6 +806,11 @@ pub fn stored_match(db: &Path, id: i64) -> Result<(StoredMatch, Option<cs2_analy
     Ok((m, store.timeline(id)?))
 }
 
+/// Whether no match is saved. Asking doesn't create the database.
+pub fn is_empty(db: &Path) -> Result<bool> {
+    Ok(!db.exists() || Store::open(db)?.match_count()? == 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -911,5 +916,16 @@ mod tests {
         assert_eq!(seen, [(3, true, 0, 0), (1, false, 2, 2), (2, false, 1, 0), (4, false, 0, 0)]);
         assert_eq!(uses[1].played.values.key("win_rate"), Some(100.0));
         assert_eq!(uses[0].played.values.key("win_rate"), None);
+    }
+
+    #[test]
+    fn a_database_without_matches_is_empty() -> Result<()> {
+        let db = std::env::temp_dir().join(format!("prem-track-setup-{}.db", std::process::id()));
+        assert!(is_empty(&db)?, "none yet");
+        assert!(!db.exists(), "asking doesn't create it");
+        drop(Store::open(&db)?);
+        assert!(is_empty(&db)?, "created, but nothing saved");
+        std::fs::remove_file(db)?;
+        Ok(())
     }
 }
