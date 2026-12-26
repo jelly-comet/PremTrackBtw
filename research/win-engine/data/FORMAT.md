@@ -52,6 +52,9 @@ For places where nobody stands, `maps.py` gives `Map(game, name, maps_folder, me
 - **No future leaks in the `f_`, `p`, `los`, `walk` and `ctrl` arrays**: each row uses only that moment. The `r_` arrays hold the result, `r_reason`, `r_site`, `r_plant_tick` and `r_end_tick`: never use those as inputs.
 - `s` lists every smoke of the round: use only rows whose start tick has passed (`load.py` `smokes_up`), and never the end tick, which is cut at the round's end.
 - A clear line means nothing solid or smoky between the eyes of one and the head or chest of the other. It says nothing about where they look; use `yaw`.
+- Every kept round has five players a side, but in ordinary matches one can be gone (all zeros) from the first moment: about 1 round in 400.
+- Scores are -1 when the recording starts partway through a match.
+- `chimera-cs2` names no events. `hltv block N` is a guess from gaps in HLTV's match numbers, and `unknown` means a file without a number. Files that repeat a CAC 2026 match are left out, so that event can be held out whole.
 - Split by `event`, never by round or moment. Resample whole `series` for ranges.
 - `los` and `walk` show all ten players. Advice to a player may only use what that player's team knew.
 
