@@ -1586,6 +1586,7 @@ dependencies = [
 name = "cs2-engine"
 version = "0.2.1"
 dependencies = [
+ "awpy",
  "serde",
  "serde_json",
 ]

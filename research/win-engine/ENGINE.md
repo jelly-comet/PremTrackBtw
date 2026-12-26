@@ -9,7 +9,26 @@ let plain = engine.t_chance_without_positions(&snapshot); // the comparison vers
 cs2_engine::VERSION                               // changes with every model
 ```
 
-**Until the first trained model is in, both calls return the app's formula** (`VERSION` is `0-formula`). The signatures will stay.
+The signatures stay; `VERSION` changes with every model.
+
+To score snapshots from anywhere, one JSON object per line in and one per line out, in the same order:
+
+```
+cargo build --release -p cs2-engine --example score
+target/release/examples/score < snapshots.jsonl     # {"full": 0.61, "no_positions": 0.58}
+```
+
+## How good it is
+Version `1-csgo`, trained on 983 pro CS:GO matches without PGL Major Stockholm 2021. Development matches (the trial's 174 held-out ones, opened long ago), log loss, lower is better:
+
+| | All moments | 5v5, bomb not down | AUC in 5v5 |
+| --- | --- | --- | --- |
+| App's formula | 0.5153 | 0.6910 | 0.500 |
+| Trial engine | 0.4495 | 0.5924 | 0.721 |
+| This engine without positions | 0.4515 | 0.5945 | 0.715 |
+| **This engine** | **0.4460** | **0.5902** | **0.723** |
+
+Positions gain 0.0055 (95% range 0.0038 to 0.0072); the target is 0.010. It has not seen CS2 yet, so on CS2 demos it is untested.
 
 ## What goes in
 `Snapshot`, in `crates/engine/src/snapshot.rs`. As JSON:
@@ -37,4 +56,7 @@ cs2_engine::VERSION                               // changes with every model
 - It scores a moment on its own. It does not smooth over time, know the score, or know who plays.
 - It sees all ten players, which no player in the round did.
 - When one side is dead and the bomb is not down, it returns 0 or 1. After the round is decided, do not ask it.
-- Any map name is accepted; on a map it was not trained on, it uses what does not depend on the map.
+- Any map name is accepted. On a map it was not trained on, `t_chance` gives the same as without positions. It knows Ancient, Dust II, Inferno, Mirage, Nuke, Overpass, Train and Vertigo.
+
+## Where it comes from
+`train/` prepares the matches and trains the models; each script says how to run it. The numbers a model takes are worked out in `crates/engine/src/features.rs`, in training and in the app alike. The matches are ESTA (github.com/pnxenopoulos/esta, CC BY-SA 4.0). The walking times and sight lines come from the CS2 navigation and map meshes in github.com/pnxenopoulos/awpy-data.
