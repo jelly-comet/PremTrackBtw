@@ -34,7 +34,7 @@ All models are fitted on other events than the ones scored.
 ## Events
 - Sealed, never opened here: PGL Major Stockholm 2021 and whatever the sealed scoring thread adds.
 - Tuning: the trial's training events, each scored by models fitted on the other tuning events.
-- Check: the trial's stop and test events (IEM Fall 2021 Europe, BLAST Premier Fall 2021, IEM Katowice 2022, DreamHack Masters Spring 2021 among them). Run once per frozen version, and every run is logged.
+- Check: the trial's stop and test events (IEM Fall 2021 Europe, BLAST Premier Fall 2021, IEM Katowice 2022, DreamHack Masters Spring 2021, PGL Major Antwerp 2022, IEM Summer 2021, V4 Future Sports 2021, Funspark ULTI Europe 2020; 519 maps). Run once per frozen version, and every run is logged.
 - Final: the sealed matches, run once by the thread that holds them.
 
 ## Pass mark
@@ -55,3 +55,4 @@ Below 3 points with a range above zero is reported as "a real but small link" an
 T and CT; 5v5 against later; within the same team, side and half; windows with no death; by kind of move (stay, towards a site, towards a teammate, towards or away from the last seen enemy).
 
 ## Log
+- 26 Dec, before any result: spelled out the names of the check events. The rule was already fixed; the trial had not named its four stop events.

@@ -5,13 +5,18 @@
 LIST holds paths such as lan/<id>.json.xz. The competition name is the only thing read
 before a match is accepted: a sealed match is deleted there and then, unparsed.
 """
-import lzma, os, re, sys, urllib.request
+import lzma
+import os
+import re
+import sys
+import urllib.request
 from multiprocessing import Pool
 import numpy as np
 import orjson
 
 URL = "https://raw.githubusercontent.com/pnxenopoulos/esta/main/data/"
-SEALED = re.compile(r"PGL|Stockholm", re.I)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sealed"))
+from sealed import is_sealed
 STEP = 2  # ESTA has two frames a second; keep one
 # columns of S, per player
 COLS = ["alive", "x", "y", "z", "yaw", "hp", "armor", "helmet", "eq", "util", "kit", "bomb",
@@ -83,6 +88,8 @@ def parse(d):
 
 def one(args):
     path, raw_dir, out = args
+    if is_sealed(path):
+        return "sealed"
     name = os.path.basename(path)[:-8]
     o = f"{out}/{name}.npz"
     if os.path.exists(o):
@@ -100,7 +107,7 @@ def one(args):
                         raise
         raw = lzma.decompress(open(f, "rb").read())
         comp = competition(raw)
-        if comp is None or SEALED.search(comp):
+        if comp is None or is_sealed(path, event=comp):
             os.remove(f)
             return "sealed" if comp else "no competition name"
         d = orjson.loads(raw)
