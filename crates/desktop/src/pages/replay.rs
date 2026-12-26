@@ -2,7 +2,8 @@
 //! position and view, shots, grenades, smokes, fires, kills and the bomb,
 //! with play, pause and a timeline. Opened from a match page, or at a moment
 //! a review points at. It can copy console commands that play the same moment
-//! in CS2. "Explain" has the model on this computer tell what happened in the
+//! in CS2. A bar beside the map and a graph over the timeline show each
+//! side's chance to win the round, with the moment it was lost. "Explain" has the model on this computer tell what happened in the
 //! round and what decided it, under the map.
 
 use std::cell::Cell;
@@ -12,6 +13,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use cs2_analysis::replay::{self, BombAction, GrenadeKind, Replay, Side, State as Now};
+use cs2_analysis::win::{self, Curve};
 use cs2_cli::deaths::parse_clock;
 use cs2_cli::explain::{self, Explanation};
 use cs2_cli::maps::Radar;
@@ -44,6 +46,9 @@ const POP_SECONDS: f64 = 0.4;
 /// Jump this far with the arrow keys, in seconds.
 const STEP_SECONDS: f64 = 5.0;
 const MAX_ZOOM: f32 = 8.0;
+/// How wide the win-chance bar is, and how high its graph over the timeline.
+const BAR_WIDTH: f32 = 40.0;
+const GRAPH_HEIGHT: f32 = 48.0;
 /// The explanation scrolls beyond this height, leaving room for the map.
 const EXPLANATION_HEIGHT: Pixels = px(320.);
 
@@ -63,6 +68,20 @@ struct Round {
     level: Level,
     /// Who is drawn larger.
     focus: Option<u8>,
+    /// Each side's chance to win through the round.
+    curve: Curve,
+}
+
+impl Round {
+    /// The side whose win chance rises upwards: the reviewed player's.
+    fn ours(&self) -> Side {
+        self.focus.map_or(Side::T, |i| self.replay.players[usize::from(i)].side)
+    }
+
+    /// The T side's chance as our side's.
+    fn our_chance(&self, t: f64) -> f64 {
+        if self.ours() == Side::T { t } else { 1.0 - t }
+    }
 }
 
 /// What of a round is on screen.
@@ -212,7 +231,9 @@ impl ReplayPage {
                 let tick = f64::from(data.replay.tick_at(parse_clock(time).unwrap_or(0.0)));
                 self.view = View { tick, lower: false, zoom: 1.0, center: (size / 2.0, size / 2.0) };
                 let focus = data.replay.player_index(self.watch.steamid);
-                self.round = Some(Rc::new(Round { demo: data.demo, replay: data.replay, radar: data.radar, level: opened.level.clone(), focus }));
+                let curve = Curve::of(&data.replay, win::engine());
+                self.round =
+                    Some(Rc::new(Round { demo: data.demo, replay: data.replay, radar: data.radar, level: opened.level.clone(), focus, curve }));
                 self.follow_level();
             }
             Err(e) => self.error = Some(format!("{e:#}").into()),
@@ -485,8 +506,8 @@ impl ReplayPage {
         div()
             .id("map")
             .flex_1()
-            .min_h_0()
-            .w_full()
+            .min_w_0()
+            .h_full()
             .overflow_hidden()
             .role(Role::Image)
             .aria_label("Top-down replay of the round")
@@ -507,6 +528,69 @@ impl ReplayPage {
                 }),
             )
             .on_scroll(cx.listener(|page, event, _, cx| page.zoom(event, cx)))
+    }
+
+    /// The win chance now, as a bar filled from the bottom with our side's.
+    fn chance_bar(&self, round: &Rc<Round>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let ours = round.our_chance(round.curve.at(self.view.tick));
+        let (side, other) = (round.ours(), round.ours().other());
+        let label = |side: Side, chance: f64| {
+            div().text_xs().font_semibold().font_features(ui::tnum()).text_color(rgb(side_color(side))).child(format!("{:.0}%", 100.0 * chance))
+        };
+        let shown = (100.0 * ours).round() / 100.0;
+        let bar = canvas(
+            |_, _, _| {},
+            move |area, _, window, _| {
+                window.paint_quad(fill(area, rgb(side_color(other))).corner_radii(px(4.)));
+                let top = area.bottom() - area.size.height * ours as f32;
+                let filled = Bounds::from_corners(point(area.left(), top), area.bottom_right());
+                window.paint_quad(fill(filled, rgb(side_color(side))).corner_radii(px(4.)));
+                let even = Bounds::new(point(area.left(), area.center().y - px(1.)), size(area.size.width, px(2.)));
+                window.paint_quad(fill(even, black().opacity(0.6)));
+            },
+        );
+        v_flex()
+            .id("win-chance")
+            .w(px(BAR_WIDTH))
+            .flex_none()
+            .py_2()
+            .gap_1()
+            .items_center()
+            .role(Role::Image)
+            .aria_label(format!("Win chance: {} {:.0}%, {} {:.0}%", side.short(), 100.0 * shown, other.short(), 100.0 * (1.0 - shown)))
+            .tooltip(ui::tooltip(format!("Each side's chance to win the round from here. It goes by {}.", win::engine().basis())))
+            .text_color(cx.theme().foreground)
+            .child(label(other, 1.0 - shown))
+            .child(bar.w(px(16.)).flex_1())
+            .child(label(side, shown))
+    }
+
+    /// Where the round was lost, which jumps there.
+    fn lost(&self, round: &Rc<Round>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (r, lost) = (&round.replay, round.curve.lost?);
+        let when = r.clock_at(f64::from(lost.tick));
+        let name = |i: u8| r.players[usize::from(i)].name.chars().take(16).collect::<String>();
+        let what = win::what_happened(r, &lost, name);
+        let what = if what.is_empty() { String::new() } else { format!(": {what}") };
+        let fell = format!("from {:.0}% to {:.0}%", 100.0 * lost.before, 100.0 * lost.after);
+        let (side, about) = match lost.had_even {
+            true => (format!("{} lost the round at {when}", lost.side.short()), "After this they never had an even chance again. Click to watch it."),
+            false => (format!("{} never had an even chance; their biggest fall was at {when}", lost.side.short()), "Click to watch it."),
+        };
+        let line = h_flex()
+            .px_4()
+            .py_1()
+            .gap_2()
+            .text_sm()
+            .child(Icon::new(Lucide::Zap).small().text_color(rgb(side_color(lost.side))))
+            .child(div().min_w_0().child(format!("{side}, {fell}{what}")));
+        // A little before it, to see it come.
+        let to = f64::from(lost.from) - f64::from(r.tickrate);
+        let line = ui::clickable("lost", line, cx).tooltip(ui::tooltip(about)).on_click(cx.listener(move |page, _, window, cx| {
+            page.seek(to, cx);
+            page.focus.focus(window, cx);
+        }));
+        Some(ui::keyboard(line, cx))
     }
 
     /// Hears of the pointer in the whole window: an element's own handlers stop
@@ -557,12 +641,41 @@ impl ReplayPage {
         let deaths: Vec<(f32, bool)> =
             r.kills.iter().map(|k| ((r.seconds_at(f64::from(k.tick)) / length) as f32, Some(k.victim) == round.focus)).collect();
         let bounds = self.timeline.clone();
+        let share = move |r: &Replay, tick: i32| (r.seconds_at(f64::from(tick)) / length) as f32;
+        let graph: Vec<(f32, f32)> = round.curve.points.iter().map(|&(tick, t)| (share(r, tick), round.our_chance(t) as f32)).collect();
+        let lost = round.curve.lost.map(|l| (share(r, l.tick), round.our_chance(round.curve.at(f64::from(l.tick))) as f32, l.side));
+        let (ours, theirs) = (round.ours(), round.ours().other());
         let (track, filled, mine, other) = (cx.theme().secondary, cx.theme().foreground, cx.theme().red, cx.theme().muted_foreground);
         let timeline = canvas(
             move |area, _, _| bounds.set(area),
             move |area, _, window, _| {
-                let middle = area.origin.y + px(10.);
+                let middle = area.origin.y + px(GRAPH_HEIGHT + 14.);
                 let at = |share: f32| area.origin.x + area.size.width * share.clamp(0.0, 1.0);
+                // The graph: our side's share from below, the other's from above.
+                let y = |chance: f32| area.top() + px(4. + (GRAPH_HEIGHT - 4.) * (1.0 - chance));
+                let line: Vec<_> = graph.iter().map(|&(share, chance)| point(at(share), y(chance))).collect();
+                if let (Some(first), Some(last)) = (line.first(), line.last()) {
+                    for (edge, side) in [(y(0.0), ours), (y(1.0), theirs)] {
+                        let mut path = PathBuilder::fill();
+                        path.move_to(point(first.x, edge));
+                        for p in &line {
+                            path.line_to(*p);
+                        }
+                        path.line_to(point(last.x, edge));
+                        path.close();
+                        if let Ok(path) = path.build() {
+                            window.paint_path(path, Hsla::from(rgb(side_color(side))).opacity(0.35));
+                        }
+                    }
+                }
+                chart::line(window, &[point(area.left(), y(0.5)), point(area.right(), y(0.5))], 1.0, other.opacity(0.5), Some([3.0, 3.0]));
+                chart::line(window, &line, 1.5, filled, None);
+                if let Some((share, chance, side)) = lost {
+                    chart::line(window, &[point(at(share), y(1.0)), point(at(share), y(0.0))], 1.5, mine, None);
+                    chart::dot(window, point(at(share), y(chance)), 5.0, rgb(side_color(side)).into(), None);
+                    chart::dot(window, point(at(share), y(chance)), 5.0, mine, Some(1.5));
+                }
+                chart::line(window, &[point(at(done), y(1.0)), point(at(done), middle)], 1.0, filled, None);
                 let bar = |to: Pixels| Bounds::from_corners(point(area.left(), middle - px(2.)), point(to, middle + px(2.)));
                 window.paint_quad(fill(bar(area.right()), track).corner_radii(px(2.)));
                 window.paint_quad(fill(bar(at(done)), filled).corner_radii(px(2.)));
@@ -578,11 +691,14 @@ impl ReplayPage {
         let timeline = div()
             .id("timeline")
             .flex_1()
-            .h(px(28.))
+            .h(px(GRAPH_HEIGHT + 32.))
             .cursor_pointer()
             .role(Role::Slider)
             .aria_label("Where the replay is in the round")
-            .tooltip(ui::tooltip("Deaths are marked, yours in red"))
+            .tooltip(ui::tooltip(format!(
+                "Win chance through the round, {} from below. The red line is where it was lost. Deaths are marked, yours in red.",
+                round.ours().short()
+            )))
             .child(timeline)
             .on_mouse_down(
                 MouseButton::Left,
@@ -610,7 +726,9 @@ impl Render for ReplayPage {
             (_, Some(round), _) => {
                 let round = round.clone();
                 let controls = self.controls(&round, cx);
-                v_flex().flex_1().min_h_0().child(self.map(round, cx)).child(controls)
+                let (bar, lost) = (self.chance_bar(&round, cx), self.lost(&round, cx));
+                let map = h_flex().flex_1().min_h_0().w_full().items_stretch().child(bar).child(self.map(round, cx));
+                v_flex().flex_1().min_h_0().child(map).child(controls).children(lost.map(|lost| div().pb_2().child(lost)))
             }
             _ => v_flex().flex_1().items_center().justify_center().gap_3().child(div().h(px(40.)).child(ui::spinner_page())).child(ui::dim("Loading the demo…", cx)),
         };

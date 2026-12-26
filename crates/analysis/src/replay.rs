@@ -196,6 +196,9 @@ pub struct Replay {
     /// live until a few seconds after it is decided.
     pub first_tick: i32,
     pub last_tick: i32,
+    /// When the round was decided, and who won it, if the demo says.
+    pub end_tick: i32,
+    pub winner: Option<Side>,
     pub players: Vec<Player>,
     /// In tick order, every [`TICK_STEP`] ticks.
     pub frames: Vec<Frame>,
@@ -304,10 +307,15 @@ fn side(name: Option<&str>) -> Option<Side> {
     }
 }
 
+/// Round `number`, from 1, not counting a knife round.
+fn numbered(rounds: &[Round], number: i32) -> Option<&Round> {
+    rounds.iter().filter(|r| !r.is_knife_round).nth(usize::try_from(number).ok()?.checked_sub(1)?)
+}
+
 /// The ticks of round `number` (from 1, not counting a knife round) to show:
 /// from freeze time ending until a few seconds after the round is decided.
 fn window(rounds: &[Round], number: i32, tickrate: f32) -> Option<(i32, i32)> {
-    let r = rounds.iter().filter(|r| !r.is_knife_round).nth(usize::try_from(number).ok()?.checked_sub(1)?)?;
+    let r = numbered(rounds, number)?;
     let live = crate::timeline::live_tick(r);
     let after = (AFTER_END_SECONDS * tickrate) as i32;
     let last = r.official_end_tick.unwrap_or(r.end_tick).min(r.end_tick + after).max(live);
@@ -444,7 +452,7 @@ impl Demo {
     pub fn round(&self, round: i32) -> Result<Replay> {
         let Demo { map, tickrate, rounds, timers, events, thrown, positions, .. } = self;
         let tickrate = *tickrate;
-        let Some((first_tick, last_tick)) = window(rounds, round, tickrate) else {
+        let (Some((first_tick, last_tick)), Some(played)) = (window(rounds, round, tickrate), numbered(rounds, round)) else {
             bail!("the demo has no round {round}");
         };
         let in_window = |tick: i32| tick >= first_tick && tick <= last_tick;
@@ -539,6 +547,8 @@ impl Demo {
             timers: *timers,
             first_tick,
             last_tick,
+            end_tick: played.end_tick,
+            winner: side(Some(&played.winner_side)),
             players,
             frames,
             shots,
@@ -600,6 +610,8 @@ mod tests {
             timers: Timers::default(),
             first_tick: 100,
             last_tick: 200,
+            end_tick: 180,
+            winner: None,
             players: vec![],
             frames,
             shots: vec![],
