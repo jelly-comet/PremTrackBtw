@@ -4,13 +4,16 @@
 //!     cargo run --release -p cs2-analysis --example win -- match.dem 11
 //!     cargo run --release -p cs2-analysis --example win -- --json < rounds.json > curves.json
 //!
-//! With `--json`, reads `[Round]` as below and writes, for each round and
-//! engine, the curve and where the round was lost.
+//! With `STATES=file.jsonl`, also writes a state every 2 s with the result, in
+//! the format `crates/engine` takes. With `--json`, reads `[Round]` as below
+//! and writes, for each round and engine, the curve and where the round was
+//! lost.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::Path;
 
-use cs2_analysis::replay::{Bomb, BombAction, Demo, Frame, Kill, Player, Replay, Side, State, Timers};
+use cs2_analysis::replay::{Bomb, BombAction, Demo, Frame, Gear, Kill, Player, Replay, Side, State, Timers};
 use cs2_analysis::win::{self, Curve, Engine, Formula};
 use serde::{Deserialize, Serialize};
 
@@ -85,7 +88,7 @@ fn out(replay: &Replay, engine: &dyn Engine) -> Out {
 
 fn replay(r: &Round) -> Replay {
     let side = |s: &str| Side::from_short(s).expect("T or CT");
-    let state = |&(player, x, y, z, yaw, health): &(u8, f32, f32, f32, f32, i32)| State { player, x, y, z, yaw, health, blinded: false, weapon: None };
+    let state = |&(player, x, y, z, yaw, health): &(u8, f32, f32, f32, f32, i32)| State { player, x, y, z, yaw, health, blinded: false, weapon: None, gear: Gear::default() };
     Replay {
         map: r.map.clone(),
         tickrate: r.tickrate,
@@ -110,7 +113,7 @@ fn replay(r: &Round) -> Replay {
         bomb: r
             .bomb
             .iter()
-            .map(|(tick, what)| Bomb { tick: *tick, action: if what == "defuse" { BombAction::Defused } else { BombAction::Planted }, x: 0.0, y: 0.0 })
+            .map(|(tick, what)| Bomb { tick: *tick, action: if what == "defuse" { BombAction::Defused } else { BombAction::Planted }, x: 0.0, y: 0.0, z: 0.0 })
             .collect(),
     }
 }
@@ -132,6 +135,10 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let demo = Demo::open(Path::new(&first))?;
+    // Both engines on every state of the demo, to compare them.
+    let mut error = [0.0; 2];
+    let mut states = 0;
+    let mut states_to = std::env::var_os("STATES").map(std::fs::File::create).transpose()?;
     let rounds = match args.next() {
         Some(round) => vec![round.parse()?],
         None => (1..=demo.rounds() as i32).collect(),
@@ -139,11 +146,25 @@ fn main() -> anyhow::Result<()> {
     for number in rounds {
         let r = demo.round(number)?;
         let o = out(&r, win::engine());
+        for tick in (r.first_tick..r.end_tick.min(r.last_tick)).step_by(2 * r.tickrate as usize) {
+            for (error, engine) in error.iter_mut().zip([&Formula as &dyn Engine, win::engine()]) {
+                let t = engine.t_chance(&r, tick).clamp(1e-4, 1.0 - 1e-4);
+                *error -= if r.winner == Some(Side::T) { t.ln() } else { (1.0 - t).ln() };
+            }
+            states += 1;
+            // For a closer look elsewhere: the states with their result.
+            if let (Some(file), Some(now)) = (&mut states_to, win::snapshot(&r, tick)) {
+                let line = serde_json::json!({ "round": number, "t_won": r.winner == Some(Side::T), "formula": Formula.t_chance(&r, tick), "snapshot": now });
+                writeln!(file, "{line}")?;
+            }
+        }
         let swing: Vec<String> = o.points.chunk_by(|a, b| a.1 == b.1).map(|p| format!("{:.0}s {:.0}%", p[0].0, 100.0 * p[0].1)).collect();
         println!("round {number}, won by {}: T {}", r.winner.map_or("?", Side::short), swing.join(", "));
         if let Some(l) = o.lost {
             println!("  {} lost it at {:.1} s, {:.0}% to {:.0}%{}: {}", l.side, l.at, 100.0 * l.before, 100.0 * l.after, if l.had_even { "" } else { " (never even)" }, l.what);
         }
     }
+    let [formula, shown] = error.map(|e| e / f64::from(states.max(1)));
+    println!("log loss over {states} states: {formula:.3} the formula, {shown:.3} the app's engine");
     Ok(())
 }

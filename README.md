@@ -55,7 +55,9 @@ economy, each compared with your own average.
 ### Watch any round as a 2D replay
 
 Everyone's position, view and health, with shots, grenades, smokes, kills and
-the bomb. It copies a console command that opens the same moment in CS2.
+the bomb. A bar shows each side's chance to win the round as it goes, and the
+timeline marks the moment it was lost. It copies a console command that opens
+the same moment in CS2.
 
 ![The 2D replay of a round on Mirage](docs/screenshots/replay.webp)
 
@@ -235,6 +237,11 @@ the button then copies `spec_player "<you>"`, to paste once the demo plays, so
 you watch the same moment through your own eyes. **Explain** has the model
 tell what happened in the round, under the map; clicking the turning point or
 a piece of advice jumps to it.
+
+The bar beside the map is each side's chance to win from there, yours at the
+bottom, and the graph over the timeline is that chance through the round. The
+round counts as lost at the biggest fall after the losing side last had an even
+chance; clicking the line under the timeline plays it.
 Radar images come from awpy-data (`images.zip`, ~3 MB) and are downloaded the
 first time you open a replay, by Sync, or with `prem-track-btw maps update`.
 

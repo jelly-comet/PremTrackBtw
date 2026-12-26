@@ -5,8 +5,12 @@
 //! number itself is here, so another engine only has to answer
 //! [`Engine::t_chance`], and [`engine`] has to return it.
 
+use std::sync::LazyLock;
+
+use cs2_engine::Snapshot;
+
 use crate::impact::t_win_probability;
-use crate::replay::{BombAction, Replay, Side};
+use crate::replay::{BombAction, Frame, Replay, Side};
 
 /// Something that says how likely the T side is to win from a moment on.
 pub trait Engine: Send + Sync {
@@ -20,7 +24,74 @@ pub trait Engine: Send + Sync {
 
 /// The engine the app shows.
 pub fn engine() -> &'static dyn Engine {
-    &Formula
+    static TRAINED: LazyLock<Trained> = LazyLock::new(|| Trained(cs2_engine::Engine::load()));
+    &*TRAINED
+}
+
+/// The frame shown at `tick`.
+fn frame(replay: &Replay, tick: i32) -> Option<&Frame> {
+    replay.frames.get(replay.frames.partition_point(|f| f.tick <= tick).saturating_sub(1))
+}
+
+/// The engine trained on professional matches, in `crates/engine`.
+struct Trained(cs2_engine::Engine);
+
+impl Engine for Trained {
+    fn basis(&self) -> &str {
+        "health, gear, the clock, the bomb and where everyone is, learned from professional CS:GO rounds"
+    }
+
+    fn t_chance(&self, replay: &Replay, tick: i32) -> f64 {
+        snapshot(replay, tick).map_or(0.5, |now| self.0.t_chance(&now).into())
+    }
+}
+
+/// The round at `tick`, as the trained engine takes it.
+pub fn snapshot(replay: &Replay, tick: i32) -> Option<Snapshot> {
+    let now = frame(replay, tick)?;
+    let up = |areas: &[crate::replay::Area]| areas.iter().filter(|a| a.start <= tick && tick <= a.end).map(|a| [a.x, a.y, a.z]).collect();
+    let planted = replay.bomb.iter().find(|b| b.action == BombAction::Planted && b.tick <= tick);
+    let bomb = match planted {
+        Some(b) => cs2_engine::Bomb::Planted { at: [b.x, b.y, b.z], seconds: (tick - b.tick) as f32 / replay.tickrate },
+        None if now.states.iter().any(|s| s.gear.bomb) => cs2_engine::Bomb::Carried,
+        // It lies where the last player to carry it stood then.
+        None => {
+            let before = replay.frames[..replay.frames.partition_point(|f| f.tick <= tick)].iter().rev();
+            let last = before.flat_map(|f| &f.states).find(|s| s.gear.bomb);
+            last.map_or(cs2_engine::Bomb::Carried, |s| cs2_engine::Bomb::Dropped { at: [s.x, s.y, s.z] })
+        }
+    };
+    let players = now.states.iter().map(|s| cs2_engine::Player {
+        side: match replay.players[usize::from(s.player)].side {
+            Side::T => cs2_engine::Side::T,
+            Side::Ct => cs2_engine::Side::Ct,
+        },
+        health: s.health as f32,
+        armor: s.gear.armor.into(),
+        helmet: s.gear.helmet,
+        kit: s.gear.kit,
+        equipment: s.gear.equipment.into(),
+        primary: s.gear.primary,
+        smoke: s.gear.smokes,
+        flash: s.gear.flashes,
+        he: s.gear.hes,
+        fire: s.gear.fires,
+        bomb: s.gear.bomb,
+        blinded: s.blinded,
+        scoped: s.gear.scoped,
+        defusing: s.gear.defusing,
+        at: [s.x, s.y, s.z],
+        yaw: s.yaw,
+        velocity: s.gear.velocity,
+    });
+    Some(Snapshot {
+        map: replay.map.clone(),
+        seconds: (tick - replay.live_tick) as f32 / replay.tickrate,
+        bomb,
+        smokes: up(&replay.smokes),
+        fires: up(&replay.fires),
+        players: players.collect(),
+    })
 }
 
 /// The formula behind the impact rating: only who is alive and the bomb.
@@ -32,8 +103,7 @@ impl Engine for Formula {
     }
 
     fn t_chance(&self, replay: &Replay, tick: i32) -> f64 {
-        let i = replay.frames.partition_point(|f| f.tick <= tick);
-        let Some(frame) = replay.frames.get(i.saturating_sub(1)) else { return 0.5 };
+        let Some(frame) = frame(replay, tick) else { return 0.5 };
         let alive = |side: Side| frame.states.iter().filter(|s| replay.players[usize::from(s.player)].side == side).count() as u32;
         let planted = replay.bomb.iter().any(|b| b.action == BombAction::Planted && b.tick <= tick);
         t_win_probability(alive(Side::T), alive(Side::Ct), planted)
@@ -174,7 +244,7 @@ mod tests {
     /// (0 and 1 are T, 2 and 3 CT) at second.
     fn replay(winner: Side, deaths: &[(u8, i32)], plant: Option<i32>) -> Replay {
         let players = (0..4u8).map(|i| Player { steamid: u64::from(i) + 1, name: format!("p{i}"), side: if i < 2 { Side::T } else { Side::Ct } });
-        let state = |player: u8| State { player, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, health: 100, blinded: false, weapon: None };
+        let state = |player: u8| State { player, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, health: 100, blinded: false, weapon: None, gear: Default::default() };
         let frames = (0..=43 * 32).map(|i| {
             let tick = i * 2;
             let alive = (0..4).filter(|p| !deaths.iter().any(|(who, at)| who == p && tick >= at * 64));
@@ -207,7 +277,7 @@ mod tests {
             grenades: vec![],
             smokes: vec![],
             fires: vec![],
-            bomb: plant.map(|at| Bomb { tick: at * 64, action: BombAction::Planted, x: 0.0, y: 0.0 }).into_iter().collect(),
+            bomb: plant.map(|at| Bomb { tick: at * 64, action: BombAction::Planted, x: 0.0, y: 0.0, z: 0.0 }).into_iter().collect(),
         }
     }
 
@@ -290,5 +360,25 @@ mod tests {
     fn a_plant_moves_the_formula() {
         let curve = Curve::of(&replay(Side::T, &[], Some(20)), &Formula);
         assert!(curve.at(25.0 * 64.0) > curve.at(10.0 * 64.0));
+    }
+
+    #[test]
+    fn the_trained_engine_sees_the_round_as_it_is_at_the_tick() {
+        let mut r = replay(Side::T, &[(2, 10)], Some(20));
+        // Player 1 carries the bomb and drops it after 5 s, at x 7.
+        for f in &mut r.frames {
+            let carrier = f.states.iter_mut().find(|s| s.player == 1).expect("alive all round");
+            (carrier.x, carrier.gear.bomb) = if f.tick <= 5 * 64 { (7.0, true) } else { (50.0, false) };
+        }
+        r.smokes.push(crate::replay::Area { start: 12 * 64, end: 30 * 64, x: 1.0, y: 2.0, z: 3.0, side: None });
+        let at = |seconds: i32| snapshot(&r, seconds * 64).expect("a frame");
+        assert_eq!(at(3).bomb, cs2_engine::Bomb::Carried);
+        assert_eq!(at(8).bomb, cs2_engine::Bomb::Dropped { at: [7.0, 0.0, 0.0] });
+        assert_eq!(at(25).bomb, cs2_engine::Bomb::Planted { at: [0.0; 3], seconds: 5.0 });
+        assert_eq!((at(8).players.len(), at(11).players.len()), (4, 3));
+        assert_eq!((at(11).smokes.len(), at(12).smokes.len(), at(31).smokes.len()), (0, 1, 0), "only smokes that are up");
+        assert_eq!(at(8).seconds, 8.0);
+        let t = engine().t_chance(&r, 25 * 64);
+        assert!(t > 0.0 && t < 1.0);
     }
 }
