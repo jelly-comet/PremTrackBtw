@@ -120,6 +120,8 @@ const EVEN: f64 = 0.48;
 /// A side below this had as good as lost already: a later fall isn't where
 /// the round went.
 const STILL_IN_IT: f64 = 0.4;
+/// Unless they only slid until then: a fall smaller than this isn't a moment.
+const SMALL_FALL: f64 = 0.15;
 
 /// Where the losing side's chance went.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -187,10 +189,13 @@ fn lost(points: &[(i32, f64)], side: Side, within: i32) -> Option<Lost> {
     let low = |i: usize| {
         (i + 1..points.len()).take_while(|&k| points[k].0 - points[i].0 <= within).min_by(|&a, &b| chance(a).total_cmp(&chance(b)))
     };
-    let falls = (even.unwrap_or(0)..points.len())
-        .filter(|&i| even.is_none() || chance(i) >= STILL_IN_IT)
-        .filter_map(|i| Some((i, low(i)?)));
-    let (mut from, to) = falls.max_by(|a, b| (chance(a.0) - chance(a.1)).total_cmp(&(chance(b.0) - chance(b.1))))?;
+    let fall = |f: &(usize, usize)| chance(f.0) - chance(f.1);
+    let biggest = |least: f64| {
+        let falls = (even.unwrap_or(0)..points.len()).filter(|&i| chance(i) >= least).filter_map(|i| Some((i, low(i)?)));
+        falls.max_by(|a, b| fall(a).total_cmp(&fall(b)))
+    };
+    let in_it = even.and_then(|_| biggest(STILL_IN_IT)).filter(|f| fall(f) >= SMALL_FALL);
+    let (mut from, to) = in_it.or_else(|| biggest(0.0))?;
     // Leave out what came before the fall began.
     while from + 1 < to && chance(from + 1) >= chance(from) {
         from += 1;
@@ -332,6 +337,13 @@ mod tests {
         // Down to 35% and only then lower: the round went at the first fall.
         let curve = Curve::of(&r, &Script(vec![(0, 0.6), (5, 0.35), (15, 0.0)]));
         assert_eq!(curve.lost.map(|l| l.tick), Some(5 * 64));
+    }
+
+    #[test]
+    fn after_a_slow_slide_the_moment_is_the_real_fall() {
+        let r = replay(Side::Ct, &[], None);
+        let curve = Curve::of(&r, &Script(vec![(0, 0.5), (5, 0.42), (10, 0.38), (20, 0.1)]));
+        assert_eq!(curve.lost.map(|l| (l.tick, l.had_even)), Some((20 * 64, true)));
     }
 
     #[test]
