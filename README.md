@@ -711,3 +711,8 @@ release. `packaging/linux/package.sh` packs a local build the same way.
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+The win-chance engine in `crates/engine/model` was trained on other people's
+match data: [ESTA](https://github.com/pnxenopoulos/esta) by Peter Xenopoulos
+and Claudio Silva (CC BY-SA 4.0), CS2CD (CC BY 4.0) and public CS2 demos.
+[ENGINE.md](research/win-engine/ENGINE.md) lists them all.
