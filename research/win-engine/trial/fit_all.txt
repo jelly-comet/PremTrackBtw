@@ -1,0 +1,22 @@
+matches [514, 91, 174] series [354, 69, 127] states 311987 98855 203570 events [12, 4, 4]
+app formula                        ll 0.5153 auc 0.7924 acc 0.7070 ece 0.0297 | 5v5 ll 0.6910 auc 0.5000  [1s]
+68 no positions                       ll 0.4559 auc 0.8544 acc 0.7569 ece 0.0143 | 5v5 ll 0.5959 auc 0.7117  [9s]
+56 +own T shape                       ll 0.4530 auc 0.8575 acc 0.7608 ece 0.0140 | 5v5 ll 0.5929 auc 0.7198  [11s]
+35 no positions N=91                  ll 0.4686 auc 0.8493 acc 0.7543 ece 0.0276 | 5v5 ll 0.6053 auc 0.7054  [16s]
+84 +own CT shape                      ll 0.4559 auc 0.8543 acc 0.7569 ece 0.0141 | 5v5 ll 0.5966 auc 0.7107  [26s]
+49 full N=91                          ll 0.4663 auc 0.8499 acc 0.7521 ece 0.0281 | 5v5 ll 0.6079 auc 0.7063  [27s]
+97 +full positions                    ll 0.4495 auc 0.8587 acc 0.7610 ece 0.0146 | 5v5 ll 0.5924 auc 0.7207  [27s]
+   gain app formula -> no positions [all]: ll 0.0594 (0.0519..0.0669) auc diff 95% 0.0563..0.0668
+   gain app formula -> no positions [5v5]: ll 0.0951 (0.0811..0.1082) auc diff 95% 0.1943..0.2241
+   gain no positions -> +full positions [all]: ll 0.0064 (0.0042..0.0084) auc diff 95% 0.0025..0.0062
+   gain no positions -> +full positions [5v5]: ll 0.0035 (0.0006..0.0065) auc diff 95% 0.0037..0.0149
+   gain no positions N=91 -> full N=91 [all]: ll 0.0023 (-0.0002..0.0047) auc diff 95% -0.0019..0.0035
+   gain no positions N=91 -> full N=91 [5v5]: ll -0.0026 (-0.0073..0.0019) auc diff 95% -0.0074..0.0093
+net no positions                   ll 0.4672 auc 0.8521 acc 0.7428 ece 0.0510 | 5v5 ll 0.6073 auc 0.7077  [49s]
+net positions                      ll 0.4614 auc 0.8548 acc 0.7515 ece 0.0452 | 5v5 ll 0.6023 auc 0.7116  [49s]
+   gain net no positions -> net positions [all]: ll 0.0059 (0.0032..0.0086) auc diff 95% 0.0016..0.0047
+   gain net no positions -> net positions [5v5]: ll 0.0050 (0.0014..0.0086) auc diff 95% -0.0007..0.0104
+avg net no positions               ll 0.4576 auc 0.8550 acc 0.7549 ece 0.0309 | 5v5 ll 0.5977 auc 0.7131  [59s]
+avg net positions                  ll 0.4511 auc 0.8589 acc 0.7592 ece 0.0283 | 5v5 ll 0.5937 auc 0.7195  [59s]
+   gain avg net no positions -> avg net positions [all]: ll 0.0065 (0.0049..0.0083) auc diff 95% 0.0027..0.0055
+   gain avg net no positions -> avg net positions [5v5]: ll 0.0040 (0.0017..0.0064) auc diff 95% 0.0020..0.0107

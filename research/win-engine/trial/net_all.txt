@@ -1,0 +1,2 @@
+net pos=False epochs 3 val 0.4697 | test ll 0.4672 auc 0.8521 | 5v5 ll 0.6073 auc 0.7077 41s
+net pos=True epochs 3 val 0.4656 | test ll 0.4614 auc 0.8548 | 5v5 ll 0.6023 auc 0.7116 40s

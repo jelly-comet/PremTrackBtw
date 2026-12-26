@@ -8,6 +8,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use awpy::datasets::EventDatasets;
 use awpy::{EventDatasetSelection, Parser, PlayerState, Round};
+use cs2_engine::Primary;
 use serde::{Deserialize, Serialize};
 
 use crate::grenades::{self, Thrown};
@@ -111,6 +112,51 @@ pub struct State {
     pub health: i32,
     pub blinded: bool,
     pub weapon: Option<&'static str>,
+    pub gear: Gear,
+}
+
+/// What a player carries and does, for the win-chance engine.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Gear {
+    /// In game units per second, along x and y.
+    pub velocity: [f32; 2],
+    /// What the equipment cost, in dollars.
+    pub equipment: u16,
+    pub armor: u8,
+    pub primary: Primary,
+    /// Grenades carried. `fire` is a molotov or an incendiary.
+    pub smokes: u8,
+    pub flashes: u8,
+    pub hes: u8,
+    pub fires: u8,
+    pub helmet: bool,
+    /// Has a defuse kit.
+    pub kit: bool,
+    pub bomb: bool,
+    pub scoped: bool,
+    pub defusing: bool,
+}
+
+impl Gear {
+    fn of(s: &PlayerState) -> Gear {
+        // None of these goes below 0 or near the limits.
+        let small = |n: i32| n.clamp(0, u8::MAX.into()) as u8;
+        Gear {
+            velocity: [s.velocity_x.unwrap_or_default(), s.velocity_y.unwrap_or_default()],
+            equipment: s.equipment_value.clamp(0, u16::MAX.into()) as u16,
+            armor: small(s.armor),
+            primary: s.primary_weapon.map(Primary::from_name).unwrap_or_default(),
+            smokes: small(s.smoke_grenades),
+            flashes: small(s.flashbangs),
+            hes: small(s.he_grenades),
+            fires: small(s.fire_grenades),
+            helmet: s.has_helmet,
+            kit: s.has_defuser,
+            bomb: s.has_bomb,
+            scoped: s.is_scoped,
+            defusing: s.is_defusing,
+        }
+    }
 }
 
 /// Living players at one tick.
@@ -180,6 +226,7 @@ pub struct Bomb {
     pub action: BombAction,
     pub x: f32,
     pub y: f32,
+    pub z: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -196,6 +243,9 @@ pub struct Replay {
     /// live until a few seconds after it is decided.
     pub first_tick: i32,
     pub last_tick: i32,
+    /// When the round was decided, and who won it, if the demo says.
+    pub end_tick: i32,
+    pub winner: Option<Side>,
     pub players: Vec<Player>,
     /// In tick order, every [`TICK_STEP`] ticks.
     pub frames: Vec<Frame>,
@@ -304,10 +354,15 @@ fn side(name: Option<&str>) -> Option<Side> {
     }
 }
 
+/// Round `number`, from 1, not counting a knife round.
+fn numbered(rounds: &[Round], number: i32) -> Option<&Round> {
+    rounds.iter().filter(|r| !r.is_knife_round).nth(usize::try_from(number).ok()?.checked_sub(1)?)
+}
+
 /// The ticks of round `number` (from 1, not counting a knife round) to show:
 /// from freeze time ending until a few seconds after the round is decided.
 fn window(rounds: &[Round], number: i32, tickrate: f32) -> Option<(i32, i32)> {
-    let r = rounds.iter().filter(|r| !r.is_knife_round).nth(usize::try_from(number).ok()?.checked_sub(1)?)?;
+    let r = numbered(rounds, number)?;
     let live = crate::timeline::live_tick(r);
     let after = (AFTER_END_SECONDS * tickrate) as i32;
     let last = r.official_end_tick.unwrap_or(r.end_tick).min(r.end_tick + after).max(live);
@@ -376,7 +431,8 @@ impl Extend<PlayerState> for Positions {
                 continue;
             };
             let player = self.player(steamid, s.name.as_deref().unwrap_or_default(), side);
-            let state = State { player, x, y, z, yaw: s.yaw, health: s.health, blinded: s.is_blinded, weapon: s.active_weapon };
+            let gear = Gear::of(&s);
+            let state = State { player, x, y, z, yaw: s.yaw, health: s.health, blinded: s.is_blinded, weapon: s.active_weapon, gear };
             self.rows.push(Row { tick: s.tick, state });
         }
     }
@@ -444,7 +500,7 @@ impl Demo {
     pub fn round(&self, round: i32) -> Result<Replay> {
         let Demo { map, tickrate, rounds, timers, events, thrown, positions, .. } = self;
         let tickrate = *tickrate;
-        let Some((first_tick, last_tick)) = window(rounds, round, tickrate) else {
+        let (Some((first_tick, last_tick)), Some(played)) = (window(rounds, round, tickrate), numbered(rounds, round)) else {
             bail!("the demo has no round {round}");
         };
         let in_window = |tick: i32| tick >= first_tick && tick <= last_tick;
@@ -505,7 +561,7 @@ impl Demo {
                     "defuse" => BombAction::Defused,
                     _ => return None,
                 };
-                Some(Bomb { tick: b.tick, action, x: b.x?, y: b.y? })
+                Some(Bomb { tick: b.tick, action, x: b.x?, y: b.y?, z: b.z.unwrap_or_default() })
             })
             .collect();
 
@@ -539,6 +595,8 @@ impl Demo {
             timers: *timers,
             first_tick,
             last_tick,
+            end_tick: played.end_tick,
+            winner: side(Some(&played.winner_side)),
             players,
             frames,
             shots,
@@ -556,7 +614,7 @@ mod tests {
     use super::*;
 
     fn state(player: u8, x: f32, yaw: f32) -> State {
-        State { player, x, y: 0.0, z: 0.0, yaw, health: 100, blinded: false, weapon: None }
+        State { player, x, y: 0.0, z: 0.0, yaw, health: 100, blinded: false, weapon: None, gear: Gear::default() }
     }
 
     #[test]
@@ -600,6 +658,8 @@ mod tests {
             timers: Timers::default(),
             first_tick: 100,
             last_tick: 200,
+            end_tick: 180,
+            winner: None,
             players: vec![],
             frames,
             shots: vec![],
@@ -651,7 +711,7 @@ mod tests {
     #[test]
     fn the_clock_counts_down_the_round_then_the_bomb() {
         let mut r = replay(vec![]);
-        r.bomb.push(Bomb { tick: 100 + 64 * 60, action: BombAction::Planted, x: 0.0, y: 0.0 });
+        r.bomb.push(Bomb { tick: 100 + 64 * 60, action: BombAction::Planted, x: 0.0, y: 0.0, z: 0.0 });
         assert_eq!(r.clock_at(100.0), Clock::Round(115.2));
         assert_eq!(r.clock_at(100.0 + 64.0 * 30.0), Clock::Round(85.2));
         assert_eq!(r.clock_at(100.0 + 64.0 * 70.0), Clock::Bomb(30.0));

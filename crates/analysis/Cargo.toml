@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 awpy.workspace = true
+cs2-engine = { path = "../engine" }
 awpy-proto = "0.2"
 prost = "0.14"
 anyhow.workspace = true

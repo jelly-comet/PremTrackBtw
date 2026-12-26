@@ -30,6 +30,7 @@ pub mod rating;
 pub mod timeline;
 pub mod trends;
 pub mod weapons;
+pub mod win;
 
 pub use insights::{Area, Insight, Verdict};
 pub use metrics::PlayerMetrics;
