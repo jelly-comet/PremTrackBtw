@@ -89,7 +89,9 @@ def build(d, spotted, out, source, event="", series="", level="pro", match="", d
     kills = d.kills.to_dicts()
     F = {k: [] for k in ("round", "tick", "sec", "plant", "bomb", "bomb_state", "spot")}
     PL, R, SM, FI, K = [], [], [], [], []
-    part = bool(re.search(r"-p\d+(\.|$)", os.path.basename(source)))
+    # A match recorded in parts starts mid-way: richer than any first round. Its score is unknown.
+    k = ST == ticks[0][0]
+    part = any(X[k & (np.array(SIDE) == side), P["eq"]].sum() > 8000 for side in (T, CT))
     score = {}
     for r, tk in zip(rounds, ticks):
         lo, hi = np.searchsorted(ST, [r["freeze_end_tick"], r["end_tick"]])

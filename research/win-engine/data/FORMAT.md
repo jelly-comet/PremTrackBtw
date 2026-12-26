@@ -10,7 +10,7 @@ Raw facts and derived tables are in separate files with the same name, because a
 | Array | Shape | What it is |
 | --- | --- | --- |
 | `info` | text | JSON: `format`, `game` (`csgo`/`cs2`), `source`, `match`, `series`, `event`, `level` (`pro`/`ranked`), `map`, `date` (empty if unknown), `tick_rate`, `rating` (mean Premier rating, null if unknown) |
-| `r_num`, `r_t_win`, `r_t_score`, `r_ct_score` | R | round number; 1 if T won; score before the round |
+| `r_num`, `r_t_win`, `r_t_score`, `r_ct_score` | R | round number; 1 if T won; score before the round, -1 if the recording starts mid-way |
 | `r_t_eq`, `r_ct_eq` | R | team equipment value when freeze time ended |
 | `r_reason` | R | how it ended: 0 unknown, 1 T killed all, 2 CT killed all, 3 bomb exploded, 4 defused, 5 time ran out |
 | `r_site` | R | site of the plant: 0 A, 1 B, -1 none |
