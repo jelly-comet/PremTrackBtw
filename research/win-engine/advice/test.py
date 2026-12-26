@@ -34,7 +34,7 @@ class Data:
 
     def __init__(self, parts):
         """parts: (folder of decisions, folder of rows, index records, whether to score them)"""
-        X, who, self.info, S = [], [], [], []
+        X, who, self.info, S, maps = [], [], [], [], []
         for folder, rows, records, score in parts:
             for r in records:
                 v = np.fromfile(f"{folder}/{r['file']}", np.float32)
@@ -43,8 +43,21 @@ class Data:
                 x = v[1:].reshape(-1, int(v[0]))
                 X.append(x)
                 who.append(np.full(len(x), len(self.info), np.int32))
-                S.append(self.strength(f"{rows}/{r['file']}", x))
+                own, mean, side = self.strength(f"{rows}/{r['file']}", x)
+                S.append([own, side])
+                maps.append(mean)
                 self.info.append(dict(r, score=score))
+        # How far the team beat the forecast on its maps in other series.
+        by = {}
+        for i, m in zip(self.info, maps):
+            for team, sign in zip(i["teams"], (1, -1)):
+                by.setdefault((i["game"], team), []).append((i["series"], sign * m))
+        for k, i in enumerate(self.info):
+            other = [[m for s, m in by[i["game"], t] if t and s != i["series"]] for t in i["teams"]]
+            level = [np.sum(o) / (len(o) + 2) for o in other]
+            own, side = S[k]
+            at = np.where(side > 0, 0, 1)
+            S[k] = np.column_stack([own[:, :2], np.array(level)[at], np.array(level)[1 - at], own[:, 2]]).astype(np.float32)
         self.X, self.match, self.S = np.concatenate(X), np.concatenate(who), np.concatenate(S)
         self.y, self.ct, self.round = self.c("y"), self.c("ct"), self.c("round").astype(int)
         self.O = self.X[:, FIRST:ENGINE].reshape(-1, OPTIONS, len(OPTION))
@@ -59,28 +72,24 @@ class Data:
 
     @staticmethod
     def strength(path, x):
-        """How the player's team did beyond the engine's forecast in other rounds of the map, without this round and
-        its neighbours: over all of them, over the same half; how many; and the round before, for rule 4 only."""
+        """How the player's team did beyond the engine's forecast earlier on this map, up to two rounds ago, and in how
+        many rounds; the round before, for rule 4 only. Then the mean over the map of the team that starts as T, and
+        whether each row's player is in that team. Later rounds are never used: with the score they give this one away."""
         with open(path, "rb") as f:
             n = int(np.fromfile(f, np.int32, 2)[0])
             R = np.fromfile(f, np.float32, n * 10).reshape(n, 10)
         half = np.cumsum(R[:, 4] // 5 == 0)
+        half -= half[0]
         rounds, first = np.unique(x[:, 0].astype(int), return_index=True)
         res = np.full(n, np.nan)                                  # T's result beyond the forecast at the round's first moment
         ct = x[first, C["ct"]] == 1
         res[rounds] = np.where(ct, -1, 1) * (x[first, C["y"]] - x[first, C["chance"]])
-        team = np.where(half % 2 == 0, res, -res)                 # of the team that is T in even halves
-        q = np.arange(n)
-        ok = np.isfinite(team)
-        near = np.abs(q[:, None] - q[None]) <= 1
-        use = ~near & ok[None]
-        every = (use * np.nan_to_num(team)[None]).sum(1) / (use.sum(1) + 4)
-        same = use & (half[:, None] == half[None])
-        this = (same * np.nan_to_num(team)[None]).sum(1) / (same.sum(1) + 4)
-        before = np.r_[np.nan, np.where(half[1:] == half[:-1], team[:-1], np.nan)] if n > 1 else np.full(n, np.nan)
+        team = np.where(half % 2 == 0, res, -res)
+        total, count = np.r_[0, 0, np.cumsum(np.nan_to_num(team))][:n], np.r_[0, 0, np.cumsum(np.isfinite(team))][:n]
+        before = np.r_[np.nan, np.where(half[1:] == half[:-1], team[:-1], np.nan)]
         r = x[:, 0].astype(int)
         sign = np.where((half[r] % 2 == 0) == (x[:, C["ct"]] == 0), 1, -1)
-        return np.column_stack([sign * every[r], sign * this[r], use.sum(1)[r], sign * before[r]]).astype(np.float32)
+        return np.column_stack([sign * (total / (count + 6))[r], count[r], sign * before[r]]), np.nanmean(team), sign
 
 
 def pick(D, how):
@@ -123,12 +132,12 @@ def fit(D, X, y, rows, init=None, trees=400, name=None):
 
 def situation(D):
     keep = [C[n] for n in ["ct", "seconds", "options", "chance", "hoped", "real mean"] + TEAM + ME]
-    return np.column_stack([D.X[:, keep], D.S[:, :3], D.pro])
+    return np.column_stack([D.X[:, keep], D.S[:, :4], D.pro])
 
 
 def forecast(D):
     p = np.clip(D.c("chance").astype(np.float64), .01, .99)
-    return fit(D, np.column_stack([situation(D), D.X[:, ENGINE:]]), D.y, np.ones(len(D.y), bool), np.log(p / (1 - p)), name="forecast")
+    return fit(D, situation(D), D.y, np.ones(len(D.y), bool), np.log(p / (1 - p)), name="forecast")
 
 
 def follows(D, base, option, kind, rows, name=None):
@@ -188,7 +197,7 @@ def verdict(D, p, how, margin, extras=True, sealed=False, more=()):
     v = (D.y - p)[a]
     gap = lambda k, v=v, m=None: b.gap(v, F[k][1][a], F[k][0][a], m)
     pro, ct = D.pro[a], D.ct[a] == 1
-    full, off, pop, ran, before = gap("full"), gap("off"), gap("popular"), gap("random"), gap("full", D.S[a, 3])
+    full, off, pop, ran, before = gap("full"), gap("off"), gap("popular"), gap("random"), gap("full", D.S[a, 4])
     rules = [("1 full move: at least +3.0, range above 0", full, rng(full)[0] >= 3 and rng(full)[1] > 0),
              ("2 beyond the popular move: range above 0", full - pop, rng(full - pop)[1] > 0),
              ("3 random advice: range includes 0", ran, rng(ran)[1] <= 0 <= rng(ran)[2]),
@@ -211,7 +220,7 @@ def verdict(D, p, how, margin, extras=True, sealed=False, more=()):
                         ("no enemy seen now", D.X[a, C["enemies seen"]] == 0)):
             if m.mean() > .02:
                 L.append(f"  {name} ({m.mean():.0%}): {show(gap('full', m=m))} | {show(gap('off', m=m))}")
-        L.append(f"  the round before, set off: {show(gap('off', D.S[a, 3]))}")
+        L.append(f"  the round before, set off: {show(gap('off', D.S[a, 4]))}")
         w = lambda k: (F[k][1][a] * (1 - F[k][0][a]), ~F[k][1][a] * F[k][0][a])
         X, sd = base[a], np.nanstd(base[a], 0) + 1e-9
         for k in ("full", "off"):

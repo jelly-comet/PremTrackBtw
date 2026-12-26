@@ -28,7 +28,7 @@ for how in sys.argv[4:] or ("gain", "sure"):
         a = np.flatnonzero(s >= cut)
         b, v = Boot(D.series[a]), (D.y - p)[a]
         g = {k: b.gap(v, F[k][1][a], F[k][0][a]) for k in F}
-        z = {k: b.gap(D.S[a, 3], F[k][1][a], F[k][0][a]) for k in F}
+        z = {k: b.gap(D.S[a, 4], F[k][1][a], F[k][0][a]) for k in F}
         cs = b.gap(v, F["went"][1][a], F["went"][0][a], D.cs2[a])
         print(f"{seconds} s, by {how}, top {part:.0%} (margin {cut:.4f}), promised {100 * D.O[a, best[a], 2].mean():.1f}: set off {show(g['went'])}, CS2 {show(cs)}; "
               f"full {show(g['reached'])}; the round before {show(z['went'])}, {show(z['reached'])}", flush=True)

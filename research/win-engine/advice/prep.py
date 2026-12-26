@@ -47,7 +47,8 @@ def one(job):
     if info["map"] not in KNOWN[info["game"]]:
         return None
     rec = dict(file=os.path.basename(out), map=info["map"], game=info["game"], level=info["level"], event=info["event"],
-               series=f"{info['game']}|{info['event']}|{info['series'] or info['match']}", source=info["source"])
+               series=f"{info['game']}|{info['event']}|{info['series'] or info['match']}", source=info["source"],
+               teams=[str(z["teams"][t]) for t in z["r_team"][0]])   # T and CT in the first round, empty in ordinary matches
     if os.path.exists(out):
         return rec
     c = {str(n): i for i, n in enumerate(z["p_cols"])}
