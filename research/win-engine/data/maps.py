@@ -7,7 +7,7 @@ navigation areas: from door to door, drops one way only.
 """
 import csv, json, os, sys
 import numpy as np
-from numba import njit
+from numba import njit, prange
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.spatial import cKDTree
@@ -19,6 +19,7 @@ REPS = 256        # floor points the control shares are measured on
 NEAR_SITE = 1200  # walking distance that counts as "around" a site
 ZW = 2.0          # height counts double when finding the area, so floors don't mix
 INF = 60000
+SHORTCUT = 420.0  # straight walks up to this long are linked directly
 
 
 def load_csgo(d, name):
@@ -90,13 +91,84 @@ def floor_points(poly):
     return np.concatenate([np.c_[g, z], c[None]]), len(g)
 
 
+CELL, LAYERS = 16.0, 5
+UP, DOWN = 40.0, 64.0   # height change allowed within one cell: a step or a jump up, a small drop
+
+
+def raster(polys):
+    """Floor heights on a fine grid, up to LAYERS per cell, for telling whether a straight line can be walked."""
+    lo = np.min([p[:, :2].min(0) for p in polys], 0) - 2 * CELL
+    n = np.ceil((np.max([p[:, :2].max(0) for p in polys], 0) + 2 * CELL - lo) / CELL).astype(int)
+    G = np.full((n[0], n[1], LAYERS), np.nan, np.float32)
+    for poly in polys:
+        c = poly.mean(0)
+        A = np.c_[poly[:, :2] - c[:2], np.ones(len(poly))]
+        w = np.linalg.lstsq(A, poly[:, 2], rcond=None)[0]
+        a, b = ((poly[:, :2].min(0) - lo) / CELL - 1).astype(int), ((poly[:, :2].max(0) - lo) / CELL + 1).astype(int)
+        I, J = np.meshgrid(np.arange(a[0], b[0] + 1), np.arange(a[1], b[1] + 1), indexing="ij")
+        q = np.stack([I, J], -1).reshape(-1, 2)
+        xy = lo + (q + .5) * CELL
+        e = np.roll(poly, -1, 0) - poly
+        l = np.maximum(np.linalg.norm(e[:, :2], axis=1), 1e-6)
+        cr = (e[:, 0] * (xy[:, None, 1] - poly[:, 1]) - e[:, 1] * (xy[:, None, 0] - poly[:, 0])) / l
+        k = (cr >= -CELL * .6).all(1) | (cr <= CELL * .6).all(1)
+        z = np.clip(np.c_[xy[k] - c[:2], np.ones(k.sum())] @ w, poly[:, 2].min(), poly[:, 2].max())
+        for (i, j), h in zip(q[k], z):
+            for m in range(LAYERS):
+                if np.isnan(G[i, j, m]) or abs(G[i, j, m] - h) < 12:
+                    G[i, j, m] = h if np.isnan(G[i, j, m]) else G[i, j, m]
+                    break
+    return G, lo
+
+
+@njit(cache=True, fastmath=False)
+def straight(G, lx, ly, ax, ay, az, bx, by, bz):
+    """Whether one can walk straight from a to b."""
+    d = np.sqrt((bx - ax) ** 2 + (by - ay) ** 2)
+    n = int(d / CELL) + 1
+    z = az
+    for s in range(1, n + 1):
+        i, j = int((ax + (bx - ax) * s / n - lx) / CELL), int((ay + (by - ay) * s / n - ly) / CELL)
+        if i < 0 or j < 0 or i >= G.shape[0] or j >= G.shape[1]:
+            return False
+        best = 1e9
+        for m in range(LAYERS):
+            h = G[i, j, m]
+            if np.isnan(h):
+                break
+            if -DOWN <= h - z <= UP and abs(h - z) < abs(best):
+                best = h - z
+        if best > 1e8:
+            return False
+        z += best
+    return abs(z - bz) < UP
+
+
+@njit(cache=True, parallel=True)
+def straight_many(G, lx, ly, A, B, i, j):
+    out = np.zeros(len(i), np.bool_)
+    for k in prange(len(i)):
+        a, b = A[i[k]], B[j[k]]
+        out[k] = straight(G, lx, ly, a[0], a[1], a[2], b[0], b[1], b[2])
+    return out
+
+
+def _paths(G):
+    from concurrent.futures import ThreadPoolExecutor
+    n = G.shape[0]
+    with ThreadPoolExecutor(4) as ex:          # SciPy releases the lock while it searches
+        return np.concatenate(list(ex.map(lambda c: np.minimum(dijkstra(G, indices=c), INF).astype(np.float32), np.array_split(np.arange(n), 16))))
+
+
 def size(poly):
     x, y = poly[:, 0], poly[:, 1]
     return abs((x * np.roll(y, -1) - y * np.roll(x, -1)).sum()) / 2
 
 
-def build(game, d, name):
+def build(game, d, name, seen=()):
+    """seen: links between areas that players were observed to use, where the game's own list has none."""
     areas, links, site = (load_csgo if game == "csgo" else load_cs2)(d, name)
+    links = links | {(a, b) for a, b in seen if a in areas and b in areas}
     ids = sorted(areas)
     ix = {a: i for i, a in enumerate(ids)}
     polys = [areas[a] for a in ids]
@@ -120,8 +192,20 @@ def build(game, d, name):
         o = by[B[i]]
         ri.append(np.full(len(o), i)); ci.append(o)
         w.append(np.linalg.norm(PB[i] - PA[o], axis=1) + C[o] + 1e-3)
-    G = csr_matrix((np.concatenate(w), (np.concatenate(ri), np.concatenate(ci))), (N, N))
-    D = np.minimum(dijkstra(G), INF).astype(np.uint16)
+    # Areas are small and door to door zigzags, so also link crossings with a clear straight walk.
+    grid, lo = raster(polys)
+    tb, ta = cKDTree(PB), cKDTree(PA)
+    pr = tb.sparse_distance_matrix(ta, SHORTCUT, output_type="ndarray")
+    pr = pr[pr["v"] > 24]
+    ok = straight_many(grid, lo[0], lo[1], PB, PA, pr["i"].astype(np.int64), pr["j"].astype(np.int64))
+    pr = pr[ok]
+    w0 = np.concatenate(w)
+    ri, ci = np.concatenate([*ri, pr["i"]]), np.concatenate([*ci, pr["j"]])
+    w = np.concatenate([w0, pr["v"] + C[pr["j"]] + 1e-3])
+    k = np.lexsort((w, ci, ri))                 # keep the shortest of double links
+    k = k[np.r_[True, (np.diff(ri[k]) != 0) | (np.diff(ci[k]) != 0)]]
+    G = csr_matrix((w[k], (ri[k], ci[k])), (N, N))
+    D = np.minimum(_paths(G), INF).astype(np.uint16)
     fp = [floor_points(p) for p in polys]
     pts = np.concatenate([f[0] for f in fp])
     own = np.repeat(np.arange(len(ids)), [len(f[0]) for f in fp])
@@ -158,11 +242,11 @@ def build(game, d, name):
             sr[s, r] = st[own[p]] == s or (np.linalg.norm(PA[o] - pts[p], axis=1) + C[o] + DS[o, s]).min(initial=INF) < NEAR_SITE
     return dict(D=D, PA=PA, PB=PB, C=C.astype(np.float32), out=out, oi=order_o, inn=inn, ii=order, pts=pts.astype(np.float32),
                 own=own.astype(np.int32), site=st, DR=DR, DS=DS.astype(np.float32), rep=pts[rep].astype(np.float32),
-                repa=own[rep], rw=rw.astype(np.float32), sr=sr)
+                repa=own[rep], rw=rw.astype(np.float32), sr=sr, grid=grid, lo=lo, ids=np.array(ids))
 
 
 @njit(cache=True, fastmath=True)
-def _walk(pos, area, alive, bomb, bomba, D, PA, PB, C, out, oi, inn, ii, site, DR, DS, rep, repa, rw, sr):
+def _walk(pos, area, alive, bomb, bomba, D, PA, PB, C, out, oi, inn, ii, site, DR, DS, rep, repa, rw, sr, G, lo):
     F = len(pos)
     W = np.full((F, 10, 10), 65535, np.uint16)
     S = np.full((F, 10, 2), 65535, np.uint16)
@@ -204,7 +288,8 @@ def _walk(pos, area, alive, bomb, bomba, D, PA, PB, C, out, oi, inn, ii, site, D
                 q = pos[f, j] if j < 10 else bomb[f]
                 b = area[f, j] if j < 10 else bomba[f]
                 best = 1e9
-                if a == b:
+                near_by = dist(p[0] - q[0], p[1] - q[1], p[2] - q[2])
+                if a == b or (near_by < 900 and straight(G, lo[0], lo[1], p[0], p[1], p[2], q[0], q[1], q[2])):
                     best = dist(p[0] - q[0], p[1] - q[1], p[2] - q[2])
                 else:
                     for u in range(out[a], out[a + 1]):
@@ -257,7 +342,7 @@ class Map:
             ba[ok] = self.area(bomb[ok])[0]
         z = self.z
         return _walk(pos.astype(np.float32), a, alive, bomb.astype(np.float32), ba, *(z[k] for k in
-                     ("D", "PA", "PB", "C", "out", "oi", "inn", "ii", "site", "DR", "DS", "rep", "repa", "rw", "sr")))
+                     ("D", "PA", "PB", "C", "out", "oi", "inn", "ii", "site", "DR", "DS", "rep", "repa", "rw", "sr", "grid", "lo")))
 
 
 if __name__ == "__main__":
@@ -265,9 +350,11 @@ if __name__ == "__main__":
     game, d, o = sys.argv[1:4]
     os.makedirs(o, exist_ok=True)
     names = sys.argv[4:] or (CSGO_MAPS if game == "csgo" else [])
+    used = f"{o}/seen_links_{game}.json"            # written by learn_links.py
+    used = json.load(open(used)) if os.path.exists(used) else {}
     for n in names:
         t = time.time()
-        z = build(game, d, n)
+        z = build(game, d, n, [tuple(x) for x in used.get(n, [])])
         np.savez(f"{o}/{game}_{n}.npz", **z)
         print(game, n, "areas", len(z["site"]), "crossings", len(z["C"]), "site areas", (z["site"] == 0).sum(), (z["site"] == 1).sum(),
               "unreachable %.3f" % (z["D"] >= INF).mean(), "floor in main part %.3f" % (z["rw"].sum() / 1e6), "%.0fs" % (time.time() - t), flush=True)

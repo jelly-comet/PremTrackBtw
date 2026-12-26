@@ -24,6 +24,10 @@ WHY = {1: "bomb", 7: "defuse", 8: "ct_kill", 9: "t_kill", 12: "time"}
 T, CT = "terrorist", "counter-terrorist"
 
 
+class NoRounds(Exception):
+    """The demo was read, but holds nothing to use: another game mode, or a match cut short."""
+
+
 def convert(demo, out, source, event="", series="", level="pro", match=""):
     d = Demo(demo)
     d.load("rounds", "kills", "bomb", "smokes", "fires", "blinds", "players")
@@ -31,7 +35,7 @@ def convert(demo, out, source, event="", series="", level="pro", match=""):
     rounds = [r for r in d.rounds.to_dicts() if r["winner"] in (2, 3) and r["freeze_end_tick"] and not r["is_knife_round"]
               and r["end_tick"] > r["freeze_end_tick"]]
     if not rounds:
-        return 0
+        raise NoRounds("the demo holds no finished round")
     step = int(EVERY * rate)
     ticks = [np.arange(r["freeze_end_tick"], r["end_tick"], step) for r in rounds]
     every = np.concatenate(ticks)
@@ -155,7 +159,9 @@ def convert(demo, out, source, event="", series="", level="pro", match=""):
                       live_tick=tk[0], plant_tick=plant["tick"] if plant else -1, end_tick=r["end_tick"], player=[order[s] for s in roster], team=tm,
                       bots=sum(s < 10 ** 10 for s in roster)))
     if not R:
-        return 0
+        sizes = {(sum(x == T for x in g), sum(x == CT for x in g)) for g in (
+            [SIDE[i] for i in np.flatnonzero(ST == tk[0])] for tk in ticks)}
+        raise NoRounds(f"{len(rounds)} rounds, none with five a side at the start; players (T, CT): {sorted(sizes)}")
     F["bomb"], F["spot"] = np.concatenate(F["bomb"]), np.concatenate(F["spot"])
     info = dict(game="cs2", source=source, match=match or re.sub(r"\.dem.*", "", os.path.basename(source)), series=series or match, event=event, level=level,
                 map=d.header["map_name"], date="", tick_rate=rate, spot=True, rating=rating, build=d.header["build_num"])
@@ -189,5 +195,8 @@ if __name__ == "__main__":
     for p in {a.demo, a.source or a.demo}:
         refuse_sealed(p, a.sealed, event=a.event)
     with tempfile.TemporaryDirectory(dir=os.environ.get("WIN_TMP")) as tmp:
-        n = convert(fetch(a.demo, tmp), a.out, a.source or a.demo, a.event, a.series, a.level)
+        try:
+            n = convert(fetch(a.demo, tmp), a.out, a.source or a.demo, a.event, a.series, a.level)
+        except NoRounds as e:
+            sys.exit(f"SKIPPED {a.source or a.demo}: {e}")
     print(a.out, n, "rounds")
