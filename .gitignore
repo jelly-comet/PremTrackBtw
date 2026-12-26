@@ -3,3 +3,6 @@
 *.dem
 *.dem.bz2
 /dist
+# Kept on this machine only
+/.claude/
+/plans/

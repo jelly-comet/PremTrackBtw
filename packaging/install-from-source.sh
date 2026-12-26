@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Install (or update) the prem-track-btw CLI and the prem-track-gui desktop app from this checkout.
 #
-#   install.sh            CLI and desktop app
-#   install.sh --cli      CLI only
-#   install.sh --check    only check prerequisites, install nothing
-#   install.sh --uninstall
-#   install.sh --features ai      the AI coach on the CPU only, or none for no AI
+#   install-from-source.sh            CLI and desktop app
+#   install-from-source.sh --cli      CLI only
+#   install-from-source.sh --check    only check prerequisites, install nothing
+#   install-from-source.sh --uninstall
+#   install-from-source.sh --features ai      the AI coach on the CPU only, or none for no AI
 #                                 coach; the default, vulkan, runs it on the GPU
 #                                 (any make). Goes with the default mode or --cli
 #

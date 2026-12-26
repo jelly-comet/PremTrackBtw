@@ -282,9 +282,9 @@ cargo install --path crates/cli       # the `prem-track-btw` command
 cargo install --path crates/desktop   # the app, `prem-track-gui`
 ```
 
-On Linux, `.claude/skills/install/scripts/install.sh` (or `/install` in Claude Code) does both
-and adds a launcher. Run it again to update; `--uninstall` removes them. The build needs the
-development packages of libxcb, libxkbcommon, fontconfig and Vulkan;
+On Linux, `packaging/install-from-source.sh` does both and adds a launcher. Run it
+again to update; `--uninstall` removes them. The build needs the development
+packages of libxcb, libxkbcommon, fontconfig and Vulkan;
 [the release workflow](.github/workflows/release.yml) lists them for Debian and for Windows.
 
 ## Fetching your demos
@@ -493,7 +493,7 @@ lack of memory, pick 24k.
 
 **Building.** Both programs build llama.cpp by default and run the model on
 any GPU through Vulkan, which needs the Vulkan and SPIR-V headers and the
-`glslc` shader compiler (`install.sh --check` says what's missing). The
+`glslc` shader compiler (`packaging/install-from-source.sh --check` says what's missing). The
 first build compiles llama.cpp, which takes about two minutes:
 
 ```bash
