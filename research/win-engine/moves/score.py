@@ -1,5 +1,6 @@
 """The comparison itself: wins beyond forecast, followers minus others, overlap weights, whole series resampled."""
 import numpy as np
+from build import dist, unpack
 
 B = 2000
 
@@ -69,7 +70,6 @@ def kind_of(D, idx, place):
     P = D.P[idx, :3]
     to = D.centres[D.map[idx], place]
     st = D.sites[D.map[idx]]
-    from build import dist, unpack
     mates, ma, seen, age, ea, _, _ = unpack(D.raw[idx])
     stay = place == D.start[idx]
     out = {"stay": stay}
@@ -84,15 +84,15 @@ def kind_of(D, idx, place):
     return out
 
 
-def report(D, T, margin, extras=True):
+def report(D, T, way, margin, extras=True):
     """All numbers for one version: returns printable lines and the pass verdict."""
-    a = np.flatnonzero(T["gain"] >= margin)
+    a = np.flatnonzero(T[way + "_gain"] >= margin)
     idx, y, p = T["idx"][a], T["y"][a].astype(float), T["p"][a]
-    v, n_opt = y - p, (T["gain"] >= 0).sum()
+    v, n_opt = y - p, (T[way + "_gain"] >= 0).sum()
     b = Boot(D.series[idx])
     b.rounds, b.ct = D.rid[idx], D.ct[idx]
-    f, e = T["engine_f"][a].astype(float), T["engine_e"][a]
-    L = [f"decisions {len(T['gain'])}, with a choice {n_opt}, with advice {len(a)} ({len(a) / n_opt:.0%}), followed {f.mean():.1%}; "
+    f, e = T[way + "_f"][a].astype(float), T[way + "_e"][a]
+    L = [f"decisions {len(T['idx'])}, with a choice {n_opt}, with advice {len(a)} ({len(a) / n_opt:.0%}), followed {f.mean():.1%}; "
          f"matches {len(np.unique(D.match[idx]))}, rounds {len(np.unique(D.rid[idx]))}, series {len(b.u)}"]
     main = b.gap(v, f, e)
     pop = b.gap(v, T["popular_f"][a].astype(float), T["popular_e"][a])
@@ -118,7 +118,7 @@ def report(D, T, margin, extras=True):
         w = f * (1 - e) + (1 - f) * e
         vc = v - (np.bincount(g, w * v) / np.maximum(np.bincount(g, w), 1e-9))[g]
         L.append(f"  compared within the same team, side and half (pulled slightly to 0): {fmt(b.gap(vc, f, e))}")
-        for nm, m in kind_of(D, idx, T["engine"][a]).items():
+        for nm, m in kind_of(D, idx, T[way][a]).items():
             if m.mean() > .02:
                 L.append(f"  advice '{nm}' ({m.mean():.0%} of advice): {fmt(b.gap(v, f, e, m))}")
         w1, w0 = f * (1 - e), (1 - f) * e

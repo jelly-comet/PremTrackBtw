@@ -1,12 +1,14 @@
 """Forecast, move suggestion and chance of following. See METHOD.md for what each is allowed to see."""
 import hashlib
+import os
 import numpy as np
 import lightgbm as lgb
 from build import CHECK, CTX, HID, NPLACE, PLACE, WINDOW, dist, event_key, place_feats, unpack
 
 SEC = CTX.index("sec")
-KINDS = ("engine", "popular", "random")
-THREADS = 4
+WAYS = ("A", "B")
+KINDS = WAYS + ("popular", "random")
+THREADS = int(os.environ.get("THREADS", 4))
 BASE = dict(objective="binary", learning_rate=.08, num_leaves=31, min_data_in_leaf=1500, feature_fraction=.35,
             bagging_fraction=.6, bagging_freq=1, lambda_l2=20, max_bin=63, verbose=-1, seed=1, num_threads=THREADS)
 MOVE = dict(BASE, objective="regression", learning_rate=.03, num_leaves=15, min_data_in_leaf=5000, lambda_l2=100)
@@ -70,34 +72,34 @@ def move_x(D, idx, places, pb, share):
     return np.column_stack([D.C[idx], D.P[idx], pb, d, np.hypot(d[:, 0], d[:, 1]), places == D.start[idx], share])
 
 
-def score(M, D, idx, engine, chunk=60000):
-    """Suggested place, its margin over the player's average option, for each kind of advice."""
-    out = {k: np.full(len(idx), -1) for k in KINDS}
-    gain = np.zeros(len(idx), np.float32)
-    sh = {k: np.zeros(len(idx), np.float32) for k in KINDS}
-    for s in range(0, len(idx), chunk):
+def score(M, D, idx, chunk=60000):
+    """For each kind of advice: suggested place, its share, and its margin over the player's average option."""
+    n = len(idx)
+    out, sh = {k: np.full(n, -1) for k in KINDS}, {k: np.zeros(n, np.float32) for k in KINDS}
+    gain = {w: np.full(n, -1, np.float32) for w in WAYS}
+    for s in range(0, n, chunk):
         j = idx[s:s + chunk]
         o, p = options(M["share"], D, j)
         r, c = np.nonzero(o >= 0)
         pl = o[r, c]
         pb = np.concatenate([place_block(D, j[r[q]], pl[q][:, None])[:, 0] for q in np.array_split(np.arange(len(r)), 1 + len(r) // 400000)])
-        if engine == "A":
-            C = D.C[j[r]].copy()
-            C[:, SEC] += WINDOW
-            v = M["known"].predict(np.column_stack([C, pb]), num_threads=THREADS)
-        else:
-            v = M["move"].predict(move_x(D, j[r], pl, pb, p[r, c]), num_threads=THREADS)
-        V = np.full(o.shape, -np.inf)
-        V[r, c] = v
-        mean = (np.where(o >= 0, V, 0) * p).sum(1) / np.maximum(p.sum(1), 1e-9)
-        best = V.argmax(1)
+        C = D.C[j[r]].copy()
+        C[:, SEC] += WINDOW
+        val = {"A": M["known"].predict(np.column_stack([C, pb]), num_threads=THREADS),
+               "B": M["move"].predict(move_x(D, j[r], pl, pb, p[r, c]), num_threads=THREADS)}
         ok = (o >= 0).sum(1) >= 2
-        n = np.arange(len(j))
-        rnd = (np.random.default_rng(s + 7).random(len(j)) * np.maximum((o >= 0).sum(1), 1)).astype(int)
-        for k, q in zip(KINDS, (best, np.zeros(len(j), int), rnd)):
-            out[k][s:s + chunk] = np.where(ok, o[n, q], -1)
-            sh[k][s:s + chunk] = p[n, q]
-        gain[s:s + chunk] = np.where(ok, np.maximum(V[n, best] - mean, 0), -1)
+        a = np.arange(len(j))
+        pick = {"popular": np.zeros(len(j), int),
+                "random": (np.random.default_rng(s + 7).random(len(j)) * np.maximum((o >= 0).sum(1), 1)).astype(int)}
+        for w in WAYS:
+            V = np.full(o.shape, -np.inf)
+            V[r, c] = val[w]
+            pick[w] = V.argmax(1)
+            mean = (np.where(o >= 0, V, 0) * p).sum(1) / np.maximum(p.sum(1), 1e-9)
+            gain[w][s:s + chunk] = np.where(ok, np.maximum(V[a, pick[w]] - mean, 0), -1)
+        for k, q in pick.items():
+            out[k][s:s + chunk] = np.where(ok, o[a, q], -1)
+            sh[k][s:s + chunk] = p[a, q]
     return out, sh, gain
 
 
@@ -113,56 +115,53 @@ def follow_x(D, idx, places, share):
     return np.column_stack([x, D.H[idx], e, along, places, np.abs(d[:, :2] - WINDOW * v).sum(1)]).astype(np.float32)
 
 
-def fit(D, idx, engine, forecast=None):
-    """Everything learned, from rows idx only. forecast: reuse models from an earlier call on the same rows."""
-    M = dict(forecast or {})
-    inner = split_events(D.event[idx])
-    full = lambda j: np.column_stack([D.C[j], D.P[j], D.H[j]])
-    if "full" not in M:
-        cnt = np.zeros((len(D.sites), 2, NPLACE, NPLACE), np.float64)
-        np.add.at(cnt, (D.map[idx], D.ct[idx], D.start[idx], D.dest[idx]), 1)
-        M["share"] = (cnt / np.maximum(cnt.sum(3, keepdims=True), 1)).astype(np.float32)
-        X = full(idx)
-        M["full"] = [train(BASE, X, D.y[idx], inner), train(BASE, X, D.y[idx], 1 - inner)]
-        # each half's forecast comes from the model that did not see it
-        M["resid"] = D.y[idx] - np.where(inner == 1, M["full"][0].predict(X), M["full"][1].predict(X))
-        M["cal"] = M["resid"].mean()
-        del X
-    if engine == "A" and "known" not in M:
-        M["known"] = train(BASE, np.column_stack([D.C[idx], D.P[idx]]), D.y[idx], inner)
-    if engine == "B" and "move" not in M:
-        o, p = options(M["share"], D, idx)
-        hit = (o == D.dest[idx][:, None]) & (o >= 0)
-        a = np.flatnonzero(hit.any(1))
-        pl = D.dest[idx][a]
-        X = move_x(D, idx[a], pl, place_block(D, idx[a], pl[:, None])[:, 0], p[a][hit[a]])
-        M["move"] = train(MOVE, X, M["resid"][a], inner[a], 600)
+def fit(D, idx):
+    """Everything learned, from rows idx only."""
+    M, inner = {}, split_events(D.event[idx])
+    cnt = np.zeros((len(D.sites), 2, NPLACE, NPLACE), np.float64)
+    np.add.at(cnt, (D.map[idx], D.ct[idx], D.start[idx], D.dest[idx]), 1)
+    M["share"] = (cnt / np.maximum(cnt.sum(3, keepdims=True), 1)).astype(np.float32)
+    X = np.column_stack([D.C[idx], D.P[idx], D.H[idx]])
+    M["full"] = [train(BASE, X, D.y[idx], inner), train(BASE, X, D.y[idx], 1 - inner)]
+    # each half's forecast comes from the model that did not see it
+    resid = D.y[idx] - np.where(inner == 1, M["full"][0].predict(X, num_threads=THREADS), M["full"][1].predict(X, num_threads=THREADS))
+    del X
+    M["known"] = train(BASE, np.column_stack([D.C[idx], D.P[idx]]), D.y[idx], inner)
+    o, p = options(M["share"], D, idx)
+    hit = (o == D.dest[idx][:, None]) & (o >= 0)
+    a = np.flatnonzero(hit.any(1))
+    pl = D.dest[idx][a]
+    M["move"] = train(MOVE, move_x(D, idx[a], pl, place_block(D, idx[a], pl[:, None])[:, 0], p[a][hit[a]]), resid[a], inner[a], 600)
     rng = np.random.default_rng(3)
-    if len(idx) > 500000:  # enough to learn who follows
-        k = np.sort(rng.permutation(len(idx))[:500000])
+    if len(idx) > 400000:  # enough to learn who follows
+        k = np.sort(rng.permutation(len(idx))[:400000])
         idx, inner = idx[k], inner[k]
-    sug, sh, gain = score(M, D, idx, engine)
+    sug, sh, _ = score(M, D, idx)
     XS, YS, IN = [], [], []
     for n, k in enumerate(KINDS):
         a = np.flatnonzero(sug[k] >= 0)
-        a = a[rng.random(len(a)) < (.7 if n == 0 else .35)]
+        a = a[rng.random(len(a)) < (.7 if k in WAYS else .35)]
         XS.append(np.column_stack([follow_x(D, idx[a], sug[k][a], sh[k][a]), np.full(len(a), n)]))
         YS.append(sug[k][a] == D.dest[idx][a])
         IN.append(inner[a])
-    M["follow_" + engine] = train(BASE, np.concatenate(XS), np.concatenate(YS), np.concatenate(IN))
+    M["follow"] = train(BASE, np.concatenate(XS), np.concatenate(YS), np.concatenate(IN))
     return M
 
 
-def apply(M, D, idx, engine):
+def apply(M, D, idx, ways=WAYS):
     """One table row per decision: forecast, and per kind of advice the place, chance of following and whether followed."""
     X = np.column_stack([D.C[idx], D.P[idx], D.H[idx]])
-    T = {"idx": idx, "y": D.y[idx], "p": (M["full"][0].predict(X) + M["full"][1].predict(X)) / 2}
+    T = {"idx": idx, "y": D.y[idx], "p": sum(m.predict(X, num_threads=THREADS) for m in M["full"]) / 2}
     del X
-    sug, sh, T["gain"] = score(M, D, idx, engine)
+    sug, sh, gain = score(M, D, idx)
     for n, k in enumerate(KINDS):
+        if k in WAYS and k not in ways:
+            continue
         e, ok = np.zeros(len(idx)), sug[k] >= 0
         a = np.flatnonzero(ok)
         for q in np.array_split(a, 1 + len(a) // 300000):
-            e[q] = M["follow_" + engine].predict(np.column_stack([follow_x(D, idx[q], sug[k][q], sh[k][q]), np.full(len(q), n)]))
+            e[q] = M["follow"].predict(np.column_stack([follow_x(D, idx[q], sug[k][q], sh[k][q]), np.full(len(q), n)]), num_threads=THREADS)
         T[k], T[k + "_e"], T[k + "_f"] = sug[k], e, (sug[k] == D.dest[idx]) & ok
+        if k in WAYS:
+            T[k + "_gain"] = gain[k]
     return T

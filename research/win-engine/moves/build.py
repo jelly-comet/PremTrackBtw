@@ -6,13 +6,15 @@
 without it an existing PLACES.pkl is used, which is how sealed matches must be built.
 """
 import glob
+import os
 import pickle
 import re
 import sys
 from multiprocessing import Pool
 import numpy as np
 
-EVERY, FIRST, WINDOW, NPLACE, MINMAP = 6, 10, 4, 40, 8
+EVERY, FIRST, NPLACE, MINMAP = 6, 10, 40, 8
+WINDOW = int(os.environ.get("MOVE_SECONDS", 4))  # length of a move
 # the trial's stop and test events; everything else in ESTA but the sealed Major is for tuning
 CHECK = ("IEM Fall Europe 2021", "BLAST Premier Fall 2021", "IEM Katowice 2022", "DreamHack Masters Spring 2021",
          "PGL Major Antwerp 2022", "IEM Summer 2021", "V4 Future Sports 2021", "Funspark ULTI Europe 2020")
@@ -184,19 +186,21 @@ def fit_places(files, infos):
     return geo
 
 
+def build(files, infos, geo, out, pool):
+    keep = [(f, i) for f, i in zip(files, infos) if i[0] in geo]
+    res = pool.map(rows, [(f, *geo[i[0]]) for f, i in keep], 4)
+    ok = [k for k, r in enumerate(res) if r]
+    num = np.concatenate([np.full(len(res[k][0]), a, np.int32) for a, k in enumerate(ok)])
+    part = [np.concatenate([res[k][j] for k in ok]) for j in range(5)]
+    np.savez(out, match=num, info=np.array([keep[k][1] for k in ok]), meta=part[0], C=part[1], P=part[2], H=part[3], raw=part[4])
+    print("matches", len(ok), "decisions", len(num))
+
+
 if __name__ == "__main__":
     d, out, n, gf = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
     files = sorted(glob.glob(d + "/*.npz"))
     infos = [[str(x) for x in np.load(f)["info"]] for f in files]
     if "--fit" in sys.argv:
         pickle.dump(fit_places(files, infos), open(gf, "wb"))
-    geo = pickle.load(open(gf, "rb"))
-    jobs = [(f, *geo[i[0]]) for f, i in zip(files, infos) if i[0] in geo]
-    keep = [i for i in infos if i[0] in geo]
     with Pool(n) as p:
-        res = p.map(rows, jobs, 4)
-    ok = [k for k, r in enumerate(res) if r]
-    num = np.concatenate([np.full(len(res[k][0]), a, np.int32) for a, k in enumerate(ok)])
-    part = [np.concatenate([res[k][j] for k in ok]) for j in range(5)]
-    np.savez(out, match=num, info=np.array([keep[k] for k in ok]), meta=part[0], C=part[1], P=part[2], H=part[3], raw=part[4])
-    print("matches", len(ok), "decisions", len(num), [x.shape for x in part])
+        build(files, infos, pickle.load(open(gf, "rb")), out, p)

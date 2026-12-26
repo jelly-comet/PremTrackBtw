@@ -30,6 +30,12 @@ def competition(raw):
     return names[-1].decode() if names else None
 
 
+def live_smokes(fr, rate):
+    """ESTA frames can list a smoke before it is thrown, and twice. Count those burning now, once each."""
+    t = fr["tick"]
+    return len({(s["startTick"], s["x"], s["y"]) for s in fr.get("smokes") or [] if 0 <= t - s["startTick"] <= 18 * rate})
+
+
 def parse(d):
     S, M, R, ids = [], [], [], []
     rate = d.get("tickRate") or 128
@@ -75,7 +81,7 @@ def parse(d):
             b = fr.get("bomb") or {}
             S.append(row)
             M.append([len(R), float(fr.get("seconds") or 0), pl, (fr["tick"] - plant) / rate if pl and plant else 0,
-                      b.get("x") or 0, b.get("y") or 0, b.get("z") or 0, len(fr.get("smokes") or []),
+                      b.get("x") or 0, b.get("y") or 0, b.get("z") or 0, live_smokes(fr, rate),
                       len(fr.get("fires") or []), k])
         if len(S) > n0:
             sites = [(e["bombSite"] == "B", e["playerX"], e["playerY"], e["playerZ"]) for e in r.get("bombEvents") or []
@@ -87,14 +93,15 @@ def parse(d):
 
 
 def one(args):
-    path, raw_dir, out = args
-    if is_sealed(path):
+    path, raw_dir, out = args[:3]
+    holder = len(args) > 3  # only the thread that holds the sealed matches sets this, through run_test.py
+    if is_sealed(path) and not holder:
         return "sealed"
     name = os.path.basename(path)[:-8]
     o = f"{out}/{name}.npz"
     if os.path.exists(o):
         return "done"
-    f = f"{raw_dir}/{name}.xz"
+    f = path if holder else f"{raw_dir}/{name}.xz"
     try:
         if not os.path.exists(f):
             for i in range(4):
@@ -107,8 +114,9 @@ def one(args):
                         raise
         raw = lzma.decompress(open(f, "rb").read())
         comp = competition(raw)
-        if comp is None or is_sealed(path, event=comp):
-            os.remove(f)
+        if comp is None or (is_sealed(path, event=comp) and not holder):
+            if not holder:
+                os.remove(f)
             return "sealed" if comp else "no competition name"
         d = orjson.loads(raw)
         S, M, R, ids = parse(d)

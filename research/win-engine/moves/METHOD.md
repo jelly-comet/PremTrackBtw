@@ -56,3 +56,6 @@ T and CT; 5v5 against later; within the same team, side and half; windows with n
 
 ## Log
 - 26 Dec, before any result: spelled out the names of the check events. The rule was already fixed; the trial had not named its four stop events.
+- 26 Dec, after the first tuning run (`tune_4s.txt`), check events still unopened. Seen: neither A nor B shows any link at 4 s; the ranges are within about 0.7 points of zero (1 point for the top 10% of advice). The engine's own promised gain is about 1 point for the top 10%, so a 4 s move could not reach 3 points even if every promise held. Change: moves of 8 s and 12 s are tried as well, on the tuning events only, with everything else unchanged. The length is one more thing chosen by tuning; the pass mark stays.
+- 26 Dec, before the 8 s and 12 s results: the choosing rule is the highest lower end of the 95% range of result 1, over both ways, all lengths and the four margins (advice on 50, 33, 20 or 10%). One version goes on, even if none looks good.
+- 26 Dec, before any 8 s or 12 s result: ESTA frames can list a smoke before it is thrown, as the engine thread found, so my smoke count showed the future. Fixed at the source; all files are rebuilt, the 4 s run is repeated and the first 8 s and 12 s runs were stopped unread.
