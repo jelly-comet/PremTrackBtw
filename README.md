@@ -55,11 +55,13 @@ economy, each compared with your own average.
 ### Watch any round as a 2D replay
 
 Everyone's position, view and health, with shots, grenades, smokes, kills and
-the bomb. A bar shows each side's chance to win the round as it goes, and the
-timeline marks the moment it was lost. It copies a console command that opens
-the same moment in CS2.
+the bomb. The bar on the left is each side's chance to win from there, by an
+engine that learned from CS:GO and CS2 matches. The graph over the timeline is
+that chance through the whole round, with a red line where the round was lost;
+the line below says how, and a click takes you there. The replay also copies a
+console command that opens the same moment in CS2.
 
-![The 2D replay of a round on Mirage](docs/screenshots/replay.webp)
+![The 2D replay of a round on Mirage, with the win-chance bar, its graph and where the round was lost](docs/screenshots/replay.webp)
 
 ### See where you win and lose fights
 
@@ -242,7 +244,9 @@ The bar beside the map is each side's chance to win from there, yours at the
 bottom, and the graph over the timeline is that chance through the round. The
 round counts as lost at the biggest fall after the losing side last had an even
 chance; clicking the line under the timeline jumps to just before it. The
-engine learned from CS:GO and CS2 matches and sees all ten players.
+engine learned from CS:GO and CS2 matches and sees all ten players, so it can
+know of a flank that you couldn't. [Metrics](#metrics) has the details.
+
 Radar images come from awpy-data (`images.zip`, ~3 MB) and are downloaded the
 first time you open a replay, by Sync, or with `prem-track-btw maps update`.
 
@@ -396,8 +400,9 @@ saved, and `--fresh` writes a new one.
   says whether it got better, against your 10 matches before. Reviews and reports
   take your goals into account. Up to 3 at a time; `goals close 1` ends one.
 - `prem-track-btw explain 12 3` explains round 12 of your third-newest match from
-  its demo: what happened, the moment that moved the win chance most, and
-  what you could have done with what you could know then.
+  its demo: what happened, the moment that decided it by the
+  [win chance](#metrics), and what you could have done with what you could
+  know then.
 - `prem-track-btw brief mirage` is a short plan for both sides of a map, from
   your matches there, your spots in the profile and the map guide.
 - `prem-track-btw ask "…"` answers a question. The model first picks up to three
@@ -647,6 +652,7 @@ placement and reaction look far better than it is.
 - **Trading:** teammates' deaths you traded, and your deaths that were traded, counting only those with a teammate within 800 units (about 15 m)
 - **Rating:** one number per match in the style of HLTV's Rating 3.0, whose formula isn't public, so this is the tool's own. Six sub-ratings, each 1.00 for an average match: kills per round (25%) and survival (12%), both weighted by the equipment gap in each fight, damage (15%), KAST (10%), multi-kills (8%) and round swing (30%), which is the impact rating below. The averages come from 500 player-matches around 15,000 Premier rating, where nine in ten matches rate between 0.66 and 1.34. It will not match HLTV's number for the same match
 - **Impact rating:** win probability added per round, in percentage points. Each kill moves the chance of winning the round (from who is alive and whether the bomb is down); the victim loses that change and the enemies who damaged them share it by damage, and planting the bomb earns its change too. The odds are a fit to 8,240 round states from 50 matches around 15,000 Premier rating. Over 459 player-matches it correlated 0.92 with Leetify's rating, which works on the same idea
+- **Win chance in the replay:** each side's chance to win the round from a moment on, every quarter of a second, from health, armor, weapons, grenades, the clock, the bomb, smokes, fires and, on the maps it knows, where all ten players are. It is a trained model of its own (`crates/engine`), built into the app, and runs on the processor. **Explain** goes by it too, and takes the moment the round was lost as its turning point when a kill or the plant made it. The impact rating and AI reviews use the simpler odds above, from who is alive and the bomb, so their numbers can differ from the bar's. How it was trained and how good it is: [ENGINE.md](research/win-engine/ENGINE.md)
 - **Premier rating:** read from the demo for every player: the rating going into the match, and the one the game predicted for its result. The app's Overview shows where you stand and the Impact page charts it match by match. A new season starts over: until the 10 wins that give you a rating, the app shows how many you have (`4/10`). A rating that ran out because you didn't play shows as Expired until your next win. The win that brings a rating doesn't say which, so it shows once the next match is saved. A new season is told by your win count starting again, not by a date, and averages, comparisons and trends of the rating count only this season's matches
 - **From awpy:** K/D/A, ADR, KAST, HS%, opening duels, multi-kills, clutches
 
@@ -684,6 +690,7 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 | Crate | What it does |
 |---|---|
 | `crates/analysis` | `analyze(path, maps_dir) -> MatchReport`: awpy stats plus the metrics in `metrics.rs`, line of sight in `engagements.rs` and the coaching rules in `insights.rs` |
+| `crates/engine` | the win-chance engine behind the replay's bar, with its trained model |
 | `crates/store` | SQLite match history: save reports, read a player's matches |
 | `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download and unpacking |
 | `crates/cli` | `prem-track-btw` binary: analyze, fetch, import, history, trends, compare, maps; its modules double as a library for the app |
@@ -694,8 +701,9 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 Examples in `crates/analysis/examples` help when adding or checking a metric:
 `probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`
 (line-of-sight coverage and crosshair angles), `angles` (every line that opens
-between two enemies, and who won the fight) and `sprays` (each spray, bullet by
-bullet). Run one with `cargo run --release -p cs2-analysis --example <name> -- …`.
+between two enemies, and who won the fight), `sprays` (each spray, bullet by
+bullet) and `win` (the win chance through a round). Run one with
+`cargo run --release -p cs2-analysis --example <name> -- …`.
 
 ## Releases
 
