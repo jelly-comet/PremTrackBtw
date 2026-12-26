@@ -23,7 +23,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _, Toggle};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::{Select, SelectEvent};
 use gpui_kit::component::tab::TabBar;
-use gpui_kit::component::{Disableable as _, IconName, IndexPath};
+use gpui_kit::component::{Disableable as _, Icon, IconName, IndexPath};
 
 use crate::ai::{Panel, Text};
 use crate::assets::Lucide;
@@ -568,14 +568,17 @@ impl ReplayPage {
     /// Where the round was lost, which jumps there.
     fn lost(&self, round: &Rc<Round>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (r, lost) = (&round.replay, round.curve.lost?);
-        let when = r.clock_at(f64::from(lost.tick));
+        let when = match r.clock_at(f64::from(lost.tick)).to_string() {
+            bomb if bomb.starts_with("C4 ") => format!("{} on the bomb timer", &bomb[3..]),
+            round => round,
+        };
         let name = |i: u8| r.players[usize::from(i)].name.chars().take(16).collect::<String>();
         let what = win::what_happened(r, &lost, name);
         let what = if what.is_empty() { String::new() } else { format!(": {what}") };
         let fell = format!("from {:.0}% to {:.0}%", 100.0 * lost.before, 100.0 * lost.after);
         let (side, about) = match lost.had_even {
-            true => (format!("{} lost the round at {when}", lost.side.short()), "After this they never had an even chance again. Click to watch it."),
-            false => (format!("{} never had an even chance; their biggest fall was at {when}", lost.side.short()), "Click to watch it."),
+            true => (format!("{} lost the round at {when}", lost.side.short()), "After this they never had an even chance again. Click to go there."),
+            false => (format!("{} never had an even chance; their biggest fall was at {when}", lost.side.short()), "Click to go there."),
         };
         let line = h_flex()
             .px_4()
@@ -630,7 +633,8 @@ impl ReplayPage {
             }));
         let clock = div()
             .id("clock")
-            .w(px(48.))
+            .w(px(56.))
+            .whitespace_nowrap()
             .text_sm()
             .text_right()
             .font_features(ui::tnum())
