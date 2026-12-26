@@ -28,9 +28,22 @@ class NoRounds(Exception):
     """The demo was read, but holds nothing to use: another game mode, or a match cut short."""
 
 
+def spotted(demo, ticks):
+    """Who the game marks as spotted by whom at those ticks, and the mean Premier rating before the match."""
+    q = DemoParser(demo).parse_ticks(["rank", "comp_rank_type", "approximate_spotted_by"], ticks=ticks)
+    seen = {(int(t), int(s)): {int(x) for x in by} for t, s, by in zip(q["tick"], q["steamid"], q["approximate_spotted_by"]) if len(by)}
+    rk = q[(q["comp_rank_type"] == 11) & (q["rank"] > 0)].groupby("steamid")["rank"].first()
+    return seen, int(rk.mean()) if len(rk) >= 5 else None
+
+
 def convert(demo, out, source, event="", series="", level="pro", match=""):
     d = Demo(demo)
     d.load("rounds", "kills", "bomb", "smokes", "fires", "blinds", "players")
+    return build(d, lambda ticks: spotted(demo, ticks), out, source, event, series, level, match)
+
+
+def build(d, spotted, out, source, event="", series="", level="pro", match="", date=""):
+    """d: an awpy Demo, or anything with the same tables."""
     rate = 64
     rounds = [r for r in d.rounds.to_dicts() if r["winner"] in (2, 3) and r["freeze_end_tick"] and not r["is_knife_round"]
               and r["end_tick"] > r["freeze_end_tick"]]
@@ -40,14 +53,7 @@ def convert(demo, out, source, event="", series="", level="pro", match=""):
     ticks = [np.arange(r["freeze_end_tick"], r["end_tick"], step) for r in rounds]
     every = np.concatenate(ticks)
     S = d.snapshots(ticks=every.tolist())
-    # Who the game marks as spotted by whom, and the Premier ratings before the match.
-    q = DemoParser(demo).parse_ticks(["rank", "comp_rank_type", "approximate_spotted_by"], ticks=every.tolist())
-    seen = {}
-    for tick, sid, by in zip(q["tick"], q["steamid"], q["approximate_spotted_by"]):
-        if len(by):
-            seen[int(tick), int(sid)] = {int(x) for x in by}
-    rk = q[(q["comp_rank_type"] == 11) & (q["rank"] > 0)].groupby("steamid")["rank"].first()
-    rating = int(rk.mean()) if len(rk) >= 5 else None
+    seen, rating = spotted(every.tolist())
     S = S.sort("tick", "steamid")
     S = S.with_columns(primary=pl.col("primary_weapon").replace_strict(PRIMARY, default=0, return_dtype=pl.Int32),
                        active=pl.col("active_weapon").replace_strict(ACTIVE, default=0, return_dtype=pl.Int32))
@@ -157,14 +163,14 @@ def convert(demo, out, source, event="", series="", level="pro", match=""):
         R.append(dict(num=r["round_num"], t_win=win_t, t_score=-1 if part else st, ct_score=-1 if part else sc, t_eq=eq[:5].sum(), ct_eq=eq[5:].sum(),
                       reason=REASON.get(WHY.get(r["reason"]), 0), site=-1 if not plant or plant["bombsite"] not in ("A", "B") else "AB".index(plant["bombsite"]),
                       live_tick=tk[0], plant_tick=plant["tick"] if plant else -1, end_tick=r["end_tick"], player=[order[s] for s in roster], team=tm,
-                      bots=sum(s < 10 ** 10 for s in roster)))
+                      bots=sum(s == 0 for s in roster)))
     if not R:
         sizes = {(sum(x == T for x in g), sum(x == CT for x in g)) for g in (
             [SIDE[i] for i in np.flatnonzero(ST == tk[0])] for tk in ticks)}
         raise NoRounds(f"{len(rounds)} rounds, none with five a side at the start; players (T, CT): {sorted(sizes)}")
     F["bomb"], F["spot"] = np.concatenate(F["bomb"]), np.concatenate(F["spot"])
     info = dict(game="cs2", source=source, match=match or re.sub(r"\.dem.*", "", os.path.basename(source)), series=series or match, event=event, level=level,
-                map=d.header["map_name"], date="", tick_rate=rate, spot=True, rating=rating, build=d.header["build_num"])
+                map=d.header["map_name"], date=date, tick_rate=rate, spot=True, rating=rating, build=d.header["build_num"])
     save(out, info, R, F, np.concatenate(PL), SM, FI, K, names, teams)
     return len(R)
 

@@ -4,11 +4,23 @@
 
 ```
 pip install numpy polars pyarrow pandas scipy numba orjson awpy==3.7.0 demoparser2==0.42.2
-python cs2.py DEMO OUT.npz --level pro --source owner/collection/path   # one CS2 demo (.dem, .dem.bz2 or a link)
-python batch.py LIST OUT_DIR 5 ranked                                   # a list of Hugging Face paths
+
+# raw facts
+python esta.py RAW_DIR OUT/csgo/esta 4                      # ESTA files already downloaded to RAW_DIR
+python cs2.py DEMO OUT.npz --level pro --source owner/collection/path    # one CS2 demo (.dem, .dem.bz2 or a link)
+python batch.py LIST OUT/cs2 5 ranked                       # a list of Hugging Face demo paths
+python cs2cd.py all OUT/cs2/cs2cd 3                         # CS2CD, matches without a known cheater
+python check_files.py OUT/cs2                               # things that cannot be true, and matches stored twice
+
+# maps: walking distances and sight lines
+sh get_assets.sh ASSETS
+python maps.py csgo ASSETS MAPS;  python maps.py cs2 ASSETS MAPS de_mirage ...
+python learn_links.py csgo OUT/csgo MAPS ASSETS/geo         # ladders and ledges the game's list lacks; then run maps.py again
+python check.py OUT/csgo MAPS ASSETS/geo                    # against real kills and real movement
+python derive.py OUT/csgo GEO/csgo MAPS ASSETS/geo 4        # adds them to every match
 ```
 
-The thread that holds the sealed matches adds `--sealed` to `cs2.py`. Nobody else does.
+The thread that holds the sealed matches adds `--sealed` to `cs2.py`, `cs2cd.py` or `esta.py`. Nobody else does.
 
 ## Sources and licences
 | Data | Licence | What it means here |
