@@ -1,0 +1,9 @@
+matches [514, 91, 174] series [354, 69, 127] states 311987 98855 203570 events [12, 4, 4]
+T: states 46083 rounds 3462 liked win 0.492 (baseline said 0.450) disliked 0.425 (0.467)
+   raw gap 0.067 (0.023..0.111)  beyond baseline 0.084 (0.048..0.122)
+   within the same team, side and half: 0.093 [0.059 0.13 ]
+   shape improved v worsened over 10 s, wins beyond full forecast at start: 0.018 (-0.005..0.041) pairs 31037
+CT: states 46083 rounds 3462 liked win 0.553 (baseline said 0.539) disliked 0.533 (0.543)
+   raw gap 0.020 (-0.017..0.060)  beyond baseline 0.025 (-0.008..0.061)
+   within the same team, side and half: 0.034 [0.    0.068]
+   shape improved v worsened over 10 s, wins beyond full forecast at start: -0.002 (-0.021..0.016) pairs 31037
