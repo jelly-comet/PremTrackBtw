@@ -69,3 +69,4 @@ T and CT; pro and ordinary; kinds of advice; the same test with an engine that s
 - The version is frozen in `frozen/` and the check is opened next, once.
 - 26 Dec, **check matches opened once** with the version frozen in 9e3cedd (`log/check.txt`): **fail**. Rules 1 to 4 pass; rule 5 does not: set off +1.6 (-0.2 to +3.4). By the rule above, the sealed matches are not opened and the moves stay out. Nothing was changed afterwards.
 - 26 Dec: Roman was asked whether to run the sealed test although the check failed, and chose to stop. The sealed matches stay closed for this question and the moves stay out.
+- 26 Dec: the commits of this branch were rewritten without changing their files, so they have new IDs. The frozen version, 9e3cedd above and in `log/check.txt`, is now b63aada.
