@@ -13,6 +13,7 @@ from maps import Map
 
 EYE, CROUCHED, CHEST = 64.0, 46.0, 0.7        # as in crates/analysis/src/engagements.rs
 SMOKE_UP, SMOKE_R = 60.0, 140.0
+REBUILT = {("csgo", "de_train")}               # the CS2 map is a different place: only a third of kills had a clear line
 _maps = {}
 
 
@@ -86,9 +87,12 @@ def one(a):
     m = get_map(info["game"], info["map"], built, meshes)
     alive = z["p"][..., 0] > 0
     W, S, B, K = m.walk(z["p"][..., P["x"]:P["z"] + 1], alive, z["f_bomb"])
+    geo = dict(walk=W, walk_site=S, walk_bomb=B, ctrl=K.astype(np.float16))
+    if (info["game"], info["map"]) not in REBUILT:
+        geo["los"] = sight(z, m)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out + ".part", "wb") as f:
-        np.savez_compressed(f, los=sight(z, m), walk=W, walk_site=S, walk_bomb=B, ctrl=K.astype(np.float16))
+        np.savez_compressed(f, **geo)
     os.replace(out + ".part", out)
     return "ok"
 

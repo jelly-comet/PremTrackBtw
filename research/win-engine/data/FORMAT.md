@@ -44,12 +44,13 @@ In `geo/csgo` and `geo/cs2`, made by `derive.py`:
 | `walk_bomb` | F x 10 | walking distance to the bomb |
 | `ctrl` | F x 6 | share of the walkable floor T reaches first: whole map, around A, around B; then share where the two sides are within 250 units of a tie; share within 700 units of a living T; same for CT |
 
-`load.py` joins the two: `matches(raw_folder, geo_folder)`. For CS:GO, `los` comes from the CS2 version of the map. That fits seven maps well enough and **de_train not at all**: ignore `los` there.
+`load.py` joins the two: `matches(raw_folder, geo_folder)`. For CS:GO, `los` comes from the CS2 version of the map. That fits seven maps well enough but de_train not at all, so CS:GO matches on de_train have no `los` array.
 
 For places where nobody stands, `maps.py` gives `Map(game, name, maps_folder, mesh_folder)`: `walk(positions, alive, bomb)` for walking distances from any points to any points, and `vis.is_visible_many(a, b)` for clear lines.
 
 ## What to keep in mind
 - **No future leaks in the `f_`, `p`, `los`, `walk` and `ctrl` arrays**: each row uses only that moment. The `r_` arrays hold the result, `r_reason`, `r_site`, `r_plant_tick` and `r_end_tick`: never use those as inputs.
+- `s` lists every smoke of the round: use only rows whose start tick has passed (`load.py` `smokes_up`), and never the end tick, which is cut at the round's end.
 - A clear line means nothing solid or smoky between the eyes of one and the head or chest of the other. It says nothing about where they look; use `yaw`.
 - Split by `event`, never by round or moment. Resample whole `series` for ranges.
 - `los` and `walk` show all ten players. Advice to a player may only use what that player's team knew.

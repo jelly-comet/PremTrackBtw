@@ -46,7 +46,7 @@ def build(d, spotted, out, source, event="", series="", level="pro", match="", d
     """d: an awpy Demo, or anything with the same tables."""
     rate = 64
     rounds = [r for r in d.rounds.to_dicts() if r["winner"] in (2, 3) and r["freeze_end_tick"] and not r["is_knife_round"]
-              and r["end_tick"] > r["freeze_end_tick"]]
+              and r["end_tick"] > r["freeze_end_tick"] and r["reason"] in WHY]      # not one given up by surrender
     if not rounds:
         raise NoRounds("the demo holds no finished round")
     step = int(EVERY * rate)
@@ -76,6 +76,9 @@ def build(d, spotted, out, source, event="", series="", level="pro", match="", d
     score = {}
     for r, tk in zip(rounds, ticks):
         lo, hi = np.searchsorted(ST, [r["freeze_end_tick"], r["end_tick"]])
+        tk = tk[np.isin(tk, ST[lo:hi])]      # recordings can skip ticks: those moments are left out, not filled with the dead
+        if not len(tk):
+            continue
         first = np.flatnonzero(ST[lo:hi] == tk[0]) + lo
         t = [SID[i] for i in first if SIDE[i] == T]
         ct = [SID[i] for i in first if SIDE[i] == CT]
@@ -144,7 +147,7 @@ def build(d, spotted, out, source, event="", series="", level="pro", match="", d
                     if i is not None and A[f, i, 0] > 0 and (i < 5) != (j < 5):
                         spot[f, min(i, j), max(i, j) - 5] |= 1 if j < 5 else 2
         base = len(F["tick"])
-        F["round"] += [ri] * n; F["tick"] += tk.tolist(); F["sec"] += ((tk - tk[0]) / rate).tolist()
+        F["round"] += [ri] * n; F["tick"] += tk.tolist(); F["sec"] += ((tk - r["freeze_end_tick"]) / rate).tolist()
         F["plant"] += [(x - plant["tick"]) / rate if plant and x >= plant["tick"] else -1 for x in tk]
         F["bomb"].append(pos); F["bomb_state"] += state.tolist(); F["spot"].append(spot)
         PL.append(A)
@@ -162,7 +165,7 @@ def build(d, spotted, out, source, event="", series="", level="pro", match="", d
         eq = A[0, :, P["eq"]]
         R.append(dict(num=r["round_num"], t_win=win_t, t_score=-1 if part else st, ct_score=-1 if part else sc, t_eq=eq[:5].sum(), ct_eq=eq[5:].sum(),
                       reason=REASON.get(WHY.get(r["reason"]), 0), site=-1 if not plant or plant["bombsite"] not in ("A", "B") else "AB".index(plant["bombsite"]),
-                      live_tick=tk[0], plant_tick=plant["tick"] if plant else -1, end_tick=r["end_tick"], player=[order[s] for s in roster], team=tm,
+                      live_tick=r["freeze_end_tick"], plant_tick=plant["tick"] if plant else -1, end_tick=r["end_tick"], player=[order[s] for s in roster], team=tm,
                       bots=sum(s == 0 for s in roster)))
     if not R:
         sizes = {(sum(x == T for x in g), sum(x == CT for x in g)) for g in (
