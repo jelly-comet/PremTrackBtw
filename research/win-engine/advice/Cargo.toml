@@ -9,6 +9,7 @@ publish = false
 cs2-engine = { path = "../../../crates/engine" }
 
 [profile.release]
-debug = false
+lto = "fat"
+codegen-units = 1
 
 [workspace]

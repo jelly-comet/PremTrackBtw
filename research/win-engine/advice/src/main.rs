@@ -4,12 +4,14 @@
 //!     advice belief  ROWS_DIR LIST TABLES          how good the guess of unseen enemies is
 //!     advice guesses ROWS_DIR LIST TABLES SHARE OUT   training rows for guess.py, which writes GUESS
 //!     advice advise  ROWS_DIR LIST TABLES GUESS OUT_DIR SECONDS   one row per decision; matches already done are kept
+//!     advice compare ROWS_DIR LIST TABLES          the fast way of asking the engine against the engine
 //!
 //! ROWS_DIR is written by prep.py, LIST names files in it, one per line.
 
 mod advise;
 mod belief;
 mod data;
+mod fast;
 mod guess;
 mod tables;
 mod trees;
@@ -43,6 +45,7 @@ fn main() {
         ["belief", rows, files, tables] => belief::judge(rows, &list(files), tables),
         ["guesses", rows, files, tables, share, out] => guess::rows(rows, &list(files), tables, share.parse().unwrap(), out),
         ["advise", rows, files, tables, model, out, seconds] => advise::run(rows, &list(files), tables, model, out, seconds.parse().unwrap()),
+        ["compare", rows, files, tables] => advise::compare(rows, &list(files), tables),
         _ => panic!("see the top of main.rs"),
     }
 }

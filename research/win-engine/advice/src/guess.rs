@@ -134,10 +134,7 @@ impl<'a> Known<'a> {
                 to_mates.get(1).copied().unwrap_or(60.0),
                 to_mates.iter().filter(|x| **x < 3.0).count() as f32,
                 others,
-                placed.iter().filter(|c| usize::from(map.regions[**c]) == r).count() as f32,
-                placed.iter().map(|c| map.time(*c, m)).fold(60.0, f32::min),
-                placed.iter().filter(|c| map.time(**c, m) < 3.0).count() as f32,
-                placed.len() as f32,
+                0.0, 0.0, 0.0, 0.0, // see `put`
                 seen[0], seen[1], foe[0], foe[1], mate[0], mate[1],
                 map.time(m, sites[0]),
                 map.time(m, sites[1]),
@@ -152,14 +149,26 @@ impl<'a> Known<'a> {
                 (self.k * 32 + r) as f32,
                 mates.iter().filter(|c| map.sees(**c, m)).count() as f32,
             ]);
-            debug_assert_eq!(out.len() - start, WIDTH);
+            self.put(&mut out[start..], r, placed);
         }
     }
 
-    /// Chances per region for one enemy.
-    pub fn regions(&self, model: &Trees, f: &Frame, i: usize, placed: &[usize], room: &mut Vec<f32>) -> Vec<f32> {
+    /// The four numbers about enemies already placed, in one region's row.
+    fn put(&self, row: &mut [f32], r: usize, placed: &[usize]) {
+        let (map, m) = (self.map, self.middle[r]);
+        row[12] = placed.iter().filter(|c| usize::from(map.regions[**c]) == r).count() as f32;
+        row[13] = placed.iter().map(|c| map.time(*c, m)).fold(60.0, f32::min);
+        row[14] = placed.iter().filter(|c| map.time(**c, m) < 3.0).count() as f32;
+        row[15] = placed.len() as f32;
+    }
+
+    /// Chances per region for one enemy, given their numbers with nobody placed.
+    pub fn regions(&self, model: &Trees, base: &[f32], placed: &[usize], room: &mut Vec<f32>) -> Vec<f32> {
         room.clear();
-        self.numbers(f, i, placed, room);
+        room.extend(base);
+        for (r, row) in room.chunks_mut(WIDTH).enumerate() {
+            self.put(row, r, placed);
+        }
         let odds: Vec<f32> = room.chunks(WIDTH).map(|r| model.score(r)).collect();
         let top = odds.iter().copied().fold(f32::MIN, f32::max);
         let e: Vec<f32> = odds.iter().map(|o| (o - top).exp()).collect();
@@ -182,18 +191,26 @@ impl<'a> Known<'a> {
         (0..5).map(|i| (1 - self.side) * 5 + i).filter(|s| f.alive(*s) && f.seen[*s]).map(|s| (s, at[s])).collect()
     }
 
-    /// One guessed world: a cell for every living enemy.
-    pub fn world(&self, model: &Trees, f: &Frame, dice: &mut Dice, room: &mut Vec<f32>) -> Vec<(usize, usize)> {
-        let mut all = self.seen(f);
-        let mut left: Vec<usize> = (0..5).filter(|i| f.alive((1 - self.side) * 5 + i) && !f.seen[(1 - self.side) * 5 + i]).collect();
-        while !left.is_empty() {
-            let i = left.swap_remove((dice.roll() * left.len() as f32) as usize % left.len());
-            let placed: Vec<usize> = all.iter().map(|x| x.1).collect();
-            let r = draw(&self.regions(model, f, i, &placed, room), dice.roll());
-            let c = self.members[r][draw(&self.within(f, i, r), dice.roll())];
-            all.push(((1 - self.side) * 5 + i, c));
-        }
-        all
+    /// Guessed worlds: each a cell for every living enemy, by slot.
+    pub fn worlds(&self, model: &Trees, f: &Frame, count: usize, dice: &mut Dice) -> Vec<Vec<(usize, usize)>> {
+        let slot = |i: usize| (1 - self.side) * 5 + i;
+        let hidden: Vec<usize> = (0..5).filter(|i| f.alive(slot(*i)) && !f.seen[slot(*i)]).collect();
+        let mut base = vec![vec![]; 5];
+        hidden.iter().for_each(|i| self.numbers(f, *i, &[], &mut base[*i]));
+        let within: Vec<Vec<Vec<f32>>> = (0..5).map(|i| if hidden.contains(&i) { (0..REGIONS).map(|r| self.within(f, i, r)).collect() } else { vec![] }).collect();
+        let mut room = vec![];
+        let world = |_| {
+            let mut all = self.seen(f);
+            let mut left = hidden.clone();
+            while !left.is_empty() {
+                let i = left.swap_remove((dice.roll() * left.len() as f32) as usize % left.len());
+                let placed: Vec<usize> = all.iter().map(|x| x.1).collect();
+                let r = draw(&self.regions(model, &base[i], &placed, &mut room), dice.roll());
+                all.push((slot(i), self.members[r][draw(&within[i][r], dice.roll())]));
+            }
+            all
+        };
+        (0..count).map(world).collect()
     }
 }
 

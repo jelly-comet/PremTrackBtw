@@ -5,6 +5,7 @@ use cs2_engine::{Bomb, Engine, Player, Primary, Snapshot};
 
 use crate::belief::watched;
 use crate::data::{Match, load};
+use crate::fast::{Fast, Seat, check};
 use crate::guess::{Dice, Known, draw, moments};
 use crate::tables::{Cells, LENGTHS, Side, Tables, maps, read};
 use crate::{each, trees::Trees};
@@ -71,10 +72,13 @@ fn imagined(p: &Player, map: &Map, side: &Side, cell: usize, worth: f32, bomb: b
 
 struct World {
     now: Snapshot,
+    seats: [Seat; 10],
+    plain: Vec<f32>,
 }
 
 struct Job<'a> {
     engine: &'a Engine,
+    fast: &'a Fast,
     model: &'a Trees,
     maps: &'a [Map],
     tables: &'a Tables,
@@ -85,7 +89,7 @@ struct Job<'a> {
 
 impl Job<'_> {
     /// The guessed worlds half the move from now and at its end, as one team would imagine them.
-    fn worlds(&self, known: &Known, side: usize, i: usize, economy: usize, dice: &mut Dice, cells: &mut Cells) -> Vec<[World; 2]> {
+    fn worlds(&self, known: &Known, seats: &[Seat; 10], side: usize, i: usize, economy: usize, dice: &mut Dice, cells: &mut Cells) -> Vec<[World; 2]> {
         let (map, f) = (&self.maps[self.k], &self.m.frames[i]);
         let foes = &self.tables.sides[self.k][1 - side];
         let n = map.cells.len();
@@ -95,12 +99,12 @@ impl Job<'_> {
             Bomb::Dropped { at } => side == 0 || watched(f, side, map, cells)[map.cell(at)].is_some(),
             _ => side == 0,
         };
-        let mut room = vec![];
-        (0..WORLDS)
-            .map(|_| {
-                let placed = known.world(self.model, f, dice, &mut room);
+        let guesses = known.worlds(self.model, f, WORLDS, dice);
+        (guesses.into_iter())
+            .map(|placed| {
                 let carrier = (side == 1 && !bomb_seen).then(|| placed[(dice.roll() * placed.len() as f32) as usize % placed.len()].0);
                 let mut now = [self.imagine(f, 0), self.imagine(f, self.seconds)];
+                let mut sit = [*seats; 2];
                 if carrier.is_some() {
                     now.iter_mut().for_each(|w| w.bomb = Bomb::Carried);
                 }
@@ -118,14 +122,16 @@ impl Job<'_> {
                             let to = usize::from(list[draw(&chances, u)].0);
                             state = to + if to == c { 0 } else { n };
                         }
-                        for (w, at) in now.iter_mut().zip([self.seconds / 2, self.seconds]) {
+                        for ((w, sit), at) in now.iter_mut().zip(&mut sit).zip([self.seconds / 2, self.seconds]) {
                             if s + 1 == at {
+                                sit[slot] = self.fast.usual[1 - side][state % n];
                                 w.players[slot] = imagined(&f.now.players[slot], map, foes, state % n, worth, carrier == Some(slot));
                             }
                         }
                     }
                 }
-                now.map(|now| World { now })
+                let mut sit = sit.into_iter();
+                now.map(|now| self.world(now, sit.next().unwrap()))
             })
             .collect()
     }
@@ -136,21 +142,26 @@ impl Job<'_> {
         now
     }
 
-    fn own(&self, now: &Snapshot, side: usize) -> f32 {
-        let t = self.engine.t_chance(now);
+    fn world(&self, now: Snapshot, seats: [Seat; 10]) -> World {
+        World { plain: Fast::plain(&now, self.m.cs2, self.maps), now, seats }
+    }
+
+    fn own(&self, w: &World, side: usize, room: &mut Vec<f32>) -> f32 {
+        let t = self.fast.t_chance(&w.now, &w.seats, &self.maps[self.k], room, &w.plain);
         if side == 0 { t } else { 1.0 - t }
     }
 
     /// The chance with a player at two places, halfway and at the end.
-    fn value(&self, worlds: &mut [World; 2], side: usize, slot: usize, places: [usize; 2]) -> f32 {
+    fn value(&self, worlds: &mut [World; 2], side: usize, slot: usize, places: [usize; 2], room: &mut Vec<f32>) -> f32 {
         let map = &self.maps[self.k];
         let mut sum = 0.0;
         for (w, cell) in worlds.iter_mut().zip(places) {
-            let was = w.now.players[slot].clone();
+            let was = (w.now.players[slot].clone(), w.seats[slot]);
+            w.seats[slot] = self.fast.usual[side][cell];
             let p = &mut w.now.players[slot];
             (p.at, p.yaw, p.velocity) = (map.cells[cell], self.tables.sides[self.k][side].yaw[cell], [0.0; 2]);
-            sum += self.own(&w.now, side);
-            w.now.players[slot] = was;
+            sum += self.own(w, side, room);
+            (w.now.players[slot], w.seats[slot]) = was;
         }
         sum / 2.0
     }
@@ -162,6 +173,7 @@ impl Job<'_> {
         let sites = map.sites.map(|s| map.cell(s));
         let mut width = 0;
         let mut dice = Dice(self.m.frames.len() as u64);
+        let mut room = vec![];
         moments(self.m, self.k, self.maps, self.tables, |q, i, both, cells| {
             let (r, f) = (&self.m.rounds[q], &self.m.frames[i]);
             let frames = &self.m.frames[i..r.frames.end];
@@ -173,9 +185,11 @@ impl Job<'_> {
             // When anyone first dies; news from then on must not count as setting off.
             let alive = |x: &crate::data::Frame| (0..10).filter(|s| x.alive(*s)).count();
             let quiet = (1..=after(SET_OFF)).find(|j| alive(&frames[*j]) < alive(f)).map_or(after(SET_OFF), |j| j - 1);
+            let seats: [Seat; 10] = std::array::from_fn(|s| Seat::new(map, map.cell(f.at(s)), f.at(s), f.now.players[s].yaw));
+            let t_now = self.engine.t_chance(&f.now);
             for side in 0..2 {
-                let mut worlds = self.worlds(&both[side], side, i, r.economy[1 - side], &mut dice, cells);
-                let mut truth = [0, self.seconds].map(|w| World { now: self.imagine(f, w) });
+                let mut worlds = self.worlds(&both[side], &seats, side, i, r.economy[1 - side], &mut dice, cells);
+                let mut truth = [0, self.seconds].map(|w| self.world(self.imagine(f, w), seats));
                 let foes: Vec<usize> = (0..5).map(|j| (1 - side) * 5 + j).filter(|s| f.alive(*s)).collect();
                 for slot in (side * 5..side * 5 + 5).filter(|s| f.alive(*s)) {
                     let p = &f.now.players[slot];
@@ -194,12 +208,12 @@ impl Job<'_> {
                     let mut gains = vec![vec![0.0; choice.len()]; 0];
                     let mut hope = 0.0;
                     for w in &mut worlds {
-                        let v: Vec<f32> = ways.iter().map(|x| self.value(w, side, slot, *x)).collect();
+                        let v: Vec<f32> = ways.iter().map(|x| self.value(w, side, slot, *x, &mut room)).collect();
                         let m = mean(&v);
                         hope += m / WORLDS as f32;
                         gains.push(v.iter().map(|v| v - m).collect());
                     }
-                    let real: Vec<f32> = ways.iter().map(|x| self.value(&mut truth, side, slot, *x)).collect();
+                    let real: Vec<f32> = ways.iter().map(|x| self.value(&mut truth, side, slot, *x, &mut room)).collect();
                     let real_mean = mean(&real);
 
                     // What the player did.
@@ -224,7 +238,7 @@ impl Job<'_> {
 
                     let from = out.len();
                     out.extend([q as f32, i as f32, slot as f32, side as f32, f32::from(u8::from(r.t_won == (side == 0))), t, choice.len() as f32, spent,
-                        f32::from(u8::from(alive(&frames[after(self.seconds as f32)]) < alive(f))), self.own(&f.now, side), hope, real_mean]);
+                        f32::from(u8::from(alive(&frames[after(self.seconds as f32)]) < alive(f))), if side == 0 { t_now } else { 1.0 - t_now }, hope, real_mean]);
                     out.extend([r.score[side], r.score[1 - side], r.economy[side] as f32, r.economy[1 - side] as f32, r.equipment[side], r.equipment[1 - side]]);
                     let sorted = |mut v: Vec<f32>| { v.sort_by(f32::total_cmp); v };
                     let mates = sorted((side * 5..side * 5 + 5).filter(|s| *s != slot && f.alive(*s)).map(|s| map.time(start, cells.of(map, f.at(s)))).collect());
@@ -271,11 +285,12 @@ pub fn run(rows: &str, files: &[String], tables: &str, model: &str, out: &str, s
     let start = std::time::Instant::now();
     let left: Vec<String> = files.iter().filter(|f| !std::path::Path::new(&format!("{out}/{f}")).exists()).cloned().collect();
     let done = std::sync::atomic::AtomicUsize::new(files.len() - left.len());
+    let fast: Vec<Fast> = maps.iter().zip(&tables.sides).map(|(m, s)| Fast::new(m, [&s[0].yaw, &s[1].yaw])).collect();
     each(&left, |_, file| {
         let m = load(&format!("{rows}/{file}"));
         let k = maps.iter().position(|x| x.name == m.frames[0].now.map).unwrap();
         let mut v = vec![];
-        let job = Job { engine: &engines[usize::from(m.cs2)], model: &model, maps: &maps, tables: &tables, k, m: &m, seconds };
+        let job = Job { engine: &engines[usize::from(m.cs2)], fast: &fast[k], model: &model, maps: &maps, tables: &tables, k, m: &m, seconds };
         let width = job.rows(&mut v);
         let bytes: Vec<u8> = (width as f32).to_le_bytes().into_iter().chain(v.iter().flat_map(|x| x.to_le_bytes())).collect();
         std::fs::write(format!("{out}/{file}.tmp"), bytes).unwrap();
@@ -285,4 +300,21 @@ pub fn run(rows: &str, files: &[String], tables: &str, model: &str, out: &str, s
             println!("{n} of {} matches, {:.0} s", files.len(), start.elapsed().as_secs_f32());
         }
     });
+}
+
+/// Compares the fast way of asking the engine with the engine itself on real moments.
+pub fn compare(rows: &str, files: &[String], tables: &str) {
+    let maps = maps();
+    let tables = read(tables, &maps);
+    let engines = [Engine::for_csgo(), Engine::load()];
+    let off = each(files, |_, file| {
+        let m = load(&format!("{rows}/{file}"));
+        let k = maps.iter().position(|x| x.name == m.frames[0].now.map).unwrap();
+        let fast = Fast::new(&maps[k], [0, 1].map(|s| &tables.sides[k][s].yaw[..]));
+        let open = |f: &&crate::data::Frame| !matches!(f.now.bomb, Bomb::Planted { .. }) && (0..5).any(|s| f.alive(s)) && (5..10).any(|s| f.alive(s));
+        m.frames.iter().step_by(23).filter(open).map(|f| check(&engines[usize::from(m.cs2)], &fast, &f.now, m.cs2, &maps[k], &maps)).collect::<Vec<f32>>()
+    });
+    let mut all: Vec<f32> = off.into_iter().flatten().collect();
+    all.sort_by(f32::total_cmp);
+    println!("{} moments; difference: largest {}, above 0.001 in {}", all.len(), all.last().unwrap(), all.iter().filter(|x| **x > 0.001).count());
 }
