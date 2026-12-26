@@ -71,8 +71,9 @@ def build(d, spotted, out, source, event="", series="", level="pro", match="", d
     seen, rating, other = spotted(every.tolist())
     if other is not None:
         agree(S, other)
-    # Coaches can stand on a side as a sixth player. They never hold a weapon.
-    S = S.filter(pl.col("active_weapon").is_not_null().any().over("steamid")).sort("tick", "steamid")
+    if S.group_by("tick", "side").len()["len"].max() > 5:      # coaches can stand on a side as a sixth player; they never hold a weapon
+        S = S.filter(pl.col("active_weapon").is_not_null().any().over("steamid"))
+    S = S.sort("tick", "steamid")
     S = S.with_columns(primary=pl.col("primary_weapon").replace_strict(PRIMARY, default=0, return_dtype=pl.Int32),
                        active=pl.col("active_weapon").replace_strict(ACTIVE, default=0, return_dtype=pl.Int32))
     num = {"hp": "health", "armor": "armor", "helmet": "has_helmet", "kit": "has_defuser", "eq": "equipment_value", "x": "x", "y": "y", "z": "z",
