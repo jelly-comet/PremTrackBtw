@@ -4,14 +4,18 @@
 use crate::{Bomb, Player, Point, Primary, Side, Snapshot};
 
 /// The maps in the order a row's first number counts them.
-pub const MAPS: [&str; 8] =
-    ["de_ancient", "de_dust2", "de_inferno", "de_mirage", "de_nuke", "de_overpass", "de_train", "de_vertigo"];
+pub const MAPS: [&str; 11] =
+    ["de_ancient", "de_dust2", "de_inferno", "de_mirage", "de_nuke", "de_overpass", "de_train", "de_vertigo", "de_anubis", "de_cache", "other"];
 const HEAD: usize = 57;
 const PLAYER: usize = 20;
 pub const ROW: usize = HEAD + 10 * PLAYER;
 
-/// Reads one row of [`ROW`] numbers.
-pub fn read(row: &[f32]) -> Snapshot {
+/// Added to the map's number in a row from CS2.
+const CS2: usize = 100;
+
+/// Reads one row of [`ROW`] numbers, and whether it is from CS2.
+pub fn read(row: &[f32]) -> (Snapshot, bool) {
+    let map = row[0] as usize;
     let at = [row[4], row[5], row[6]];
     let points = |from: usize| -> Vec<Point> { row[from + 1..].chunks(3).take(row[from] as usize).map(|p| [p[0], p[1], p[2]]).collect() };
     let player = |(i, p): (usize, &[f32])| Player {
@@ -34,8 +38,8 @@ pub fn read(row: &[f32]) -> Snapshot {
         yaw: p[17],
         velocity: [p[18], p[19]],
     };
-    Snapshot {
-        map: MAPS[row[0] as usize].into(),
+    let now = Snapshot {
+        map: MAPS[map % CS2].into(),
         seconds: row[1],
         bomb: match row[2] as u8 {
             0 => Bomb::Carried,
@@ -45,5 +49,6 @@ pub fn read(row: &[f32]) -> Snapshot {
         smokes: points(7),
         fires: points(32),
         players: row[HEAD..].chunks(PLAYER).enumerate().map(player).collect(),
-    }
+    };
+    (now, map >= CS2)
 }

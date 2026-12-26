@@ -3,7 +3,7 @@
 The engine is the crate `crates/engine` (`cs2-engine`). It takes one moment of a round and returns the T side's chance to win that round. It runs on the player's computer: plain Rust, one CPU thread, no network, the model built into the program. It does not depend on `cs2-analysis`, so that crate, the app or a web page (wasm) can use it.
 
 ```rust
-let engine = cs2_engine::Engine::load();          // once
+let engine = cs2_engine::Engine::load();          // once; Engine::for_csgo() for CS:GO demos
 let t = engine.t_chance(&snapshot);               // 0 to 1, for the T side; CT is 1 - t
 let plain = engine.t_chance_without_positions(&snapshot); // the comparison version
 cs2_engine::VERSION                               // changes with every model
@@ -16,19 +16,23 @@ To score snapshots from anywhere, one JSON object per line in and one per line o
 ```
 cargo build --release -p cs2-engine --example score
 target/release/examples/score < snapshots.jsonl     # {"full": 0.61, "no_positions": 0.58}
+target/release/examples/score --csgo < esta.jsonl   # the same for CS:GO matches
 ```
 
 ## How good it is
-Version `1-csgo`, trained on 983 pro CS:GO matches without PGL Major Stockholm 2021. Development matches (the trial's 174 held-out ones, opened long ago), log loss, lower is better:
+Version `2-mixed`, trained on 983 pro CS:GO matches (without PGL Major Stockholm 2021) and 237 CS2 matches of ordinary players. Not frozen yet. Log loss on matches it never trained on, lower is better:
 
-| | All moments | 5v5, bomb not down | AUC in 5v5 |
-| --- | --- | --- | --- |
-| App's formula | 0.5153 | 0.6910 | 0.500 |
-| Trial engine | 0.4495 | 0.5924 | 0.721 |
-| This engine without positions | 0.4515 | 0.5945 | 0.715 |
-| **This engine** | **0.4460** | **0.5902** | **0.723** |
+| | App's formula | Without positions | Engine | Engine's gain over the formula (95% range) | Gain from positions (95% range) |
+| --- | --- | --- | --- | --- | --- |
+| CS:GO, the trial's 174 matches | 0.5153 | 0.4513 | **0.4450** | 0.0703 (0.0621 to 0.0775) | 0.0063 (0.0046 to 0.0078) |
+| CS:GO, all four test events, 340 matches | 0.5155 | 0.4526 | **0.4466** | 0.069 | 0.0060 (0.0050 to 0.0070) |
+| CS2, ordinary players, 86 matches | 0.5239 | 0.4917 | **0.4883** | 0.036 | 0.0034 (0.0005 to 0.0062) |
+| CS2, pro (CAC 2026), 39 maps | 0.5146 | 0.4536 | **0.4482** | 0.066 | 0.0054 (0.0021 to 0.0084) |
 
-Positions gain 0.0055 (95% range 0.0038 to 0.0072); the target is 0.010. It has not seen CS2 yet, so on CS2 demos it is untested.
+- These are development matches: settings were chosen on them or beside them, so the sealed matches decide.
+- **Short of the targets:** positions gain 0.006, not 0.010. The AUC in 5v5 before the plant is 0.725, not 0.75. The calibration error in CS2 is 0.019 to 0.020, not under 0.015.
+- The trial's 0.4495 counted smokes that had not been thrown yet, so it is flattered.
+- Tried without a clear gain: other tree sizes and speeds, leaving out regions, and a small attention network over the players, alone or averaged with the trees.
 
 ## What goes in
 `Snapshot`, in `crates/engine/src/snapshot.rs`. As JSON:
@@ -56,7 +60,7 @@ Positions gain 0.0055 (95% range 0.0038 to 0.0072); the target is 0.010. It has 
 - It scores a moment on its own. It does not smooth over time, know the score, or know who plays.
 - It sees all ten players, which no player in the round did.
 - When one side is dead and the bomb is not down, it returns 0 or 1. After the round is decided, do not ask it.
-- Any map name is accepted. On a map it was not trained on, `t_chance` gives the same as without positions. It knows Ancient, Dust II, Inferno, Mirage, Nuke, Overpass, Train and Vertigo.
+- Any map name is accepted. On a map it was not trained on, `t_chance` gives the same as without positions. It knows Ancient, Anubis, Cache, Dust II, Inferno, Mirage, Nuke, Overpass, Train and Vertigo. CS2 rebuilt Train, so CS:GO's Train counts as unknown.
 
 ## Where it comes from
-`train/` prepares the matches and trains the models; each script says how to run it. The numbers a model takes are worked out in `crates/engine/src/features.rs`, in training and in the app alike. The matches are ESTA (github.com/pnxenopoulos/esta, CC BY-SA 4.0). The walking times and sight lines come from the CS2 navigation and map meshes in github.com/pnxenopoulos/awpy-data.
+`train/` prepares the matches and trains the models; each script says how to run it. The numbers a model takes are worked out in `crates/engine/src/features.rs`, in training and in the app alike. The CS:GO matches are ESTA (github.com/pnxenopoulos/esta, CC BY-SA 4.0). The CS2 matches come from the match data thread's files (`dkmgaming/cs2-demos`, which states no licence, and CS2CD, CC BY 4.0): settle what that means before shipping the model. The walking times and sight lines come from the CS2 navigation and map meshes in github.com/pnxenopoulos/awpy-data.

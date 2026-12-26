@@ -16,11 +16,12 @@ fn main() {
     let maps = Map::read(&std::fs::read(tables).unwrap());
     let numbers: Vec<f32> = std::fs::read(rows).unwrap().chunks(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
     let all = |row: &[f32], names| {
-        let now = read(row);
+        let (now, cs2) = read(row);
         let mut f = Features { names, ..Default::default() };
-        plain(&now, &maps, &mut f);
+        plain(&now, cs2, &maps, &mut f);
         let first = f.values.len();
-        placed(&now, maps.iter().find(|m| m.name == now.map).unwrap(), &mut f);
+        // Off the known maps only the plain numbers count; the rest is filler.
+        placed(&now, maps.iter().find(|m| m.name == now.map).unwrap_or(&maps[0]), &mut f);
         (f, first)
     };
     let (f, first) = all(&numbers[..ROW], Some(vec![]));
