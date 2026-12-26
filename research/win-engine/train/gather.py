@@ -6,7 +6,7 @@ OUT_DIR gets rows.f32 (crates/engine/examples/features.rs reads it) and
 meta.npz. Split 2 is the trial's four test events, opened long ago; 1 decides
 when training stops; 0 trains. CS2 matches of ordinary players are split by a
 hash of their file's name: 3 is a quarter of them, held out. 4 is the pro
-event CAC 2026, held out whole. The replay thread checks the engine on some of
+event CAC 2026, held out whole; other pro matches train. The replay thread checks the engine on some of
 3 and 4, so they never train.
 """
 import glob, re, sys
@@ -47,7 +47,14 @@ if __name__ == "__main__":
     for f in sorted(glob.glob(cs2 + "/*.npz")):
         z = np.load(f)
         place = hashlib.md5(str(z["name"][4]).split("/", 2)[2].encode()).digest()[0] / 256
-        split.append(4 if z["name"][1] == "CAC 2026" else 3 if place < 0.25 else 1 if place < 0.35 else 0)
+        if z["name"][1] == "CAC 2026":
+            split.append(4)
+        elif z["name"][3] == "pro":
+            # Whole blocks of matches stop the training; "unknown" may belong to any block.
+            block = hashlib.md5(z["name"][1].encode()).digest()[0] / 256
+            split.append(int(z["name"][1] != "unknown" and block < 0.12))
+        else:
+            split.append(3 if place < 0.25 else 1 if place < 0.35 else 0)
         matches.append((z["name"], z["meta"], z["rows"]))
     print("CS2", Counter(q for q, m in zip(split, matches) if m[2][0, 0] >= 100))
     series = {s: i for i, s in enumerate(dict.fromkeys(m[0][2] for m in matches))}

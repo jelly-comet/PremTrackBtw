@@ -30,7 +30,7 @@ pub mod training {
 }
 
 /// Which engine this is; it changes with every model.
-pub const VERSION: &str = "2-mixed";
+pub const VERSION: &str = "3-mixed";
 
 pub struct Engine {
     /// The demo is from CS2, not CS:GO.
