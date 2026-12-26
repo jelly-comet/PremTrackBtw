@@ -3,32 +3,40 @@
 //!
 //! The model can't read positions off a map, so the round is told to it as a
 //! list of events with places and times. The moment that decided the round
-//! is worked out from the win probability, not chosen by the model.
+//! is worked out from the win chance, by the engine behind the replay's bar,
+//! not chosen by the model.
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use cs2_analysis::economy;
-use cs2_analysis::replay::{Demo, GrenadeKind, Side};
+use cs2_analysis::replay::{Demo, GrenadeKind, Replay, Side, TICK_STEP};
 use cs2_analysis::story::{self, Story};
 use cs2_analysis::timeline::{Death, RoundInfo, Timeline};
+use cs2_analysis::win::{self, Curve};
 use cs2_store::Store;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::deaths::{self, Lesson, clock, metres};
 use crate::knowledge;
-use crate::review::{Engine, angle, map_name, side_win_probability};
+use crate::review::{Engine, angle, map_name};
 use crate::texts::{self, Answer, Request, Topic, Written};
 
 /// Bump when the prompt, the facts or the explanation's shape change.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const MAX_TOKENS: u32 = 1500;
 /// A flash shorter than this blinds nobody worth telling about.
 const BLIND_SECONDS: f32 = 0.7;
 /// Less damage than this is a scratch.
 const SCRATCH: i32 = 15;
+/// The win chance before an event is from this long before it, so that a kill
+/// also counts the damage that led to it.
+const BEFORE_SECONDS: f32 = 1.0;
+/// And the one after it from this long after: the demo's players change a
+/// tick or two later than its events.
+const AFTER_SECONDS: f32 = 0.1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Explanation {
@@ -66,9 +74,10 @@ What the facts hold:
 - `round`: the player's side, the result and both teams' buys.
 - `your_path`: where the player was over the round, and how far their nearest teammate was.
 - `events`: what happened, in order, with times into the round. `win_chance` is the \
-chance that the player's team wins the round, before and after a kill or the bomb plant. \
+chance that the player's team wins the round, before and after a kill or the bomb plant. It \
+goes by health, gear, the clock and where all ten players are, not only by who is alive. \
 Other players are Teammate 1, Enemy 2 and so on.
-- `turning_point`: the one event that changed the round most, already worked out.
+- `turning_point`: the one event that decided the round, already worked out.
 - `your_death` (when the player died): the situation, and `lessons`: what fixed rules make \
 of it. `positions` says where everyone alive was at that moment.
 - `map_guide`: what the places are and how to play them. Give its advice as your own.
@@ -174,9 +183,16 @@ struct Event {
 }
 
 /// The kills and the plant, with the win chance before and after each.
-fn decisive_events(round: &RoundInfo, deaths: &[&Death], side: Side, label: &impl Fn(u64) -> String) -> Vec<Event> {
+/// `chance` is that of `side` at a time into the round.
+fn decisive_events(
+    round: &RoundInfo,
+    deaths: &[&Death],
+    side: Side,
+    label: &impl Fn(u64) -> String,
+    chance: &impl Fn(f32) -> f64,
+) -> Vec<Event> {
     let count = |s: Side| round.players.iter().filter(|p| p.side == s.short()).count() as u32;
-    let (mut ours, mut theirs, mut planted) = (count(side), count(side.other()), false);
+    let (mut ours, mut theirs) = (count(side), count(side.other()));
     enum What<'a> {
         Death(&'a Death),
         Plant,
@@ -184,13 +200,16 @@ fn decisive_events(round: &RoundInfo, deaths: &[&Death], side: Side, label: &imp
     let mut all: Vec<(f32, What)> = deaths.iter().filter(|d| !d.after_round_end).map(|d| (d.seconds, What::Death(d))).collect();
     all.extend(round.bomb_planted.map(|s| (s, What::Plant)));
     all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Where the event before it left off: its change isn't counted twice.
+    let mut last = f32::MIN;
     all.into_iter()
         .map(|(seconds, what)| {
-            let before = side_win_probability(side, (ours, theirs), planted);
+            let before = chance((seconds - BEFORE_SECONDS).max(last));
+            last = seconds + AFTER_SECONDS;
+            let after = chance(last);
             let mut json = json!({ "time": clock(seconds) });
             match what {
                 What::Plant => {
-                    planted = true;
                     json["what"] = match side {
                         Side::T => "your team planted the bomb",
                         Side::Ct => "the enemy team planted the bomb",
@@ -213,11 +232,30 @@ fn decisive_events(round: &RoundInfo, deaths: &[&Death], side: Side, label: &imp
                     json["alive_after"] = format!("{ours}v{theirs}").into();
                 }
             }
-            let after = side_win_probability(side, (ours, theirs), planted);
             json["win_chance"] = format!("{:.0}% before, {:.0}% after", 100.0 * before, 100.0 * after).into();
             Event { seconds, json, change: after - before }
         })
         .collect()
+}
+
+/// Where the replay says the round was lost, in seconds into it.
+struct Lost {
+    from: f32,
+    to: f32,
+    /// By the player's team.
+    ours: bool,
+}
+
+/// The event that decided the round: the one that cost the losing side most
+/// where the replay says they lost it, else the one that moved the win
+/// chance most.
+fn turning_point(decisive: &[Event], lost: Option<Lost>) -> Option<&Event> {
+    let most = |a: &&Event, b: &&Event| a.change.abs().total_cmp(&b.change.abs());
+    let there = lost.and_then(|l| {
+        let cost_them = |e: &&Event| (l.from..=l.to).contains(&e.seconds) && if l.ours { e.change < 0.0 } else { e.change > 0.0 };
+        decisive.iter().filter(cost_them).max_by(most)
+    });
+    there.or_else(|| decisive.iter().max_by(most))
 }
 
 /// Grenades, flashes that hit and damage that didn't kill, where the player
@@ -262,7 +300,7 @@ fn nearest_teammate(story: &Story, me: u64, seconds: f32) -> Option<String> {
 }
 
 /// What the model is told about a round.
-fn facts_of(map: &str, timeline: &Timeline, story: &Story, me: u64, number: i32) -> Result<Value> {
+fn facts_of(map: &str, timeline: &Timeline, story: &Story, replay: &Replay, me: u64, number: i32) -> Result<Value> {
     let round = timeline.round(number).with_context(|| format!("no round {number} is saved"))?;
     let Some(mine) = round.players.iter().find(|p| p.steamid == me) else { bail!("you weren't in round {number}") };
     let side = Side::from_short(&mine.side).context("a player without a side")?;
@@ -270,8 +308,16 @@ fn facts_of(map: &str, timeline: &Timeline, story: &Story, me: u64, number: i32)
     let label = |id: u64| labels.get(&id).cloned().unwrap_or_else(|| "someone".into());
     let deaths: Vec<&Death> = timeline.deaths.iter().filter(|d| d.round == number).collect();
 
-    let decisive = decisive_events(round, &deaths, side, &label);
-    let turning = decisive.iter().max_by(|a, b| a.change.abs().total_cmp(&b.change.abs())).map(|e| e.json.clone());
+    let engine = win::engine();
+    let chance = |seconds: f32| {
+        let t = engine.t_chance(replay, replay.tick_at(seconds)).clamp(0.0, 1.0);
+        if side == Side::T { t } else { 1.0 - t }
+    };
+    let decisive = decisive_events(round, &deaths, side, &label, &chance);
+    let seconds = |tick: i32| replay.seconds_at(f64::from(tick)) as f32;
+    // A kill shows in the players a frame or so after it.
+    let lost = Curve::of(replay, engine).lost.map(|l| Lost { from: seconds(l.from - TICK_STEP), to: seconds(l.to), ours: l.side == side });
+    let turning = turning_point(&decisive, lost).map(|e| e.json.clone());
     let mut events = decisive;
     events.extend(small_events(story, me, &deaths, &label));
     events.sort_by(|a, b| a.seconds.total_cmp(&b.seconds));
@@ -361,7 +407,7 @@ pub fn facts(store: &Store, steamid: u64, match_id: i64, round: i32) -> Result<V
 pub fn facts_from(demo: &Demo, store: &Store, steamid: u64, match_id: i64, round: i32) -> Result<Value> {
     let timeline = store.timeline(match_id)?.context("this match was saved before rounds were recorded: sync to read it again")?;
     let map = store.stored_match(match_id)?.context("this match is no longer saved")?.map;
-    facts_of(&map, &timeline, &story::read(demo, round)?, steamid, round)
+    facts_of(&map, &timeline, &story::read(demo, round)?, &demo.round(round)?, steamid, round)
 }
 
 /// The explanation `engine` already wrote of a round, if it is saved.
@@ -436,15 +482,42 @@ mod tests {
         let late = Death { after_round_end: true, ..death(95.0, 2, "T", 4) };
         let all: Vec<&Death> = deaths.iter().chain([&late]).collect();
         let l = labels(&r, 1, "T");
-        let events = decisive_events(&r, &all, Side::T, &|id| l[&id].clone());
+        // Damage half a second before the first kill already moves it.
+        let steps = [(0.0, 0.5), (19.5, 0.6), (20.0, 0.75), (40.0, 0.875), (50.0, 0.25), (90.0, 1.0)];
+        let t = |seconds: f32| steps.iter().rev().find(|s| s.0 <= seconds).map_or(0.5, |s| s.1);
+        let events = decisive_events(&r, &all, Side::T, &|id| l[&id].clone(), &t);
         let what: Vec<&str> = events.iter().map(|e| e.json["what"].as_str().unwrap()).collect();
         assert_eq!(what, ["You killed Enemy 1", "your team planted the bomb", "Enemy 1 killed You", "Teammate 1 killed Enemy 2"]);
         assert_eq!(events[0].json["alive_after"], "2v1");
-        assert!(events[0].change > 0.2 && events[1].change > 0.0 && events[2].change < 0.0);
-        assert!(events[3].json["win_chance"].as_str().unwrap().ends_with("100% after"));
+        assert_eq!(events.iter().map(|e| e.change).collect::<Vec<_>>(), [0.25, 0.125, -0.625, 0.75]);
+        assert_eq!(events[0].json["win_chance"], "50% before, 75% after");
         // From the other side the same kill counts the other way.
-        let theirs = decisive_events(&r, &all, Side::Ct, &|id| l[&id].clone());
-        assert!((theirs[0].change + events[0].change).abs() < 1e-9);
+        let theirs = decisive_events(&r, &all, Side::Ct, &|id| l[&id].clone(), &|s| 1.0 - t(s));
+        assert_eq!(theirs[0].change, -0.25);
         assert_eq!(theirs[1].json["what"], "the enemy team planted the bomb");
+    }
+
+    #[test]
+    fn kills_close_together_each_count_their_own_change() {
+        let r = round(None);
+        let deaths = [death(20.0, 3, "CT", 1), death(20.5, 4, "CT", 1)];
+        let all: Vec<&Death> = deaths.iter().collect();
+        let t = |s: f32| if s >= 20.5 { 1.0 } else if s >= 20.0 { 0.75 } else { 0.5 };
+        let events = decisive_events(&r, &all, Side::T, &|id| id.to_string(), &t);
+        assert_eq!(events.iter().map(|e| e.change).collect::<Vec<_>>(), [0.25, 0.25]);
+    }
+
+    #[test]
+    fn the_turning_point_is_where_the_replay_says_the_round_was_lost() {
+        let events: Vec<Event> =
+            [(10.0, 0.5), (50.0, -0.2), (51.0, -0.3), (51.5, 0.4), (80.0, -0.4)].map(|(seconds, change)| Event { seconds, json: Value::Null, change }).into();
+        let at = |lost| turning_point(&events, lost).map(|e| e.seconds);
+        let fall = |from, to, ours| Some(Lost { from, to, ours });
+        assert_eq!(at(fall(49.0, 52.0, true)), Some(51.0));
+        assert_eq!(at(fall(49.0, 52.0, false)), Some(51.5));
+        // Nothing happened in the fall, or nobody knows who won.
+        assert_eq!(at(fall(60.0, 63.0, true)), Some(10.0));
+        assert_eq!(at(None), Some(10.0));
+        assert!(turning_point(&[], None).is_none());
     }
 }

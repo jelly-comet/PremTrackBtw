@@ -282,7 +282,7 @@ pub fn win_chance(e: &SwingEvent, side: Option<Side>) -> Option<String> {
 
 /// The chance that `side` wins a round with `alive` players of its own and
 /// of the enemy's left.
-pub fn side_win_probability(side: Side, alive: (u32, u32), planted: bool) -> f64 {
+fn side_win_probability(side: Side, alive: (u32, u32), planted: bool) -> f64 {
     match side {
         Side::T => t_win_probability(alive.0, alive.1, planted),
         Side::Ct => 1.0 - t_win_probability(alive.1, alive.0, planted),
