@@ -1,0 +1,12 @@
+whole teams, 4 s: 582242 moments, 25683 rounds, 441 series
+  both sides: third that improved most v third that improved least: +0.6 (+0.3 to +0.9) points, engine promised 4.5; share of a promised point that arrived: 0.12 (0.07 to 0.17)
+  T: third that improved most v third that improved least: +1.0 (+0.7 to +1.4) points, engine promised 4.5; share of a promised point that arrived: 0.17 (0.11 to 0.24)
+  CT: third that improved most v third that improved least: +0.3 (-0.2 to +0.7) points, engine promised 4.5; share of a promised point that arrived: 0.06 (-0.01 to 0.13)
+whole teams, 8 s: 582242 moments, 25683 rounds, 441 series
+  both sides: third that improved most v third that improved least: +1.2 (+0.9 to +1.5) points, engine promised 5.8; share of a promised point that arrived: 0.20 (0.16 to 0.23)
+  T: third that improved most v third that improved least: +2.0 (+1.6 to +2.4) points, engine promised 6.0; share of a promised point that arrived: 0.30 (0.25 to 0.36)
+  CT: third that improved most v third that improved least: +0.5 (+0.1 to +1.0) points, engine promised 5.6; share of a promised point that arrived: 0.07 (0.02 to 0.13)
+whole teams, 12 s: 582242 moments, 25683 rounds, 441 series
+  both sides: third that improved most v third that improved least: +1.9 (+1.5 to +2.2) points, engine promised 6.6; share of a promised point that arrived: 0.28 (0.24 to 0.32)
+  T: third that improved most v third that improved least: +3.1 (+2.7 to +3.6) points, engine promised 7.0; share of a promised point that arrived: 0.42 (0.37 to 0.48)
+  CT: third that improved most v third that improved least: +0.6 (+0.2 to +1.0) points, engine promised 6.2; share of a promised point that arrived: 0.09 (0.04 to 0.15)

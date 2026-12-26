@@ -14,8 +14,8 @@ import tempfile
 import numpy as np
 from build import WINDOW
 from freeze import load
-from model import BASE, Data, follow_x, options, split_events, train
-from score import Boot, fmt, report
+from model import BASE, Data, follow_x, options, set_off, split_events, train
+from score import Boot, fmt, prev_round
 
 HELD_OUT = ("IEM Fall Europe 2021", "BLAST Premier Fall 2021", "IEM Katowice 2022", "DreamHack Masters Spring 2021")
 ROW, HEAD, PLAYER, AT = 257, 57, 20, 14
@@ -80,13 +80,18 @@ if __name__ == "__main__":
     # who follows: learned on half of the series, used on the other half; the results of rounds are not involved
     F, f = follow_x(D, idx, best[idx], share[idx].astype(np.float32)), best[idx] == D.dest[idx]
     half = split_events(D.series[idx].astype(str), "series")
-    e = np.zeros(len(idx))
+    e, e3, f3, go = np.zeros(len(idx)), np.zeros(len(idx)), set_off(D, idx, best[idx]), best[idx] != D.start[idx]
     for s in (0, 1):
         tr = half != s
-        e[~tr] = train(BASE, F[tr], f[tr], split_events(D.series[idx][tr].astype(str), "stop")).predict(F[~tr])
+        stop = split_events(D.series[idx][tr].astype(str), "stop")
+        e[~tr] = train(BASE, F[tr], f[tr], stop).predict(F[~tr])
+        k = go[tr]
+        e3[~tr] = train(BASE, F[tr][k], f3[tr][k], stop[k]).predict(F[~tr])
+    before = prev_round(D, idx, y, full)
+    has = np.isfinite(before)
     b, v = Boot(D.series[idx]), y - full
     for part in (1, .5, .33, .2, .1):
         m = gain[idx] >= np.quantile(gain[idx], 1 - part)
-        w = f * (1 - e) * m
         print(f"advice on {part:.0%} (margin {gain[idx][m].min():.4f}, followed {f[m].mean():.1%}): {fmt(b.gap(v, f, e, m))}; "
-              f"against the engine's own forecast {fmt(b.gap(y - q, f, e, m))}; promised by the engine {100 * gain[idx][m].mean():.1f}", flush=True)
+              f"against the engine's own forecast {fmt(b.gap(y - q, f, e, m))}; promised by the engine {100 * gain[idx][m].mean():.1f}; "
+              f"the round before {fmt(b.gap(np.nan_to_num(before), f, e, m & has))}; first 3 s only {fmt(b.gap(v, f3, e3, m & go))}", flush=True)
