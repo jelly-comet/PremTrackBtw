@@ -33,12 +33,12 @@ fn frame(replay: &Replay, tick: i32) -> Option<&Frame> {
     replay.frames.get(replay.frames.partition_point(|f| f.tick <= tick).saturating_sub(1))
 }
 
-/// The engine trained on professional matches, in `crates/engine`.
+/// The engine trained on CS:GO and CS2 matches, in `crates/engine`.
 struct Trained(cs2_engine::Engine);
 
 impl Engine for Trained {
     fn basis(&self) -> &str {
-        "health, gear, the clock, the bomb and where everyone is, learned from professional CS:GO rounds"
+        "health, gear, the clock, the bomb and where everyone is, learned from CS:GO and CS2 matches"
     }
 
     fn t_chance(&self, replay: &Replay, tick: i32) -> f64 {

@@ -242,7 +242,7 @@ The bar beside the map is each side's chance to win from there, yours at the
 bottom, and the graph over the timeline is that chance through the round. The
 round counts as lost at the biggest fall after the losing side last had an even
 chance; clicking the line under the timeline jumps to just before it. The
-engine learned from professional CS:GO matches and sees all ten players.
+engine learned from CS:GO and CS2 matches and sees all ten players.
 Radar images come from awpy-data (`images.zip`, ~3 MB) and are downloaded the
 first time you open a replay, by Sync, or with `prem-track-btw maps update`.
 
