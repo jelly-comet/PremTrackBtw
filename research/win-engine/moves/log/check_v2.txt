@@ -1,0 +1,26 @@
+way A, moves of 12 s, margin 0.0305
+decisions 1243225, with a choice 1243225, with advice 146265 (12%), followed 6.0%; matches 519, rounds 10926, series 278
+PASS  1 followers minus others (needs +3.0, range above 0): +4.0 (+2.8 to +5.1)
+PASS  2 beyond the popular move (range above 0): +4.7 (+3.2 to +6.1)
+PASS  3 random advice (range includes 0): +0.1 (-0.8 to +1.0)
+FAIL  4 the round before (range includes 0): +2.1 (+0.8 to +3.3)
+FAIL  5 worst case for deaths (range above 0): -12.6 (-13.6 to -11.7)
+RESULT as first written, rules 1 to 5: FAIL
+PASS  5b followers judged by their first 3 s, later deaths included (range above 0): +0.9 (+0.1 to +1.7)
+RESULT with 5b in place of 5: FAIL
+extra, not deciding:
+  popular move alone: -0.6 (-1.4 to +0.1)
+  T: +4.1 (+2.9 to +5.3)
+  CT: +0.8 (-6.7 to +7.9)
+  5v5: +4.6 (+2.6 to +6.5)
+  after the first death: +3.6 (+2.2 to +5.0)
+  no death during the move: +5.1 (+2.7 to +7.2)
+  first 3 s only, T: +1.1 (+0.2 to +1.8)
+  first 3 s only, CT: -5.6 (-11.7 to +0.2)
+  compared within the same team, side and half (pulled slightly to 0): +3.2 (+2.1 to +4.1)
+  advice 'towards a site' (95% of advice): +4.3 (+3.1 to +5.4)
+  advice 'closer to a teammate' (6% of advice): +4.5 (+0.9 to +8.2)
+  advice 'further from teammates' (84% of advice): +3.9 (+2.6 to +5.1)
+  advice 'towards the last seen enemy' (8% of advice): +4.5 (+1.0 to +7.9)
+  advice 'away from the last seen enemy' (5% of advice): +4.2 (-0.2 to +8.7)
+  largest leftover difference between the groups: 0.135 standard deviations; follow model: said 0.059, was 0.060
