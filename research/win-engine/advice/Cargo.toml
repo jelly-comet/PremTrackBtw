@@ -1,0 +1,14 @@
+[package]
+name = "win-engine-advice"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+cs2-engine = { path = "../../../crates/engine" }
+
+[profile.release]
+debug = false
+
+[workspace]
