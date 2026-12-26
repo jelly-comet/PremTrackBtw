@@ -32,12 +32,17 @@ def events(srcs):
     return lambda s: "CAC 2026" if "/cac2026/" in s else ev.get(series(s), "unknown" if "chimera" in s else "")
 
 
+COPIES = {l.split()[0] for l in open(HERE + "/duplicates.txt")}      # the same match under a second name, found by check_files.py
+
+
 def one(src, out, level, ev):
     o = os.path.join(out, name(src))
     if os.path.exists(o):
         return "done"
     if is_sealed(src):
         return "sealed"
+    if src in COPIES:
+        return "copy"
     owner, col, rest = src.split("/", 2)
     r = subprocess.run([sys.executable, HERE + "/cs2.py", f"https://huggingface.co/datasets/{owner}/{col}/resolve/main/{rest}", o, "--source", src,
                         "--series", series(src), "--level", level, "--event", ev(src)], capture_output=True, text=True, timeout=1500,
