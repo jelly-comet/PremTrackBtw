@@ -2,7 +2,8 @@
 
     python score.py FILES.txt ENGINE_COMMAND > table.md
 
-FILES.txt lists ESTA match files, one path per line. The engine command reads
+FILES.txt lists match files, one path per line: ESTA's .json.xz, or CS2
+demos turned into .npz by research/win-engine/data/cs2.py. The engine command reads
 one snapshot per line and writes one {"full": p, "no_positions": p} per line.
 It gets the moments of all matches in random order, without outcomes.
 
@@ -20,8 +21,7 @@ from multiprocessing import Pool
 import numpy as np
 import orjson
 
-from sealed import is_sealed
-from snapshots import esta
+from snapshots import cs2, esta, off_limits
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RESAMPLES = 2000
@@ -39,7 +39,7 @@ def app_formula(t, ct, planted):
 
 def read(path):
     """One match, with its snapshots already as JSON lines."""
-    series, states = esta(path)
+    series, states = (cs2 if path.endswith(".npz") else esta)(path)
     return series, [orjson.dumps(s[0]) for s in states], np.array([s[1:] for s in states], float).reshape(-1, 5)
 
 
@@ -93,7 +93,7 @@ def main():
     args.add_argument("--commit", default="", help="commit of the frozen engine, for the log")
     a = args.parse_args()
     paths = open(a.files).read().split()
-    sealed = [f for f in paths if is_sealed(f)]
+    sealed = [f for f in paths if off_limits(f)]
     if sealed and not a.open:
         sys.exit(f"{len(sealed)} of {len(paths)} files are sealed. Nothing was opened.")
     if sealed:

@@ -12,6 +12,11 @@ import math
 import os
 import subprocess
 import sys
+import tempfile
+
+import numpy as np
+
+from sealed import is_sealed
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -38,15 +43,24 @@ def main(files):
     assert full != formula, "the health term changed nothing"
 
     # Sealed files are refused before anything is read or logged: these paths do not exist.
-    sealed = json.load(open(f"{HERE}/sealed.json"))["csgo"]["files"][:2]
-    listing = os.path.join(os.path.dirname(os.path.abspath(files)), "sealed-check.txt")
-    with open(listing, "w") as f:
-        f.write("\n".join(f"/nowhere/{x}.json.xz" for x in sealed))
+    # A converted CS2 match is known by the source written in it, whatever its file is called.
+    names = json.load(open(f"{HERE}/sealed.json"))
     log = open(f"{HERE}/openings.md").read()
-    for extra in ([], ["--open", "test"]):
-        refused = run(listing, "", *extra)
-        assert refused.returncode and not refused.stdout, "sealed files were not refused"
-    os.remove(listing)
+    with tempfile.TemporaryDirectory() as tmp:
+        lists = [[f"/nowhere/{names['csgo']['files'][0]}.json.xz"]]
+        for n, (source, event, series) in enumerate((
+                ("dkmgaming/cs2-demos/" + names["cs2_premier"]["files"]["dkmgaming/cs2-demos"][0], "", ""),
+                ("elsewhere/a.dem", "IEM Cologne Major 2026", ""),
+                ("elsewhere/a.dem", "", names["cs2_pro"]["hltv_matches"][0]),
+                ("CS2CD/x/no_cheater_present/0", "", "") if is_sealed("no_cheater_present/0") else ("no_cheater_present/1", "", ""))):
+            np.savez(f"{tmp}/{n}.npz", info=json.dumps({"source": source, "event": event, "series": series}))
+            lists.append([f"{tmp}/{n}.npz"])
+        for paths in lists:
+            with open(f"{tmp}/list.txt", "w") as f:
+                f.write("\n".join(paths))
+            for extra in ([], ["--open", "test"]):
+                refused = run(f"{tmp}/list.txt", "", *extra)
+                assert refused.returncode and not refused.stdout and "sealed" in refused.stderr, (paths, refused.stderr)
     assert open(f"{HERE}/openings.md").read() == log, "a refused run was logged"
     print(done.stdout + "\nAll checks passed.")
 

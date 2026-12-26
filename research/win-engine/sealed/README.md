@@ -38,7 +38,9 @@ python check.py DEVELOPMENT_FILES.txt          # checks the scoring itself
 - The script works out the outcome and the app's formula itself. Moments are every 2 s, as in the trial. Ranges are 95%, resampling whole series 2,000 times.
 - Sealed files are refused unless `--open REASON --set NAME --commit COMMIT` is given, and that adds the row to `openings.md` first.
 - **Tried on development matches only:** on the trial's 174 held-out matches it finds the same 203,570 moments and the same score for the app's formula (0.5153; 5v5 0.6910).
-- It reads ESTA's CS:GO files. CS2 follows once the match data has a format.
+- It reads ESTA's CS:GO files, and CS2 demos turned into `.npz` by `research/win-engine/data/cs2.py` (on the match data branch for now). A converted match is checked against the seal by the source written inside it.
+- CS2 rounds with a bot, or without five players on each side at the start, are left out. This was fixed before any sealed match was scored.
+- **CS2, tried on 15 development demos:** the formula scores 0.5173 on 8 pro maps and 0.4932 on 7 Valve matches. That is too few to conclude anything, but it shows the path works.
 
 ## Free to use
 - ESTA without Stockholm: 1,488 maps. The trial's four test events have been opened, so they are development data.
