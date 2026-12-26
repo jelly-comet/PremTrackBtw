@@ -30,6 +30,8 @@ def fold_of(series, salt="fold", n=FOLDS):
 class Data:
     """Decisions of many matches. score: the ones to judge; the others only help to fit."""
 
+    keep = None
+
     def __init__(self, parts):
         """parts: (folder of decisions, folder of rows, index records, whether to score them)"""
         X, who, self.info, S = [], [], [], []
@@ -92,12 +94,16 @@ def pick(D, how):
     return b, s[np.arange(len(b)), b]
 
 
-def fit(D, X, y, rows, init=None, trees=400):
-    """Each scored match gets its number from a model that saw no match of its series."""
+def fit(D, X, y, rows, init=None, trees=400, name=None):
+    """Each scored match gets its number from a model that saw no match of its series. D.keep: a folder to go on from."""
     out = np.full(len(y), np.nan)
     for k in range(FOLDS):
         test = rows & D.score & (D.fold == k)
         if not test.any():
+            continue
+        t, kept = np.flatnonzero(test), D.keep and name and f"{D.keep}/{name}.{k}.npy"
+        if kept and os.path.exists(kept):
+            out[t] = np.load(kept)
             continue
         tr = rows & ~(D.score & (D.fold == k)) & ~np.isin(D.series, np.unique(D.series[test]))
         a, b = np.flatnonzero(tr & ~D.inner), np.flatnonzero(tr & D.inner)
@@ -106,9 +112,12 @@ def fit(D, X, y, rows, init=None, trees=400):
         d = lgb.Dataset(X[a], y[a], init_score=i(a), free_raw_data=True)
         v = lgb.Dataset(X[b], y[b], init_score=i(b), reference=d)
         m = lgb.train(FIT, d, trees, valid_sets=[v], callbacks=[lgb.early_stopping(25, verbose=False)])
-        t = np.flatnonzero(test)
         o = m.predict(X[t], raw_score=True) + (0 if init is None else init[t])
         out[t] = 1 / (1 + np.exp(-o))
+        if kept:
+            np.save(kept[:-4] + ".part.npy", out[t])
+            os.replace(kept[:-4] + ".part.npy", kept)
+            print(f"{name}: fold {k + 1} of {FOLDS} done", flush=True)
     return out
 
 
@@ -119,16 +128,16 @@ def situation(D):
 
 def forecast(D):
     p = np.clip(D.c("chance").astype(np.float64), .01, .99)
-    return fit(D, np.column_stack([situation(D), D.X[:, ENGINE:]]), D.y, np.ones(len(D.y), bool), np.log(p / (1 - p)))
+    return fit(D, np.column_stack([situation(D), D.X[:, ENGINE:]]), D.y, np.ones(len(D.y), bool), np.log(p / (1 - p)), name="forecast")
 
 
-def follows(D, base, option, kind, rows):
+def follows(D, base, option, kind, rows, name=None):
     """The chance of following an option, and whether they did."""
     o = D.O[np.arange(len(option)), option]
     real = np.sort(np.where(D.O[:, :, 0] >= 0, D.O[:, :, 4], -9), 1)[:, -1]
     X = np.column_stack([base, o[:, [1, 2, 3, 4, 5, 6, 9, 10]], o[:, 4] - real, option])
     did = o[:, OPTION.index(kind)] > 0
-    return fit(D, X, did.astype(np.float32), rows), did
+    return fit(D, X, did.astype(np.float32), rows, name=name), did
 
 
 class Boot:
@@ -173,7 +182,7 @@ def verdict(D, p, how, margin, extras=True, sealed=False, more=()):
     chance = np.random.default_rng(3).random(len(best))
     kinds = dict(full=(best, "reached"), off=(best, "went"), popular=(np.zeros(len(best), int), "reached"),
                  random=((chance * have).astype(int), "reached"))
-    F = {k: follows(D, base, o, kind, near) for k, (o, kind) in kinds.items()}
+    F = {k: follows(D, base, o, kind, near, k) for k, (o, kind) in kinds.items()}
     a = np.flatnonzero(given)
     b = Boot(D.series[a])
     v = (D.y - p)[a]
@@ -209,3 +218,22 @@ def verdict(D, p, how, margin, extras=True, sealed=False, more=()):
             f, r = map(np.nan_to_num, w(k))
             L.append(f"  largest leftover difference between the groups, {k}: {np.abs((f @ X / f.sum() - r @ X / r.sum()) / sd).max():.3f} standard deviations")
     return L, ok, (a, F, b)
+
+
+def selftest(D, p, picked, sims=200):
+    """Rounds drawn from the forecast instead of played, with nothing or 3 points added for followers."""
+    a, F, b = picked
+    e, did = F["full"]
+    e, did, q, ct = e[a], did[a], p[a], D.ct[a] == 1
+    r = np.unique(D.match[a] * 100 + D.round[a], return_inverse=True)[1]
+    dice, L = np.random.default_rng(5), []
+    for add in (0, 3):
+        est, hit = [], 0
+        for _ in range(sims):
+            u = dice.random(r.max() + 1)[r]
+            y = np.where(ct, 1 - u, u) < q + add / 100 * did
+            x = rng(b.gap(y - q, did, e))
+            est.append(x[0])
+            hit += x[1] <= add <= x[2]
+        L.append(f"  test of the test, {add} points planted: found {np.mean(est):+.2f} on average, range held the truth in {hit / sims:.0%} of {sims}")
+    return L
