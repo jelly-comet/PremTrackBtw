@@ -83,7 +83,9 @@ def rows(args):
     ri = M[:, 0].astype(int)
     for r in range(len(R)):
         q = np.flatnonzero(ri == r)
-        sec = M[q, 1]
+        # ESTA's clock starts over at the plant; make it run on
+        step = np.diff(M[q, 1], prepend=M[q[0], 1])
+        sec = M[q[0], 1] + np.cumsum(np.where(step < 0, np.median(step), step))
         if len(q) < 12:
             continue
         want = np.arange(FIRST, sec.max(), EVERY)
