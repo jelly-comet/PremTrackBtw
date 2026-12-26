@@ -42,6 +42,17 @@ python check.py DEVELOPMENT_FILES.txt          # checks the scoring itself
 - CS2 rounds with a bot, or without five players on each side at the start, are left out. This was fixed before any sealed match was scored.
 - **CS2, tried on 15 development demos:** the formula scores 0.5173 on 8 pro maps and 0.4932 on 7 Valve matches. That is too few to conclude anything, but it shows the path works.
 
+## What the sealed CS2 matches came to
+Converted with `cs2.py` and `cs2cd.py` at ea74f8b, before any engine was scored on them.
+
+| Set | Sealed | Used | Left out |
+| --- | --- | --- | --- |
+| Pro | 219 | 213 | 5 recordings without a finished round, 1 stored twice |
+| Valve | 120 | 113 | 7 that two demo readers read differently |
+| CS2CD, no cheater | 121 | 105 | 16 on hostage maps |
+
+None of them shares kills with any of the 1,005 CS2 training files, compared by the exact places of killer and victim.
+
 ## Free to use
 - ESTA without Stockholm: 1,488 maps. The trial's four test events have been opened, so they are development data.
 - CS2: CAC 2026 in `cs2povarchive/cs2-demos` (64 demos), the unsealed part of `skkwowee/chimera-cs2` (480), `aldigobbler/cs2demos` (177), 166 Valve demos in `dkmgaming/cs2-demos`, and the rest of CS2CD. Check the licences before shipping weights trained on them.
