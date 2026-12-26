@@ -1,0 +1,57 @@
+# Better-move test: method and pass mark
+
+Written on 26 Dec 2026, before any result of this test was seen. What was already known: the trial's three results (`../trial/README.md`). Changes after this point go in the log at the bottom, with the reason and what had been seen.
+
+## Question
+When a player makes the kind of move the engine suggests, does their team win more rounds than when a player in the same situation does not?
+
+This is a comparison of real rounds, not an experiment. A pass means "goes with more wins after everything we can see is made equal". It never means "proven to cause wins", and the app's wording has to say so.
+
+## One decision
+- One living player at one moment, taken every 6 s from 10 s after the freeze ends, bomb not down.
+- **Place:** each map is cut into 40 places, learned from training matches only.
+- **Move:** the place the player is in 4 s later. Staying is a move too. A player killed within the 4 s is given the place they were heading for (last position plus last speed for the time left), so dying on the way is not counted as staying.
+- **Options:** places that at least 3% of training players on that map and side reached from the same start. Fewer than two options: no decision.
+
+## What the engine may use
+Only what the player could have known at that moment: own team (positions, health, gear, bomb), clock, players alive on each side, score, equipment value of the own team, smokes and fires, and for each enemy the last place a teammate saw them and how long ago. Never the real position, health or gear of an enemy nobody sees. Hidden enemies are averaged over, because the model learns from all rounds that looked the same to the player.
+
+Two ways to suggest a move are allowed, and no more:
+- **A, position value:** a win-chance model on the known inputs; each option is scored by putting the player there with 4 s off the clock.
+- **B, move value:** a model of how much each option adds to the win chance beyond the forecast, learned from training rounds.
+
+Advice is given only when the best option beats the player's average option by a margin, since a tool that always talks is no help. The choice of A or B and of the margin is made on the tuning events only. The margin must leave advice on at least 10% of decisions.
+
+## Comparison
+- **Followers** went to the suggested place. **Others** had the same advice and went elsewhere.
+- **Forecast:** a model that sees everything at the start, hidden enemies included, plus the player's place and speed. We count wins beyond it.
+- **Matching:** a second model gives the chance of following, from the same inputs. Followers count with weight 1 - chance, others with weight chance, so the two groups have the same mix of situations.
+- **Result:** weighted wins beyond forecast, followers minus others, in points.
+- **95% range:** 2,000 resamples of whole series.
+
+All models are fitted on other events than the ones scored.
+
+## Events
+- Sealed, never opened here: PGL Major Stockholm 2021 and whatever the sealed scoring thread adds.
+- Tuning: the trial's training events, each scored by models fitted on the other tuning events.
+- Check: the trial's stop and test events (IEM Fall 2021 Europe, BLAST Premier Fall 2021, IEM Katowice 2022, DreamHack Masters Spring 2021 among them). Run once per frozen version, and every run is logged.
+- Final: the sealed matches, run once by the thread that holds them.
+
+## Pass mark
+All of these, on the check events and again on the sealed matches:
+1. Followers win at least **3 points** more, and the 95% range is above zero.
+2. The engine's advice beats **the popular move** (always suggest the most common option), range of the difference above zero. Otherwise it only says "do what pros usually do".
+3. **Random advice** (a random option in place of the engine's) shows nothing: range includes zero.
+4. **The round before** shows nothing: followers did not already win the previous round more often beyond its forecast. If they did, we are measuring good teams, not good moves.
+5. **Worst case for deaths:** counting every player killed in the 4 s as a follower, the result is still above zero.
+
+Below 3 points with a range above zero is reported as "a real but small link" and still fails. Nothing is added to the pass mark or removed after seeing results.
+
+## Checks of the test itself, before real outcomes are used
+- Outcomes drawn from the forecast alone: the test must find nothing, about 95 times in 100.
+- The same with 3 points added for followers: the test must find about 3.
+
+## Also reported, but not deciding
+T and CT; 5v5 against later; within the same team, side and half; windows with no death; by kind of move (stay, towards a site, towards a teammate, towards or away from the last seen enemy).
+
+## Log
