@@ -1,6 +1,8 @@
 """Writes trained trees in the form crates/engine/src/trees.rs reads.
 
-    python pack.py MODEL.lgb OUT.bin
+    python pack.py OUT.bin MODEL.lgb...
+
+Several models become one that gives their average.
 """
 import struct, sys
 
@@ -14,15 +16,15 @@ def down(x):
     return f if float(f) <= x else np.nextafter(f, np.float32(-np.inf))
 
 
-def pack(model):
-    trees = model.dump_model()["tree_info"]
+def pack(models):
+    trees = [t for m in models for t in m.dump_model()["tree_info"]]
     out = struct.pack("<h", len(trees))
     for tree in trees:
         nodes, leaves = [], []
 
         def add(node):
             if "leaf_value" in node:
-                leaves.append(node["leaf_value"])
+                leaves.append(node["leaf_value"] / len(models))
                 return ~(len(leaves) - 1)
             assert node["decision_type"] == "<=" and node["missing_type"] == "None", node
             i = len(nodes)
@@ -36,4 +38,5 @@ def pack(model):
 
 
 if __name__ == "__main__":
-    open(sys.argv[2], "wb").write(pack(lgb.Booster(model_file=sys.argv[1])))
+    out, *models = sys.argv[1:]
+    open(out, "wb").write(pack([lgb.Booster(model_file=m) for m in models]))

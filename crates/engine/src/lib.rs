@@ -30,31 +30,44 @@ pub mod training {
 }
 
 /// Which engine this is; it changes with every model.
-pub const VERSION: &str = "1-csgo";
+pub const VERSION: &str = "2-mixed";
 
 pub struct Engine {
+    /// The demo is from CS2, not CS:GO.
+    cs2: bool,
     maps: Vec<Map>,
     full: Trees,
     no_positions: Trees,
 }
 
 impl Engine {
-    /// Loads the engine built into the program. Do it once and keep it.
+    /// Loads the engine built into the program, for CS2. Do it once and keep it.
     pub fn load() -> Engine {
         Engine {
+            cs2: true,
             maps: Map::read(include_bytes!("../model/maps.bin")),
             full: Trees::read(include_bytes!("../model/full.bin")),
             no_positions: Trees::read(include_bytes!("../model/no_positions.bin")),
         }
     }
 
+    /// The same engine for CS:GO demos, which most of its training rounds are from.
+    pub fn for_csgo() -> Engine {
+        Engine { cs2: false, ..Engine::load() }
+    }
+
+    /// The map, if the engine knows it. CS2 rebuilt Train, so CS:GO's is not known.
+    fn map(&self, name: &str) -> Option<&Map> {
+        self.maps.iter().find(|m| m.name == name && (self.cs2 || name != "de_train"))
+    }
+
     /// The T side's chance to win the round, from 0 to 1. On a map the
     /// engine doesn't know, the same as [`Engine::t_chance_without_positions`].
     pub fn t_chance(&self, now: &Snapshot) -> f32 {
-        let Some(map) = self.maps.iter().find(|m| m.name == now.map) else { return self.t_chance_without_positions(now) };
+        let Some(map) = self.map(&now.map) else { return self.t_chance_without_positions(now) };
         decided(now).unwrap_or_else(|| {
             let mut features = Features::default();
-            features::plain(now, &self.maps, &mut features);
+            features::plain(now, self.cs2, &self.maps, &mut features);
             features::placed(now, map, &mut features);
             chance(self.full.score(&features.values))
         })
@@ -64,7 +77,7 @@ impl Engine {
     pub fn t_chance_without_positions(&self, now: &Snapshot) -> f32 {
         decided(now).unwrap_or_else(|| {
             let mut features = Features::default();
-            features::plain(now, &self.maps, &mut features);
+            features::plain(now, self.cs2, &self.maps, &mut features);
             chance(self.no_positions.score(&features.values))
         })
     }

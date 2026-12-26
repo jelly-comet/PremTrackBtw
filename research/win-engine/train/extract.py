@@ -18,7 +18,7 @@ SMOKE_SECONDS = 18
 EVERY = 2  # frames; ESTA has two a second
 RIFLES = {"AK-47", "M4A4", "M4A1", "M4A1-S", "Galil AR", "FAMAS", "AUG", "SG 553"}
 SNIPERS = {"AWP", "G3SG1", "SCAR-20"}
-MAPS = ["de_ancient", "de_dust2", "de_inferno", "de_mirage", "de_nuke", "de_overpass", "de_train", "de_vertigo"]
+MAPS = ["de_ancient", "de_dust2", "de_inferno", "de_mirage", "de_nuke", "de_overpass", "de_train", "de_vertigo", "de_anubis", "de_cache", "other"]
 
 
 def primary(inventory):
@@ -53,7 +53,7 @@ def clouds(points):
 def match(path):
     d = orjson.loads(lzma.decompress(open(path, "rb").read()))
     assert "stockholm" not in (d["competitionName"] or "").lower(), "sealed"
-    if d["mapName"] not in MAPS:
+    if d["mapName"] not in MAPS[:8]:
         return None
     rate, rows, meta = d.get("tickRate") or 128, [], []
     for number, r in enumerate(d.get("gameRounds") or []):

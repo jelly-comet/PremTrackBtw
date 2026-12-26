@@ -56,7 +56,8 @@ fn bomb_left(now: &Snapshot) -> f32 {
 }
 
 /// Everything but where players, smokes and the bomb are, and where players look.
-pub fn plain(now: &Snapshot, maps: &[Map], out: &mut Features) {
+pub fn plain(now: &Snapshot, cs2: bool, maps: &[Map], out: &mut Features) {
+    out.add(|| "cs2".into(), f32::from(u8::from(cs2)));
     for map in maps {
         out.add(|| map.name.clone(), f32::from(u8::from(map.name == now.map)));
     }

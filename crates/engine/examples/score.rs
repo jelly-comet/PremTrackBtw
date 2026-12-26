@@ -1,6 +1,6 @@
 //! Scores snapshots: one JSON object per line in, one per line out.
 //!
-//!     cargo run --release -p cs2-engine --example score < snapshots.jsonl
+//!     cargo run --release -p cs2-engine --example score -- [--csgo] < snapshots.jsonl
 //!
 //! Each line stands on its own, in the same order:
 //! `{"full": 0.61, "no_positions": 0.58}`, the T side's chance to win.
@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use cs2_engine::{Engine, Snapshot};
 
 fn main() {
-    let engine = Engine::load();
+    let engine = if std::env::args().any(|a| a == "--csgo") { Engine::for_csgo() } else { Engine::load() };
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text).unwrap();
     let lines: Vec<&str> = text.lines().collect();
