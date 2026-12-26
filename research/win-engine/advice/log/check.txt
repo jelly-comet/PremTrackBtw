@@ -1,0 +1,25 @@
+Better-move advice, second try, check, commit 9e3ceddff024ebedc16a9c0c5c36ed8f40bc4e42
+moves of 8 s, ranked by gain, margin 0.0218
+log loss: engine 0.5192, forecast used here 0.5187
+decisions 185509, with advice 18670 (10%); reached it 10.2%, set off 30.9%
+maps 171, rounds 2879, series 137; promised by the engine 3.3 points
+PASS  1 full move: at least +3.0, range above 0: +4.9 (+2.4 to +7.5)
+PASS  2 beyond the popular move: range above 0: +6.3 (+3.0 to +9.6)
+PASS  3 random advice: range includes 0: -1.5 (-3.7 to +0.7)
+PASS  4 the round before: range includes 0: -1.0 (-3.4 to +1.5)
+FAIL  5 set off: range above 0: +1.6 (-0.2 to +3.4)
+RESULT: FAIL
+not deciding (full move | set off):
+  pro (53%): +4.6 (+0.4 to +8.2) | +1.5 (-1.1 to +4.0)
+  ordinary (47%): +5.3 (+1.9 to +8.6) | +1.7 (-0.8 to +4.3)
+  T (69%): +4.2 (+1.2 to +7.3) | +1.0 (-1.3 to +3.2)
+  CT (31%): +6.5 (+2.4 to +10.2) | +3.1 (-0.1 to +6.4)
+  towards a site (93%): +5.3 (+2.7 to +8.0) | +1.9 (-0.1 to +3.7)
+  other moves (6%): +0.6 (-8.4 to +9.4) | -2.3 (-11.9 to +6.6)
+  an enemy in sight now (6%): +3.7 (-5.3 to +11.9) | +3.8 (-4.4 to +12.0)
+  no enemy seen now (94%): +5.0 (+2.4 to +7.6) | +1.5 (-0.4 to +3.4)
+  the round before, set off: -1.0 (-3.3 to +1.3)
+  largest leftover difference between the groups, full: 0.067 standard deviations
+  largest leftover difference between the groups, off: 0.048 standard deviations
+  test of the test, 0 points planted: found +0.05 on average, range held the truth in 93% of 200
+  test of the test, 3 points planted: found +3.00 on average, range held the truth in 94% of 200
