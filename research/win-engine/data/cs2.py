@@ -30,10 +30,20 @@ class NoRounds(Exception):
 
 def spotted(demo, ticks):
     """Who the game marks as spotted by whom at those ticks, and the mean Premier rating before the match."""
-    q = DemoParser(demo).parse_ticks(["rank", "comp_rank_type", "approximate_spotted_by"], ticks=ticks)
+    q = DemoParser(demo).parse_ticks(["rank", "comp_rank_type", "approximate_spotted_by", "X", "Y", "health"], ticks=ticks)
     seen = {(int(t), int(s)): {int(x) for x in by} for t, s, by in zip(q["tick"], q["steamid"], q["approximate_spotted_by"]) if len(by)}
     rk = q[(q["comp_rank_type"] == 11) & (q["rank"] > 0)].groupby("steamid")["rank"].first()
-    return seen, int(rk.mean()) if len(rk) >= 5 else None
+    other = pl.DataFrame({"tick": q["tick"].to_numpy().astype(np.int32), "steamid": q["steamid"].to_numpy().astype(np.uint64), "ox": q["X"].to_numpy(dtype=np.float64),
+                          "oy": q["Y"].to_numpy(dtype=np.float64), "ohp": q["health"].to_numpy(dtype=np.float64)})
+    return seen, int(rk.mean()) if len(rk) >= 5 else None, other
+
+
+def agree(S, other):
+    """awpy loses track of players in some 2024 recordings, so a second reader has to see the same living players."""
+    j = other.filter((pl.col("ohp") > 0) & (pl.col("steamid") > 0)).join(S.select("tick", "steamid", "x", "y", "health"), on=["tick", "steamid"], how="left")
+    bad = j.select((pl.col("x").is_null() | (pl.col("health") != pl.col("ohp")) | ((pl.col("x") - pl.col("ox")).abs() > 40) | ((pl.col("y") - pl.col("oy")).abs() > 40)).fill_null(True).mean()).item()
+    if bad > .005:
+        raise NoRounds(f"misread: two demo readers disagree on {bad:.1%} of the living players")
 
 
 def convert(demo, out, source, event="", series="", level="pro", match=""):
@@ -55,7 +65,9 @@ def build(d, spotted, out, source, event="", series="", level="pro", match="", d
     ticks = [np.arange(r["freeze_end_tick"], r["end_tick"], step) for r in rounds]
     every = np.concatenate(ticks)
     S = d.snapshots(ticks=every.tolist())
-    seen, rating = spotted(every.tolist())
+    seen, rating, other = spotted(every.tolist())
+    if other is not None:
+        agree(S, other)
     S = S.sort("tick", "steamid")
     S = S.with_columns(primary=pl.col("primary_weapon").replace_strict(PRIMARY, default=0, return_dtype=pl.Int32),
                        active=pl.col("active_weapon").replace_strict(ACTIVE, default=0, return_dtype=pl.Int32))

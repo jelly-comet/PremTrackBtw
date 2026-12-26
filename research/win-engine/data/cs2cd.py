@@ -98,7 +98,7 @@ class Tables:
         x = self.x.filter(pl.col("tick").is_in(ticks))
         seen = {(t, s): {number(b) for b in by} for t, s, by in x.select("tick", "sid", "approximate_spotted_by").iter_rows() if by}
         k = x.filter((pl.col("comp_rank_type") == 11) & (pl.col("rank") > 0)).group_by("sid").agg(pl.col("rank").first())
-        return seen, int(k["rank"].mean()) if len(k) >= 5 else None
+        return seen, int(k["rank"].mean()) if len(k) >= 5 else None, None
 
 
 def one(name, out, sealed=False):
