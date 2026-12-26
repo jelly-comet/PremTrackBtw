@@ -47,6 +47,8 @@ def build(d, spotted, out, source, event="", series="", level="pro", match="", d
     rate = 64
     rounds = [r for r in d.rounds.to_dicts() if r["winner"] in (2, 3) and r["freeze_end_tick"] and not r["is_knife_round"]
               and r["end_tick"] > r["freeze_end_tick"] and r["reason"] in WHY]      # not one given up by surrender
+    for r in rounds:                          # a recording can begin after its first round did
+        r["start_tick"] = r["start_tick"] if r["start_tick"] is not None else r["freeze_end_tick"]
     if not rounds:
         raise NoRounds("the demo holds no finished round")
     step = int(EVERY * rate)
