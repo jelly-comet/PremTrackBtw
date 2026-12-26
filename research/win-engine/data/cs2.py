@@ -40,7 +40,8 @@ def spotted(demo, ticks):
 
 def agree(S, other):
     """awpy loses track of players in some 2024 recordings, so a second reader has to see the same living players."""
-    j = other.filter((pl.col("ohp") > 0) & (pl.col("steamid") > 0)).join(S.select("tick", "steamid", "x", "y", "health"), on=["tick", "steamid"], how="left")
+    j = other.filter((pl.col("ohp") > 0) & (pl.col("steamid") > 0) & pl.col("ox").is_not_nan())       # a player who left keeps a health but no place
+    j = j.join(S.select("tick", "steamid", "x", "y", "health"), on=["tick", "steamid"], how="left")
     bad = j.select((pl.col("x").is_null() | (pl.col("health") != pl.col("ohp")) | ((pl.col("x") - pl.col("ox")).abs() > 40) | ((pl.col("y") - pl.col("oy")).abs() > 40)).fill_null(True).mean()).item()
     if bad > .005:
         raise NoRounds(f"misread: two demo readers disagree on {bad:.1%} of the living players")
@@ -55,6 +56,8 @@ def convert(demo, out, source, event="", series="", level="pro", match=""):
 def build(d, spotted, out, source, event="", series="", level="pro", match="", date=""):
     """d: an awpy Demo, or anything with the same tables."""
     rate = 64
+    if d.header["map_name"].startswith("cs_") or not len(d.bomb):
+        raise NoRounds(f"no bomb in this match ({d.header['map_name']})")
     rounds = [r for r in d.rounds.to_dicts() if r["winner"] in (2, 3) and r["freeze_end_tick"] and not r["is_knife_round"]
               and r["end_tick"] > r["freeze_end_tick"] and r["reason"] in WHY]      # not one given up by surrender
     for r in rounds:                          # a recording can begin after its first round did
