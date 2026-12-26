@@ -3,7 +3,7 @@ import hashlib
 import os
 import numpy as np
 import lightgbm as lgb
-from build import CHECK, CTX, HID, NPLACE, PLACE, WINDOW, dist, event_key, place_feats, unpack
+from build import CHECK, CTX, HID, NPLACE, SET_OFF, WINDOW, dist, event_key, place_feats, unpack
 
 SEC = CTX.index("sec")
 WAYS = ("A", "B")
@@ -27,8 +27,9 @@ class Data:
         _, self.rid = np.unique(self.match.astype(np.int64) * 100 + self.round, return_inverse=True)
         n = max(g[0] for g in geo.values()) + 1
         self.sites, self.centres = np.zeros((n, 2, 3), np.float32), np.zeros((n, NPLACE, 3), np.float32)
-        for k, s, c in geo.values():
-            self.sites[k], self.centres[k] = s, c
+        self.walk, self.vis = np.zeros((2, n, NPLACE, NPLACE + 2), np.float32)
+        for k, *g in geo.values():
+            self.sites[k], self.centres[k], self.walk[k], self.vis[k] = g
 
 
 def split_events(events, salt="inner"):
@@ -52,9 +53,9 @@ def train(par, X, y, inner, rounds=400, cat=(0,)):
 
 def place_block(D, idx, places):
     """What the player could know about standing at each of places [N,O]."""
-    mates, ma, seen, age, ea, bomb, _ = unpack(D.raw[idx])
+    mates, ma, seen, age, ea, bomb, _, near = unpack(D.raw[idx])
     m = D.map[idx]
-    return place_feats(D.centres[m[:, None], places], mates, ma, seen, age, ea, bomb, D.sites[m])
+    return place_feats(D.centres[m[:, None], places], mates, ma, seen, age, ea, bomb, D.sites[m], places, near, m, D.walk, D.vis)
 
 
 def options(share, D, idx):
@@ -112,7 +113,14 @@ def follow_x(D, idx, places, share):
     v = D.H[idx][:, [HID.index("me_vx"), HID.index("me_vy")]]
     d = pb[:, :3] - D.P[idx, :3]
     along = (v * d[:, :2]).sum(1) / np.maximum(np.hypot(d[:, 0], d[:, 1]), 50)
-    return np.column_stack([x, D.H[idx], e, along, places, np.abs(d[:, :2] - WINDOW * v).sum(1)]).astype(np.float32)
+    return np.column_stack([x, D.H[idx], e, along, places, np.abs(d[:, :2] - WINDOW * v).sum(1),
+                            D.walk[D.map[idx], D.start[idx], places]]).astype(np.float32)
+
+
+def set_off(D, idx, places):
+    """Whether the player got at least 60 units a second closer to the place in the first seconds, dead later or not."""
+    to = D.centres[D.map[idx], places]
+    return dist(D.P[idx, :3], to) - dist(D.raw[idx, 69:72], to) >= 60 * SET_OFF
 
 
 def fit(D, idx):
@@ -145,6 +153,8 @@ def fit(D, idx):
         YS.append(sug[k][a] == D.dest[idx][a])
         IN.append(inner[a])
     M["follow"] = train(BASE, np.concatenate(XS), np.concatenate(YS), np.concatenate(IN))
+    a = np.flatnonzero((sug["A"] >= 0) & (sug["A"] != D.start[idx]))
+    M["setoff"] = train(BASE, follow_x(D, idx[a], sug["A"][a], sh["A"][a]), set_off(D, idx[a], sug["A"][a]), inner[a])
     return M
 
 
@@ -164,4 +174,9 @@ def apply(M, D, idx, ways=WAYS):
         T[k], T[k + "_e"], T[k + "_f"] = sug[k], e, (sug[k] == D.dest[idx]) & ok
         if k in WAYS:
             T[k + "_gain"] = gain[k]
+    if "A" in ways:
+        e, a = np.full(len(idx), np.nan), np.flatnonzero((sug["A"] >= 0) & (sug["A"] != D.start[idx]))
+        for q in np.array_split(a, 1 + len(a) // 300000):
+            e[q] = M["setoff"].predict(follow_x(D, idx[q], sug["A"][q], sh["A"][q]), num_threads=THREADS)
+        T["A_set_e"], T["A_set_f"] = e, np.isfinite(e) & set_off(D, idx, np.maximum(sug["A"], 0))
     return T

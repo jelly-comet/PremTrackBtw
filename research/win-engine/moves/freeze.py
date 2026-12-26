@@ -13,7 +13,8 @@ from build import WINDOW
 from model import Data, fit
 
 
-PARTS = ("known", "move", "follow")
+TABLES = ("sites", "centres", "walk", "vis")
+PARTS = ("known", "move", "follow", "setoff")
 
 
 def save(d, M, geo, way, margin):
@@ -23,7 +24,7 @@ def save(d, M, geo, way, margin):
         with gzip.GzipFile(f"{d}/{k}.txt.gz", "wb", mtime=0) as f:
             f.write(m.model_to_string(num_iteration=m.best_iteration).encode())
     np.savez_compressed(d + "/maps.npz", share=M["share"], names=np.array(list(geo)), num=np.array([g[0] for g in geo.values()]),
-                        sites=np.array([g[1] for g in geo.values()]), centres=np.array([g[2] for g in geo.values()]))
+                        **{k: np.array([g[i] for g in geo.values()]) for i, k in enumerate(TABLES, 1)})
     json.dump({"way": way, "margin": margin, "move_seconds": WINDOW}, open(d + "/choice.json", "w"))
 
 
@@ -31,7 +32,7 @@ def load(d):
     c, z = json.load(open(d + "/choice.json")), np.load(d + "/maps.npz")
     m = {k: lgb.Booster(model_str=gzip.open(f"{d}/{k}.txt.gz").read().decode()) for k in ("full0", "full1") + PARTS}
     M = {"full": [m["full0"], m["full1"]], **{k: m[k] for k in PARTS}, "share": z["share"]}
-    geo = {str(n): (int(k), s, x) for n, k, s, x in zip(z["names"], z["num"], z["sites"], z["centres"])}
+    geo = {str(n): (int(k), *t) for n, k, *t in zip(z["names"], z["num"], *(z[k] for k in TABLES))}
     return M, geo, c
 
 

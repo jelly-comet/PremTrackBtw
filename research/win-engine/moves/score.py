@@ -70,7 +70,7 @@ def kind_of(D, idx, place):
     P = D.P[idx, :3]
     to = D.centres[D.map[idx], place]
     st = D.sites[D.map[idx]]
-    mates, ma, seen, age, ea, _, _ = unpack(D.raw[idx])
+    mates, ma, seen, age, ea, *_ = unpack(D.raw[idx])
     stay = place == D.start[idx]
     out = {"stay": stay}
     now, new = np.minimum(dist(P, st[:, 0]), dist(P, st[:, 1])), np.minimum(dist(to, st[:, 0]), dist(to, st[:, 1]))
@@ -108,12 +108,22 @@ def report(D, T, way, margin, extras=True):
     names = ["1 followers minus others (needs +3.0, range above 0)", "2 beyond the popular move (range above 0)",
              "3 random advice (range includes 0)", "4 the round before (range includes 0)", "5 worst case for deaths (range above 0)"]
     L += [f"{'PASS' if o else 'FAIL'}  {n}: {fmt(x)}" for o, n, x in zip(ok, names, (main, main - pop, rnd, before, worst))]
-    L.append("RESULT: " + ("PASS" if all(ok) else "FAIL"))
+    L.append("RESULT as first written, rules 1 to 5: " + ("PASS" if all(ok) else "FAIL"))
+    if way + "_set_e" in T:
+        e3, f3 = T[way + "_set_e"][a], T[way + "_set_f"][a].astype(float)
+        go = np.isfinite(e3)
+        early = b.gap(v, f3, np.nan_to_num(e3), go)
+        ok5 = rng95(early)[1] > 0
+        L += [f"{'PASS' if ok5 else 'FAIL'}  5b followers judged by their first 3 s, later deaths included (range above 0): {fmt(early)}",
+              "RESULT with 5b in place of 5: " + ("PASS" if all(ok[:4]) and ok5 else "FAIL")]
     if extras:
         L += ["extra, not deciding:", f"  popular move alone: {fmt(pop)}"]
         ct, k5 = D.ct[idx] == 1, (D.C[idx, 3] == 5) & (D.C[idx, 4] == 5)
-        for nm, m in (("T", ~ct), ("CT", ct), ("5v5", k5), ("after the first death", ~k5), ("no death within 4 s", D.anydeath[idx] == 0)):
+        for nm, m in (("T", ~ct), ("CT", ct), ("5v5", k5), ("after the first death", ~k5), ("no death during the move", D.anydeath[idx] == 0)):
             L.append(f"  {nm}: {fmt(b.gap(v, f, e, m))}")
+        if way + "_set_e" in T:
+            for nm, m in (("T", ~ct), ("CT", ct)):
+                L.append(f"  first 3 s only, {nm}: {fmt(b.gap(v, f3, np.nan_to_num(e3), go & m))}")
         g = np.unique(D.match[idx].astype(np.int64) * 1000 + D.half[idx] * 2 + D.ct[idx], return_inverse=True)[1]
         w = f * (1 - e) + (1 - f) * e
         vc = v - (np.bincount(g, w * v) / np.maximum(np.bincount(g, w), 1e-9))[g]

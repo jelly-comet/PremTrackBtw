@@ -1,0 +1,77 @@
+fold 0 trees: forecast 121, forecast 110, known 128, move 1, follow 400 [60s]
+fold 1 trees: forecast 151, forecast 49, known 128, move 1, follow 400 [380s]
+forecast log loss 0.5195, mean said 0.5355 was 0.5352 [446s]
+self-test, nothing planted: finds -0.00 points (spread 0.18); range above zero in 2%, range holds the truth in 95%
+self-test, 3 points planted: finds +2.99 points (spread 0.19); range above zero in 100%, range holds the truth in 94%
+
+=== engine A, advice on 50%, margin 0.0046 [461s]
+decisions 2380809, with a choice 2380782, with advice 1190391 (50%), followed 8.2%; matches 969, rounds 25585, series 441
+FAIL  1 followers minus others (needs +3.0, range above 0): +1.1 (+0.7 to +1.5)
+PASS  2 beyond the popular move (range above 0): +0.9 (+0.5 to +1.4)
+FAIL  3 random advice (range includes 0): +0.3 (+0.0 to +0.6)
+PASS  4 the round before (range includes 0): +0.1 (-0.2 to +0.5)
+FAIL  5 worst case for deaths (range above 0): -10.6 (-10.8 to -10.3)
+RESULT: FAIL
+
+=== engine A, advice on 33%, margin 0.0069 [461s]
+decisions 2380809, with a choice 2380782, with advice 785658 (33%), followed 7.5%; matches 969, rounds 25178, series 441
+FAIL  1 followers minus others (needs +3.0, range above 0): +1.5 (+1.0 to +2.0)
+PASS  2 beyond the popular move (range above 0): +1.5 (+0.9 to +2.1)
+FAIL  3 random advice (range includes 0): +0.4 (+0.0 to +0.7)
+PASS  4 the round before (range includes 0): -0.0 (-0.5 to +0.4)
+FAIL  5 worst case for deaths (range above 0): -11.3 (-11.7 to -11.0)
+RESULT: FAIL
+
+=== engine A, advice on 20%, margin 0.0097 [462s]
+decisions 2380809, with a choice 2380782, with advice 476157 (20%), followed 7.2%; matches 969, rounds 24246, series 441
+FAIL  1 followers minus others (needs +3.0, range above 0): +1.9 (+1.2 to +2.5)
+PASS  2 beyond the popular move (range above 0): +2.0 (+1.1 to +2.8)
+FAIL  3 random advice (range includes 0): +0.6 (+0.1 to +1.0)
+PASS  4 the round before (range includes 0): +0.1 (-0.5 to +0.7)
+FAIL  5 worst case for deaths (range above 0): -12.1 (-12.5 to -11.6)
+RESULT: FAIL
+
+=== engine A, advice on 10%, margin 0.0135 [462s]
+decisions 2380809, with a choice 2380782, with advice 238079 (10%), followed 6.8%; matches 969, rounds 21455, series 441
+FAIL  1 followers minus others (needs +3.0, range above 0): +2.4 (+1.5 to +3.3)
+PASS  2 beyond the popular move (range above 0): +2.8 (+1.7 to +3.9)
+PASS  3 random advice (range includes 0): +0.1 (-0.5 to +0.8)
+PASS  4 the round before (range includes 0): +0.5 (-0.3 to +1.4)
+FAIL  5 worst case for deaths (range above 0): -12.6 (-13.2 to -11.9)
+RESULT: FAIL
+
+=== engine B, advice on 50%, margin 0.0000 [463s]
+decisions 2380809, with a choice 2380782, with advice 2380782 (100%), followed 33.5%; matches 969, rounds 25683, series 441
+FAIL  1 followers minus others (needs +3.0, range above 0): +0.2 (+0.1 to +0.4)
+FAIL  2 beyond the popular move (range above 0): -0.0 (-0.0 to +0.0)
+FAIL  3 random advice (range includes 0): +0.3 (+0.1 to +0.5)
+PASS  4 the round before (range includes 0): -0.1 (-0.3 to +0.1)
+FAIL  5 worst case for deaths (range above 0): -4.8 (-4.9 to -4.6)
+RESULT: FAIL
+
+=== engine B, advice on 33%, margin 0.0000 [463s]
+decisions 2380809, with a choice 2380782, with advice 785895 (33%), followed 33.6%; matches 969, rounds 25663, series 441
+FAIL  1 followers minus others (needs +3.0, range above 0): +0.3 (+0.1 to +0.6)
+FAIL  2 beyond the popular move (range above 0): -0.0 (-0.0 to +0.0)
+PASS  3 random advice (range includes 0): +0.1 (-0.2 to +0.5)
+FAIL  4 the round before (range includes 0): -0.4 (-0.7 to -0.0)
+FAIL  5 worst case for deaths (range above 0): -4.6 (-4.8 to -4.3)
+RESULT: FAIL
+
+=== engine B, advice on 20%, margin 0.0000 [464s]
+decisions 2380809, with a choice 2380782, with advice 476726 (20%), followed 33.5%; matches 969, rounds 25549, series 441
+FAIL  1 followers minus others (needs +3.0, range above 0): +0.5 (+0.1 to +0.8)
+FAIL  2 beyond the popular move (range above 0): -0.0 (-0.0 to +0.0)
+PASS  3 random advice (range includes 0): +0.1 (-0.3 to +0.5)
+PASS  4 the round before (range includes 0): +0.1 (-0.3 to +0.5)
+FAIL  5 worst case for deaths (range above 0): -4.5 (-4.8 to -4.1)
+RESULT: FAIL
+
+=== engine B, advice on 10%, margin 0.0000 [464s]
+decisions 2380809, with a choice 2380782, with advice 239159 (10%), followed 34.0%; matches 969, rounds 24316, series 441
+FAIL  1 followers minus others (needs +3.0, range above 0): +0.5 (+0.0 to +0.9)
+FAIL  2 beyond the popular move (range above 0): -0.0 (-0.0 to +0.0)
+PASS  3 random advice (range includes 0): +0.1 (-0.5 to +0.7)
+PASS  4 the round before (range includes 0): +0.0 (-0.5 to +0.6)
+FAIL  5 worst case for deaths (range above 0): -4.5 (-4.9 to -4.0)
+RESULT: FAIL
