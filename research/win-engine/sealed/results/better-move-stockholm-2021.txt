@@ -1,0 +1,28 @@
+Better-move test, commit c8074eca37611642a8dcc73bf699cd2d5b56048d
+way A, moves of 12 s, margin 0.0305
+files 70, read 70, not read {}, on a known map 70
+decisions 178000, with a choice 178000, with advice 22259 (13%), followed 5.5%; matches 70, rounds 1516, series 40
+PASS  1 followers minus others (needs +3.0, range above 0): +4.0 (+0.8 to +7.1)
+FAIL  2 beyond the popular move (range above 0): +2.4 (-1.7 to +6.9)
+PASS  3 random advice (range includes 0): +0.7 (-1.5 to +2.9)
+PASS  4 the round before (range includes 0): +0.3 (-3.4 to +4.3)
+FAIL  5 worst case for deaths (range above 0): -14.0 (-16.7 to -11.3)
+RESULT as first written, rules 1 to 5: FAIL
+FAIL  5b followers judged by their first 3 s, later deaths included (range above 0): +0.5 (-1.6 to +2.6)
+RESULT with 5b in place of 5: FAIL
+extra, not deciding:
+  popular move alone: +1.6 (-0.7 to +3.7)
+  T: +3.9 (+0.7 to +7.1)
+  CT: +7.0 (-19.1 to +29.6)
+  5v5: +2.4 (-2.0 to +7.2)
+  after the first death: +5.2 (+1.0 to +9.2)
+  no death during the move: +2.9 (-3.0 to +9.6)
+  first 3 s only, T: +0.2 (-1.8 to +2.2)
+  first 3 s only, CT: +17.9 (+0.4 to +34.6)
+  compared within the same team, side and half (pulled slightly to 0): +3.0 (+0.2 to +5.9)
+  advice 'towards a site' (96% of advice): +3.8 (+0.5 to +7.0)
+  advice 'closer to a teammate' (6% of advice): +3.9 (-5.0 to +14.4)
+  advice 'further from teammates' (84% of advice): +4.5 (+1.3 to +7.7)
+  advice 'towards the last seen enemy' (9% of advice): +10.2 (-3.6 to +22.7)
+  advice 'away from the last seen enemy' (5% of advice): +5.5 (-9.6 to +19.9)
+  largest leftover difference between the groups: 0.217 standard deviations; follow model: said 0.058, was 0.055
