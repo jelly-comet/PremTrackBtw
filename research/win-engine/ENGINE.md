@@ -34,6 +34,17 @@ Version `3-mixed`, frozen on 26 December 2026 for the sealed test. Trained on 98
 - The trial's 0.4495 counted smokes that had not been thrown yet, so it is flattered.
 - Tried without a clear gain: other tree sizes and speeds, leaving out regions, and a small attention network over the players, alone or averaged with the trees.
 
+**Sealed test, run once on commit 33047d0 by the sealed scoring thread. It beats the formula and the version without positions in all four sets, with ranges above zero.**
+
+| | App's formula | Without positions | Engine | Gain from positions (95% range) | AUC in 5v5 | Calibration error |
+| --- | --- | --- | --- | --- | --- | --- |
+| Pro CS:GO, Stockholm 2021, 70 maps | 0.5196 | 0.4578 | **0.4492** | 0.0086 (0.0067 to 0.0108) | 0.713 | 0.0140 |
+| Pro CS2, Cologne 2026, 213 maps | 0.5198 | 0.4532 | **0.4464** | 0.0069 (0.0053 to 0.0083) | 0.720 | 0.0109 |
+| CS2, Valve matches, 113 maps | 0.5101 | 0.4702 | **0.4642** | 0.0060 (0.0034 to 0.0085) | 0.688 | 0.0118 |
+| CS2, CS2CD, 105 maps | 0.5245 | 0.4804 | **0.4770** | 0.0034 (0.0003 to 0.0064) | 0.698 | 0.0194 |
+
+Missed there too: 0.010 from positions, 0.75 in 5v5, and calibration in CS2CD. Do not tune on this table.
+
 ## What goes in
 `Snapshot`, in `crates/engine/src/snapshot.rs`. As JSON:
 
