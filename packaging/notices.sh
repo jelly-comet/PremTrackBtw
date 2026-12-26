@@ -26,6 +26,13 @@ while IFS='|' read -r crate licence; do
     if [ -f "$file" ]; then files+=("$file") names+=("${crate% *}"); fi
   done
 done <<< "$crates"
+cat <<'END'
+
+The win-chance engine was trained on other people's match data: ESTA by Peter
+Xenopoulos and Claudio Silva (https://github.com/pnxenopoulos/esta, CC BY-SA
+4.0), CS2CD (CC BY 4.0) and public CS2 demos. The full list is in
+https://github.com/jelly-comet/PremTrackBtw/blob/master/research/win-engine/ENGINE.md
+END
 [ ${#files[@]} -gt 0 ] || { echo "no licence texts found below $sources" >&2; exit 1; }
 
 # llama.cpp, which the AI features are built with, comes inside a crate.
