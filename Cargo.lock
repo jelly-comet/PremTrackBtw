@@ -1566,9 +1566,11 @@ dependencies = [
  "awpy",
  "awpy-proto",
  "cs2-engine",
+ "memmap2",
  "prost",
  "serde",
  "serde_json",
+ "snap",
 ]
 
 [[package]]

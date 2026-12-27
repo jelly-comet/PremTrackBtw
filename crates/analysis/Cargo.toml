@@ -9,6 +9,8 @@ awpy.workspace = true
 cs2-engine = { path = "../engine" }
 awpy-proto = "0.2"
 prost = "0.14"
+memmap2 = "0.9"
+snap = "1"
 anyhow.workspace = true
 serde.workspace = true
 

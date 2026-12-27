@@ -20,6 +20,7 @@ pub mod engagements;
 mod grenades;
 pub mod guns;
 pub mod impact;
+pub mod inputs;
 pub mod insights;
 pub mod metrics;
 pub mod replay;
