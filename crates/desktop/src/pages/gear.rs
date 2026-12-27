@@ -117,7 +117,7 @@ impl GearPage {
         let number = |text: String| div().font_features(ui::tnum()).child(text);
         let mut facts: Vec<Div> = facts(&u.gear.settings).into_iter().map(|(title, value)| super::fact(title, number(value), cx)).collect();
         if matches > 0 {
-            facts.push(super::fact("Played with", number(super::when(&u.played)), cx));
+            facts.push(super::fact("Played with", number(super::when(u.played.first, u.played.last)), cx));
         }
         let use_now = if current {
             div().text_xs().text_color(cx.theme().blue).child("In use: your next matches count for it.").into_any_element()

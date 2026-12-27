@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 
-use super::Player;
+use super::{Player, wrap};
 use crate::inputs::{Command, Moment, button};
 
 /// The degrees a count turns the view at sensitivity 1, unless the player changed `m_yaw` or `m_pitch`.
@@ -60,19 +60,8 @@ pub struct Turn {
     /// The steps, sideways and up or down, of the turns that aren't on the first
     /// ones: scopes, and a sensitivity changed during the match.
     pub others: Vec<(f64, f64)>,
-    /// Commands in which the view turned.
-    pub turns: u32,
-    /// The share of them that a turn key had a part in.
-    pub keyed: f32,
-    /// The share of the others that turned by whole counts.
+    /// The share of the turns without a turn key that are whole counts.
     pub whole: f32,
-    /// The share of the others over 0.1 degrees sideways that `mouse_dx` has counts for.
-    pub counted: f32,
-    /// The share of those where the mouse went the same way as the view.
-    pub same_way: f32,
-    /// Commands whose last frame can be seen in the views, and those where `mouse_dx` is just that frame's turn.
-    pub frames: u32,
-    pub matched: u32,
     pub verdict: Verdict,
 }
 
@@ -120,15 +109,18 @@ pub fn fit(player: &Player) -> Turn {
         }
     }
     let mut turn = explain(&changes);
-    if turn.pitch > 0.0 {
-        last_frames(player, &changes, &mut turn);
+    if turn.pitch > 0.0 && !scale_holds(player, &changes, &turn) {
+        turn.sensitivity = None;
     }
     turn
 }
 
-/// All of a [`Turn`] but its frames.
+/// A [`Turn`] from the turns alone, before its sensitivity is held against `mouse_dx`.
 fn explain(changes: &[Change]) -> Turn {
     let mouse: Vec<&Change> = changes.iter().filter(|c| !c.keyed).collect();
+    // The share that a turn key had a part in; of the others over 0.1 degrees
+    // sideways, the share that `mouse_dx` has counts for; and of those, the
+    // share where the mouse went the same way as the view.
     let turns = changes.len() as u32;
     let keyed = (changes.len() - mouse.len()) as f32 / turns.max(1) as f32;
     let (mut sideways, mut counted, mut same) = (0u32, 0u32, 0u32);
@@ -158,7 +150,7 @@ fn explain(changes: &[Change]) -> Turn {
         Verdict::Mouse
     };
     let sensitivity = (pitch > 0.0).then_some(pitch / UNIT);
-    Turn { yaw, pitch, sensitivity, others: found, turns, keyed, whole, counted, same_way, frames: 0, matched: 0, verdict }
+    Turn { yaw, pitch, sensitivity, others: found, whole, verdict }
 }
 
 /// The steps sideways and up or down that go together: a sensitivity changed during the match has two of each.
@@ -171,11 +163,13 @@ fn steps(changes: &[&Change]) -> Option<(f64, f64)> {
 /// Hold `mouse_dx` against the last frame of every command where that can be
 /// seen: where the next command's first moment is the view just before it, on the
 /// way from this command's last moment to its end. The moments leave some
-/// frames out, so elsewhere it's unknown when the last one began.
-fn last_frames(player: &Player, changes: &[Change], turn: &mut Turn) {
+/// frames out, so elsewhere it's unknown when the last one began. False if
+/// `mouse_dx` has another scale than the sensitivity found.
+fn scale_holds(player: &Player, changes: &[Change], turn: &Turn) -> bool {
     // Degrees for one whole unit of `mouse_dx`: `m_yaw`.
     let unit = turn.yaw / turn.pitch * UNIT;
     let between = |a: &Moment, yaw: f32, pitch: f32| [-wrap(f64::from(yaw) - f64::from(a.yaw)), f64::from(pitch) - f64::from(a.pitch)];
+    let (mut frames, mut matched) = (0u32, 0u32);
     for c in changes.iter().filter(|c| !c.keyed) {
         let command = &player.commands[c.at];
         let Some(next) = player.commands.get(c.at + 1).filter(|n| n.number == command.number + 1) else { continue };
@@ -187,12 +181,10 @@ fn last_frames(player: &Player, changes: &[Change], turn: &mut Turn) {
             continue;
         }
         let real = frame[0] * f64::from(command.mouse_dx.signum()) / unit;
-        turn.frames += 1;
-        turn.matched += u32::from((real - f64::from(command.mouse_dx.abs()) - 0.5).abs() < 0.6);
+        frames += 1;
+        matched += u32::from((real - f64::from(command.mouse_dx.abs()) - 0.5).abs() < 0.6);
     }
-    if turn.frames >= 30 && f64::from(turn.matched) < 0.7 * f64::from(turn.frames) {
-        turn.sensitivity = None;
-    }
+    frames < 30 || f64::from(matched) >= 0.7 * f64::from(frames)
 }
 
 /// The largest step that the turns are whole multiples of, in degrees. None with under 200 turns.
@@ -261,10 +253,6 @@ fn on(turn: f64, step: f64) -> bool {
 /// The nearest whole number of a positive one, much faster than `round`: a match takes millions.
 fn nearest(a: f64) -> f64 {
     f64::from((a + 0.5) as i32)
-}
-
-fn wrap(a: f64) -> f64 {
-    (a + 180.0).rem_euclid(360.0) - 180.0
 }
 
 #[cfg(test)]

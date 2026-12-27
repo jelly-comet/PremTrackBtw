@@ -94,26 +94,32 @@ impl Hand {
     }
 }
 
-/// Read every player's hand, by SteamID64. Empty for a demo without input data.
-pub fn read(
-    seats: &[Seat],
+/// An angle from -180 to 180 degrees.
+fn wrap(degrees: f64) -> f64 {
+    (degrees + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// Whose commands are whose: one [`Player`] for each stay in a slot, in the
+/// order of `positions.seats`. Empty for a demo without input data.
+pub fn players<'a>(
+    seats: &'a [Seat],
     positions: &Positions,
-    shots: &[Shot],
-    damages: &[Damage],
-    live_windows: &[(i32, i32)],
+    shots: &'a [Shot],
+    damages: &'a [Damage],
+    live_windows: &'a [(i32, i32)],
     tickrate: f32,
-) -> HashMap<u64, Hand> {
+) -> Vec<Player<'a>> {
     let gun = |weapon: &str| weapons::kind(weapon) == weapons::Kind::Gun;
-    let mut hands: HashMap<u64, Hand> = HashMap::new();
-    for (i, &(from, slot, steamid)) in positions.seats.iter().enumerate() {
-        let Some(seat) = seats.iter().find(|s| s.slot == slot).filter(|_| steamid != 0) else { continue };
+    let stays = positions.seats.iter().enumerate().filter(|(_, seat)| seat.2 != 0);
+    let player = |(i, &(from, slot, steamid)): (usize, &(i32, i32, u64))| {
+        let seat = seats.iter().find(|s| s.slot == slot)?;
         // Theirs until someone else takes the slot over.
         let until = positions.seats[i + 1..].iter().find(|s| s.1 == slot).map_or(i32::MAX, |s| s.0);
         let at = |tick: i32| seat.commands.partition_point(|c| c.tick < tick);
         let sat = |tick: i32| (from..until).contains(&tick);
         let mut fired: Vec<&Shot> = shots.iter().filter(|s| s.steamid == Some(steamid) && sat(s.tick) && gun(&s.weapon)).collect();
         fired.sort_by_key(|s| s.tick);
-        let player = Player {
+        Some(Player {
             steamid,
             tickrate,
             seat,
@@ -121,24 +127,49 @@ pub fn read(
             shots: fired,
             hits: damages.iter().filter(|d| d.attacker_steamid == Some(steamid) && sat(d.tick) && gun(&d.weapon)).collect(),
             live_windows,
-        };
-        let moved = positions.motions.get(&steamid).map_or(&[][..], |m| m);
-        let motion = |tick: i32| moved.binary_search_by_key(&tick, |m| m.0).ok().map(|i| moved[i].1);
-        let turn = turn::fit(&player);
-        let hand = hands.entry(steamid).or_insert_with(|| Hand { steamid, ..Default::default() });
+        })
+    };
+    stays.filter_map(player).collect()
+}
+
+/// Read every player's hand, by SteamID64.
+pub fn read(players: &[Player], positions: &Positions) -> HashMap<u64, Hand> {
+    // The players don't depend on each other. Finding the step of the turns takes most of the time.
+    let stays: Vec<Hand> = std::thread::scope(|scope| {
+        let parts: Vec<_> = players.iter().map(|player| scope.spawn(|| stay(player, positions))).collect();
+        parts.into_iter().map(|p| p.join().expect("hand pass panicked")).collect()
+    });
+    let mut hands: HashMap<u64, Hand> = HashMap::new();
+    for stay in stays {
+        let hand = hands.entry(stay.steamid).or_insert_with(|| Hand { steamid: stay.steamid, ..Default::default() });
         // Of someone who changed slots, the longer stay says it.
-        if player.commands.len() as u32 >= hand.commands {
-            hand.mouse = match turn.verdict {
-                turn::Verdict::Mouse => Some(true),
-                turn::Verdict::TurnKeys | turn::Verdict::Unmatched => Some(false),
-                turn::Verdict::TooLittle => None,
-            };
-            hand.sensitivity = turn.sensitivity;
+        if stay.commands >= hand.commands {
+            (hand.mouse, hand.sensitivity) = (stay.mouse, stay.sensitivity);
         }
-        hand.commands += player.commands.len() as u32;
-        hand.shots.extend(keys::read(&player, motion));
-        hand.flicks.extend(flicks::flicks(&player, &positions.frames));
-        hand.sprays.extend(sprays::read(&player, &positions.frames));
+        hand.commands += stay.commands;
+        hand.shots.extend(stay.shots);
+        hand.flicks.extend(stay.flicks);
+        hand.sprays.extend(stay.sprays);
     }
     hands
+}
+
+/// The hand of one stay in a slot.
+fn stay(player: &Player, positions: &Positions) -> Hand {
+    let moved = positions.motions.get(&player.steamid).map_or(&[][..], |m| m);
+    let motion = |tick: i32| moved.binary_search_by_key(&tick, |m| m.0).ok().map(|i| moved[i].1);
+    let turn = turn::fit(player);
+    Hand {
+        steamid: player.steamid,
+        commands: player.commands.len() as u32,
+        mouse: match turn.verdict {
+            turn::Verdict::Mouse => Some(true),
+            turn::Verdict::TurnKeys | turn::Verdict::Unmatched => Some(false),
+            turn::Verdict::TooLittle => None,
+        },
+        sensitivity: turn.sensitivity,
+        shots: keys::read(player, motion),
+        flicks: flicks::flicks(player, &positions.frames),
+        sprays: sprays::read(player, &positions.frames),
+    }
 }

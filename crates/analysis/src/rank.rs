@@ -2,10 +2,8 @@
 //! rating going into the match, and what a win, a loss or a tie will make it.
 //! The same pass reads each player's crosshair code.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use anyhow::Result;
-use awpy::Parser;
 use serde::{Deserialize, Serialize};
 
 use crate::MatchResult;
@@ -222,15 +220,6 @@ impl Reader {
             }
         }
     }
-}
-
-/// Read every player's rank and crosshair code from their controller, in a
-/// pass of its own. [`crate::engagements::positions`] reads them along the way.
-pub fn read(parser: &Parser) -> Result<Controllers> {
-    let classes: HashSet<&str> = [CONTROLLER].into();
-    let mut reader = Reader::default();
-    parser.run_to_end_filtered(&classes, |ctx| reader.observe(ctx))?;
-    Ok(reader.out)
 }
 
 #[cfg(test)]

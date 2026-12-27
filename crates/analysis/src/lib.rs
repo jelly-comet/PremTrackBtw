@@ -164,7 +164,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
 
     // Independent passes over the demo, run side by side. The long ones,
     // positions and events, each split the demo over the cores.
-    let (positions, inputs, mut events, all_rounds, raw_events, convars) = std::thread::scope(|scope| {
+    let (positions, inputs, events, all_rounds, raw_events, convars) = std::thread::scope(|scope| {
         let positions = scope.spawn(|| engagements::positions(&parser));
         // What the players' mice and keys did.
         let inputs = scope.spawn(|| inputs::read(path));
@@ -186,10 +186,9 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     })?;
     // Without a mesh, positions are an extra too: ranks and the hands come from them.
     let ranks_read = positions.is_ok();
-    let mut positions = match (&mesh, positions) {
-        (Some(_), Err(e)) => return Err(e).context("reading positions"),
-        (None, positions) => positions.unwrap_or_default(),
-        (Some(_), Ok(positions)) => positions,
+    let mut positions = match positions {
+        Err(e) if mesh.is_some() => return Err(e).context("reading positions"),
+        read => read.unwrap_or_default(),
     };
     let smokes = match (&mesh, &raw_events) {
         (None, _) => Vec::new(),
@@ -216,14 +215,13 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         .filter_map(|s| Some(((s.tick, s.steamid?), s)))
         .collect();
 
-    let live_windows: Vec<(i32, i32)> = rounds
-        .iter()
-        .map(|r| (r.freeze_end_tick.or(r.start_tick).unwrap_or(r.end_tick), r.end_tick))
-        .collect();
-    let mut hands = hand::read(&inputs, &positions, &events.shots, &events.damages, &live_windows, tickrate);
+    let live_windows = timeline::live_windows(&all_rounds);
+    let players = hand::players(&inputs, &positions, &events.shots, &events.damages, &live_windows, tickrate);
+    let hands = hand::read(&players, &positions);
+    drop(players);
     drop(inputs);
-    // The hand leaves out what isn't live by itself; the rest counts what the scoreboard does.
-    stats::keep_scored(&mut events, &all_rounds);
+    // What the metrics and the timeline count, as the scoreboard does.
+    let scored = stats::scored(&events, &all_rounds);
     // The rest reads positions only along with lines of sight.
     let engagements::Positions { frames, places, .. } = if mesh.is_some() { positions } else { Default::default() };
     let lines = match &mesh {
@@ -234,10 +232,10 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     let contacts = angles::contacts(&lines, tickrate);
     let metric_inputs = metrics::Inputs {
         tickrate,
-        kills: &events.kills,
-        damages: &events.damages,
-        blinds: &events.blinds,
-        shots: &events.shots,
+        kills: &scored.kills,
+        damages: &scored.damages,
+        blinds: &scored.blinds,
+        shots: &scored.shots,
         sightings: &sightings,
         contacts: &contacts,
         live_windows: &live_windows,
@@ -280,8 +278,8 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     let timeline_inputs = timeline::Inputs {
         tickrate,
         rounds: &rounds,
-        kills: &events.kills,
-        damages: &events.damages,
+        kills: &scored.kills,
+        damages: &scored.damages,
         bomb: &events.bomb,
         snapshots: &snapshots,
         sightings: &sightings,
@@ -301,7 +299,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     // An extra too: without the raw events there is no pattern.
     let recoil = guns::patterns(raw_events.as_deref().unwrap_or_default(), &events.damages);
 
-    let mut hands: Vec<hand::Hand> = hands.drain().map(|(_, hand)| hand).collect();
+    let mut hands: Vec<hand::Hand> = hands.into_values().collect();
     hands.sort_unstable_by_key(|h| h.steamid);
 
     Ok(MatchReport {

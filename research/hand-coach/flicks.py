@@ -2,7 +2,7 @@
 
     python flicks.py extract          # one small file per match in CACHE (about 2 s a match, two at a time)
     python flicks.py                  # the table, from the cache
-    python flicks.py match FILE.npz   # one match's flicks per seat, to compare with examples/flicks.rs
+    python flicks.py match FILE.npz   # one match's flicks per seat, to compare with examples/hand_moments.rs
 
 A flick, as in crates/analysis/src/hand/flicks.rs:
 - The first shot of a burst (half a second without one before it) of a rifle, pistol or SMG, in a live round.

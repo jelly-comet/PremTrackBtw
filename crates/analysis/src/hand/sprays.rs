@@ -97,12 +97,6 @@ impl Sums {
         sums
     }
 
-    /// How far the recoil gets ahead of the hand with each bullet, in degrees.
-    /// About 0.46 for players below 5,000 points and 0.29 above 25,000.
-    pub fn slip(&self) -> Option<f32> {
-        self.per_step(self.up)
-    }
-
     /// How far each bullet lands above or below the one before, in degrees.
     pub fn uneven(&self) -> Option<f32> {
         self.per_step(self.up + self.down)
@@ -339,14 +333,11 @@ mod tests {
         let sprays = check(&spray("ak47", &off), &[], &[]);
         let sums = Sums::of(&sprays);
         assert!((sums.up - 2.5).abs() < 1e-4 && (sums.down - 0.5).abs() < 1e-4, "{sums:?}");
-        assert!((sums.slip().unwrap() - 0.625).abs() < 1e-4);
         assert!((sums.uneven().unwrap() - 0.75).abs() < 1e-4);
         assert!((sums.climb().unwrap() - 0.5).abs() < 1e-4);
         let mut two = sums;
         two += sums;
         assert_eq!((two.sprays, two.steps, two.up), (2, 8, 2.0 * sums.up));
-        assert_eq!(two.slip(), sums.slip());
-        assert_eq!(Sums::default().slip(), None);
     }
 
     #[test]

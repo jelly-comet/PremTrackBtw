@@ -7,20 +7,19 @@ use std::sync::Arc;
 
 use cs2_analysis::hand::coach::{self, NUMBERS, Number, Standing, Verdict};
 use cs2_analysis::trends::Unit;
+use cs2_cli::cs2::LEAD_IN_SECONDS;
 use cs2_coach::Rewatch;
 use cs2_view::data::{self, HandMoment, Sensitivity};
-use cs2_view::format::{date, map_name, plural};
+use cs2_view::format::{date, fmt_to, map_name, plural};
 use gpui_kit::component::IconName;
 
 use crate::assets::Lucide;
 use crate::prelude::*;
-use crate::state::{Event, Load, State, Watch, follow_last, load};
-use crate::ui;
+use crate::state::{Load, State, Watch, follow_last, load};
+use crate::{ai, ui};
 
 /// How many moments show at first, and how many more with each press.
 const MOMENTS: usize = 8;
-/// The replay opens this many seconds before the moment, so it can be seen coming.
-const LEAD: f32 = 2.0;
 
 pub struct HandPage {
     state: Entity<State>,
@@ -66,9 +65,10 @@ impl HandPage {
     fn moments(&self, number: &Number, moments: &[HandMoment], cx: &mut Context<Self>) -> Div {
         let about = match moments.len() {
             0 => "None in these matches.".to_string(),
-            n => format!("{}, newest match first. Each opens in the replay, {LEAD:.0} seconds before it.", plural(n, "moment", "moments")),
+            n => format!("{}, newest match first. Each opens in the replay, {LEAD_IN_SECONDS:.0} seconds before it.", plural(n, "moment", "moments")),
         };
-        let rows: Vec<AnyElement> = moments.iter().take(self.shown).enumerate().map(|(i, m)| self.moment(i, m, cx)).collect();
+        let me = self.state.read(cx).player;
+        let rows: Vec<AnyElement> = me.iter().flat_map(|me| moments.iter().take(self.shown).enumerate().map(|(i, m)| self.moment(i, *me, m, cx))).collect();
         let left = moments.len().saturating_sub(self.shown);
         let more = (left > 0).then(|| {
             ui::more("more-moments", format!("Show {} more", left.min(MOMENTS))).on_click(cx.listener(|page, _, _, cx| {
@@ -83,19 +83,10 @@ impl HandPage {
             .children(more.map(|more| h_flex().child(more)))
     }
 
-    fn moment(&self, i: usize, m: &HandMoment, cx: &App) -> AnyElement {
+    fn moment(&self, i: usize, steamid: u64, m: &HandMoment, cx: &App) -> AnyElement {
         let place = format!("{}, {} · round {} at {}", map_name(&m.map), date(m.played_at), m.round, m.clock);
-        let row = ui::with_icon(Lucide::Play, cx.theme().blue, ui::row(m.what.clone(), Some(place.into()), ui::chevron(cx), cx));
-        let (state, match_id, round, why) = (self.state.clone(), m.match_id, m.round, format!("At {}: {}.", m.clock, lower_first(&m.what)));
-        let time = replay_time(m.seconds);
-        let row = ui::clickable(("moment", i), row, cx).tooltip(ui::tooltip("Watch it on the map")).on_click(move |_, _, cx| {
-            state.update(cx, |state, cx| {
-                let Some(steamid) = state.player else { return };
-                let moment = Rewatch { round, time: time.clone(), why: why.clone() };
-                cx.emit(Event::Watch(Watch { match_id, steamid, moment: Some(moment) }));
-            });
-        });
-        ui::keyboard(row, cx)
+        let moment = Rewatch { round: m.round, time: replay_time(m.seconds), why: format!("At {}: {}.", m.clock, lower_first(&m.what)) };
+        ai::watch(&self.state, i, m.what.clone(), place, Watch { match_id: m.match_id, steamid, moment: Some(moment) }, cx)
     }
 }
 
@@ -149,10 +140,10 @@ impl Render for HandPage {
 fn notes(d: &data::Hand, cx: &App) -> Vec<Div> {
     let mut notes = Vec::new();
     if d.no_input > 0 && d.stats.commands > 0 {
-        notes.push(ui::caption(format!("{}: no input data in the demo, so not counted here.", plural(d.no_input, "match", "matches")), cx));
+        notes.push(ui::caption(format!("{}: no input data in the demo, so not counted here.", super::matches(d.no_input)), cx));
     }
     if d.not_by_mouse > 0 {
-        let count = plural(d.not_by_mouse, "match", "matches");
+        let count = super::matches(d.not_by_mouse);
         notes.push(ui::caption(format!("{count} without flicks and sprays: something else than the mouse turned your view, a turn key or a controller for example."), cx));
     }
     notes
@@ -229,10 +220,8 @@ fn verdict(v: Verdict, cx: &App) -> Div {
 
 /// Where the number is, how far luck can move it, and where players higher up are.
 fn bar(n: &Number, s: Standing, cx: &App) -> Div {
-    // A number that can be below 0 has as much room there.
-    let least = if n.key == "climb" { -n.most } else { 0.0 };
-    let at = |v: f64| relative(((v - least) / (n.most - least)).clamp(0.0, 1.0) as f32);
-    let share = |v: f64| ((v - least) / (n.most - least)).clamp(0.0, 1.0);
+    let share = |v: f64| ((v - n.least) / (n.most - n.least)).clamp(0.0, 1.0);
+    let at = |v: f64| relative(share(v) as f32);
     let sure = share(s.value + s.luck) - share(s.value - s.luck);
     let line = |color: Hsla| div().absolute().top(px(9.)).h(px(6.)).rounded_full().bg(color);
     div()
@@ -248,7 +237,7 @@ fn bar(n: &Number, s: Standing, cx: &App) -> Div {
 /// The settings the demos show, next to the saved ones.
 fn sensitivity(list: &[Sensitivity], cx: &App) -> Div {
     let rows = list.iter().map(|s| {
-        let when = if date(s.first) == date(s.last) { date(s.last) } else { format!("{} – {}", date(s.first), date(s.last)) };
+        let when = super::when(s.first, s.last);
         let title = format!("{} · {}", setting(s.shown), super::matches(s.matches));
         match (&s.saved, s.matches_saved()) {
             (Some((name, _)), Some(true)) => ui::with_icon(IconName::Check, cx.theme().green, ui::row(title, Some(format!("{when}. The same as saved for {name}.").into()), div(), cx)),
@@ -267,11 +256,12 @@ fn setting(v: f64) -> String {
 }
 
 fn value(unit: Unit, v: f64) -> String {
-    match unit {
-        Unit::Percent => format!("{:.0}%", 100.0 * v),
-        Unit::Millis => format!("{v:.0} ms"),
-        _ => format!("{v:.2}°"),
-    }
+    let (v, decimals) = match unit {
+        Unit::Percent => (100.0 * v, 0),
+        Unit::Millis => (v, 0),
+        _ => (v, 2),
+    };
+    fmt_to(unit, Some(v), decimals)
 }
 
 fn thousands(n: i32) -> String {
@@ -280,7 +270,7 @@ fn thousands(n: i32) -> String {
 
 /// Where the replay starts for a moment, as it reads times.
 fn replay_time(seconds: f32) -> String {
-    let start = (seconds - LEAD).max(0.0);
+    let start = (seconds - LEAD_IN_SECONDS).max(0.0);
     format!("{}:{:04.1}", (start / 60.0) as i32, start % 60.0)
 }
 

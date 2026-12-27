@@ -333,6 +333,17 @@ pub fn live_tick(r: &Round) -> i32 {
     r.freeze_end_tick.or(r.start_tick).unwrap_or(r.end_tick - 1)
 }
 
+/// Live part of every round but a knife round: `(freeze end, round end)` ticks, both in it.
+pub fn live_windows(rounds: &[Round]) -> Vec<(i32, i32)> {
+    let live = |r: &Round| (r.freeze_end_tick.or(r.start_tick).unwrap_or(r.end_tick), r.end_tick);
+    rounds.iter().filter(|r| !r.is_knife_round).map(live).collect()
+}
+
+/// Whether a tick is in one of the [`live_windows`].
+pub(crate) fn is_live(windows: &[(i32, i32)], tick: i32) -> bool {
+    windows.iter().any(|&(from, to)| (from..=to).contains(&tick))
+}
+
 fn first_tick(r: &Round) -> i32 {
     r.start_tick.unwrap_or_else(|| live_tick(r))
 }

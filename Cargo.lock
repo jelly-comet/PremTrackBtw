@@ -1620,6 +1620,7 @@ dependencies = [
  "blake3",
  "cs2-analysis",
  "rusqlite",
+ "serde",
  "serde_json",
 ]
 

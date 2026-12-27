@@ -34,7 +34,8 @@ pub struct Number {
     /// The habit's name when it is worse than it should be.
     pub habit: &'static str,
     pub advice: &'static str,
-    /// The most a bar shows.
+    /// The least and the most a bar shows.
+    pub least: f64,
     pub most: f64,
     /// The line: what it is at 0 points, and how much more per 5,000.
     at0: f64,
@@ -88,6 +89,7 @@ pub static NUMBERS: &[Number] = &[
         over: ("shot", "shots"),
         habit: "You shoot before the stop",
         advice: "Press the opposite key, feel the stop, then click.",
+        least: 0.0,
         most: 1.0,
         at0: 0.58188,
         per5000: -0.03894,
@@ -105,6 +107,7 @@ pub static NUMBERS: &[Number] = &[
         over: ("shot", "shots"),
         habit: "You rarely shoot right on the stop",
         advice: "Make stop and shot one move: click as you come to a stand.",
+        least: 0.0,
         most: 1.0,
         at0: 0.09389,
         per5000: 0.05114,
@@ -122,6 +125,7 @@ pub static NUMBERS: &[Number] = &[
         over: ("stop", "stops"),
         habit: "You wait after the stop",
         advice: "Have the crosshair where the enemy will be before you stop.",
+        least: 0.0,
         most: 350.0,
         at0: 197.575,
         per5000: -13.391,
@@ -139,6 +143,7 @@ pub static NUMBERS: &[Number] = &[
         over: ("stop", "stops"),
         habit: "You press the opposite key late",
         advice: "Press the opposite key as you let go of the first, not after.",
+        least: 0.0,
         most: 1.0,
         at0: 0.36080,
         per5000: -0.03498,
@@ -161,6 +166,7 @@ pub static NUMBERS: &[Number] = &[
         over: ("flick", "flicks"),
         habit: "Your flicks end below the head",
         advice: "Keep the crosshair at head height, so that a flick only has to go sideways.",
+        least: 0.0,
         most: 1.0,
         at0: 0.47241,
         per5000: -0.03711,
@@ -181,6 +187,7 @@ pub static NUMBERS: &[Number] = &[
         over: ("flick", "flicks"),
         habit: "Your first shots land far from the head",
         advice: "Let the flick finish on the head before you click, slower at first if it has to be.",
+        least: 0.0,
         most: 3.0,
         at0: 1.81137,
         per5000: -0.06834,
@@ -201,6 +208,7 @@ pub static NUMBERS: &[Number] = &[
         over: ("bullet", "bullets"),
         habit: "Your sprays jump up and down",
         advice: "Spray a wall with the AK-47 and M4 and pull down evenly, without jerks.",
+        least: 0.0,
         most: 1.5,
         at0: 0.73445,
         per5000: -0.04477,
@@ -218,6 +226,7 @@ pub static NUMBERS: &[Number] = &[
         over: ("bullet", "bullets"),
         habit: "Your sprays climb",
         advice: "Pull down earlier: the recoil starts with the second bullet.",
+        least: -0.6,
         most: 0.6,
         at0: 0.18024,
         per5000: -0.02361,
@@ -284,22 +293,22 @@ impl Number {
 /// higher up by more than luck, the one with the widest gap, measured by how
 /// far players of one rating differ in it.
 pub fn habit(stats: &HandStats, rating: Option<i32>) -> Option<(&'static Number, Standing)> {
-    widest(stats, rating, |v| v == Verdict::Worse)
+    widest(stats, rating, Verdict::Worse)
 }
 
 /// Without a [`habit`]: the number furthest behind players higher up, though
 /// the gap can be luck. `None` if they are behind in nothing.
 pub fn nearest(stats: &HandStats, rating: Option<i32>) -> Option<(&'static Number, Standing)> {
-    widest(stats, rating, |v| v == Verdict::WithinLuck)
+    widest(stats, rating, Verdict::WithinLuck)
 }
 
-fn widest(stats: &HandStats, rating: Option<i32>, which: fn(Verdict) -> bool) -> Option<(&'static Number, Standing)> {
+fn widest(stats: &HandStats, rating: Option<i32>, which: Verdict) -> Option<(&'static Number, Standing)> {
     let gap = |n: &Number, s: &Standing| {
         let behind = s.value - s.higher.unwrap_or(s.value);
         (if n.lower_is_better { behind } else { -behind }) / n.between
     };
     let standings = NUMBERS.iter().filter_map(|n| Some((n, n.standing(stats, rating)?)));
-    let behind = standings.filter(|(n, s)| which(s.verdict) && gap(n, s) > 0.0);
+    let behind = standings.filter(|(n, s)| s.verdict == which && gap(n, s) > 0.0);
     behind.max_by(|a, b| gap(a.0, &a.1).total_cmp(&gap(b.0, &b.1)))
 }
 

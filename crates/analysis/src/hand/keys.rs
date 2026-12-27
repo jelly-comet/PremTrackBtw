@@ -16,16 +16,9 @@ use std::ops::AddAssign;
 use serde::{Deserialize, Serialize};
 
 use super::Player;
+use crate::engagements::Motion;
 use crate::inputs::{Step, button};
-use crate::weapons;
-
-/// How a player moved, at the end of a tick.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Motion {
-    pub velocity: [f32; 2],
-    /// On the ground, standing up, and not slowed by a hit.
-    pub free: bool,
-}
+use crate::{timeline, weapons};
 
 /// The first shot of a burst, taken with a rifle after running. Times are in
 /// milliseconds.
@@ -43,7 +36,7 @@ pub struct Event {
 impl Event {
     /// Fired faster than the gun shoots straight.
     pub fn fast(&self) -> bool {
-        f64::from(self.speed) > ACCURATE
+        f64::from(self.speed) > weapons::ACCURATE_SHARE
     }
 }
 
@@ -149,7 +142,7 @@ pub fn read(player: &Player, motion: impl Fn(i32) -> Option<Motion>) -> Vec<Even
     for shot in &player.shots {
         let first = shot.tick - last >= BURST;
         last = shot.tick;
-        let live = player.live_windows.iter().any(|&(from, to)| (from..=to).contains(&shot.tick));
+        let live = timeline::is_live(player.live_windows, shot.tick);
         if !first || !live || shot.scoped == Some(true) || !RIFLES.contains(&weapons::short_name(&shot.weapon)) {
             continue;
         }
@@ -173,9 +166,6 @@ pub fn read(player: &Player, motion: impl Fn(i32) -> Option<Motion>) -> Vec<Even
     }
     events
 }
-
-/// The share of its top speed up to which a gun shoots straight, as in [`weapons::accurate_speed`].
-const ACCURATE: f64 = 0.34;
 
 /// A tick's command, and how the player moved when it began.
 struct Tick<'a> {
@@ -213,7 +203,7 @@ struct End {
 /// keys moved the player.
 fn event(ticks: &[Tick], tick: i32, top: f64) -> Option<Event> {
     let shot_tick = BEFORE as usize + 1;
-    let slow = ACCURATE * top;
+    let slow = weapons::ACCURATE_SHARE * top;
     let trigger = ticks.get(shot_tick)?.steps.iter().rfind(|s| s.button == button::ATTACK && s.pressed)?;
     let shot = shot_tick as f64 + f64::from(trigger.when).max(0.0);
     let mut changes: Vec<Change> = ticks
@@ -309,7 +299,7 @@ fn event(ticks: &[Tick], tick: i32, top: f64) -> Option<Event> {
 /// Up to `until` of one tick of walking, cut where keys change: the velocity
 /// then, and when the player first got slow enough to shoot straight.
 fn walk_tick(mut v: [f64; 2], mut held: u64, changes: impl Iterator<Item = (f64, u64, bool)>, until: f64, top: f64, yaw: f64) -> ([f64; 2], Option<f64>) {
-    let slow = ACCURATE * top;
+    let slow = weapons::ACCURATE_SHARE * top;
     let (mut at, mut fell) = (0.0, None);
     for (when, key, down) in changes.chain([(until, 0, false)]) {
         let when = when.clamp(at, until);

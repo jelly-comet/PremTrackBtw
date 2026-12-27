@@ -8,7 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::path::Path;
 
-use cs2_analysis::{MatchResult, inputs, rank};
+use cs2_analysis::{MatchResult, engagements, inputs};
 
 const PAWN: &str = "CCSPlayerPawn";
 const CONTROLLER: &str = "CCSPlayerController";
@@ -93,7 +93,7 @@ fn main() -> anyhow::Result<()> {
                     continue;
                 }
                 let Some(ctrl) = e.get_handle(k[0]).and_then(|h| ctx.entities().get_by_handle(h)) else { continue };
-                let slot = ctrl.index as i32 - 1;
+                let slot = ctrl.index - 1;
                 let id = ctrl.get_u64(ck[0]).unwrap_or_default();
                 if now.insert(slot, id) != Some(id) {
                     seated.push((ctx.tick(), slot, id));
@@ -138,7 +138,7 @@ fn main() -> anyhow::Result<()> {
 
     let events = parser.event_datasets()?;
     let rounds = parser.rounds()?;
-    let ranks = rank::read(&parser)?.ranks;
+    let ranks = engagements::positions(&parser)?.controllers.ranks;
     let person = |id: Option<u64>| id.filter(|id| *id != 0).map(code);
     let json = serde_json::json!({
         "map": header.map_name,

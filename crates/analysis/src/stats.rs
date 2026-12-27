@@ -74,23 +74,26 @@ impl From<&awpy::PlayerStats> for PlayerStats {
     }
 }
 
-/// Drop the kills, damage, blinds and shots that the scoreboard doesn't count:
-/// those of warmup, freeze time and a knife round. People die there too: a
-/// player who leaves or is moved is reported as killed by the world.
+/// The kills, damage, blinds and shots that the scoreboard counts: not those
+/// of warmup, freeze time and a knife round. People die there too: a player who
+/// leaves or is moved is reported as killed by the world.
 ///
 /// `rounds` are all rounds in order, as awpy's `player_stats` takes them. What
 /// happens after a round is decided still counts, as it does there.
-pub(crate) fn keep_scored(events: &mut EventDatasets, rounds: &[Round]) {
+pub(crate) fn scored(events: &EventDatasets, rounds: &[Round]) -> EventDatasets {
     let start = |r: &Round| r.start_tick.or(r.freeze_end_tick).unwrap_or(r.end_tick);
     let scored = |tick: i32| {
         rounds[..rounds.partition_point(|r| start(r) <= tick)]
             .last()
             .is_some_and(|r| !r.is_knife_round && r.freeze_end_tick.is_none_or(|live| tick >= live))
     };
-    events.kills.retain(|e| scored(e.tick));
-    events.damages.retain(|e| scored(e.tick));
-    events.blinds.retain(|e| scored(e.tick));
-    events.shots.retain(|e| scored(e.tick));
+    EventDatasets {
+        kills: events.kills.iter().filter(|e| scored(e.tick)).cloned().collect(),
+        damages: events.damages.iter().filter(|e| scored(e.tick)).cloned().collect(),
+        blinds: events.blinds.iter().filter(|e| scored(e.tick)).cloned().collect(),
+        shots: events.shots.iter().filter(|e| scored(e.tick)).cloned().collect(),
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -129,12 +132,12 @@ mod tests {
         let shots = ticks.map(|tick| Shot { tick, steamid: me, weapon: "weapon_flashbang".into(), ..Default::default() });
         let blinds = ticks.map(|tick| Blind { tick, attacker_steamid: me, victim_steamid: Some(9), ..Default::default() });
         let hits = ticks.map(|tick| Damage { tick, attacker_steamid: me, victim_steamid: Some(9), weapon: "weapon_ak47".into(), ..Default::default() });
-        let mut events =
+        let events =
             EventDatasets { kills: kills.into(), damages: hits.into(), blinds: blinds.into(), shots: shots.into(), ..Default::default() };
         let board = awpy::stats::player_stats(&events.kills, &events.damages, &events.blinds, &events.shots, &rounds, 320, true);
         let deaths = board.iter().find(|s| Some(s.steamid) == me).expect("my line").deaths;
 
-        keep_scored(&mut events, &rounds);
+        let events = scored(&events, &rounds);
         let m = metrics::compute(
             &metrics::Inputs {
                 tickrate: 64.0,
@@ -152,5 +155,30 @@ mod tests {
         );
         assert_eq!((deaths, m.deaths.deaths), (4, 4));
         assert_eq!((m.utility.flashes_thrown, m.utility.enemies_flashed, m.aim.bullet_hits), (4, 4, 4));
+    }
+
+    #[test]
+    fn a_warmup_hit_leaves_the_match_its_recoil() {
+        let rounds = [Round { start_tick: Some(1000), freeze_end_tick: Some(1100), end_tick: 1900, ..Default::default() }];
+        let hit = |tick| Damage { tick, weapon: "ak47".into(), ..Default::default() };
+        let events = EventDatasets { damages: vec![hit(500), hit(1500)], ..Default::default() };
+        let raw = |tick, name: &str, keys: &[(&str, &str)]| awpy::GameEvent {
+            tick,
+            name: name.into(),
+            keys: keys.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            msg_type: 0,
+            payload: Vec::new(),
+        };
+        let bullet = [("attacker", "3"), ("recoil_index", "2"), ("aim_punch_x", "-1.5"), ("aim_punch_y", "0.5")];
+        let raw_events = [
+            raw(500, "player_hurt", &[("attacker", "3")]),
+            raw(1500, "player_hurt", &[("attacker", "3")]),
+            raw(1500, "bullet_damage", &bullet),
+        ];
+
+        assert_eq!(scored(&events, &rounds).damages.len(), 1);
+        // The pattern needs the hit of every `player_hurt`, so not only what counts.
+        assert_eq!(crate::guns::patterns(&raw_events, &events.damages).len(), 1);
+        assert!(crate::guns::patterns(&raw_events, &scored(&events, &rounds).damages).is_empty());
     }
 }

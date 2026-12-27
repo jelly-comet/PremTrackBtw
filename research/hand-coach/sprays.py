@@ -4,7 +4,7 @@
     python sprays.py [find|check]   # the table, from the cache (under a minute): on the half of the
                                     # matches the numbers were chosen on, on the other half, or both
     python sprays.py recoil         # every gun's recoil, as the Rust table has it
-    python sprays.py match NAME     # one match's sprays, to compare with examples/hand_sprays.rs
+    python sprays.py match NAME     # one match's sprays, to compare with examples/hand_moments.rs
 
 A bullet flies along the view plus the gun's recoil, which is the same in every spray of held fire.
 So the bullets' path is known to the hundredth of a degree, but for the gun's random spread.

@@ -593,7 +593,7 @@ impl Store {
             return Ok(None);
         };
         let (mut m, swing) = m;
-        m.swing = read_swing(id, swing);
+        m.swing = read_extra(id, "swing events", swing);
         let mut stmt =
             self.conn.prepare("SELECT report FROM player_matches WHERE match_id = ?1 ORDER BY kills DESC")?;
         for json in stmt.query_map([id], |r| r.get::<_, String>(0))? {
@@ -675,11 +675,7 @@ impl Store {
     /// A match's rounds and deaths: `None` if it was analyzed before they
     /// were recorded (analyze the demo again to get them).
     pub fn timeline(&self, match_id: i64) -> Result<Option<Timeline>> {
-        let json: Option<String> = self
-            .conn
-            .query_row("SELECT timeline FROM matches WHERE id = ?1", [match_id], |r| r.get(0))
-            .optional()?
-            .flatten();
+        let json = self.match_json("SELECT timeline FROM matches WHERE id = ?1", match_id)?;
         json.map(|j| serde_json::from_str(&j).with_context(|| format!("reading the timeline of match {match_id}")))
             .transpose()
     }
@@ -687,23 +683,19 @@ impl Store {
     /// What moved each player's win probability in a match: `None` if it was
     /// analyzed before these were kept, or they can't be read.
     pub fn swing(&self, match_id: i64) -> Result<Option<Vec<cs2_analysis::impact::SwingEvent>>> {
-        let json: Option<String> = self
-            .conn
-            .query_row("SELECT swing FROM matches WHERE id = ?1", [match_id], |r| r.get(0))
-            .optional()?
-            .flatten();
-        Ok(read_swing(match_id, json))
+        Ok(read_extra(match_id, "swing events", self.match_json("SELECT swing FROM matches WHERE id = ?1", match_id)?))
     }
 
     /// Every moment of the players' hands in a match: `None` if it was
     /// analyzed before these were kept, or they can't be read. Empty for a
     /// demo without input data.
     pub fn hands(&self, match_id: i64) -> Result<Option<Vec<cs2_analysis::hand::Hand>>> {
-        let json: Option<String> =
-            self.conn.query_row("SELECT hands FROM matches WHERE id = ?1", [match_id], |r| r.get(0)).optional()?.flatten();
-        Ok(json.and_then(|json| {
-            serde_json::from_str(&json).inspect_err(|e| eprintln!("prem-track-btw: the hands of match {match_id}: {e}")).ok()
-        }))
+        Ok(read_extra(match_id, "hands", self.match_json("SELECT hands FROM matches WHERE id = ?1", match_id)?))
+    }
+
+    /// One of a match's JSON columns, which `sql` picks by the match's ID.
+    fn match_json(&self, sql: &str, match_id: i64) -> Result<Option<String>> {
+        Ok(self.conn.query_row(sql, [match_id], |r| r.get(0)).optional()?.flatten())
     }
 
     /// The saved review for `key`, unless it was written under another version.
@@ -859,10 +851,10 @@ impl Store {
     }
 }
 
-/// A match's stored swing events. Unreadable ones count as missing: the
-/// rest of the match still shows.
-fn read_swing(id: i64, json: Option<String>) -> Option<Vec<cs2_analysis::impact::SwingEvent>> {
-    serde_json::from_str(&json?).inspect_err(|e| eprintln!("prem-track-btw: the swing events of match {id}: {e}")).ok()
+/// Something a match can do without, `what` in words. Unreadable counts as
+/// missing: the rest of the match still shows.
+fn read_extra<T: serde::de::DeserializeOwned>(id: i64, what: &str, json: Option<String>) -> Option<T> {
+    serde_json::from_str(&json?).inspect_err(|e| eprintln!("prem-track-btw: the {what} of match {id}: {e}")).ok()
 }
 
 /// Mark the rank in `report`, of a match played at `played_at`, when it is

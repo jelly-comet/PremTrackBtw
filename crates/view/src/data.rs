@@ -332,9 +332,7 @@ fn replay_demo(db: &Path, match_id: i64) -> Result<ReplayDemo> {
 /// Your hand over your last matches: what your mouse and keys did, and every
 /// moment behind it.
 pub struct Hand {
-    /// The matches looked at, newest first, and those without anything to read:
-    /// their demos have no input data.
-    pub matches: usize,
+    /// Matches without anything to read: their demos have no input data.
     pub no_input: usize,
     /// Matches where something else than the mouse turned your view: their
     /// flicks and sprays are left out.
@@ -413,7 +411,6 @@ pub fn hand(db: &Path, steamid: u64, last: usize) -> Result<Hand> {
         _ => None,
     });
     let mut out = Hand {
-        matches: shown.len(),
         no_input: 0,
         not_by_mouse: 0,
         missing: Missing::default(),

@@ -259,8 +259,8 @@ fn fact(title: impl Into<SharedString>, value: Div, cx: &App) -> Div {
 }
 
 /// The dates of the first and last match.
-fn when(p: &Played) -> String {
-    if date(p.first) == date(p.last) { date(p.last) } else { format!("{} – {}", date(p.first), date(p.last)) }
+fn when(first: i64, last: i64) -> String {
+    if date(first) == date(last) { date(last) } else { format!("{} – {}", date(first), date(last)) }
 }
 
 fn record(p: &Played) -> String {

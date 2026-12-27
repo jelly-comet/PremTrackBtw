@@ -36,7 +36,7 @@ pub mod button {
 }
 
 /// One command: a tick of a player's input.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Command {
     /// The demo's tick the command came in.
     pub tick: i32,
@@ -65,7 +65,6 @@ pub struct Command {
     pub pawn: u32,
     /// The entry of [`Seat::moments`] the shot was fired at, or -1.
     pub attack: i32,
-    pub attack2: i32,
     steps: (u32, u32),
     moments: (u32, u32),
 }
@@ -145,10 +144,10 @@ struct Raw {
 }
 
 /// One player's reader: their last command, and what was read so far.
+#[derive(Default)]
 struct Hand {
     last: State,
     next: State,
-    begun: bool,
     seat: Seat,
 }
 
@@ -183,7 +182,7 @@ fn read_bytes(data: &[u8]) -> Result<Vec<Seat>> {
         }
         while hands.len() < by_slot.len() {
             let seat = Seat { slot: hands.len() as i32, ..Default::default() };
-            hands.push(Hand { last: State::default(), next: State::default(), begun: false, seat });
+            hands.push(Hand { seat, ..Default::default() });
         }
         let jobs = std::sync::Mutex::new(hands.iter_mut().zip(&by_slot).collect::<Vec<_>>());
         std::thread::scope(|scope| {
@@ -292,7 +291,7 @@ impl Hand {
         if command.full.is_empty() && command.changes.is_empty() {
             return;
         }
-        if command.full.is_empty() && !self.begun {
+        if command.full.is_empty() && self.seat.commands.is_empty() {
             self.seat.unread += 1;
             return;
         }
@@ -309,7 +308,6 @@ impl Hand {
             return;
         }
         std::mem::swap(&mut self.last, &mut self.next);
-        self.begun = true;
         let (s, seat) = (&self.last, &mut self.seat);
         let from = (seat.steps.len() as u32, seat.moments.len() as u32);
         seat.steps.extend_from_slice(&s.steps);
@@ -348,28 +346,7 @@ const NO_PAWN: u32 = 0x00ff_ffff;
 
 impl Default for State {
     fn default() -> Self {
-        let command = Command {
-            tick: 0,
-            number: 0,
-            client_tick: 0,
-            pitch: 0.0,
-            yaw: 0.0,
-            roll: 0.0,
-            mouse_dx: 0,
-            mouse_dy: 0,
-            buttons: [0; 3],
-            forward: 0.0,
-            left: 0.0,
-            impulse: 0,
-            weapon_select: 0,
-            left_hand: false,
-            server_turns: 0,
-            pawn: NO_PAWN,
-            attack: -1,
-            attack2: -1,
-            steps: (0, 0),
-            moments: (0, 0),
-        };
+        let command = Command { pawn: NO_PAWN, attack: -1, ..Default::default() };
         State { command, steps: Vec::new(), moments: Vec::new() }
     }
 }
@@ -389,13 +366,12 @@ impl State {
             match number {
                 1 if matches!(value, Value::Default) => {
                     let State { command: d, .. } = State::default();
-                    *c = Command { attack: c.attack, attack2: c.attack2, left_hand: c.left_hand, ..d };
+                    *c = Command { attack: c.attack, left_hand: c.left_hand, ..d };
                     self.steps.clear();
                 }
                 1 => self.base(value.bytes()?, changes)?,
                 2 => list(&mut self.moments, value, changes, Moment::apply)?,
                 6 => c.attack = value.int_or(u64::MAX)? as i32,
-                7 => c.attack2 = value.int_or(u64::MAX)? as i32,
                 9 => c.left_hand = value.int()? != 0,
                 _ => {}
             }

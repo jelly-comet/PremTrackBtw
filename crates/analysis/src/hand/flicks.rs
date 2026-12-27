@@ -16,9 +16,9 @@ use std::ops::AddAssign;
 
 use serde::{Deserialize, Serialize};
 
-use super::Player;
+use super::{Player, wrap};
 use crate::engagements::{Frame, Pawn};
-use crate::weapons;
+use crate::{timeline, weapons};
 
 const GUNS: [&str; 24] = [
     "ak47", "m4a1", "m4a1_silencer", "galilar", "famas", "aug", "sg556", "glock", "usp_silencer", "hkp2000", "p250", "fiveseven", "tec9",
@@ -106,7 +106,7 @@ pub fn flicks(player: &Player, frames: &[Frame]) -> Vec<Flick> {
     for shot in &player.shots {
         let paused = shot.tick.saturating_sub(last) >= PAUSE;
         last = shot.tick;
-        if paused && GUNS.contains(&weapons::short_name(&shot.weapon)) && player.live_windows.iter().any(|w| (w.0..=w.1).contains(&shot.tick)) {
+        if paused && GUNS.contains(&weapons::short_name(&shot.weapon)) && timeline::is_live(player.live_windows, shot.tick) {
             out.extend(Path::before(player, shot.tick).and_then(|path| flick(player, frames, shot.tick, &path)));
         }
     }
@@ -288,11 +288,6 @@ fn place(frames: &[Frame], steamid: u64, tick: f64, point: impl Fn(&Pawn) -> [f3
     let to = frame(frames, a.tick + step).and_then(find).unwrap_or(from);
     let w = (tick - f64::from(a.tick)) / f64::from(step);
     Some([0, 1, 2].map(|k| from[k] + (to[k] - from[k]) * w))
-}
-
-/// An angle from -180 to 180 degrees.
-fn wrap(degrees: f64) -> f64 {
-    (degrees + 180.0).rem_euclid(360.0) - 180.0
 }
 
 #[cfg(test)]

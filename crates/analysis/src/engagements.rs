@@ -16,7 +16,6 @@ use awpy::geometry::VisibilityMesh;
 use awpy::{Entity, GameEvent, Parser, Serializer, cell_to_world};
 use serde::{Deserialize, Serialize};
 
-use crate::hand::keys::Motion;
 use crate::rank;
 
 pub(crate) const PAWN: &str = "CCSPlayerPawn";
@@ -181,6 +180,14 @@ fn spaced(place: &str) -> String {
         previous = c;
     }
     out.replace(" Of ", " of ")
+}
+
+/// How a player moved, at the end of a tick.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Motion {
+    pub velocity: [f32; 2],
+    /// On the ground, standing up, and not slowed by a hit.
+    pub free: bool,
 }
 
 /// What one pass over the demo's players and their controllers reads.
@@ -388,7 +395,7 @@ pub fn lines<'a>(
 ) -> Vec<Lines<'a>> {
     let live: Vec<&Frame> = frames
         .iter()
-        .filter(|f| live_windows.iter().any(|&(a, b)| f.tick >= a && f.tick <= b))
+        .filter(|f| crate::timeline::is_live(live_windows, f.tick))
         .collect();
 
     // Ray casting dominates the cost, so split frames across threads.
