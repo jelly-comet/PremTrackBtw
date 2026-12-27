@@ -89,6 +89,17 @@ pub static FAMILIES: &[Family] = &[
         ],
     },
     Family {
+        key: "flicks",
+        area: Area::Aim,
+        title: "Flicks",
+        what: "Where your aim is when a flick ends, and when you shoot.",
+        metrics: &["hand_low", "hand_miss"],
+        advice: &[
+            "Keep the crosshair at head height, so that a flick only has to go sideways.",
+            "Let the flick finish on the head before you click, slower at first if it has to be.",
+        ],
+    },
+    Family {
         key: "first_bullet",
         area: Area::Aim,
         title: "First-bullet accuracy",
@@ -104,7 +115,7 @@ pub static FAMILIES: &[Family] = &[
         area: Area::Aim,
         title: "Spray control",
         what: "How many bullets land after the third in a spray.",
-        metrics: &["spray_accuracy"],
+        metrics: &["spray_accuracy", "hand_uneven"],
         advice: &[
             "Learn the first 10 bullets of the AK-47 and M4 patterns on a recoil map.",
             "Spray at close range only; burst or tap at range.",
@@ -115,9 +126,9 @@ pub static FAMILIES: &[Family] = &[
         area: Area::Movement,
         title: "Counter-strafing",
         what: "Whether you've stopped moving when you shoot.",
-        metrics: &["moving_first_shots"],
+        metrics: &["moving_first_shots", "hand_fast", "hand_prompt", "hand_late"],
         advice: &[
-            "Tap the opposite movement key as you shoot, so you're standing still for the first bullet.",
+            "Press the opposite movement key the moment you let go of the first, and shoot right after you stop.",
             "Drill strafe, stop, shoot in Aim Botz or a counter-strafe map until it's automatic.",
         ],
     },

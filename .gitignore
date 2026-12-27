@@ -6,3 +6,4 @@
 # Kept on this machine only
 /.claude/
 /plans/
+__pycache__/

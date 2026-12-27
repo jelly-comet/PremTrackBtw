@@ -83,6 +83,13 @@ impl Timeline {
         Some(self.timers.unwrap_or_default().clock(seconds, self.round(number)?.bomb_planted))
     }
 
+    /// The round that was on at a demo tick, and the seconds into it: `None`
+    /// before the first, and in timelines without [`RoundInfo::live_tick`].
+    pub fn at_tick(&self, tick: i32, tickrate: f32) -> Option<(i32, f32)> {
+        let (round, live) = self.rounds.iter().filter_map(|r| Some((r.number, r.live_tick?))).rfind(|&(_, live)| live <= tick)?;
+        Some((round, (tick - live) as f32 / tickrate))
+    }
+
     /// The rounds `steamid` won and played as T and as CT.
     pub fn side_rounds(&self, steamid: u64) -> (SideRounds, SideRounds) {
         use crate::replay::Side;
@@ -158,6 +165,10 @@ pub struct RoundInfo {
     pub winner: String,
     /// Why it ended, in the game's words (e.g. `bomb_defused`).
     pub reason: String,
+    /// The demo tick it went live at, to place what is kept by tick
+    /// ([`crate::hand`]): `None` before analysis version 20.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live_tick: Option<i32>,
     /// Length of the live part, from freeze time ending to the round being decided.
     pub seconds: f32,
     /// When the bomb was planted, in seconds into the round.
@@ -320,6 +331,17 @@ pub struct Inputs<'a> {
 /// has finished buying.
 pub fn live_tick(r: &Round) -> i32 {
     r.freeze_end_tick.or(r.start_tick).unwrap_or(r.end_tick - 1)
+}
+
+/// Live part of every round but a knife round: `(freeze end, round end)` ticks, both in it.
+pub fn live_windows(rounds: &[Round]) -> Vec<(i32, i32)> {
+    let live = |r: &Round| (r.freeze_end_tick.or(r.start_tick).unwrap_or(r.end_tick), r.end_tick);
+    rounds.iter().filter(|r| !r.is_knife_round).map(live).collect()
+}
+
+/// Whether a tick is in one of the [`live_windows`].
+pub(crate) fn is_live(windows: &[(i32, i32)], tick: i32) -> bool {
+    windows.iter().any(|&(from, to)| (from..=to).contains(&tick))
 }
 
 fn first_tick(r: &Round) -> i32 {
@@ -568,6 +590,7 @@ pub fn build(inp: &Inputs) -> Timeline {
                 number: i as i32 + 1,
                 winner: side(Some(r.winner_side.as_str())).into(),
                 reason: r.reason_name.clone(),
+                live_tick: Some(live),
                 seconds: seconds(r.end_tick - live).max(0.0),
                 bomb_planted: planted[i].map(|t| seconds(t - live).max(0.0)),
                 players,
@@ -813,5 +836,16 @@ mod tests {
         // A timeline saved without them reads back without them.
         let old: Timeline = serde_json::from_str(r#"{"rounds": [], "deaths": []}"#).unwrap();
         assert_eq!(old.timers, None);
+    }
+
+    #[test]
+    fn a_tick_is_in_the_round_that_was_live() {
+        let round = |number, live_tick| RoundInfo { number, live_tick, ..Default::default() };
+        let timeline = Timeline { rounds: vec![round(1, Some(640)), round(2, Some(6400))], ..Default::default() };
+        assert_eq!(timeline.at_tick(639, 64.0), None);
+        assert_eq!(timeline.at_tick(960, 64.0), Some((1, 5.0)));
+        assert_eq!(timeline.at_tick(6400, 64.0), Some((2, 0.0)));
+        let old = Timeline { rounds: vec![round(1, None)], ..Default::default() };
+        assert_eq!(old.at_tick(960, 64.0), None, "saved before it was kept");
     }
 }

@@ -176,6 +176,11 @@ const MIGRATIONS: &[&str] = &[r#"
         gear_id  INTEGER REFERENCES gear(id) ON DELETE SET NULL,
         PRIMARY KEY (match_id, steamid, kind)
     );
+"#, r#"
+    -- Every moment of the players' hands in the match (JSON): first shots
+    -- after a run, flicks and sprays. NULL when analyzed before they were
+    -- kept (version 20).
+    ALTER TABLE matches ADD COLUMN hands TEXT;
 "#];
 
 pub struct Store {
@@ -190,6 +195,7 @@ pub struct PlayerMatch {
     pub match_id: i64,
     pub map: String,
     pub rounds: i32,
+    pub tickrate: f32,
     pub played_at: i64,
     pub demo_path: String,
     pub report: PlayerReport,
@@ -414,6 +420,7 @@ impl Store {
             rank_kind(report),
             serde_json::to_string(&report.swing)?,
             serde_json::to_string(&report.recoil)?,
+            report.hands.as_ref().map(serde_json::to_string).transpose()?,
         ];
         let match_id = match existing {
             Some(id) => {
@@ -421,7 +428,7 @@ impl Store {
                     "UPDATE matches SET demo_path = ?2, valve_match_id = ?3, map = ?4, rounds = ?5,
                          tickrate = ?6, duration_s = ?7, played_at = ?8, analyzed_at = unixepoch(),
                          analysis_version = ?9, timeline = ?10, failed_version = NULL, rank_kind = ?11,
-                         swing = ?12, recoil = ?13
+                         swing = ?12, recoil = ?13, hands = ?14
                      WHERE demo_hash = ?1",
                     values,
                 )?;
@@ -431,8 +438,8 @@ impl Store {
             None => {
                 tx.execute(
                     "INSERT INTO matches (demo_hash, demo_path, valve_match_id, map, rounds, tickrate,
-                         duration_s, played_at, analyzed_at, analysis_version, timeline, rank_kind, swing, recoil)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9, ?10, ?11, ?12, ?13)",
+                         duration_s, played_at, analyzed_at, analysis_version, timeline, rank_kind, swing, recoil, hands)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9, ?10, ?11, ?12, ?13, ?14)",
                     values,
                 )?;
                 tx.last_insert_rowid()
@@ -469,7 +476,7 @@ impl Store {
     /// A player's matches, newest first.
     pub fn player_matches(&self, steamid: u64, limit: Option<usize>) -> Result<Vec<PlayerMatch>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT m.id, m.map, m.rounds, m.played_at, m.demo_path, p.report
+            "SELECT m.id, m.map, m.rounds, m.played_at, m.demo_path, p.report, m.tickrate
              FROM player_matches p JOIN matches m ON m.id = p.match_id
              WHERE p.steamid = ?1 AND {}
              ORDER BY m.played_at DESC, m.id DESC
@@ -486,14 +493,15 @@ impl Store {
                 r.get::<_, i64>(3)?,
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
+                r.get::<_, f32>(6)?,
             ))
         })?;
         rows.map(|row| {
-            let (match_id, map, rounds, played_at, demo_path, json) = row?;
+            let (match_id, map, rounds, played_at, demo_path, json, tickrate) = row?;
             let mut report = serde_json::from_str(&json)
                 .with_context(|| format!("reading stored report for match {match_id}"))?;
             mark_season(&mut report, played_at, season);
-            Ok(PlayerMatch { match_id, map, rounds, played_at, demo_path, report })
+            Ok(PlayerMatch { match_id, map, rounds, tickrate, played_at, demo_path, report })
         })
         .collect()
     }
@@ -585,7 +593,7 @@ impl Store {
             return Ok(None);
         };
         let (mut m, swing) = m;
-        m.swing = read_swing(id, swing);
+        m.swing = read_extra(id, "swing events", swing);
         let mut stmt =
             self.conn.prepare("SELECT report FROM player_matches WHERE match_id = ?1 ORDER BY kills DESC")?;
         for json in stmt.query_map([id], |r| r.get::<_, String>(0))? {
@@ -667,11 +675,7 @@ impl Store {
     /// A match's rounds and deaths: `None` if it was analyzed before they
     /// were recorded (analyze the demo again to get them).
     pub fn timeline(&self, match_id: i64) -> Result<Option<Timeline>> {
-        let json: Option<String> = self
-            .conn
-            .query_row("SELECT timeline FROM matches WHERE id = ?1", [match_id], |r| r.get(0))
-            .optional()?
-            .flatten();
+        let json = self.match_json("SELECT timeline FROM matches WHERE id = ?1", match_id)?;
         json.map(|j| serde_json::from_str(&j).with_context(|| format!("reading the timeline of match {match_id}")))
             .transpose()
     }
@@ -679,12 +683,20 @@ impl Store {
     /// What moved each player's win probability in a match: `None` if it was
     /// analyzed before these were kept, or they can't be read.
     pub fn swing(&self, match_id: i64) -> Result<Option<Vec<cs2_analysis::impact::SwingEvent>>> {
-        let json: Option<String> = self
-            .conn
-            .query_row("SELECT swing FROM matches WHERE id = ?1", [match_id], |r| r.get(0))
-            .optional()?
-            .flatten();
-        Ok(read_swing(match_id, json))
+        Ok(read_extra(match_id, "swing events", self.match_json("SELECT swing FROM matches WHERE id = ?1", match_id)?))
+    }
+
+    /// Every moment of the players' hands in a match: `None` if it was
+    /// analyzed before these were kept, or the demo's input data or what is
+    /// stored can't be read. Empty for a
+    /// demo without input data.
+    pub fn hands(&self, match_id: i64) -> Result<Option<Vec<cs2_analysis::hand::Hand>>> {
+        Ok(read_extra(match_id, "hands", self.match_json("SELECT hands FROM matches WHERE id = ?1", match_id)?))
+    }
+
+    /// One of a match's JSON columns, which `sql` picks by the match's ID.
+    fn match_json(&self, sql: &str, match_id: i64) -> Result<Option<String>> {
+        Ok(self.conn.query_row(sql, [match_id], |r| r.get(0)).optional()?.flatten())
     }
 
     /// The saved review for `key`, unless it was written under another version.
@@ -840,10 +852,10 @@ impl Store {
     }
 }
 
-/// A match's stored swing events. Unreadable ones count as missing: the
-/// rest of the match still shows.
-fn read_swing(id: i64, json: Option<String>) -> Option<Vec<cs2_analysis::impact::SwingEvent>> {
-    serde_json::from_str(&json?).inspect_err(|e| eprintln!("prem-track-btw: the swing events of match {id}: {e}")).ok()
+/// Something a match can do without, `what` in words. Unreadable counts as
+/// missing: the rest of the match still shows.
+fn read_extra<T: serde::de::DeserializeOwned>(id: i64, what: &str, json: Option<String>) -> Option<T> {
+    serde_json::from_str(&json?).inspect_err(|e| eprintln!("prem-track-btw: the {what} of match {id}: {e}")).ok()
 }
 
 /// Mark the rank in `report`, of a match played at `played_at`, when it is
@@ -930,7 +942,22 @@ mod tests {
             timeline: Timeline::default(),
             swing: Vec::new(),
             recoil: Vec::new(),
+            hands: Some(Vec::new()),
         }
+    }
+
+    #[test]
+    fn the_players_hands_come_back() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let hand = cs2_analysis::hand::Hand { steamid: 1, commands: 9, sensitivity: Some(1.25), ..Default::default() };
+        let r = MatchReport { hands: Some(vec![hand.clone()]), ..report(1, vec![player(1, "p", 0)]) };
+        let Saved::Inserted(id) = store.save("a", Path::new("a.dem"), &r)? else { panic!("expected an insert") };
+        assert_eq!(store.hands(id)?, Some(vec![hand]));
+        let Saved::Inserted(without) = store.save("b", Path::new("b.dem"), &report(2, vec![player(1, "p", 0)]))? else { panic!("expected an insert") };
+        assert_eq!(store.hands(without)?, Some(vec![]), "no input data in the demo");
+        store.save("a", Path::new("a.dem"), &MatchReport { hands: None, ..r })?;
+        assert_eq!(store.hands(id)?, None, "couldn't be read");
+        Ok(())
     }
 
     #[test]

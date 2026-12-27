@@ -34,7 +34,7 @@ const fn tab(group: &'static str, name: &'static str, title: &'static str, icon:
     Tab { name, title, group, icon }
 }
 
-pub const TABS: [Tab; 14] = [
+pub const TABS: [Tab; 15] = [
     tab(YOU, "overview", "Overview", || Icon::new(Lucide::House)),
     tab(YOU, "matches", "Matches", || Icon::new(Lucide::List)),
     tab(YOU, "maps", "Maps", || Icon::new(Lucide::MapPin)),
@@ -43,6 +43,7 @@ pub const TABS: [Tab; 14] = [
     tab(YOU, "gear", "Gear", || Icon::new(Lucide::Mouse)),
     tab(SKILLS, "impact", "Impact", || Icon::new(Lucide::Zap)),
     tab(SKILLS, "aim", "Aim", || Icon::new(Lucide::Target)),
+    tab(SKILLS, "hand", "Hand", || Icon::new(Lucide::Hand)),
     tab(SKILLS, "utility", "Utility", || Icon::new(Lucide::Bomb)),
     tab(SKILLS, "economy", "Economy", || Icon::new(Lucide::Banknote)),
     tab(SKILLS, "compare", "Compare", || Icon::new(Lucide::Scale)),

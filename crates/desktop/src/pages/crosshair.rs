@@ -41,7 +41,7 @@ impl Crosshair {
 
     /// The crosshair picked: drawn large with its code, its numbers, and its settings.
     fn detail(&self, u: &CrosshairUse, current: bool, width: Pixels, cx: &App) -> Div {
-        let title = if current { "Your current crosshair".to_string() } else { format!("Used {}", super::when(&u.played)) };
+        let title = if current { "Your current crosshair".to_string() } else { format!("Used {}", super::when(u.played.first, u.played.last)) };
         let (state, code) = (self.state.clone(), u.code.clone());
         let copy = Button::new("copy")
             .ghost()

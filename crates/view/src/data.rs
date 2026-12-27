@@ -329,6 +329,134 @@ fn replay_demo(db: &Path, match_id: i64) -> Result<ReplayDemo> {
     Ok(ReplayDemo { demo, radar, path })
 }
 
+/// Your hand over your last matches: what your mouse and keys did, and every
+/// moment behind it.
+pub struct Hand {
+    /// Matches without anything to read: their demos have no input data.
+    pub no_input: usize,
+    /// Matches where something else than the mouse turned your view: their
+    /// flicks and sprays are left out.
+    pub not_by_mouse: usize,
+    /// Matches saved before the hand was read, or whose input data couldn't be read.
+    pub missing: Missing,
+    /// Your Premier rating this season.
+    pub rating: Option<i32>,
+    pub stats: cs2_analysis::hand::HandStats,
+    /// For each of [`cs2_analysis::hand::coach::NUMBERS`], the moments that show the habit, newest match first.
+    pub moments: Vec<Vec<HandMoment>>,
+    pub sensitivity: Vec<Sensitivity>,
+}
+
+/// A moment of your hand, to open in the replay.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HandMoment {
+    pub match_id: i64,
+    pub map: String,
+    pub played_at: i64,
+    pub round: i32,
+    /// Seconds into the round.
+    pub seconds: f32,
+    /// What the game's clock showed.
+    pub clock: String,
+    /// What the hand did.
+    pub what: String,
+}
+
+/// Matches in a row with one sensitivity, by their demos and by the mouse saved for them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sensitivity {
+    /// The in-game setting the turns show.
+    pub shown: f64,
+    /// The one saved for these matches, with the mouse's name.
+    pub saved: Option<(String, f64)>,
+    pub matches: usize,
+    pub first: i64,
+    pub last: i64,
+}
+
+impl Sensitivity {
+    /// Whether two settings are the same, as closely as a demo shows them.
+    fn same(a: f64, b: f64) -> bool {
+        (a - b).abs() <= 0.005
+    }
+
+    /// Whether the saved setting is the one played with: `None` if none is saved.
+    pub fn matches_saved(&self) -> Option<bool> {
+        self.saved.as_ref().map(|(_, saved)| Self::same(*saved, self.shown))
+    }
+
+    /// Put a match, older than those before it, into the list.
+    fn add(list: &mut Vec<Sensitivity>, shown: f64, saved: Option<(String, f64)>, played_at: i64) {
+        match list.last_mut().filter(|s| Self::same(s.shown, shown) && s.saved == saved) {
+            Some(s) => (s.matches, s.first) = (s.matches + 1, played_at),
+            None => list.push(Sensitivity { shown, saved, matches: 1, first: played_at, last: played_at }),
+        }
+    }
+}
+
+/// The rating the latest rated match of this season left, of a player's `matches`, newest first.
+fn rating_now(matches: &[PlayerMatch]) -> Option<i32> {
+    let this_season = |i: &usize| matches[*i].report.rank.is_some_and(|r| !r.earlier_season);
+    (0..matches.len()).filter(this_season).find_map(|i| match standing(matches, i) {
+        Some(Standing::Rated(rating)) => Some(rating),
+        _ => None,
+    })
+}
+
+pub fn hand(db: &Path, steamid: u64, last: usize) -> Result<Hand> {
+    use cs2_analysis::hand::coach::NUMBERS;
+    let store = open(db)?;
+    let all = store.player_matches(steamid, None)?;
+    let shown = &all[..all.len().min(last)];
+    let mice = store.gear(steamid, GearKind::Mouse)?;
+    let played_with = store.match_gear(steamid, GearKind::Mouse)?;
+    let saved = |id: i64| {
+        let mouse = mice.iter().find(|g| Some(g.id) == played_with.get(&id).and_then(|w| w.gear))?;
+        let GearSettings::Mouse { sensitivity, .. } = mouse.settings else { return None };
+        Some((mouse.name.clone(), sensitivity))
+    };
+    let mut out = Hand {
+        no_input: 0,
+        not_by_mouse: 0,
+        missing: Missing::default(),
+        rating: rating_now(&all),
+        stats: Default::default(),
+        moments: NUMBERS.iter().map(|_| Vec::new()).collect(),
+        sensitivity: Vec::new(),
+    };
+    let mut before = Vec::new();
+    for m in shown {
+        let Some(hands) = store.hands(m.match_id)? else {
+            before.push(m);
+            continue;
+        };
+        let hand = hands.into_iter().find(|h| h.steamid == steamid);
+        if hand.as_ref().is_some_and(|h| h.unread && h.commands == 0) {
+            before.push(m);
+            continue;
+        }
+        let Some(hand) = hand.filter(|h| h.commands > 0) else {
+            out.no_input += 1;
+            continue;
+        };
+        out.stats += hand.stats();
+        out.not_by_mouse += usize::from(!hand.by_mouse());
+        if let Some(shown) = hand.sensitivity.filter(|_| hand.by_mouse()) {
+            Sensitivity::add(&mut out.sensitivity, shown, saved(m.match_id), m.played_at);
+        }
+        let Some(timeline) = store.timeline(m.match_id)? else { continue };
+        for (number, moments) in NUMBERS.iter().zip(&mut out.moments) {
+            moments.extend(number.moments(&hand).into_iter().filter_map(|(tick, what)| {
+                let (round, seconds) = timeline.at_tick(tick, m.tickrate)?;
+                let clock = timeline.clock(round, seconds)?.to_string();
+                Some(HandMoment { match_id: m.match_id, map: m.map.clone(), played_at: m.played_at, round, seconds, clock, what })
+            }));
+        }
+    }
+    out.missing = Missing::of(&store, before)?;
+    Ok(out)
+}
+
 /// Whether a stored match's demo file is still there to replay.
 pub fn has_demo(db: &Path, match_id: i64) -> bool {
     let path = open(db).and_then(|store| store.demo_path(match_id));
@@ -814,6 +942,7 @@ mod tests {
         assert!(!has_positions(None), "saved before timelines were");
     }
 
+    use cs2_analysis::rank::Rank;
     use cs2_analysis::{MatchResult, PlayerStats};
 
     /// A match played `at`, which is also its ID.
@@ -821,6 +950,7 @@ mod tests {
         PlayerMatch {
             match_id: at,
             map: "de_mirage".into(),
+            tickrate: 64.0,
             rounds: 24,
             played_at: at,
             demo_path: String::new(),
@@ -837,6 +967,19 @@ mod tests {
                 crosshair: code.map(str::to_string),
             },
         }
+    }
+
+    #[test]
+    fn the_rating_now_is_of_this_season() {
+        let ranked = |at, before, wins, earlier_season| {
+            let mut m = played(at, None, MatchResult::Loss);
+            m.report.rank = Some(Rank { kind: Rank::PREMIER, before, after: None, wins, earlier_season });
+            m
+        };
+        let last_season = ranked(1, 16_757, 80, true);
+        assert_eq!(rating_now(&[ranked(3, 0, 2, false), ranked(2, 0, 1, false), last_season.clone()]), None, "still in placement");
+        assert_eq!(rating_now(&[ranked(3, 15_000, 12, false), last_season]), Some(15_000));
+        assert_eq!(rating_now(&[]), None);
     }
 
     #[test]

@@ -125,10 +125,13 @@ pub fn max_speed(weapon: &str) -> f32 {
     }
 }
 
-/// A shot is fully accurate only while moving at or below 34% of the
+/// A shot is fully accurate only while moving at or below this share of the
 /// weapon's max speed. This is the target a good counter-strafe reaches.
+pub const ACCURATE_SHARE: f64 = 0.34;
+
+/// The fastest a player can move, in units per second, for a shot to be accurate.
 pub fn accurate_speed(weapon: &str) -> f32 {
-    max_speed(weapon) * 0.34
+    max_speed(weapon) * ACCURATE_SHARE as f32
 }
 
 /// Price of one grenade of this type. Fire grenades cost 400 (molotov) or

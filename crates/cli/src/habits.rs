@@ -545,6 +545,7 @@ pub(crate) mod tests {
             m: PlayerMatch {
                 match_id: 100 + number as i64,
                 map: map.into(),
+                tickrate: 64.0,
                 rounds: 3,
                 played_at: 1000 - number as i64,
                 demo_path: String::new(),

@@ -5,6 +5,7 @@ mod compare;
 mod crosshair;
 mod economy;
 mod gear;
+mod hand;
 mod maps;
 pub mod match_detail;
 mod matches;
@@ -45,6 +46,7 @@ pub fn open(tab: &'static Tab, state: &Entity<State>, window: &mut Window, cx: &
         "matches" => cx.new(|cx| matches::Matches::new(state, window, cx)).into(),
         "impact" => cx.new(|cx| skills::Skills::new(state, skills::Page::Impact, cx)).into(),
         "aim" => cx.new(|cx| skills::Skills::new(state, skills::Page::Aim, cx)).into(),
+        "hand" => cx.new(|cx| hand::HandPage::new(state, cx)).into(),
         "utility" => cx.new(|cx| skills::Skills::new(state, skills::Page::Utility, cx)).into(),
         "maps" => cx.new(|cx| maps::Maps::new(state, cx)).into(),
         "report" => cx.new(|cx| coach::Report::new(state, cx)).into(),
@@ -218,7 +220,7 @@ fn missing(missing: Missing, what: &str, cx: &App) -> Option<Div> {
     });
     let gone = (missing.lost > 0).then(|| {
         let count = plural(missing.lost, "match is", "matches are");
-        ui::caption(format!("{count} without {what}: saved before it was recorded, and the demo is gone or can't be read again."), cx)
+        ui::caption(format!("{count} without {what}: it couldn't be read from the demo, or wasn't recorded yet and the demo is gone."), cx)
     });
     (again.is_some() || gone.is_some()).then(|| v_flex().gap_2().children(again).children(gone))
 }
@@ -257,8 +259,8 @@ fn fact(title: impl Into<SharedString>, value: Div, cx: &App) -> Div {
 }
 
 /// The dates of the first and last match.
-fn when(p: &Played) -> String {
-    if date(p.first) == date(p.last) { date(p.last) } else { format!("{} – {}", date(p.first), date(p.last)) }
+fn when(first: i64, last: i64) -> String {
+    if date(first) == date(last) { date(last) } else { format!("{} – {}", date(first), date(last)) }
 }
 
 fn record(p: &Played) -> String {

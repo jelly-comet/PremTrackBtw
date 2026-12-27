@@ -1566,9 +1566,11 @@ dependencies = [
  "awpy",
  "awpy-proto",
  "cs2-engine",
+ "memmap2",
  "prost",
  "serde",
  "serde_json",
+ "snap",
 ]
 
 [[package]]
@@ -1618,6 +1620,7 @@ dependencies = [
  "blake3",
  "cs2-analysis",
  "rusqlite",
+ "serde",
  "serde_json",
 ]
 

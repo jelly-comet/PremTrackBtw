@@ -203,6 +203,8 @@ pub struct PlayerMetrics {
     pub movement: MovementStats,
     pub utility: UtilityStats,
     pub deaths: DeathStats,
+    /// Set apart from the others, from the players' input ([`crate::hand`]).
+    pub hand: crate::hand::HandStats,
 }
 
 /// Everything the metrics read, borrowed from one parsed demo.
@@ -222,7 +224,7 @@ pub struct Inputs<'a> {
 
 impl Inputs<'_> {
     fn is_live(&self, tick: i32) -> bool {
-        self.live_windows.iter().any(|&(a, b)| tick >= a && tick <= b)
+        timeline::is_live(self.live_windows, tick)
     }
 
     /// Ticks from `from` to the first gun damage `by` did to `whom`, if within `window`.

@@ -1,0 +1,33 @@
+diff --git a/src/parser/src/second_pass/parser.rs b/src/parser/src/second_pass/parser.rs
+index bf85a90..72d9dd9 100644
+--- a/src/parser/src/second_pass/parser.rs
++++ b/src/parser/src/second_pass/parser.rs
+@@ -379,12 +379,12 @@ impl<'a> SecondPassParser<'a> {
+         ent.props.insert(USERCMD_MOUSE_DY, Variant::I32(base.mousedy()));
+         ent.props.insert(USERCMD_WEAPON_SELECT, Variant::I32(base.weaponselect()));
+         ent.props.insert(USERCMD_SUBTICK_LEFT_HAND_DESIRED, Variant::Bool(user_cmd.left_hand_desired()));
+-        if let Some(viewangles) = base.viewangles.as_ref() {
++        if let Some(viewangles) = Some(base.viewangles.clone().unwrap_or_default()) {
+             ent.props.insert(USERCMD_VIEWANGLE_X, Variant::F32(viewangles.x()));
+             ent.props.insert(USERCMD_VIEWANGLE_Y, Variant::F32(viewangles.y()));
+             ent.props.insert(USERCMD_VIEWANGLE_Z, Variant::F32(viewangles.z()));
+         }
+-        if let Some(buttons_pb) = base.buttons_pb.as_ref() {
++        if let Some(buttons_pb) = Some(base.buttons_pb.clone().unwrap_or_default()) {
+             let state1 = buttons_pb.buttonstate1();
+             let state2 = buttons_pb.buttonstate2();
+             let state3 = buttons_pb.buttonstate3();
+diff --git a/src/parser/src/second_pass/usercmd_delta.rs b/src/parser/src/second_pass/usercmd_delta.rs
+index 4e7e79d..e5a1127 100644
+--- a/src/parser/src/second_pass/usercmd_delta.rs
++++ b/src/parser/src/second_pass/usercmd_delta.rs
+@@ -282,6 +282,9 @@ where
+     let mut declared_count = None;
+     for payload in payloads {
+         let mut bytes = payload.as_ref();
++        if bytes.is_empty() {
++            messages.clear();
++        }
+         if !bytes.is_empty() {
+             let mut after_marker = bytes;
+             let marker = read_varint(&mut after_marker)?;

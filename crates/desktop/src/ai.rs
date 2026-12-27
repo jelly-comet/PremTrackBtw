@@ -242,14 +242,18 @@ pub fn rewatch(state: &Entity<State>, i: usize, match_id: i64, steamid: u64, pla
     if let Some(time) = time {
         name.push_str(&format!(" at {time}"));
     }
-    let row = ui::with_icon(Lucide::Play, cx.theme().blue, ui::row(name, Some(moment.why.clone().into()), ui::chevron(cx), cx));
+    let why = moment.why.clone();
+    watch(state, i, name, why, Watch { match_id, steamid, moment: Some(moment) }, cx)
+}
+
+/// A row that opens a moment in the replay. `i` as in [`rewatch`].
+pub fn watch(state: &Entity<State>, i: usize, title: String, about: String, watch: Watch, cx: &App) -> AnyElement {
+    let row = ui::with_icon(Lucide::Play, cx.theme().blue, ui::row(title, Some(about.into()), ui::chevron(cx), cx));
     let state = state.clone();
-    let row = ui::clickable(("watch", i), row, cx)
-        .tooltip(ui::tooltip("Watch the round on the map"))
-        .on_click(move |_, _, cx| {
-            let watch = Watch { match_id, steamid, moment: Some(moment.clone()) };
-            state.update(cx, |_, cx| cx.emit(Event::Watch(watch)));
-        });
+    let row = ui::clickable(("watch", i), row, cx).tooltip(ui::tooltip("Watch the round on the map")).on_click(move |_, _, cx| {
+        let watch = watch.clone();
+        state.update(cx, |_, cx| cx.emit(Event::Watch(watch)));
+    });
     ui::keyboard(row, cx)
 }
 

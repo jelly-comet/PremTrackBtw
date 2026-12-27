@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 cs2-analysis = { path = "../analysis" }
 anyhow.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 blake3 = "1.8.9"
