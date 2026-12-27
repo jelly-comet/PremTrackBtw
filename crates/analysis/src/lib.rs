@@ -19,6 +19,7 @@ pub mod economy;
 pub mod engagements;
 mod grenades;
 pub mod guns;
+pub mod hand;
 pub mod impact;
 pub mod inputs;
 pub mod insights;
