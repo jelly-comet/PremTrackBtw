@@ -41,6 +41,9 @@ def check(path):
         df = DemoParser(path).parse_ticks(cols + ["usercmd_input_history", "usercmd_subtick_moves", "CCSPlayerController.m_hPlayerPawn"])
     df = df[df["usercmd_mouse_dx"].notna()]
     tick, pawn = df["tick"].to_numpy(), df["CCSPlayerController.m_hPlayerPawn"].to_numpy().astype(np.int64) & 0x3FFF
+    # A player's pawn can stay blank for part of a match: it is the one they have later.
+    known = dict(zip(df["steamid"][pawn != 0x3FFF], pawn[pawn != 0x3FFF]))
+    pawn = np.where(pawn == 0x3FFF, [known.get(s, 0x3FFF) for s in df["steamid"]], pawn)
     at_step, at_moment = np.cumsum(c[:, 20]) - c[:, 20], np.cumsum(c[:, 21]) - c[:, 21]
     # The last of our commands per pawn up to each tick.
     key = c[:, 16].astype(np.int64) << 32 | c[:, 1].astype(np.int64)
