@@ -16,6 +16,7 @@ use awpy::geometry::VisibilityMesh;
 use awpy::{Entity, GameEvent, Parser, Serializer, cell_to_world};
 use serde::{Deserialize, Serialize};
 
+use crate::hand::keys::Motion;
 use crate::rank;
 
 pub(crate) const PAWN: &str = "CCSPlayerPawn";
@@ -137,6 +138,10 @@ struct Keys {
     origin: Origin,
     steamid: Option<u64>,
     place: Option<u64>,
+    velocity: [Option<u64>; 2],
+    flags: Option<u64>,
+    duck: Option<u64>,
+    slowed: Option<u64>,
 }
 
 impl Keys {
@@ -155,6 +160,10 @@ impl Keys {
             origin: ctx.serializers().get(PAWN).map(Origin::resolve).unwrap_or_default(),
             steamid: ctrl("m_steamID"),
             place: pawn("m_szLastPlaceName"),
+            velocity: [pawn("m_vecVelocity.m_vecX"), pawn("m_vecVelocity.m_vecY")],
+            flags: pawn("m_fFlags"),
+            duck: pawn("m_pMovementServices.m_flDuckAmount"),
+            slowed: pawn("m_flVelocityModifier"),
         }
     }
 }
@@ -183,6 +192,10 @@ pub struct Positions {
     /// empty: unknown).
     pub places: Vec<String>,
     pub controllers: rank::Controllers,
+    /// How each living player moved, for every tick in order.
+    pub motions: HashMap<u64, Vec<(i32, Motion)>>,
+    /// Who sat in each player slot, from which tick on: tick, slot, SteamID64.
+    pub seats: Vec<(i32, i32, u64)>,
 }
 
 impl Positions {
@@ -210,6 +223,17 @@ impl Positions {
                 f
             }));
             all.controllers.extend(part.controllers);
+            for (id, motions) in part.motions {
+                let known = all.motions.entry(id).or_default();
+                let last = known.last().map_or(i32::MIN, |m| m.0);
+                known.extend(motions.into_iter().filter(|m| m.0 > last));
+            }
+            // Each part names everyone again.
+            for seat in part.seats {
+                if all.seats.iter().rfind(|s| s.1 == seat.1).is_none_or(|s| s.2 != seat.2) {
+                    all.seats.push(seat);
+                }
+            }
         }
         all
     }
@@ -237,12 +261,12 @@ fn positions_in(parser: &Parser, segment: Option<(Option<usize>, i32)>) -> awpy:
     let mut keys: Option<Keys> = None;
     let mut out = Vec::new();
     let mut controllers = rank::Reader::default();
+    let mut motions: HashMap<u64, Vec<(i32, Motion)>> = HashMap::new();
+    let mut seats: Vec<(i32, i32, u64)> = Vec::new();
+    let mut seated: HashMap<i32, u64> = HashMap::new();
     let on_tick = |ctx: &awpy::Context| {
         controllers.observe(ctx);
         let tick = ctx.tick();
-        if tick % TICK_STEP != 0 {
-            return;
-        }
         let k = keys.get_or_insert_with(|| Keys::resolve(ctx));
         let mut pawns = Vec::with_capacity(10);
         for (_, e) in ctx.entities().iter() {
@@ -257,9 +281,20 @@ fn positions_in(parser: &Parser, segment: Option<(Option<usize>, i32)>) -> awpy:
             else {
                 continue;
             };
-            let (Some(steamid), Some(pos)) = (ctrl.get_u64(k.steamid), k.origin.of(e)) else {
+            let Some(steamid) = ctrl.get_u64(k.steamid) else { continue };
+            let slot = ctrl.index - 1;
+            if seated.insert(slot, steamid) != Some(steamid) {
+                seats.push((tick, slot, steamid));
+            }
+            let alive = e.get_i64(k.life_state) == 0 && e.get_i64(k.health) > 0;
+            if alive {
+                let free = e.get_i64(k.flags) & 1 != 0 && e.get_f32(k.duck) == 0.0 && e.get_f32(k.slowed) >= 1.0;
+                motions.entry(steamid).or_default().push((tick, Motion { velocity: k.velocity.map(|v| e.get_f32(v)), free }));
+            }
+            if tick % TICK_STEP != 0 {
                 continue;
-            };
+            }
+            let Some(pos) = k.origin.of(e) else { continue };
             let eye_height = if e.get_bool(k.ducked) { EYE_CROUCHED } else { EYE_STANDING };
             let angles = e.get_qangle(k.angles);
             let place = match e.get_string(k.place).filter(|p| !p.is_empty()) {
@@ -272,7 +307,7 @@ fn positions_in(parser: &Parser, segment: Option<(Option<usize>, i32)>) -> awpy:
             pawns.push(Pawn {
                 steamid,
                 team,
-                alive: e.get_i64(k.life_state) == 0 && e.get_i64(k.health) > 0,
+                alive,
                 eye: [pos[0], pos[1], pos[2] + eye_height],
                 chest: [pos[0], pos[1], pos[2] + eye_height * CHEST_SHARE],
                 pitch: angles[0],
@@ -280,13 +315,15 @@ fn positions_in(parser: &Parser, segment: Option<(Option<usize>, i32)>) -> awpy:
                 place,
             });
         }
-        out.push(Frame { tick, pawns });
+        if tick % TICK_STEP == 0 {
+            out.push(Frame { tick, pawns });
+        }
     };
     match segment {
         None => parser.run_to_end_filtered(&classes, on_tick)?,
         Some((start, last_tick)) => parser.decode_segment(start, last_tick, &classes, on_tick)?,
     }
-    Ok(Positions { frames: out, places, controllers: controllers.out })
+    Ok(Positions { frames: out, places, controllers: controllers.out, motions, seats })
 }
 
 /// The value an event has under `name`.
