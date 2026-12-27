@@ -14,7 +14,7 @@ use crate::weapons;
 /// How much better the players are that a player is held against.
 pub const HIGHER: i32 = 5000;
 /// Ratings above this are too rare in the matches the lines come from.
-const HIGHEST: f64 = 29_000.0;
+const HIGHEST: i32 = 29_000;
 /// A gap counts from this many standard errors on. So one of the numbers
 /// stands out by luck in about one player of 20.
 pub const SURE: f64 = 2.5;
@@ -48,6 +48,12 @@ pub struct Number {
     value: fn(&HandStats) -> Option<(f64, f64)>,
     /// The moments of one match that show the habit, with what happened.
     moments: fn(&Hand) -> Vec<(i32, String)>,
+}
+
+/// The rating a player is held against: [`HIGHER`] points up, as far as the
+/// lines go. `None` for a player who is beyond them.
+pub fn against(rating: i32) -> Option<i32> {
+    Some((rating + HIGHER).min(HIGHEST)).filter(|higher| *higher > rating)
 }
 
 fn per(sum: f64, n: u32) -> Option<(f64, f64)> {
@@ -237,13 +243,13 @@ pub static NUMBERS: &[Number] = &[
     },
 ];
 
-/// Where a player's number is next to that of players [`HIGHER`] points up.
+/// Where a player's number is next to that of players higher up ([`against`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Standing {
     pub value: f64,
     /// Events behind it.
     pub events: f64,
-    /// The number at the higher rating; `None` for a player without a rating.
+    /// The number at the higher rating; `None` without one to compare with.
     pub higher: Option<f64>,
     /// How far off the value can be by luck, either way.
     pub luck: f64,
@@ -257,26 +263,31 @@ pub enum Verdict {
     /// As good as they are, as far as this many events can tell.
     WithinLuck,
     Better,
+    /// Lower than theirs, but further below 0 than luck explains, where 0 is
+    /// best: the player pulls sprays down too much.
+    TooLow,
     TooFew,
-    /// The player has no rating.
+    /// The player has no rating, or one with nobody higher to compare with.
     Unrated,
 }
 
 impl Number {
-    /// What it is for players [`HIGHER`] points above `rating`.
-    pub fn higher(&self, rating: i32) -> f64 {
-        self.at0 + self.per5000 * f64::from(rating + HIGHER).min(HIGHEST) / 5000.0
+    /// What it is for the players somebody at `rating` is held [`against`].
+    pub fn higher(&self, rating: i32) -> Option<f64> {
+        against(rating).map(|higher| self.at0 + self.per5000 * f64::from(higher) / 5000.0)
     }
 
     /// `None` without a single event.
     pub fn standing(&self, stats: &HandStats, rating: Option<i32>) -> Option<Standing> {
         let (value, events) = (self.value)(stats)?;
-        let higher = rating.map(|r| self.higher(r));
+        let higher = rating.and_then(|r| self.higher(r));
         let luck = SURE * self.spread / events.sqrt();
         let verdict = match higher.map(|h| if self.lower_is_better { value - h } else { h - value }) {
             None => Verdict::Unrated,
             Some(_) if events < ENOUGH => Verdict::TooFew,
             Some(gap) if gap >= luck => Verdict::Worse,
+            // A number that goes below 0 is best at 0.
+            Some(gap) if gap <= -luck && self.least < 0.0 && value <= -luck => Verdict::TooLow,
             Some(gap) if gap <= -luck => Verdict::Better,
             Some(_) => Verdict::WithinLuck,
         };
@@ -328,7 +339,7 @@ mod tests {
     #[test]
     fn a_wide_gap_is_the_habit() {
         // 0.58 - 0.039 * 4 = 0.43 of the shots at 20,000 points.
-        assert!((number("fast").higher(15_000) - 0.426).abs() < 1e-3);
+        assert!((number("fast").higher(15_000).unwrap() - 0.426).abs() < 1e-3);
         let (n, s) = habit(&stats(130), Some(15_000)).expect("65% against 43%");
         assert_eq!((n.key, s.verdict, s.events), ("fast", Verdict::Worse, 200.0));
         assert!(habit(&stats(95), Some(15_000)).is_none(), "5 points more can be luck");
@@ -349,7 +360,21 @@ mod tests {
 
     #[test]
     fn the_comparison_stops_where_the_ratings_do() {
-        assert_eq!(number("wait").higher(24_000), number("wait").higher(33_000));
+        assert_eq!((against(15_000), against(26_000), against(29_000), against(31_000)), (Some(20_000), Some(29_000), None, None));
+        assert_eq!(number("wait").higher(24_000), number("wait").higher(28_000));
+        assert!(habit(&stats(200), Some(31_000)).is_none());
+        assert_eq!(number("fast").standing(&stats(200), Some(31_000)).map(|s| (s.higher, s.verdict)), Some((None, Verdict::Unrated)));
+    }
+
+    #[test]
+    fn pulling_down_too_much_isnt_better() {
+        let climb = |each: f32| {
+            let sprays = sprays::Sums { sprays: 50, steps: 400, up: 100.0 + each.max(0.0) * 400.0, down: 100.0 - each.min(0.0) * 400.0 };
+            number("climb").standing(&HandStats { sprays, ..Default::default() }, Some(15_000)).map(|s| s.verdict)
+        };
+        assert_eq!(climb(-0.3), Some(Verdict::TooLow));
+        assert_eq!(climb(-0.03), Some(Verdict::Better), "as good as 0");
+        assert_eq!(climb(0.3), Some(Verdict::Worse));
     }
 
     #[test]

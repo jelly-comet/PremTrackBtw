@@ -220,7 +220,7 @@ fn missing(missing: Missing, what: &str, cx: &App) -> Option<Div> {
     });
     let gone = (missing.lost > 0).then(|| {
         let count = plural(missing.lost, "match is", "matches are");
-        ui::caption(format!("{count} without {what}: saved before it was recorded, and the demo is gone or can't be read again."), cx)
+        ui::caption(format!("{count} without {what}: it couldn't be read from the demo, or wasn't recorded yet and the demo is gone."), cx)
     });
     (again.is_some() || gone.is_some()).then(|| v_flex().gap_2().children(again).children(gone))
 }

@@ -75,10 +75,10 @@ pub struct MatchReport {
     #[serde(default)]
     pub recoil: Vec<guns::Trace>,
     /// Every moment of the players' hands: first shots after a run, flicks and
-    /// sprays (empty before analysis version 20, and for a demo without input
-    /// data). Kept apart from the players.
+    /// sprays. Empty for a demo without input data, `None` when that couldn't
+    /// be read and before analysis version 20. Kept apart from the players.
     #[serde(default)]
-    pub hands: Vec<hand::Hand>,
+    pub hands: Option<Vec<hand::Hand>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,7 +177,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         let join = |name: &str| anyhow::anyhow!("{name} pass panicked");
         let positions = positions.join().map_err(|_| join("position"))?;
         // An extra: a match is analyzed without it.
-        let inputs = inputs.join().map_err(|_| join("input"))?.unwrap_or_default();
+        let inputs = inputs.join().map_err(|_| join("input"))?;
         let rounds = rounds.join().map_err(|_| join("round"))?.context("reading rounds")?;
         let raw_events = raw_events.join().map_err(|_| join("event"))?;
         // The clock is an extra: without the server settings, times stay counted from the round's start.
@@ -216,9 +216,12 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         .collect();
 
     let live_windows = timeline::live_windows(&all_rounds);
-    let players = hand::players(&inputs, &positions, &events.shots, &events.damages, &live_windows, tickrate);
+    let inputs = inputs.inspect_err(|e| eprintln!("prem-track-btw: the input data of {}: {e:#}", path.display())).ok();
+    let players = hand::players(inputs.as_deref().unwrap_or_default(), &positions, &events.shots, &events.damages, &live_windows, tickrate);
     let hands = hand::read(&players, &positions);
     drop(players);
+    // Whose commands are whose comes from the positions.
+    let hands_read = inputs.is_some() && ranks_read;
     drop(inputs);
     // What the metrics and the timeline count, as the scoreboard does.
     let scored = stats::scored(&events, &all_rounds);
@@ -303,7 +306,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     hands.sort_unstable_by_key(|h| h.steamid);
 
     Ok(MatchReport {
-        hands,
+        hands: hands_read.then_some(hands),
         recoil,
         timeline,
         line_of_sight: mesh.is_some(),

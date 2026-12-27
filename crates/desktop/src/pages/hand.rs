@@ -97,7 +97,7 @@ impl Render for HandPage {
             Err(page) => return page,
         };
         let width = ui::content_width(window, super::SKILL_WIDTH);
-        let about = "What your mouse and keys did, read from the input data in your demos, next to players 5,000 Premier points higher.";
+        let about = "What your mouse and keys did, read from the input data in your demos, next to players with a higher Premier rating.";
         let content = v_flex()
             .gap_4()
             .child(super::heading("Hand", about, super::last_picker(&self.state, cx), cx))
@@ -115,16 +115,18 @@ impl Render for HandPage {
         let found = |key: &str| NUMBERS.iter().position(|n| n.key == key);
         let nearest = coach::nearest(&d.stats, d.rating);
         let picked = self.picked.or(habit.or(nearest).map(|(n, _)| n.key)).and_then(found).unwrap_or(0);
-        let against = match d.rating {
-            Some(rating) => format!(
-                "You are at {}. The orange line is what players 5,000 points higher do; the pale range is how far your number can be off by luck. Pick a number to see its moments.",
+        let players = d.rating.and_then(higher_players);
+        let against = match (d.rating, &players) {
+            (Some(rating), Some(players)) => format!(
+                "You are at {}. The orange line is what {players} do; the pale range is how far your number can be off by luck. Pick a number to see its moments.",
                 thousands(rating)
             ),
-            None => "You have no Premier rating yet, so there is nobody to compare you with. Pick a number to see its moments.".to_string(),
+            (Some(rating), None) => format!("You are at {}, higher than the players there are numbers from. Pick a number to see its moments.", thousands(rating)),
+            (None, _) => "You have no Premier rating this season yet, so there is nobody to compare you with. Pick a number to see its moments.".to_string(),
         };
         let content = content
-            .child(habit_card(habit, nearest, d.rating, cx))
-            .child(v_flex().gap_1().child(ui::section_title("Next to players 5,000 points higher")).child(ui::dim(against, cx)))
+            .child(habit_card(habit, nearest, d.rating, players.as_deref(), cx))
+            .child(v_flex().gap_1().child(ui::section_title(players.map_or("Your numbers".into(), |p| format!("Next to {p}")))).child(ui::dim(against, cx)))
             .child(self.numbers(&d, picked, width, cx))
             .child(self.moments(&NUMBERS[picked], &d.moments[picked], cx))
             .children((!d.sensitivity.is_empty()).then(|| sensitivity(&d.sensitivity, cx)))
@@ -150,12 +152,13 @@ fn notes(d: &data::Hand, cx: &App) -> Vec<Div> {
 }
 
 /// The habit to train, or that none stands out, with what comes nearest to one.
-fn habit_card(habit: Option<(&'static Number, Standing)>, nearest: Option<(&'static Number, Standing)>, rating: Option<i32>, cx: &App) -> Div {
+fn habit_card(habit: Option<(&'static Number, Standing)>, nearest: Option<(&'static Number, Standing)>, rating: Option<i32>, players: Option<&str>, cx: &App) -> Div {
     let headline = |text: &'static str| div().text_xl().font_bold().child(text);
+    let higher_up = players.unwrap_or("players higher up");
     let compared = |n: &Number, s: Standing| {
         let higher = s.higher.map(|h| value(n.unit, h)).unwrap_or_default();
         let over = plural(s.events as usize, n.over.0, n.over.1);
-        format!("{}: {} for you, over {over}. Players 5,000 points higher: {higher}.", n.title, value(n.unit, s.value))
+        format!("{}: {} for you, over {over}. For {higher_up}: {higher}.", n.title, value(n.unit, s.value))
     };
     let advice = |n: &Number| {
         h_flex().items_start().gap_1().text_sm().child(div().flex_none().font_semibold().child("Try:")).child(div().flex_1().min_w_0().child(n.advice))
@@ -168,13 +171,16 @@ fn habit_card(habit: Option<(&'static Number, Standing)>, nearest: Option<(&'sta
             .child(ui::dim(compared(n, s), cx))
             .child(advice(n));
     }
-    if rating.is_none() {
-        let about = "Once you have a Premier rating, this names the habit to train.";
-        return ui::card(cx).child(headline("No rating to compare with")).child(ui::dim(about, cx));
+    if players.is_none() {
+        let (title, about) = match rating {
+            None => ("No rating to compare with", "Once you have a Premier rating, this names the habit to train."),
+            Some(_) => ("Nobody higher to compare with", "The habit to train comes from players rated higher than you, and there are none in the data."),
+        };
+        return ui::card(cx).child(headline(title)).child(ui::dim(about, cx));
     }
     let card = ui::card(cx)
         .child(headline("No habit stands out"))
-        .child(ui::dim("Nothing here is worse than for players 5,000 points higher by more than luck could explain.", cx));
+        .child(ui::dim(format!("Nothing here is worse than for {higher_up} by more than luck could explain."), cx));
     match nearest {
         Some((n, s)) => card.child(ui::dim(format!("The nearest to one, which may be luck. {}", compared(n, s)), cx)).child(advice(n)),
         None => card,
@@ -211,6 +217,7 @@ fn verdict(v: Verdict, cx: &App) -> Div {
     let (text, color) = match v {
         Verdict::Worse => ("Clearly worse", cx.theme().yellow),
         Verdict::Better => ("Clearly better", cx.theme().green),
+        Verdict::TooLow => ("Pulled too far", cx.theme().yellow),
         Verdict::WithinLuck => ("Within luck", cx.theme().muted_foreground),
         Verdict::TooFew => ("Too few to say", cx.theme().muted_foreground),
         Verdict::Unrated => ("", cx.theme().muted_foreground),
@@ -264,6 +271,12 @@ fn value(unit: Unit, v: f64) -> String {
     fmt_to(unit, Some(v), decimals)
 }
 
+/// Whom a player at `rating` is held against, in words: `None` if there is nobody higher.
+fn higher_players(rating: i32) -> Option<String> {
+    let higher = coach::against(rating)?;
+    Some(if higher - rating == coach::HIGHER { "players 5,000 points higher".into() } else { format!("players at {}", thousands(higher)) })
+}
+
 fn thousands(n: i32) -> String {
     if n < 1000 { n.to_string() } else { format!("{},{:03}", n / 1000, n % 1000) }
 }
@@ -294,6 +307,13 @@ mod tests {
         let read = |seconds| cs2_cli::deaths::parse_clock(&replay_time(seconds)).expect("a time the replay reads");
         assert!((read(75.3) - 73.3).abs() < 0.06);
         assert_eq!(read(1.0), 0.0, "not before the round");
+    }
+
+    #[test]
+    fn says_whom_it_really_compares_with() {
+        assert_eq!(higher_players(16_000).as_deref(), Some("players 5,000 points higher"));
+        assert_eq!(higher_players(26_000).as_deref(), Some("players at 29,000"));
+        assert_eq!(higher_players(31_000), None);
     }
 
     #[test]

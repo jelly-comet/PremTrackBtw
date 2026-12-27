@@ -62,6 +62,9 @@ pub struct Hand {
     pub steamid: u64,
     /// The commands it was read from.
     pub commands: u32,
+    /// The demo has their commands, but none could be read.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
     /// Whether the mouse explains how their view turned. `None` without enough turns to tell.
     pub mouse: Option<bool>,
     /// The in-game sensitivity their turns show.
@@ -139,14 +142,22 @@ pub fn read(players: &[Player], positions: &Positions) -> HashMap<u64, Hand> {
         let parts: Vec<_> = players.iter().map(|player| scope.spawn(|| stay(player, positions))).collect();
         parts.into_iter().map(|p| p.join().expect("hand pass panicked")).collect()
     });
+    join(stays)
+}
+
+/// The hand of each player from all their stays.
+fn join(stays: Vec<Hand>) -> HashMap<u64, Hand> {
     let mut hands: HashMap<u64, Hand> = HashMap::new();
+    let mut longest: HashMap<u64, u32> = HashMap::new();
     for stay in stays {
         let hand = hands.entry(stay.steamid).or_insert_with(|| Hand { steamid: stay.steamid, ..Default::default() });
-        // Of someone who changed slots, the longer stay says it.
-        if stay.commands >= hand.commands {
-            (hand.mouse, hand.sensitivity) = (stay.mouse, stay.sensitivity);
+        // Of someone who changed slots, the longest stay says it.
+        let longest = longest.entry(stay.steamid).or_default();
+        if stay.commands >= *longest {
+            (hand.mouse, hand.sensitivity, *longest) = (stay.mouse, stay.sensitivity, stay.commands);
         }
         hand.commands += stay.commands;
+        hand.unread |= stay.unread;
         hand.shots.extend(stay.shots);
         hand.flicks.extend(stay.flicks);
         hand.sprays.extend(stay.sprays);
@@ -162,6 +173,7 @@ fn stay(player: &Player, positions: &Positions) -> Hand {
     Hand {
         steamid: player.steamid,
         commands: player.commands.len() as u32,
+        unread: player.seat.commands.is_empty(),
         mouse: match turn.verdict {
             turn::Verdict::Mouse => Some(true),
             turn::Verdict::TurnKeys | turn::Verdict::Unmatched => Some(false),
@@ -171,5 +183,18 @@ fn stay(player: &Player, positions: &Positions) -> Hand {
         shots: keys::read(player, motion),
         flicks: flicks::flicks(player, &positions.frames),
         sprays: sprays::read(player, &positions.frames),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_longest_stay_says_what_turned_the_view() {
+        let stay = |commands, mouse, sensitivity| Hand { steamid: 1, commands, mouse: Some(mouse), sensitivity: Some(sensitivity), ..Default::default() };
+        let hands = join(vec![stay(30_000, false, 1.0), stay(30_000, false, 1.0), stay(50_000, true, 2.0), stay(40_000, false, 1.0)]);
+        let hand = &hands[&1];
+        assert_eq!((hand.commands, hand.mouse, hand.sensitivity), (150_000, Some(true), Some(2.0)));
     }
 }

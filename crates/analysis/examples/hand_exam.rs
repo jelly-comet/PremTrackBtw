@@ -11,7 +11,7 @@ fn main() -> anyhow::Result<()> {
     let path = std::env::args().nth(1).ok_or_else(|| anyhow::anyhow!("which demo?"))?;
     let salt = std::env::var("HAND_SALT")?;
     let report = cs2_analysis::analyze(Path::new(&path), None)?;
-    for hand in &report.hands {
+    for hand in report.hands.iter().flatten() {
         let Some(player) = report.players.iter().find(|p| p.steamid == hand.steamid) else { continue };
         let mut h = DefaultHasher::new();
         (&salt, hand.steamid).hash(&mut h);

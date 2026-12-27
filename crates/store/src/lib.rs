@@ -420,7 +420,7 @@ impl Store {
             rank_kind(report),
             serde_json::to_string(&report.swing)?,
             serde_json::to_string(&report.recoil)?,
-            serde_json::to_string(&report.hands)?,
+            report.hands.as_ref().map(serde_json::to_string).transpose()?,
         ];
         let match_id = match existing {
             Some(id) => {
@@ -687,7 +687,8 @@ impl Store {
     }
 
     /// Every moment of the players' hands in a match: `None` if it was
-    /// analyzed before these were kept, or they can't be read. Empty for a
+    /// analyzed before these were kept, or the demo's input data or what is
+    /// stored can't be read. Empty for a
     /// demo without input data.
     pub fn hands(&self, match_id: i64) -> Result<Option<Vec<cs2_analysis::hand::Hand>>> {
         Ok(read_extra(match_id, "hands", self.match_json("SELECT hands FROM matches WHERE id = ?1", match_id)?))
@@ -941,7 +942,7 @@ mod tests {
             timeline: Timeline::default(),
             swing: Vec::new(),
             recoil: Vec::new(),
-            hands: Vec::new(),
+            hands: Some(Vec::new()),
         }
     }
 
@@ -949,13 +950,13 @@ mod tests {
     fn the_players_hands_come_back() -> Result<()> {
         let mut store = Store::open_in_memory()?;
         let hand = cs2_analysis::hand::Hand { steamid: 1, commands: 9, sensitivity: Some(1.25), ..Default::default() };
-        let r = MatchReport { hands: vec![hand.clone()], ..report(1, vec![player(1, "p", 0)]) };
+        let r = MatchReport { hands: Some(vec![hand.clone()]), ..report(1, vec![player(1, "p", 0)]) };
         let Saved::Inserted(id) = store.save("a", Path::new("a.dem"), &r)? else { panic!("expected an insert") };
         assert_eq!(store.hands(id)?, Some(vec![hand]));
         let Saved::Inserted(without) = store.save("b", Path::new("b.dem"), &report(2, vec![player(1, "p", 0)]))? else { panic!("expected an insert") };
         assert_eq!(store.hands(without)?, Some(vec![]), "no input data in the demo");
-        store.conn.execute("UPDATE matches SET hands = NULL WHERE id = ?1", [id])?;
-        assert_eq!(store.hands(id)?, None, "analyzed before they were kept");
+        store.save("a", Path::new("a.dem"), &MatchReport { hands: None, ..r })?;
+        assert_eq!(store.hands(id)?, None, "couldn't be read");
         Ok(())
     }
 

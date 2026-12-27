@@ -118,7 +118,8 @@ impl Seat {
     }
 }
 
-/// Read every player's commands, by slot. Empty for a demo without them.
+/// Read every player's commands, by slot. Empty for a demo without them; a
+/// slot none of whose commands could be read has only [`Seat::unread`].
 pub fn read(path: &Path) -> Result<Vec<Seat>> {
     let file = std::fs::File::open(path).with_context(|| format!("opening demo {}", path.display()))?;
     // SAFETY: opened read-only and only read here, as awpy maps the same file.
@@ -197,7 +198,7 @@ fn read_bytes(data: &[u8]) -> Result<Vec<Seat>> {
             }
         });
     }
-    Ok(hands.into_iter().map(|h| h.seat).filter(|s| !s.commands.is_empty()).collect())
+    Ok(hands.into_iter().map(|h| h.seat).filter(|s| !s.commands.is_empty() || s.unread > 0).collect())
 }
 
 /// Every packet of the demo. The full packets that come once a minute are
@@ -711,6 +712,12 @@ mod tests {
         let seats = read_bytes(&demo(&[(CHANGES, after.clone()), (FULL, whole()), (CHANGES, broken), (CHANGES, after)])).unwrap();
         assert_eq!((seats[0].unread, seats[0].commands.len()), (2, 2), "one before any full command, one broken");
         assert_eq!((seats[0].commands[1].mouse_dx, seats[0].commands[1].mouse_dy), (-4, 1));
+    }
+
+    #[test]
+    fn a_seat_without_a_readable_command_says_so() {
+        let seats = read_bytes(&demo(&[(CHANGES, message(1, &[int(12, 1)]))])).unwrap();
+        assert_eq!((seats.len(), seats[0].unread, seats[0].commands.len()), (1, 1, 0));
     }
 
     #[test]

@@ -337,9 +337,9 @@ pub struct Hand {
     /// Matches where something else than the mouse turned your view: their
     /// flicks and sprays are left out.
     pub not_by_mouse: usize,
-    /// Matches saved before the hand was read.
+    /// Matches saved before the hand was read, or whose input data couldn't be read.
     pub missing: Missing,
-    /// Your Premier rating now.
+    /// Your Premier rating this season.
     pub rating: Option<i32>,
     pub stats: cs2_analysis::hand::HandStats,
     /// For each of [`cs2_analysis::hand::coach::NUMBERS`], the moments that show the habit, newest match first.
@@ -394,6 +394,15 @@ impl Sensitivity {
     }
 }
 
+/// The rating the latest rated match of this season left, of a player's `matches`, newest first.
+fn rating_now(matches: &[PlayerMatch]) -> Option<i32> {
+    let this_season = |i: &usize| matches[*i].report.rank.is_some_and(|r| !r.earlier_season);
+    (0..matches.len()).filter(this_season).find_map(|i| match standing(matches, i) {
+        Some(Standing::Rated(rating)) => Some(rating),
+        _ => None,
+    })
+}
+
 pub fn hand(db: &Path, steamid: u64, last: usize) -> Result<Hand> {
     use cs2_analysis::hand::coach::NUMBERS;
     let store = open(db)?;
@@ -406,15 +415,11 @@ pub fn hand(db: &Path, steamid: u64, last: usize) -> Result<Hand> {
         let GearSettings::Mouse { sensitivity, .. } = mouse.settings else { return None };
         Some((mouse.name.clone(), sensitivity))
     };
-    let rating = (0..all.len()).find_map(|i| match standing(&all, i) {
-        Some(Standing::Rated(rating)) => Some(rating),
-        _ => None,
-    });
     let mut out = Hand {
         no_input: 0,
         not_by_mouse: 0,
         missing: Missing::default(),
-        rating,
+        rating: rating_now(&all),
         stats: Default::default(),
         moments: NUMBERS.iter().map(|_| Vec::new()).collect(),
         sensitivity: Vec::new(),
@@ -425,7 +430,12 @@ pub fn hand(db: &Path, steamid: u64, last: usize) -> Result<Hand> {
             before.push(m);
             continue;
         };
-        let Some(hand) = hands.into_iter().find(|h| h.steamid == steamid && h.commands > 0) else {
+        let hand = hands.into_iter().find(|h| h.steamid == steamid);
+        if hand.as_ref().is_some_and(|h| h.unread && h.commands == 0) {
+            before.push(m);
+            continue;
+        }
+        let Some(hand) = hand.filter(|h| h.commands > 0) else {
             out.no_input += 1;
             continue;
         };
@@ -932,6 +942,7 @@ mod tests {
         assert!(!has_positions(None), "saved before timelines were");
     }
 
+    use cs2_analysis::rank::Rank;
     use cs2_analysis::{MatchResult, PlayerStats};
 
     /// A match played `at`, which is also its ID.
@@ -956,6 +967,19 @@ mod tests {
                 crosshair: code.map(str::to_string),
             },
         }
+    }
+
+    #[test]
+    fn the_rating_now_is_of_this_season() {
+        let ranked = |at, before, wins, earlier_season| {
+            let mut m = played(at, None, MatchResult::Loss);
+            m.report.rank = Some(Rank { kind: Rank::PREMIER, before, after: None, wins, earlier_season });
+            m
+        };
+        let last_season = ranked(1, 16_757, 80, true);
+        assert_eq!(rating_now(&[ranked(3, 0, 2, false), ranked(2, 0, 1, false), last_season.clone()]), None, "still in placement");
+        assert_eq!(rating_now(&[ranked(3, 15_000, 12, false), last_season]), Some(15_000));
+        assert_eq!(rating_now(&[]), None);
     }
 
     #[test]
