@@ -96,7 +96,7 @@ impl Render for HandPage {
             Ok(d) => d.clone(),
             Err(page) => return page,
         };
-        let width = ui::content_width(window, super::WIDTH);
+        let width = ui::content_width(window, super::SKILL_WIDTH);
         let about = "What your mouse and keys did, read from the input data in your demos, next to players 5,000 Premier points higher.";
         let content = v_flex()
             .gap_4()
@@ -109,7 +109,7 @@ impl Render for HandPage {
             } else {
                 ("Nothing read yet", "Your hand shows here once a match is analyzed with it.")
             };
-            return ui::page("hand", super::WIDTH, content.child(ui::boxed([ui::info(Lucide::Hand, title, about, cx)], cx)));
+            return ui::page("hand", super::SKILL_WIDTH, content.child(ui::boxed([ui::info(Lucide::Hand, title, about, cx)], cx)));
         }
         let habit = coach::habit(&d.stats, d.rating);
         let found = |key: &str| NUMBERS.iter().position(|n| n.key == key);
@@ -132,7 +132,7 @@ impl Render for HandPage {
                 "What players higher up do comes from 109 other Premier matches. Each number here differs with rating in 57 more that were kept sealed until it was final.",
                 cx,
             ));
-        ui::page("hand", super::WIDTH, content)
+        ui::page("hand", super::SKILL_WIDTH, content)
     }
 }
 
