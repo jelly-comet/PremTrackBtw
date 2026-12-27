@@ -218,6 +218,15 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   average of the last 5 matches at each point, dots are single
   matches (win rate has a win/loss strip). Hover for a match's values. The
   dashed line is the average of the other players in your matches.
+- **Hand:** what your mouse and keys did, read from the input data in your
+  demos: whether you fire before you have slowed down, how long you wait after
+  the stop, whether the opposite key comes late, where your flicks end and how
+  your rifle sprays follow the recoil. Each number is next to that of players
+  5,000 Premier points higher (at most 29,000), with how far it can be off by
+  luck; the one furthest behind, by more than luck, is the habit to train
+  first. Pick a number to see its moments; each opens in the replay. The
+  comparison comes from 109 other Premier matches and needs a Premier rating
+  of this season.
 - **Economy:** how your rounds go by what you bought and against what the enemy
   bought, on either side, and the buys that cost your team, such as a full buy
   without grenades or saving while your team bought.
