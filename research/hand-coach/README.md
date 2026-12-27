@@ -10,7 +10,7 @@ Research behind the app's hand coach: what players' mice and keys did, from the 
 - A metric ships only if its split-half correlation is at least 0.7 over 10 matches' worth of play, and it differs with rating on sealed matches with the 95% range clear of zero.
 
 ## Files
-- `seal.py`: development or sealed. `parity.py`: the reader against demoparser2.
+- `seal.py`: development or sealed. `parity.py`: the reader against demoparser2, with `demoparser2.patch` applied (at 857808f): without it, a cleared list of key steps keeps showing the last one, and a command without buttons or angles shows older ones.
 - `pack.py`: `load(npz)` gives `info` (map, patch, ranks, seats, rounds, shots, damages, kills), `c` (commands), `t` (every player's state each tick), `steps`, `moments`.
 - `../../crates/analysis/src/inputs.rs`: the reader. `examples/hand_dump.rs`: makes the dumps.
 

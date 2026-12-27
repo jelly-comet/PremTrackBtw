@@ -621,3 +621,123 @@ fn take<'a>(bytes: &mut &'a [u8]) -> Result<&'a [u8]> {
     *bytes = rest;
     Ok(value)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn number(mut v: u64, out: &mut Vec<u8>) {
+        while v >= 0x80 {
+            out.push(v as u8 | 0x80);
+            v >>= 7;
+        }
+        out.push(v as u8);
+    }
+
+    /// A field with a whole number, a decimal one or a message, or set back to its default.
+    fn int(field: u64, v: i64) -> Vec<u8> {
+        let mut out = Vec::new();
+        number(field << 3, &mut out);
+        number(v as u64, &mut out);
+        out
+    }
+
+    fn float(field: u64, v: f32) -> Vec<u8> {
+        let mut out = Vec::new();
+        number(field << 3 | 5, &mut out);
+        out.extend(v.to_le_bytes());
+        out
+    }
+
+    fn message(field: u64, parts: &[Vec<u8>]) -> Vec<u8> {
+        let (body, mut out) = (parts.concat(), Vec::new());
+        number(field << 3 | 2, &mut out);
+        number(body.len() as u64, &mut out);
+        out.extend(body);
+        out
+    }
+
+    fn default(field: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        number(field << 3 | 7, &mut out);
+        out
+    }
+
+    /// A demo of one packet per message, each with the commands of slot 3.
+    fn demo(commands: &[(u64, Vec<u8>)]) -> Vec<u8> {
+        let mut out = b"PBDEMS2\0".to_vec();
+        out.resize(HEADER, 0);
+        for (i, (field, bytes)) in commands.iter().enumerate() {
+            let mut envelope = message(*field, std::slice::from_ref(bytes));
+            envelope.extend([int(2, 100 + i as i64), int(3, 3)].concat());
+            let commands = message(1, &[envelope]);
+            // The message type takes 6 bits (4 low ones, and 4 more follow) and its size the next 8 each.
+            let mut bits: Vec<bool> = Vec::new();
+            let mut put = |v: u64, n: usize| bits.extend((0..n).map(|b| v >> b & 1 == 1));
+            put(76 & 15 | 1 << 4, 6);
+            put(76 >> 4, 4);
+            let mut size = Vec::new();
+            number(commands.len() as u64, &mut size);
+            size.iter().chain(&commands).for_each(|b| put((*b).into(), 8));
+            put(0, 8);
+            let data = bits.chunks(8).map(|c| c.iter().enumerate().fold(0, |byte, (b, on)| byte | u8::from(*on) << b)).collect();
+            let body = message(3, &[data]);
+            number(Dem::DemPacket as u64, &mut out);
+            number(10 + i as u64, &mut out);
+            number(body.len() as u64, &mut out);
+            out.extend(body);
+        }
+        out.extend([0, 0, 0]);
+        out
+    }
+
+    const FULL: u64 = 1;
+    const CHANGES: u64 = 6;
+
+    fn whole() -> Vec<u8> {
+        let step = message(18, &[int(1, button::LEFT as i64), int(2, 1), float(3, 0.25)]);
+        let base = [int(2, 7), message(3, &[int(1, 513), int(2, 512)]), message(4, &[float(1, 1.5), float(2, 90.0)]), int(11, -4), int(12, 9), step];
+        [message(1, &base), message(2, &[message(2, &[float(2, 89.0)]), float(7, 0.5)])].concat()
+    }
+
+    #[test]
+    fn changes_build_on_the_command_before() {
+        let changes = [message(1, &[int(2, 8), message(4, &[float(2, 91.0)]), int(11, -6), default(12)])].concat();
+        let seats = read_bytes(&demo(&[(FULL, whole()), (CHANGES, changes)])).unwrap();
+        assert_eq!((seats.len(), seats[0].slot, seats[0].unread), (1, 3, 0));
+        let [a, b] = seats[0].commands[..] else { panic!("two commands") };
+        assert_eq!((a.tick, a.number, a.pitch, a.yaw, a.mouse_dx, a.mouse_dy), (10, 100, 1.5, 90.0, -4, 9));
+        assert_eq!((a.buttons, a.attack), ([513, 512, 0], -1));
+        assert_eq!((b.tick, b.client_tick, b.pitch, b.yaw, b.mouse_dx, b.mouse_dy), (11, 8, 1.5, 91.0, -6, 0));
+        assert_eq!(b.buttons, a.buttons, "what isn't named stays");
+        let step = Step { button: button::LEFT, pressed: true, when: 0.25, ..Default::default() };
+        assert_eq!((seats[0].steps(&a), seats[0].steps(&b)), (&[step][..], &[step][..]));
+        assert_eq!(seats[0].moments(&a), [Moment { yaw: 89.0, player_fraction: 0.5, ..Default::default() }]);
+    }
+
+    #[test]
+    fn a_list_is_cleared_or_changed_by_element() {
+        let list = |parts: &[u8]| message(1, &[message(18, &[parts.to_vec()])]);
+        // Two elements, the second one changed: button 1024 at half a tick.
+        let two = [default(2), message(1, &[int(1, 1024), float(3, 0.5)])].concat();
+        let commands = [(FULL, whole()), (CHANGES, list(&two)), (CHANGES, message(1, &[default(18)])), (CHANGES, list(&default(1)))];
+        let seats = read_bytes(&demo(&commands)).unwrap();
+        let steps: Vec<Vec<(u64, f32)>> = seats[0].commands.iter().map(|c| seats[0].steps(c).iter().map(|s| (s.button, s.when)).collect()).collect();
+        assert_eq!(steps, [vec![(512, 0.25)], vec![(512, 0.25), (1024, 0.5)], vec![], vec![(0, 0.0)]]);
+    }
+
+    #[test]
+    fn a_broken_command_changes_nothing() {
+        let broken = message(1, &[int(11, 50), vec![11 << 3]]);
+        let after = message(1, &[int(12, 1)]);
+        let seats = read_bytes(&demo(&[(CHANGES, after.clone()), (FULL, whole()), (CHANGES, broken), (CHANGES, after)])).unwrap();
+        assert_eq!((seats[0].unread, seats[0].commands.len()), (2, 2), "one before any full command, one broken");
+        assert_eq!((seats[0].commands[1].mouse_dx, seats[0].commands[1].mouse_dy), (-4, 1));
+    }
+
+    #[test]
+    fn a_demo_without_commands_has_no_seats() {
+        assert!(read_bytes(&demo(&[])).unwrap().is_empty());
+        assert!(read_bytes(b"not a demo at all").is_err());
+    }
+}
