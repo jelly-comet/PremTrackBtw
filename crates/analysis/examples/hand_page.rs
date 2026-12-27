@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use cs2_analysis::engagements::{self, Pawn};
-use cs2_analysis::hand::{self, flicks, keys};
-use cs2_analysis::{MatchResult, inputs};
+use cs2_analysis::hand::{self, flicks, keys, sprays};
+use cs2_analysis::{MatchResult, inputs, weapons};
 use serde_json::{Value, json};
 
 fn main() -> anyhow::Result<()> {
@@ -87,8 +87,43 @@ fn main() -> anyhow::Result<()> {
                     json!({"tick": f.tick, "at": when(f.tick), "gun": gun(*id, f.tick), "hit": hit(*id, f.tick), "size": f.size, "past": f.past, "below": f.below, "miss": f.miss, "after": f.after, "away": away, "path": path})
                 })
                 .collect();
+            // Where each bullet flew, in degrees right of and above the first.
+            let sprayed: Vec<Value> = positions
+                .seats
+                .iter()
+                .enumerate()
+                .filter(|(_, seat)| seat.2 == *id && h.by_mouse())
+                .filter_map(|(i, &(from, slot, _))| {
+                    let seat = seats.iter().find(|s| s.slot == slot)?;
+                    let until = positions.seats[i + 1..].iter().find(|s| s.1 == slot).map_or(i32::MAX, |s| s.0);
+                    let sat = |tick: i32| (from..until).contains(&tick);
+                    let mut fired: Vec<_> = events.shots.iter().filter(|s| s.steamid == Some(*id) && sat(s.tick) && weapons::kind(&s.weapon) == weapons::Kind::Gun).collect();
+                    fired.sort_by_key(|s| s.tick);
+                    let hits = events.damages.iter().filter(|d| d.attacker_steamid == Some(*id) && sat(d.tick) && weapons::kind(&d.weapon) == weapons::Kind::Gun);
+                    let at = |tick: i32| seat.commands.partition_point(|c| c.tick < tick);
+                    let player = hand::Player {
+                        steamid: *id,
+                        tickrate: parser.tickrate(),
+                        seat,
+                        commands: &seat.commands[at(from)..at(until)],
+                        shots: fired,
+                        hits: hits.collect(),
+                        live_windows: &live,
+                    };
+                    Some(sprays::paths(&player, &positions.frames))
+                })
+                .flatten()
+                .map(|(s, path)| {
+                    let round = |v: f32| (v * 100.0).round() / 100.0;
+                    let turn = |v: f32| (v + 540.0).rem_euclid(360.0) - 180.0;
+                    let path: Vec<Value> = path.iter().map(|b| json!([round(-turn(b[1] - path[0][1])), round(path[0][0] - b[0])])).collect();
+                    json!({"at": when(s.tick), "gun": s.gun, "bullets": s.bullets, "up": round(s.up), "down": round(s.down), "path": path})
+                })
+                .collect();
+            // Only the app's own: the same sprays as in its sums.
+            assert_eq!(sprayed.len(), if h.by_mouse() { h.sprays.len() } else { 0 });
             let rating = positions.controllers.ranks.get(id).and_then(|r| r.rank(MatchResult::Loss).premier_before()).map(|r| (r + 250) / 500 * 500);
-            json!({"rating": rating, "commands": h.commands, "keys": keys::Sums::of(&h.shots), "flicks": flicks::Sums::of(&h.flicks), "shots": shots, "moves": flicks})
+            json!({"rating": rating, "commands": h.commands, "keys": keys::Sums::of(&h.shots), "flicks": flicks::Sums::of(&h.flicks), "sprays": h.stats().sprays, "mouse": h.mouse, "sensitivity": h.sensitivity.map(|s| (s * 1000.0).round() / 1000.0), "sprayed": sprayed, "shots": shots, "moves": flicks})
         })
         .collect();
     println!("{}", json!({"rounds": live.len(), "players": players}));

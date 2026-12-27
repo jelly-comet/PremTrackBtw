@@ -11,14 +11,13 @@
 - **Desktop app:** builds, and all tests pass.
 - **Matches in a row:** one player's 50 Premier matches in the order played, in five blocks of ten. Real steadiness: the spread between players over that plus the spread between the blocks. `prompt` 0.98, `late` 0.97, `fast` 0.93, `low` 0.92, `miss` 0.92, `uneven` 0.91, `wait` 0.88, `climb` 0.87. Five blocks of one player leave wide ranges: the lowest ends are 0.44 (`climb`) to 0.86 (`prompt`), and only `prompt` and `late` stay over 0.7 throughout. From match to match, no number changes clearly more than chance.
 - **Sensitivity:** equals the saved mouse setting in all 10 matches that have one, to a millionth. In the others it is always a plausible setting of two digits, and shows when it was changed.
+- **The exam** (`EXAM.md`): run once by someone who built none of it, on 57 sealed matches at 95a2a17. All eight numbers pass, so none is dropped. `climb` passed most narrowly.
+- **The page** (`crates/desktop/src/pages/hand.rs`): the habit to train, the numbers next to players 5,000 points higher, and each moment opening in the replay. "No input data" where there is none. It warns where the sensitivity a match shows isn't the saved mouse setting (over 0.005 off). The numbers and the habit are in `crates/analysis/src/hand/coach.rs`.
+- **ESEA** (`esea-de_dust2-2c5bdd12` in awpy-fixtures, opened last): the reader equals demoparser2 on all 80,454,720 values. The full report has the published result and all 11 published player values. All ten players' turns fit their mouse, at settings of two or three digits, none of the moments is from the knife round, and the coach who sits in the match without playing gets no numbers.
 
 ## Not done
-1. **The exam** (`EXAM.md`). Rehearsed on the 109 development matches on 27 December 2026: all eight numbers pass there, also on a third of the matches with the players of the others left out. That is where they were chosen, so it only shows that the tools work. Next: someone who builds nothing runs it once, by "Running the exam" below. Drop what fails from `trends.rs` and `skills.rs`.
-2. **ESEA**, the source kept for the very end: `esea-de_dust2-2c5bdd12` in awpy-fixtures. Compare the reader on it, and read one full report.
-3. **A page in the app** for the hand: the habit to train, the numbers next to players 5,000 points higher (`baseline.py`), and each moment opening in the replay. "No input data" where there is none.
-4. **Gear:** compare the sensitivity a match shows with the saved mouse setting (`crates/store/src/gear.rs`), within 0.005.
-5. **Real use:** whether a named habit improves over the next 20 matches more than one that isn't shown.
-6. README, and tests of the whole analysis on a real demo.
+1. **Real use:** whether a named habit improves over the next 20 matches more than one that isn't shown.
+2. The app's own README, and tests of the whole analysis on a real demo.
 
 ## Targets missed or out of reach
 - The trigger is within 4 ms of the player's own frames in 77.5% of shots: frames are often further apart than that. Keys are at 98.7%, stops at 98.2%.

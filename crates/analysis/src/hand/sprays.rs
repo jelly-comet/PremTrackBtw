@@ -131,11 +131,17 @@ impl AddAssign for Sums {
 /// The player's rifle sprays, in tick order. `frames` are
 /// everyone's positions, in tick order.
 pub fn read(player: &Player, frames: &[Frame]) -> Vec<Spray> {
+    paths(player, frames).into_iter().map(|s| s.0).collect()
+}
+
+/// [`read`], each with where its bullets flew but for the gun's spread: pitch
+/// and yaw, in degrees.
+pub fn paths(player: &Player, frames: &[Frame]) -> Vec<(Spray, Vec<[f32; 2]>)> {
     follow(player, frames, |run, cycle| views(player, run, cycle))
 }
 
-/// [`read`], where `views` gives the view (pitch and yaw) at each bullet of a run of shots.
-fn follow(player: &Player, frames: &[Frame], views: impl Fn(&[(i32, &str)], f64) -> Option<Vec<[f32; 2]>>) -> Vec<Spray> {
+/// [`paths`], where `views` gives the view (pitch and yaw) at each bullet of a run of shots.
+fn follow(player: &Player, frames: &[Frame], views: impl Fn(&[(i32, &str)], f64) -> Option<Vec<[f32; 2]>>) -> Vec<(Spray, Vec<[f32; 2]>)> {
     let ticks = |seconds: f32| (seconds * player.tickrate).round() as i32;
     let shots: Vec<(i32, &str)> = player.shots.iter().map(|s| (s.tick, weapons::short_name(&s.weapon))).collect();
     let mut sprays = Vec::new();
@@ -164,7 +170,8 @@ fn follow(player: &Player, frames: &[Frame], views: impl Fn(&[(i32, &str)], f64)
         let rises = path[..bullets].windows(2).map(|w| w[0].1[0] - w[1].1[0]);
         let up = rises.clone().map(|r| r.max(0.0)).sum();
         let down = rises.map(|r| (-r).max(0.0)).sum();
-        sprays.push(Spray { tick: first, gun: gun.to_string(), bullets: bullets as u32, up, down });
+        let spray = Spray { tick: first, gun: gun.to_string(), bullets: bullets as u32, up, down };
+        sprays.push((spray, path[..bullets].iter().map(|b| b.1).collect()));
     }
     sprays
 }
@@ -297,7 +304,7 @@ mod tests {
         let player = Player { steamid: ME, tickrate: 64.0, seat: &seat, commands: &[], shots, hits, live_windows: &[(0, 1000)] };
         // The shots' own angles stand in for the commands'.
         let view = |tick: i32| player.shots.iter().find(|s| s.tick == tick).map(|s| [s.pitch.unwrap(), s.yaw.unwrap()]);
-        follow(&player, frames, |run, _| run.iter().map(|r| view(r.0)).collect())
+        follow(&player, frames, |run, _| run.iter().map(|r| view(r.0)).collect()).into_iter().map(|s| s.0).collect()
     }
 
     /// The player at the origin and enemies 1000 units ahead, `yaw` degrees to the left, alive until a tick.
