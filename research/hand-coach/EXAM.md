@@ -30,3 +30,17 @@ Nothing about a number may change after its exam. One that fails is dropped, or 
 ## Openings
 | Date | Commit | Matches | Result |
 | --- | --- | --- | --- |
+| 27 December 2026, 14:20 UTC | 95a2a17 | 57 of 57, 447 rated player-matches | All eight pass, table below. Run once by an examiner who built none of it. |
+
+| Number | Players | Events | Mean | Half a match | Ten matches | Per 5,000 points | 95% range | |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `fast` | 358 | 5451 | 0.424 | 0.56 | 0.95 | -0.0409 | -0.0587 to -0.0206 | passes |
+| `prompt` | 358 | 5451 | 0.273 | 0.41 | 0.92 | +0.0526 | +0.0415 to +0.0648 | passes |
+| `wait` | 327 | 3410 | 151.443 | 0.25 | 0.82 | -12.9621 | -17.1021 to -9.5711 | passes |
+| `late` | 326 | 3627 | 0.273 | 0.73 | 0.97 | -0.0477 | -0.0750 to -0.0209 | passes |
+| `low` | 388 | 7646 | 0.340 | 0.40 | 0.93 | -0.0441 | -0.0610 to -0.0259 | passes |
+| `miss` | 388 | 7646 | 1.585 | 0.48 | 0.94 | -0.0813 | -0.1238 to -0.0356 | passes |
+| `uneven` | 350 | 2837 | 0.578 | 0.38 | 0.90 | -0.0558 | -0.0695 to -0.0421 | passes |
+| `climb` | 350 | 2837 | 0.102 | 0.26 | 0.84 | -0.0208 | -0.0356 to -0.0047 | passes |
+
+"Players" counts player-matches. `climb` passes most narrowly, and nothing here corrects for testing eight numbers at once. The slopes compare players with each other: they don't show that training a habit raises a rating.

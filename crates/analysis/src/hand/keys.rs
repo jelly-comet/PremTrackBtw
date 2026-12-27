@@ -40,6 +40,13 @@ pub struct Event {
     pub stop: Option<Stop>,
 }
 
+impl Event {
+    /// Fired faster than the gun shoots straight.
+    pub fn fast(&self) -> bool {
+        f64::from(self.speed) > ACCURATE
+    }
+}
+
 /// The end of a run.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Stop {
@@ -79,7 +86,7 @@ impl Sums {
     pub fn of(events: &[Event]) -> Self {
         let mut s = Sums::default();
         for e in events {
-            let fast = f64::from(e.speed) > ACCURATE;
+            let fast = e.fast();
             s.shots += 1;
             s.fast += u32::from(fast);
             let Some(stop) = e.stop else { continue };

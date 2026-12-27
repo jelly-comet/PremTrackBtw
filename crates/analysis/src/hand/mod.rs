@@ -2,6 +2,7 @@
 //! end, when keys are let go, how sprays drift. All from their commands
 //! ([`crate::inputs`]), which show what happened within a tick.
 
+pub mod coach;
 pub mod flicks;
 pub mod keys;
 pub mod sprays;
@@ -45,6 +46,15 @@ pub struct HandStats {
     pub sprays: sprays::Sums,
 }
 
+impl std::ops::AddAssign for HandStats {
+    fn add_assign(&mut self, other: Self) {
+        self.commands += other.commands;
+        self.keys += other.keys;
+        self.flicks += other.flicks;
+        self.sprays += other.sprays;
+    }
+}
+
 /// What one match shows of a player's hand, moment by moment.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -63,8 +73,18 @@ pub struct Hand {
 }
 
 impl Hand {
+    /// Whether the numbers about the mouse hold: not when the view turned by something else.
+    pub fn by_mouse(&self) -> bool {
+        self.mouse != Some(false)
+    }
+
+    /// Its flicks, where they were the mouse's.
+    pub fn flicks(&self) -> impl Iterator<Item = &flicks::Flick> {
+        self.flicks.iter().filter(|_| self.by_mouse())
+    }
+
     pub fn stats(&self) -> HandStats {
-        let by_mouse = self.mouse != Some(false);
+        let by_mouse = self.by_mouse();
         HandStats {
             commands: self.commands,
             keys: keys::Sums::of(&self.shots),

@@ -195,6 +195,7 @@ pub struct PlayerMatch {
     pub match_id: i64,
     pub map: String,
     pub rounds: i32,
+    pub tickrate: f32,
     pub played_at: i64,
     pub demo_path: String,
     pub report: PlayerReport,
@@ -475,7 +476,7 @@ impl Store {
     /// A player's matches, newest first.
     pub fn player_matches(&self, steamid: u64, limit: Option<usize>) -> Result<Vec<PlayerMatch>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT m.id, m.map, m.rounds, m.played_at, m.demo_path, p.report
+            "SELECT m.id, m.map, m.rounds, m.played_at, m.demo_path, p.report, m.tickrate
              FROM player_matches p JOIN matches m ON m.id = p.match_id
              WHERE p.steamid = ?1 AND {}
              ORDER BY m.played_at DESC, m.id DESC
@@ -492,14 +493,15 @@ impl Store {
                 r.get::<_, i64>(3)?,
                 r.get::<_, String>(4)?,
                 r.get::<_, String>(5)?,
+                r.get::<_, f32>(6)?,
             ))
         })?;
         rows.map(|row| {
-            let (match_id, map, rounds, played_at, demo_path, json) = row?;
+            let (match_id, map, rounds, played_at, demo_path, json, tickrate) = row?;
             let mut report = serde_json::from_str(&json)
                 .with_context(|| format!("reading stored report for match {match_id}"))?;
             mark_season(&mut report, played_at, season);
-            Ok(PlayerMatch { match_id, map, rounds, played_at, demo_path, report })
+            Ok(PlayerMatch { match_id, map, rounds, tickrate, played_at, demo_path, report })
         })
         .collect()
     }
@@ -693,15 +695,15 @@ impl Store {
         Ok(read_swing(match_id, json))
     }
 
-    /// Every moment of a player's hand in a match: `None` if it was analyzed
-    /// before these were kept, its demo has no input data, or they can't be read.
-    pub fn hand(&self, match_id: i64, steamid: u64) -> Result<Option<cs2_analysis::hand::Hand>> {
+    /// Every moment of the players' hands in a match: `None` if it was
+    /// analyzed before these were kept, or they can't be read. Empty for a
+    /// demo without input data.
+    pub fn hands(&self, match_id: i64) -> Result<Option<Vec<cs2_analysis::hand::Hand>>> {
         let json: Option<String> =
             self.conn.query_row("SELECT hands FROM matches WHERE id = ?1", [match_id], |r| r.get(0)).optional()?.flatten();
-        let hands: Option<Vec<cs2_analysis::hand::Hand>> = json.and_then(|json| {
+        Ok(json.and_then(|json| {
             serde_json::from_str(&json).inspect_err(|e| eprintln!("prem-track-btw: the hands of match {match_id}: {e}")).ok()
-        });
-        Ok(hands.and_then(|hands| hands.into_iter().find(|h| h.steamid == steamid)))
+        }))
     }
 
     /// The saved review for `key`, unless it was written under another version.
@@ -952,15 +954,16 @@ mod tests {
     }
 
     #[test]
-    fn a_players_hand_comes_back() -> Result<()> {
+    fn the_players_hands_come_back() -> Result<()> {
         let mut store = Store::open_in_memory()?;
         let hand = cs2_analysis::hand::Hand { steamid: 1, commands: 9, sensitivity: Some(1.25), ..Default::default() };
         let r = MatchReport { hands: vec![hand.clone()], ..report(1, vec![player(1, "p", 0)]) };
         let Saved::Inserted(id) = store.save("a", Path::new("a.dem"), &r)? else { panic!("expected an insert") };
-        assert_eq!(store.hand(id, 1)?, Some(hand));
-        assert_eq!(store.hand(id, 2)?, None, "nobody's");
+        assert_eq!(store.hands(id)?, Some(vec![hand]));
+        let Saved::Inserted(without) = store.save("b", Path::new("b.dem"), &report(2, vec![player(1, "p", 0)]))? else { panic!("expected an insert") };
+        assert_eq!(store.hands(without)?, Some(vec![]), "no input data in the demo");
         store.conn.execute("UPDATE matches SET hands = NULL WHERE id = ?1", [id])?;
-        assert_eq!(store.hand(id, 1)?, None, "analyzed before they were kept");
+        assert_eq!(store.hands(id)?, None, "analyzed before they were kept");
         Ok(())
     }
 

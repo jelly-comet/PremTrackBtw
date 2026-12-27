@@ -5,6 +5,7 @@ mod compare;
 mod crosshair;
 mod economy;
 mod gear;
+mod hand;
 mod maps;
 pub mod match_detail;
 mod matches;
@@ -45,6 +46,7 @@ pub fn open(tab: &'static Tab, state: &Entity<State>, window: &mut Window, cx: &
         "matches" => cx.new(|cx| matches::Matches::new(state, window, cx)).into(),
         "impact" => cx.new(|cx| skills::Skills::new(state, skills::Page::Impact, cx)).into(),
         "aim" => cx.new(|cx| skills::Skills::new(state, skills::Page::Aim, cx)).into(),
+        "hand" => cx.new(|cx| hand::HandPage::new(state, cx)).into(),
         "utility" => cx.new(|cx| skills::Skills::new(state, skills::Page::Utility, cx)).into(),
         "maps" => cx.new(|cx| maps::Maps::new(state, cx)).into(),
         "report" => cx.new(|cx| coach::Report::new(state, cx)).into(),
