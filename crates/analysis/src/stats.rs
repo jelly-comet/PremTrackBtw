@@ -1,6 +1,8 @@
 //! Match statistics per player, copied from awpy's `PlayerStats` into a type
 //! we own, so stored reports can be read back.
 
+use awpy::datasets::EventDatasets;
+use awpy::Round;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -69,5 +71,86 @@ impl From<&awpy::PlayerStats> for PlayerStats {
             enemies_flashed: s.enemies_flashed,
             flash_duration_dealt: s.flash_duration_dealt,
         }
+    }
+}
+
+/// Drop the kills, damage, blinds and shots that the scoreboard doesn't count:
+/// those of warmup, freeze time and a knife round. People die there too: a
+/// player who leaves or is moved is reported as killed by the world.
+///
+/// `rounds` are all rounds in order, as awpy's `player_stats` takes them. What
+/// happens after a round is decided still counts, as it does there.
+pub(crate) fn keep_scored(events: &mut EventDatasets, rounds: &[Round]) {
+    let start = |r: &Round| r.start_tick.or(r.freeze_end_tick).unwrap_or(r.end_tick);
+    let scored = |tick: i32| {
+        rounds[..rounds.partition_point(|r| start(r) <= tick)]
+            .last()
+            .is_some_and(|r| !r.is_knife_round && r.freeze_end_tick.is_none_or(|live| tick >= live))
+    };
+    events.kills.retain(|e| scored(e.tick));
+    events.damages.retain(|e| scored(e.tick));
+    events.blinds.retain(|e| scored(e.tick));
+    events.shots.retain(|e| scored(e.tick));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    use awpy::{Blind, Damage, Kill, Shot};
+
+    use crate::metrics;
+
+    #[test]
+    fn deaths_are_those_of_the_scoreboard() {
+        let round = |start, live, end, is_knife_round| Round {
+            start_tick: Some(start),
+            freeze_end_tick: Some(live),
+            end_tick: end,
+            is_knife_round,
+            ..Default::default()
+        };
+        let rounds = [round(1000, 1100, 1900, true), round(2000, 2100, 2900, false), round(3000, 3100, 3900, false)];
+        // Warmup, freeze time before the knife round, the knife round, freeze
+        // time, then what counts: the first live tick, after the round is
+        // decided, and after the last one.
+        let ticks = [500, 1050, 1500, 2050, 2099, 2100, 2950, 3050, 3500, 4000];
+        let me = Some(1);
+        let kills = ticks.map(|tick| Kill {
+            tick,
+            attacker_steamid: Some(9),
+            attacker_side: Some("terrorist".into()),
+            victim_steamid: me,
+            victim_side: Some("counter-terrorist".into()),
+            weapon: "weapon_ak47".into(),
+            ..Default::default()
+        });
+        let shots = ticks.map(|tick| Shot { tick, steamid: me, weapon: "weapon_flashbang".into(), ..Default::default() });
+        let blinds = ticks.map(|tick| Blind { tick, attacker_steamid: me, victim_steamid: Some(9), ..Default::default() });
+        let hits = ticks.map(|tick| Damage { tick, attacker_steamid: me, victim_steamid: Some(9), weapon: "weapon_ak47".into(), ..Default::default() });
+        let mut events =
+            EventDatasets { kills: kills.into(), damages: hits.into(), blinds: blinds.into(), shots: shots.into(), ..Default::default() };
+        let board = awpy::stats::player_stats(&events.kills, &events.damages, &events.blinds, &events.shots, &rounds, 320, true);
+        let deaths = board.iter().find(|s| Some(s.steamid) == me).expect("my line").deaths;
+
+        keep_scored(&mut events, &rounds);
+        let m = metrics::compute(
+            &metrics::Inputs {
+                tickrate: 64.0,
+                kills: &events.kills,
+                damages: &events.damages,
+                blinds: &events.blinds,
+                shots: &events.shots,
+                sightings: &[],
+                contacts: &[],
+                live_windows: &[],
+                snapshots: &HashMap::new(),
+            },
+            1,
+            2,
+        );
+        assert_eq!((deaths, m.deaths.deaths), (4, 4));
+        assert_eq!((m.utility.flashes_thrown, m.utility.enemies_flashed, m.aim.bullet_hits), (4, 4, 4));
     }
 }

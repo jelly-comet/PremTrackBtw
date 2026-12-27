@@ -164,7 +164,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
 
     // Independent passes over the demo, run side by side. The long ones,
     // positions and events, each split the demo over the cores.
-    let (positions, inputs, events, all_rounds, raw_events, convars) = std::thread::scope(|scope| {
+    let (positions, inputs, mut events, all_rounds, raw_events, convars) = std::thread::scope(|scope| {
         let positions = scope.spawn(|| engagements::positions(&parser));
         // What the players' mice and keys did.
         let inputs = scope.spawn(|| inputs::read(path));
@@ -222,6 +222,8 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         .collect();
     let mut hands = hand::read(&inputs, &positions, &events.shots, &events.damages, &live_windows, tickrate);
     drop(inputs);
+    // The hand leaves out what isn't live by itself; the rest counts what the scoreboard does.
+    stats::keep_scored(&mut events, &all_rounds);
     // The rest reads positions only along with lines of sight.
     let engagements::Positions { frames, places, .. } = if mesh.is_some() { positions } else { Default::default() };
     let lines = match &mesh {
