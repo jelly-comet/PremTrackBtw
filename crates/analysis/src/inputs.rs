@@ -47,7 +47,9 @@ pub struct Command {
     pub pitch: f32,
     pub yaw: f32,
     pub roll: f32,
-    /// Mouse counts, after the game's sensitivity setting is left out: right and down are positive.
+    /// How the mouse moved in the command's last frame only: its counts times
+    /// the sensitivity, cut to a whole number. Right and down are positive.
+    /// [`crate::hand::turn`] reads the whole tick's counts from the view.
     pub mouse_dx: i32,
     pub mouse_dy: i32,
     /// The held buttons, the changed ones, and those that changed more than once.

@@ -39,7 +39,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 19;
+pub const ANALYSIS_VERSION: i32 = 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -74,6 +74,11 @@ pub struct MatchReport {
     /// (empty before analysis version 13). Kept apart from the players.
     #[serde(default)]
     pub recoil: Vec<guns::Trace>,
+    /// Every moment of the players' hands: first shots after a run, flicks and
+    /// sprays (empty before analysis version 20, and for a demo without input
+    /// data). Kept apart from the players.
+    #[serde(default)]
+    pub hands: Vec<hand::Hand>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,12 +164,10 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
 
     // Independent passes over the demo, run side by side. The long ones,
     // positions and events, each split the demo over the cores.
-    let ((frames, places, controllers), events, all_rounds, raw_events, convars) = std::thread::scope(|scope| {
-        let positions = scope.spawn(|| match mesh {
-            Some(_) => engagements::positions(&parser).map(|p| (p.frames, p.places, Some(p.controllers))),
-            // Ranks and crosshairs are extras: a demo whose controllers can't be read is analyzed without them.
-            None => Ok((Vec::new(), Vec::new(), rank::read(&parser).ok())),
-        });
+    let (positions, inputs, events, all_rounds, raw_events, convars) = std::thread::scope(|scope| {
+        let positions = scope.spawn(|| engagements::positions(&parser));
+        // What the players' mice and keys did.
+        let inputs = scope.spawn(|| inputs::read(path));
         let rounds = scope.spawn(|| parser.rounds());
         // The raw event stream, for smokes and the recoil each hit reports.
         let raw_events = scope.spawn(|| parser.events_shared());
@@ -172,13 +175,22 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         let convars = scope.spawn(|| parser.convars());
         let events = parser.event_datasets_selected(EventDatasetSelection::ALL).context("decoding demo events")?;
         let join = |name: &str| anyhow::anyhow!("{name} pass panicked");
-        let positions = positions.join().map_err(|_| join("position"))?.context("reading positions")?;
+        let positions = positions.join().map_err(|_| join("position"))?;
+        // An extra: a match is analyzed without it.
+        let inputs = inputs.join().map_err(|_| join("input"))?.unwrap_or_default();
         let rounds = rounds.join().map_err(|_| join("round"))?.context("reading rounds")?;
         let raw_events = raw_events.join().map_err(|_| join("event"))?;
         // The clock is an extra: without the server settings, times stay counted from the round's start.
         let convars = convars.join().map_err(|_| join("server settings"))?.ok();
-        anyhow::Ok((positions, events, rounds, raw_events, convars))
+        anyhow::Ok((positions, inputs, events, rounds, raw_events, convars))
     })?;
+    // Without a mesh, positions are an extra too: ranks and the hands come from them.
+    let ranks_read = positions.is_ok();
+    let mut positions = match (&mesh, positions) {
+        (Some(_), Err(e)) => return Err(e).context("reading positions"),
+        (None, positions) => positions.unwrap_or_default(),
+        (Some(_), Ok(positions)) => positions,
+    };
     let smokes = match (&mesh, &raw_events) {
         (None, _) => Vec::new(),
         (Some(_), Ok(events)) => {
@@ -187,8 +199,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         }
         (Some(_), Err(e)) => anyhow::bail!("reading smokes: {e}"),
     };
-    let ranks_read = controllers.is_some();
-    let rank::Controllers { ranks, mut crosshairs } = controllers.unwrap_or_default();
+    let rank::Controllers { ranks, mut crosshairs } = std::mem::take(&mut positions.controllers);
     let rounds: Vec<&Round> = all_rounds.iter().filter(|r| !r.is_knife_round).collect();
     let stats = parser.player_stats_from(&events, &all_rounds, true);
 
@@ -209,6 +220,10 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         .iter()
         .map(|r| (r.freeze_end_tick.or(r.start_tick).unwrap_or(r.end_tick), r.end_tick))
         .collect();
+    let mut hands = hand::read(&inputs, &positions, &events.shots, &events.damages, &live_windows, tickrate);
+    drop(inputs);
+    // The rest reads positions only along with lines of sight.
+    let engagements::Positions { frames, places, .. } = if mesh.is_some() { positions } else { Default::default() };
     let lines = match &mesh {
         Some(mesh) => engagements::lines(&frames, mesh, &smokes, &live_windows),
         None => Vec::new(),
@@ -232,7 +247,8 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         .filter(|s| s.steamid != 0)
         .map(|s| {
             let stats = PlayerStats::from(s);
-            let metrics = metrics::compute(&metric_inputs, s.steamid, s.rounds_played);
+            let hand = hands.get(&s.steamid).map(hand::Hand::stats).unwrap_or_default();
+            let metrics = PlayerMetrics { hand, ..metrics::compute(&metric_inputs, s.steamid, s.rounds_played) };
             let insights = insights::evaluate(&stats, &metrics);
             let (rounds_won, rounds_lost) = round_record(&rounds, &snapshots, s.steamid);
             let result = MatchResult::of(rounds_won, rounds_lost);
@@ -283,7 +299,11 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     // An extra too: without the raw events there is no pattern.
     let recoil = guns::patterns(raw_events.as_deref().unwrap_or_default(), &events.damages);
 
+    let mut hands: Vec<hand::Hand> = hands.drain().map(|(_, hand)| hand).collect();
+    hands.sort_unstable_by_key(|h| h.steamid);
+
     Ok(MatchReport {
+        hands,
         recoil,
         timeline,
         line_of_sight: mesh.is_some(),

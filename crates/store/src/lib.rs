@@ -176,6 +176,11 @@ const MIGRATIONS: &[&str] = &[r#"
         gear_id  INTEGER REFERENCES gear(id) ON DELETE SET NULL,
         PRIMARY KEY (match_id, steamid, kind)
     );
+"#, r#"
+    -- Every moment of the players' hands in the match (JSON): first shots
+    -- after a run, flicks and sprays. NULL when analyzed before they were
+    -- kept (version 20).
+    ALTER TABLE matches ADD COLUMN hands TEXT;
 "#];
 
 pub struct Store {
@@ -414,6 +419,7 @@ impl Store {
             rank_kind(report),
             serde_json::to_string(&report.swing)?,
             serde_json::to_string(&report.recoil)?,
+            serde_json::to_string(&report.hands)?,
         ];
         let match_id = match existing {
             Some(id) => {
@@ -421,7 +427,7 @@ impl Store {
                     "UPDATE matches SET demo_path = ?2, valve_match_id = ?3, map = ?4, rounds = ?5,
                          tickrate = ?6, duration_s = ?7, played_at = ?8, analyzed_at = unixepoch(),
                          analysis_version = ?9, timeline = ?10, failed_version = NULL, rank_kind = ?11,
-                         swing = ?12, recoil = ?13
+                         swing = ?12, recoil = ?13, hands = ?14
                      WHERE demo_hash = ?1",
                     values,
                 )?;
@@ -431,8 +437,8 @@ impl Store {
             None => {
                 tx.execute(
                     "INSERT INTO matches (demo_hash, demo_path, valve_match_id, map, rounds, tickrate,
-                         duration_s, played_at, analyzed_at, analysis_version, timeline, rank_kind, swing, recoil)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9, ?10, ?11, ?12, ?13)",
+                         duration_s, played_at, analyzed_at, analysis_version, timeline, rank_kind, swing, recoil, hands)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9, ?10, ?11, ?12, ?13, ?14)",
                     values,
                 )?;
                 tx.last_insert_rowid()
@@ -687,6 +693,17 @@ impl Store {
         Ok(read_swing(match_id, json))
     }
 
+    /// Every moment of a player's hand in a match: `None` if it was analyzed
+    /// before these were kept, its demo has no input data, or they can't be read.
+    pub fn hand(&self, match_id: i64, steamid: u64) -> Result<Option<cs2_analysis::hand::Hand>> {
+        let json: Option<String> =
+            self.conn.query_row("SELECT hands FROM matches WHERE id = ?1", [match_id], |r| r.get(0)).optional()?.flatten();
+        let hands: Option<Vec<cs2_analysis::hand::Hand>> = json.and_then(|json| {
+            serde_json::from_str(&json).inspect_err(|e| eprintln!("prem-track-btw: the hands of match {match_id}: {e}")).ok()
+        });
+        Ok(hands.and_then(|hands| hands.into_iter().find(|h| h.steamid == steamid)))
+    }
+
     /// The saved review for `key`, unless it was written under another version.
     pub fn review(&self, key: ReviewKey) -> Result<Option<SavedReview>> {
         Ok(self
@@ -930,7 +947,21 @@ mod tests {
             timeline: Timeline::default(),
             swing: Vec::new(),
             recoil: Vec::new(),
+            hands: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_players_hand_comes_back() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let hand = cs2_analysis::hand::Hand { steamid: 1, commands: 9, sensitivity: Some(1.25), ..Default::default() };
+        let r = MatchReport { hands: vec![hand.clone()], ..report(1, vec![player(1, "p", 0)]) };
+        let Saved::Inserted(id) = store.save("a", Path::new("a.dem"), &r)? else { panic!("expected an insert") };
+        assert_eq!(store.hand(id, 1)?, Some(hand));
+        assert_eq!(store.hand(id, 2)?, None, "nobody's");
+        store.conn.execute("UPDATE matches SET hands = NULL WHERE id = ?1", [id])?;
+        assert_eq!(store.hand(id, 1)?, None, "analyzed before they were kept");
+        Ok(())
     }
 
     #[test]

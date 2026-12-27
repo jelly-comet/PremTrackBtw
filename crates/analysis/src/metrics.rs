@@ -203,6 +203,8 @@ pub struct PlayerMetrics {
     pub movement: MovementStats,
     pub utility: UtilityStats,
     pub deaths: DeathStats,
+    /// Set apart from the others, from the players' input ([`crate::hand`]).
+    pub hand: crate::hand::HandStats,
 }
 
 /// Everything the metrics read, borrowed from one parsed demo.
