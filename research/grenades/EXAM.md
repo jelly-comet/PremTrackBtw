@@ -11,14 +11,18 @@ Written on 28 December 2026, before any sealed throw was simulated. Only the exa
 - **Apart:** flashes and HE (place of going off, 20 units), molotovs and incendiaries (where the bottle bursts, on the ground or in the air, 20 units; not where the game then puts the fire, up to 35 units away).
 - **Cache** is the map nothing is tuned on.
 
+- **Also reported** (added on 28 December 2026 after a sceptic's review of the development results, before any sealed throw was simulated): the share with smokes in fires counted in, and the share from the recipe alone (`lx,ly,lz` of `from_aim`: standing place, technique and aim, without the recorded speed and eye height), by technique, within 20 and 40 units.
+
 ## Discovery
 - **Known pro throws:** smokes, flashes and fires of the sealed CAC 2026 matches, grouped by technique, standing spot (within 48 units) and landing (within 48 units). A group thrown in at least two rounds is a known throw. The examiner makes the list.
 - **Found:** the search's own list for the map, made without any pro throw, has one with the same technique, standing within 64 units and landing within 40 units of the group's middle. Technique: standing, crouching, walking or running, jumping, by the thrower's movement at release; and the throw strength (left, both, right).
+- **Also reported** (added with the same review, because the full list holds tens of millions of throws): the chance level, which is how often the same rule finds another real landing 150 to 400 units away from the same place; the share whose aim is also within 3 and 1.5 degrees of the real one; and the share found in the list a user is shown on the page. A pass on the full list alone only says that the search can do the throw, not that it would suggest it.
 - **Pass:** 90% of the known smokes on each map. Flashes and fires apart. Single pro throws are reported too.
 - Cache has no pro demos: no discovery result there.
 
 ## Usefulness
 - **Shape:** against the real smoke volumes in sealed demos: of the sight lines between places players stand, the share on which the model and the real smoke agree, and separately of those the real smoke blocks and of those it leaves open.
+- **Also reported:** balanced accuracy, and the same for the best-sized ball and for calling nothing blocked.
 - **Real rounds:** of the moments in which a player died, the share of lines the model calls blocked. It has to be far below the share of all lines near the smoke.
 
 ## In the game

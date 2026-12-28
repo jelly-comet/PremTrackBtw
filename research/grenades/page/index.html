@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Grenade finder</title>
-<meta name="claude:search" content="An interactive CS2 map for finding smoke line-ups. Click a spot to cover and it lists throws that land there, with where to stand, the aim, how to throw and a console command to practise it. Also shows how often the simulation matched real throws, and a list of test throws to mark as landed or missed.">
+<meta name="claude:search" content="Interactive CS2 maps for finding smoke, flash and fire line-ups. Click a spot to cover, or pick a view to block, and it lists throws for it, with where to stand, the aim, how to throw and a console command to practise it. Also shows how often the simulation matched real throws, and a list of test throws to mark as landed or missed.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@500;600;700&family=Saira:wght@400;500;600&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#efe0c4,#141d20);--ink:light-dark(#18272b,#f0e6d4);--soft:light-dark(#51605f,#a9b3ad);--card:light-dark(#fbf4e6,#1d292d);--line:light-dark(#d3bf9b,#34454a);--deep:light-dark(#1f4a52,#0e1517);--on:#f6ecd9;--hot:light-dark(#b8431c,#f0794a);--map:light-dark(#dcc7a0,#0e1517)}
@@ -18,6 +18,7 @@ p{margin:0;max-width:68ch}
 #map{position:relative;aspect-ratio:1;background:var(--map);cursor:crosshair;overflow:hidden;touch-action:manipulation}
 #map img,#map svg{position:absolute;inset:0;width:100%;height:100%}
 .bar{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;align-items:center}
+select{font:500 16px Saira,system-ui,sans-serif;min-height:44px;padding:6px 10px;border:1px solid var(--line);background:var(--card);color:var(--ink);max-width:100%}select:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
 button{font:500 15px Saira,system-ui,sans-serif;min-height:44px;padding:6px 14px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
 button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 button:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
@@ -40,10 +41,10 @@ code{display:block;font:14px/1.5 ui-monospace,Menlo,monospace;background:var(--m
 #tests .bar{margin:0}.muted{color:var(--soft)}
 @media(max-width:820px){.work,.cols{grid-template-columns:minmax(0,1fr)}#list{max-height:300px}.rate{grid-template-columns:70px minmax(0,1fr)}.rate span{grid-column:2;margin-top:-6px;font-size:14px}}
 </style></head><body>
-<header class="band top"><h1>Grenade finder: Mirage smokes</h1><p id="hint">Click the spot you want to cover.</p></header>
+<header class="band top"><h1>Grenade finder</h1><p id="hint">Click the spot you want to cover.</p></header>
 <main class="band work">
- <section><div class="bar" id="mode"><button data-m="to" aria-pressed="true">Spot to cover</button><button data-m="from" aria-pressed="false">Where I stand</button><button id="clear">Clear</button></div>
- <div id="map"><img src="mirage.png" alt="Floor plan of Mirage, higher ground in warmer colours"><svg viewBox="0 0 1024 1024" id="svg" aria-hidden="true"></svg></div></section>
+ <section><div class="bar"><label>Map <select id="mapsel"></select></label><label>Grenade <select id="kind"><option value="smoke">Smoke</option><option value="flash">Flash</option><option value="fire">Fire</option></select></label><button id="level" hidden aria-pressed="false">Lower floor</button></div><div class="bar" id="mode"><button data-m="to" aria-pressed="true">Spot to cover</button><button data-m="from" aria-pressed="false">Where I stand</button><button id="clear">Clear</button></div><div class="bar" id="block"><label>Block the view between <select id="va"></select></label><label>and <select id="vb"></select></label></div>
+ <div id="map"><img id="plan" src="mirage.png" alt="Floor plan, higher ground in warmer colours"><svg viewBox="0 0 1024 1024" id="svg" aria-hidden="true"></svg></div></section>
  <section><div class="bar" id="ways"></div><p class="muted" id="count" role="status">Loading the throws…</p><div id="list"></div><div id="one" hidden></div></section>
 </main>
 <section class="band deep"><h2 id="ratehead">Smokes that land where the simulation says</h2>
@@ -55,7 +56,7 @@ code{display:block;font:14px/1.5 ui-monospace,Menlo,monospace;background:var(--m
  <p style="margin-top:10px">Throw these on Mirage in a practice match and mark each one. They check early that the calculation holds in the game, before the final 50. In the console first: <span class="muted">sv_cheats 1; sv_infinite_ammo 1; sv_grenade_trajectory_prac_pipreview 1; mp_warmup_end</span>. Take the smoke in your hand, paste the line, then throw as described. It landed if it comes to rest within about 80 cm (40 units) of the place shown by “Show on map”.</p>
  <p id="saved" class="muted" style="margin-top:8px"></p><div id="tests"></div></section>
 <script type="module">
-const $=i=>document.getElementById(i),X0=-2776.2,Y0=1318.4,K=4.2498;
+const $=i=>document.getElementById(i);let MAPS,X0,Y0,K;
 const px=(x,y)=>[(x-X0)/K,(Y0-y)/K];
 const HOLD=['in a corner','against a wall','in the open'];
 const WAYS=[['Stand','left'],['Stand','both'],['Stand','right'],['Crouch','left'],['Jump throw','left'],['Short run','left'],['Full run','left'],['Full run','right'],['Run + jump at once','left'],['Run + jump','left']];
@@ -63,7 +64,7 @@ const GROUP=[['Standing',[0,1,2]],['Crouching',[3]],['Jump throw',[4]],['Running
 const HOW=w=>{const b={left:'the left button',both:'both buttons',right:'the right button'}[WAYS[w][1]];return[
  w<3&&['Stand still.',`Hold ${b}, aim, let go, and keep the aim for a moment.`],
  w==3&&['Crouch all the way down.',`Hold ${b}, aim, let go, and keep the aim for a moment.`],
- w==4&&['Stand still and touch no movement key.',`Hold ${b}, aim, jump and let go at about the same time. Keep the aim until the smoke is out.`],
+ w==4&&['Stand still and touch no movement key.',`Hold ${b}, aim, jump and let go at about the same time. Keep the aim until it is out of your hand.`],
  w==5&&[`Hold ${b} and aim.`,'Press W and let go of the button at the same moment. Keep W held.'],
  (w==6||w==7)&&[`Hold ${b} and aim.`,'Hold W for 0.6 seconds, then let go of the button and keep running.'],
  w==8&&[`Hold ${b} and aim.`,'Press W and jump together, and let go of the button.'],
@@ -71,16 +72,18 @@ const HOW=w=>{const b={left:'the left button',both:'both buttons',right:'the rig
 const nice=s=>s==='-'?'the map':s.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/([A-Z])([A-Z][a-z])/g,'$1 $2').replace('Bombsite','Site').replace('Topof','Top of');
 const el=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a)k in e?e[k]=a[k]:e.setAttribute(k,a[k]);e.append(...c);return e};
 const S=(t,a)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',t);for(const k in a)e.setAttribute(k,a[k]);return e};
-let D,mode='to',to=null,from=null,off=new Set(),pick=null,shown=[];
+let D,map='mirage',kind='smoke',low=false,mode='to',to=null,from=null,off=new Set(),pick=null,shown=[];
 const PEN=[0,6,6,8,6,45,45,55,70,70];
 const cmd=t=>{const s=D.spots[t[0]];return `setpos_exact ${s[0]} ${s[1]} ${s[2]}; setang_exact ${t[3]} ${t[2]>180?+(t[2]-360).toFixed(2):t[2]} 0`};
 const title=t=>`From ${nice(D.names[D.spots[t[0]][4]])} to ${nice(D.names[t[10]])}`;
+const pairs=t=>{const o=[],s=kind==='smoke'?3:2;for(let i=0;i<t[11].length;i+=s)o.push(t[11].slice(i,i+s));return o};
 const about=t=>`${WAYS[t[1]][0]}, ${WAYS[t[1]][1]==='both'?'both buttons':WAYS[t[1]][1]+' button'}, ${HOLD[D.spots[t[0]][3]]}`;
 function find(){
  const R=70,all=[];
- if(to||from)for(const t of D.throws){if(off.has(t[1]))continue;const s=D.spots[t[0]];
+ const va=$('va').value,vb=$('vb').value,see=kind==='smoke'&&va!==''&&vb!=='';
+ if(to||from||see)for(const t of D.throws){if(off.has(t[1]))continue;if(MAPS[map][3]&&(t[6]<MAPS[map][3])!==low)continue;let c=0;if(see){for(const p of pairs(t))if(p[1]==va&&p[2]==vb||p[1]==vb&&p[2]==va)c=p[0];if(!c)continue}const s=D.spots[t[0]];
   const a=to?Math.hypot(t[4]-to[0],t[5]-to[1]):0,b=from?Math.hypot(s[0]-from[0],s[1]-from[1]):0;
-  if(a>R||b>120)continue;all.push([a*.6+b*.2+[0,15,30][s[3]]+t[9]*1.5+t[7]/16+t[8]*3+PEN[t[1]]+Math.max(0,900-Math.hypot(t[4]-s[0],t[5]-s[1]))/8,t])}
+  if(a>(kind==='flash'?110:R)||b>120)continue;all.push([(see?(100-c)*1.2:0)+(t[12]?60:0)+a*.6+b*.2+[0,15,30][s[3]]+t[9]*1.5+t[7]/16+t[8]*3+PEN[t[1]]+Math.max(0,900-Math.hypot(t[4]-s[0],t[5]-s[1]))/8,t])}
  all.sort((a,b)=>a[0]-b[0]);const seen=new Set();shown=[];
  for(const[,t]of all){const s=D.spots[t[0]],k=[Math.round(s[0]/110),Math.round(s[1]/110),t[1],from&&!to?Math.round(t[4]/110)+','+Math.round(t[5]/110):0].join();if(seen.has(k))continue;seen.add(k);shown.push(t);if(shown.length>=30)break}
  pick=shown[0]||null;draw()}
@@ -88,33 +91,49 @@ function draw(){
  const g=$('svg');g.replaceChildren();
  const css=getComputedStyle(document.documentElement),hot='#ff7a3d';
  for(const t of [...shown].reverse()){const s=D.spots[t[0]],[a,b]=px(s[0],s[1]),[c,d]=px(t[4],t[5]),on=t===pick;
-  if(on)g.append(S('circle',{cx:c,cy:d,r:144/K,fill:'#fff',opacity:.55}));
+  if(on&&kind!=='flash')g.append(S('circle',{cx:c,cy:d,r:(kind==='smoke'?144:110)/K,fill:kind==='smoke'?'#fff':'#ff7a3d',opacity:.5}));
   g.append(S('line',{x1:a,y1:b,x2:c,y2:d,stroke:on?hot:'#fff','stroke-width':on?4:1.3,opacity:on?1:.45}),S('circle',{cx:a,cy:b,r:on?8:4.5,fill:on?hot:'#fff'}))}
  for(const[p,l]of[[to,'cover'],[from,'stand']])if(p){const[a,b]=px(...p);g.append(S('circle',{cx:a,cy:b,r:13,fill:'none',stroke:l==='cover'?hot:'#fff','stroke-width':4}))}
- $('count').textContent=!(to||from)?'Pick a spot on the map.':shown.length?`${shown.length}${shown.length===30?' best':''} throws, best first`:'No throw found here. Try a spot nearby or another way of throwing.';
+ $('count').textContent=!(to||from||kind==='smoke'&&$('va').value!==''&&$('vb').value!=='')?'Pick a spot on the map.':shown.length?`${shown.length}${shown.length===30?' best':''} throws, best first`:'No throw found here. Try a spot nearby or another way of throwing.';
  $('list').replaceChildren(...shown.map(t=>{const b=el('button',{onclick(){pick=t;draw()}},el('b',{},title(t)),el('span',{},(t[7]/64).toFixed(1)+' s'),el('small',{},about(t)),el('small',{},'±'+Math.round(t[9])+' u'));b.setAttribute('aria-pressed',t===pick);return b}));
  one($('one'),pick)}
 function one(box,t){box.hidden=!t;if(!t)return;
  box.replaceChildren(el('h3',{},title(t)),el('ol',{},el('li',{},`Stand ${HOLD[D.spots[t[0]][3]]} at the marked place.`),...HOW(t[1]).map(x=>el('li',{},x))),
- el('p',{},`Aim ${Math.abs(t[3]).toFixed(1)}° ${t[3]<0?'up':'down'}. It lands after ${(t[7]/64).toFixed(1)} seconds with ${t[8]} ${t[8]===1?'bounce':'bounces'}. If your aim is a quarter of a degree off, it lands up to ${Math.round(t[9])} units away.`),
- el('code',{},cmd(t)),copy(t))}
-function copy(t){return el('button',{async onclick(e){try{await navigator.clipboard.writeText(cmd(t));e.target.textContent='Copied'}catch{e.target.textContent='Select the line above to copy it'}}},'Copy practice line')}
+ el('p',{},`Aim ${Math.abs(t[3]).toFixed(1)}° ${t[3]<0?'up':'down'}. It ${kind==='flash'?'goes off':'lands'} after ${(t[7]/64).toFixed(1)} seconds with ${t[8]} ${t[8]===1?'bounce':'bounces'}. If your aim is a quarter of a degree off, it lands up to ${Math.round(t[9])} units away.`),
+ ...effect(t),el('code',{},cmd(t)),copy(t))}
+function effect(t){const p=pairs(t),n=i=>nice(D.names[i]);if(kind==='smoke'&&p.length)return[el('p',{},'Closes the view between '+p.map(x=>`${n(x[1])} and ${n(x[2])} (${x[0]}%)`).join(', ')+'.')];if(kind==='flash')return[el('p',{},(p.length?'Seen from '+p.map(x=>`${n(x[1])} (${x[0]}%)`).join(', ')+'. ':'')+(t[12]?'You would see it yourself: turn away.':'You are out of its sight.'))];return[]}
+const copy=t=>copyLine(cmd(t));
+function copyLine(line){return el('button',{async onclick(e){try{await navigator.clipboard.writeText(line);e.target.textContent='Copied'}catch{e.target.textContent='Select the line above to copy it'}}},'Copy practice line')}
 $('map').onclick=e=>{const r=$('map').getBoundingClientRect(),p=[X0+(e.clientX-r.left)/r.width*1024*K,Y0-(e.clientY-r.top)/r.height*1024*K];if(mode==='to')to=p;else from=p;if(D)find()};
 $('mode').onclick=e=>{const m=e.target.dataset?.m;if(m){mode=m;for(const b of $('mode').querySelectorAll('[data-m]'))b.setAttribute('aria-pressed',b.dataset.m===m);$('hint').textContent=m==='to'?'Click the spot you want to cover.':'Click where you stand. Together with a spot to cover, only throws from there are listed.'}};
-$('clear').onclick=()=>{to=from=pick=null;shown=[];draw()};
+$('clear').onclick=()=>{to=from=pick=null;$('va').value=$('vb').value='';shown=[];if(D)draw()};
 $('ways').append(...GROUP.map(([n,w])=>{const b=el('button',{onclick(){const o=off.has(w[0]);w.forEach(x=>o?off.delete(x):off.add(x));b.setAttribute('aria-pressed',o);find()}},n);b.setAttribute('aria-pressed',true);return b}));
 const M=await (await fetch('meta.json')).json();
 $('rates').append(...M.rates.map(([n,p,c])=>el('div',{className:'rate'},el('b',{},n),(()=>{const i=el('i'),u=el('u'),s=el('s');u.style.width=p+'%';s.style.left='95%';i.append(u,s);return i})(),el('span',{},`${p}% of ${c.toLocaleString('en')}`))));
 $('disc').textContent=M.disc;
-D=await (await fetch('mirage-smoke.json')).json();
-to=M.start;find();
-const cards=M.tests.map((t,i)=>{const id='mirage-a-'+i,st=el('span',{className:'muted'}),bs=[['landed','Landed'],['missed','Missed']].map(([k,n])=>{const b=el('button',{onclick:()=>save(id,k,t)},n);b.setAttribute('aria-pressed',false);b.dataset.k=k;return b});
- const show=el('button',{onclick(){to=[t[4],t[5]];from=null;shown=[t];pick=t;draw();$('map').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'center'})}},'Show on map');
- return{id,bs,node:el('article',{},el('h3',{},`${i+1}. ${title(t)}`),el('p',{},about(t)+'. '+HOW(t[1]).join(' ')),el('code',{},cmd(t)),el('div',{className:'bar'},copy(t),show,...bs))}});
+MAPS=M.maps;
+async function load(first){
+ [X0,Y0,K]=MAPS[map];const split=MAPS[map][3];$('level').hidden=!split;if(!split)low=false;$('plan').src=map+(low?'-lower':'')+'.png';
+ const want=map+'-'+kind;$('count').textContent='Loading the throws…';$('list').replaceChildren();$('one').hidden=true;D=null;shown=[];
+ let d;try{const r=await fetch(want+'.json');if(!r.ok)throw 0;d=await r.json()}catch{if(want===map+'-'+kind)$('count').textContent="These throws couldn't be loaded. Reload the page to try again.";return}
+ if(want!==map+'-'+kind)return;D=d;$('block').hidden=kind!=='smoke';
+ const names=d.names.map((n,i)=>[nice(n),i,n]).filter(n=>n[2]!=='-').sort((a,b)=>a[0]<b[0]?-1:1);
+ for(const v of['va','vb'])$(v).replaceChildren(el('option',{value:''},'any'),...names.map(([n,i])=>el('option',{value:String(i)},n)));
+ if(first)to=M.start;find()}
+$('mapsel').append(...Object.keys(MAPS).map(m=>el('option',{value:m},m[0].toUpperCase()+m.slice(1))));$('mapsel').value=map;
+$('mapsel').onchange=e=>{map=e.target.value;to=from=pick=null;load()};
+$('kind').onchange=e=>{kind=e.target.value;load()};
+$('level').onclick=()=>{low=!low;$('level').setAttribute('aria-pressed',low);$('plan').src=map+(low?'-lower':'')+'.png';if(D)find()};
+$('va').onchange=$('vb').onchange=()=>{if($('va').value!==''&&$('vb').value!=='')to=null;find()};
+await load(true);
+const KIND={smoke:'smoke',flash:'flash',fire:'molotov'};
+const cards=M.tests.map((t,i)=>{const id=t.id,line=`setpos_exact ${t.spot.slice(0,3).join(' ')}; setang_exact ${t.pitch} ${t.yaw} 0`,bs=[['landed','Landed'],['missed','Missed']].map(([k,n])=>{const b=el('button',{onclick:()=>save(id,k,t,line)},n);b.setAttribute('aria-pressed',false);b.dataset.k=k;return b});
+ const show=el('button',{async onclick(){map=t.map;kind=t.kind;low=!!MAPS[map][3]&&t.at[2]<MAPS[map][3];$('mapsel').value=map;$('kind').value=kind;to=t.at.slice(0,2);from=t.spot.slice(0,2);await load();$('map').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'center'})}},'Show on map');
+ return{id,bs,node:el('article',{},el('h3',{},`${i+1}. ${t.map[0].toUpperCase()+t.map.slice(1)} ${KIND[t.kind]}: ${nice(t.from)} to ${nice(t.to)}`),el('p',{},`${WAYS[t.way][0]}, ${WAYS[t.way][1]==='both'?'both buttons':WAYS[t.way][1]+' button'}. `+HOW(t.way).join(' ')),el('code',{},line),el('div',{className:'bar'},copyLine(line),show,...bs))}});
 $('tests').append(...cards.map(c=>c.node));
 let db=null;const state={};
 const paint=()=>{for(const c of cards)for(const b of c.bs)b.setAttribute('aria-pressed',state[c.id]===b.dataset.k);const n=Object.values(state);$('saved').textContent=n.length?`${n.length} of ${cards.length} thrown, ${n.filter(x=>x==='landed').length} landed.`:''};
-async function save(id,k,t){if(!db){$('saved').textContent="This view can't save results. Tell me in the chat which ones landed.";return}
- const old=state[id];state[id]=k;paint();try{await db.doc('tests/'+id).set({result:k,throw:cmd(t),way:t[1],at:new Date().toISOString()})}catch{state[id]=old;paint();$('saved').textContent="That didn't save. Try again, or tell me in the chat."}}
+async function save(id,k,t,line){if(!db){$('saved').textContent="This view can't save results. Tell me in the chat which ones landed.";return}
+ const old=state[id];state[id]=k;paint();try{await db.doc('tests/'+id).set({result:k,throw:line,map:t.map,kind:t.kind,way:t.way,at:new Date().toISOString()})}catch{state[id]=old;paint();$('saved').textContent="That didn't save. Try again, or tell me in the chat."}}
 const use=window.claude?.use;if(use){db=await use('db');if(db)db.collection('tests').onSnapshot(s=>{for(const k in state)delete state[k];for(const d of s.docs)state[d.id]=d.data().result;paint()},()=>{$('saved').textContent="Saved results couldn't be loaded."})}
 </script></body></html>
