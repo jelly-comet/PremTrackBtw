@@ -90,6 +90,11 @@ pub fn is_automatic(weapon: &str) -> bool {
     AUTOMATIC.contains(&short_name(weapon))
 }
 
+/// The assault rifles, without the snipers.
+pub fn is_rifle(weapon: &str) -> bool {
+    cs2_engine::Primary::from_name(short_name(weapon)) == cs2_engine::Primary::Rifle
+}
+
 /// Bullets in a full magazine of an automatic gun, the longest spray it has;
 /// 30 for one this doesn't know.
 pub fn magazine(weapon: &str) -> usize {

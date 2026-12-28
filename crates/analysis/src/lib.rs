@@ -39,7 +39,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 20;
+pub const ANALYSIS_VERSION: i32 = 22;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {

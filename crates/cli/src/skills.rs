@@ -126,7 +126,7 @@ pub static FAMILIES: &[Family] = &[
         area: Area::Movement,
         title: "Counter-strafing",
         what: "Whether you've stopped moving when you shoot.",
-        metrics: &["moving_first_shots", "hand_fast", "hand_prompt", "hand_late"],
+        metrics: &["counter_strafe", "moving_first_shots", "hand_fast", "hand_prompt", "hand_late"],
         advice: &[
             "Press the opposite movement key the moment you let go of the first, and shoot right after you stop.",
             "Drill strafe, stop, shoot in Aim Botz or a counter-strafe map until it's automatic.",
@@ -208,6 +208,8 @@ pub struct Score {
 pub struct FamilyScore {
     pub family: &'static Family,
     pub percentile: f64,
+    /// None where the matches before lack one of its metrics, or have one that
+    /// your last ones lack: the two means would be of different things.
     pub previous_percentile: Option<f64>,
 }
 
@@ -274,10 +276,11 @@ pub fn families(scores: &[Score]) -> Vec<FamilyScore> {
     let mut out: Vec<FamilyScore> = FAMILIES
         .iter()
         .filter_map(|family| {
-            let of = |key: &&str| scores.iter().find(|s| s.metric.key == *key);
-            let now = mean(family.metrics.iter().filter_map(|k| of(k)?.percentile).collect())?;
-            let before = mean(family.metrics.iter().filter_map(|k| of(k)?.previous_percentile).collect());
-            Some(FamilyScore { family, percentile: now, previous_percentile: before })
+            let scores: Vec<&Score> = scores.iter().filter(|s| family.metrics.contains(&s.metric.key)).collect();
+            let now = mean(scores.iter().filter_map(|s| s.percentile).collect())?;
+            let before = mean(scores.iter().filter_map(|s| s.previous_percentile).collect());
+            let alike = scores.iter().all(|s| s.percentile.is_some() == s.previous_percentile.is_some());
+            Some(FamilyScore { family, percentile: now, previous_percentile: before.filter(|_| alike) })
         })
         .collect();
     out.sort_by(|a, b| a.percentile.total_cmp(&b.percentile));
@@ -412,6 +415,28 @@ mod tests {
         // All your matches include the last ones, so they aren't "before".
         assert_eq!((Baseline::Previous(10).noun(), Baseline::All(39).noun()), ("before", "your average"));
         assert!(Baseline::Previous(10).is_earlier() && !Baseline::All(39).is_earlier());
+    }
+
+    #[test]
+    fn a_skill_area_is_compared_only_on_the_same_metrics() {
+        let score = |key, now, before| Score {
+            metric: metric(key),
+            you: None,
+            previous: None,
+            group_avg: None,
+            percentile: now,
+            previous_percentile: before,
+            samples: 0,
+        };
+        let strafe = |now, before| {
+            let all = families(&[score("counter_strafe", now, before), score("moving_first_shots", Some(70.0), Some(60.0))]);
+            assert_eq!(all.len(), 1);
+            (all[0].percentile, all[0].previous_percentile)
+        };
+        assert_eq!(strafe(Some(90.0), Some(80.0)), (80.0, Some(70.0)));
+        assert_eq!(strafe(Some(90.0), None), (80.0, None), "the demos before are gone");
+        assert_eq!(strafe(None, Some(80.0)), (70.0, None));
+        assert_eq!(strafe(None, None), (70.0, Some(60.0)), "neither has it");
     }
 
     #[test]

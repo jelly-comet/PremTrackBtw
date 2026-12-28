@@ -93,15 +93,9 @@ impl Render for Crosshair {
         let picked = x.uses.iter().position(|u| Some(&u.code) == self.picked.as_ref()).unwrap_or(0);
         let cards = x.uses.iter().enumerate().map(|(i, u)| {
             let code = u.code.clone();
-            let card = card(u, i == 0, i == picked, cx)
-                .id(("crosshair", i))
-                .role(Role::Button)
-                .aria_label(format!("Crosshair last used {}", date(u.played.last)))
-                .on_click(cx.listener(move |page, _, _, cx| {
-                    page.picked = Some(code.clone());
-                    cx.notify();
-                }));
-            ui::keyboard(card, cx)
+            let label = format!("Crosshair last used {}", date(u.played.last));
+            let card = card(u, i == 0, i == picked, cx);
+            super::pick_card(("crosshair", i), label, card, cx, move |page: &mut Self| page.picked = Some(code.clone()))
         });
         let cards = ui::grid(ui::fitting(width, px(220.), 4), cards.collect::<Vec<_>>());
         let content = content
@@ -150,7 +144,7 @@ fn card(u: &CrosshairUse, current: bool, picked: bool, cx: &App) -> Div {
     let top = h_flex()
         .items_start()
         .child(v_flex().flex_1().child(ui::caption("Last used", cx)).child(div().text_sm().font_semibold().child(date(u.played.last))))
-        .when(current, |d| d.child(div().text_xs().text_color(cx.theme().blue).child("Current")));
+        .when(current, |d| d.child(super::in_use("Current", cx)));
     super::choice(picked, cx)
         .child(top)
         .child(preview(u.crosshair.clone(), px(110.), ZOOM_SMALL, cx))

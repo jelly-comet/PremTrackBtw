@@ -158,6 +158,8 @@ pub static METRICS: &[Metric] = &[
         |r| r.metrics.movement.first_shots_checked as f64),
     metric!("moving_shots", "All shots while moving", Movement, Percent, Lower,
         |r| r.metrics.movement.moving_shots, |r| r.metrics.movement.shots_checked as f64),
+    metric!("counter_strafe", "Counter-strafed rifle shots", Movement, Percent, Higher,
+        |r| r.metrics.movement.stopped_shots, |r| r.metrics.movement.strafe_shots as f64),
     metric!("airborne_shots", "Shots mid-air", Movement, Percent, Lower,
         |r| r.metrics.movement.airborne_shots, |r| r.metrics.movement.shots_checked as f64),
     // From the players' input ([`crate::hand`]); demos without it have none.

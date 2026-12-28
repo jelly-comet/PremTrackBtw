@@ -67,7 +67,7 @@ pub struct Hand {
     pub unread: bool,
     /// Whether the mouse explains how their view turned. `None` without enough turns to tell.
     pub mouse: Option<bool>,
-    /// The in-game sensitivity their turns show.
+    /// The in-game sensitivity their turns show; the one used most, if they changed it.
     pub sensitivity: Option<f64>,
     /// Their first rifle shots after running.
     pub shots: Vec<keys::Event>,
@@ -79,6 +79,11 @@ impl Hand {
     /// Whether the numbers about the mouse hold: not when the view turned by something else.
     pub fn by_mouse(&self) -> bool {
         self.mouse != Some(false)
+    }
+
+    /// The in-game sensitivity, where the mouse turned the view.
+    pub fn sensitivity(&self) -> Option<f64> {
+        self.sensitivity.filter(|_| self.by_mouse())
     }
 
     /// Its flicks, where they were the mouse's.
@@ -169,7 +174,7 @@ fn join(stays: Vec<Hand>) -> HashMap<u64, Hand> {
 fn stay(player: &Player, positions: &Positions) -> Hand {
     let moved = positions.motions.get(&player.steamid).map_or(&[][..], |m| m);
     let motion = |tick: i32| moved.binary_search_by_key(&tick, |m| m.0).ok().map(|i| moved[i].1);
-    let turn = turn::fit(player);
+    let turn = turn::fit(player, |tick| motion(tick).is_some_and(|m| m.scoped));
     Hand {
         steamid: player.steamid,
         commands: player.commands.len() as u32,
@@ -196,5 +201,11 @@ mod tests {
         let hands = join(vec![stay(30_000, false, 1.0), stay(30_000, false, 1.0), stay(50_000, true, 2.0), stay(40_000, false, 1.0)]);
         let hand = &hands[&1];
         assert_eq!((hand.commands, hand.mouse, hand.sensitivity), (150_000, Some(true), Some(2.0)));
+    }
+
+    #[test]
+    fn only_a_mouse_shows_a_sensitivity() {
+        let shown = |mouse| Hand { mouse, sensitivity: Some(2.0), ..Default::default() }.sensitivity();
+        assert_eq!([Some(true), None, Some(false)].map(shown), [Some(2.0), Some(2.0), None]);
     }
 }

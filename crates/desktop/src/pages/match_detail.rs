@@ -13,7 +13,7 @@ use cs2_analysis::trends::{METRICS, Metric};
 use cs2_analysis::{MatchResult, PlayerReport};
 use cs2_store::StoredMatch;
 use cs2_view::data::{self, Summary, Teams, Values};
-use cs2_view::format::{AREAS, area_name, date, map_name, plural};
+use cs2_view::format::{self, AREAS, area_name, date, map_name, plural};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 
@@ -25,11 +25,13 @@ use super::gear::MatchGear;
 use super::review::Review;
 
 /// How wide the scoreboards get.
-const WIDTH: Pixels = px(1200.);
+const WIDTH: Pixels = px(1300.);
 /// How much further from the one before a column that starts a group stands.
 const GROUP_GAP: f32 = 14.0;
 /// The width a scoreboard keeps for the name and the Steam button.
 const NAME_MIN: f32 = 130.0;
+/// What a player's sensitivity is, where it shows.
+const SENSITIVITY: &str = "In-game sensitivity, worked out from how far each mouse count turned the view. A demo doesn't show the mouse's DPI";
 /// Between the columns.
 const COLUMN_GAP: f32 = 8.0;
 
@@ -48,9 +50,13 @@ struct Data {
 impl Data {
     /// Reads the match: not for the window's thread.
     fn read(db: &Path, id: i64, summary: Option<Arc<Summary>>) -> Result<Self> {
-        let (m, timeline) = data::stored_match(db, id)?;
+        let (m, timeline, sensitivities) = data::stored_match(db, id)?;
         let sides = timeline.as_ref().map(Timeline::teams).unwrap_or_default();
-        let numbers = |r| Numbers { values: Values::of([r]), duels: duel_counts(r, timeline.as_ref()) };
+        let numbers = |r: &PlayerReport| Numbers {
+            values: Values::of([r]),
+            duels: duel_counts(r, timeline.as_ref()),
+            sensitivity: sensitivities.get(&r.steamid).copied(),
+        };
         Ok(Data {
             teams: teams(&m, &sides),
             numbers: m.players.iter().map(|r| (r.steamid, numbers(r))).collect(),
@@ -66,6 +72,8 @@ impl Data {
 struct Numbers {
     values: Values,
     duels: DuelCounts,
+    /// The in-game setting their turns show, if they show one.
+    sensitivity: Option<f64>,
 }
 
 /// One of the match's teams.
@@ -161,7 +169,7 @@ impl MatchPage {
 
     fn boards(&self, data: &Data, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let me = data.summary.as_ref().map(|s| s.steamid);
-        let columns = columns(average_rating(&data.m.players).is_some());
+        let columns = columns(average_rating(&data.m.players).is_some(), data.numbers.values().any(|n| n.sensitivity.is_some()));
         let shown = shown(&columns, width.as_f32() - 34.0);
         let columns: Vec<&Column> = shown.iter().map(|&i| &columns[i]).collect();
         // The header and every line have the same columns, as wide.
@@ -270,7 +278,7 @@ impl Render for MatchPage {
 /// `r` is one of the match's players.
 fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, review: Option<Entity<Review>>, page: &WeakEntity<MatchPage>, width: Pixels, cx: &App) -> impl IntoElement + use<> {
     let mine = data.summary.as_ref().filter(|s| s.steamid == r.steamid && s.matches.len() > 1);
-    let values = &data.numbers[&r.steamid].values;
+    let Numbers { values, sensitivity, .. } = &data.numbers[&r.steamid];
     let premier = r.rank.and_then(|rank| Some((rank, rank.standing_before()?))).map(|(rank, standing)| {
         let about = ui::standing_note(standing)
             .unwrap_or_else(|| "Rating going into the match, and what the game predicted for its result".into());
@@ -282,6 +290,9 @@ fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, review: Op
             .when_some(rank.after.zip(rank.change()), |d, (after, change)| {
                 d.child(ui::dim("→", cx)).child(ui::premier_badge(after, Badge::Row)).child(ui::premier_change(change, cx))
             })
+    });
+    let sensitivity = sensitivity.map(|s| {
+        h_flex().id("sensitivity").gap_2().tooltip(ui::tooltip(SENSITIVITY)).child(ui::dim("Sensitivity", cx)).child(div().text_sm().font_semibold().child(format::sensitivity(s)))
     });
     let rating = r.metrics.rating;
     let parts = (rating.rounds > 0).then(|| {
@@ -322,7 +333,7 @@ fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, review: Op
     v_flex()
         .gap_4()
         .pt_2()
-        .child(h_flex().flex_wrap().gap_3().child(div().text_xl().font_semibold().child(r.name.clone())).children(premier))
+        .child(h_flex().flex_wrap().gap_3().child(div().text_xl().font_semibold().child(r.name.clone())).children(premier).children(sensitivity))
         .children(review)
         .children(parts)
         .children(data.summary.as_ref().filter(|s| s.steamid == r.steamid).map(|_| gear.clone()))
@@ -404,8 +415,9 @@ struct Line<'a> {
     numbers: &'a Numbers,
 }
 
-/// The scoreboards' columns, with the Premier ratings if `premier`.
-fn columns(premier: bool) -> Vec<Column> {
+/// The scoreboards' columns, with the Premier ratings if `premier` and the
+/// sensitivities if `sensitivity`.
+fn columns(premier: bool, sensitivity: bool) -> Vec<Column> {
     let mut columns = Vec::new();
     if premier {
         columns.push(Column::new("Premier", "Premier rating going into the match", 0, 60.0, |l, cx| {
@@ -417,6 +429,7 @@ fn columns(premier: bool) -> Vec<Column> {
     }
     let flashed = format!("Enemies flashed, for at least {USEFUL_BLIND_SECONDS} seconds");
     let opened = "First kill difference: opening duels won, minus opening duels lost";
+    let strafe = "Counter-strafing: rifle shots with an enemy in view, not crouched, that you had slowed down enough for";
     let xhair = "Crosshair placement: how far from the head it is when an enemy comes into view";
     columns.extend([
         Column::new("K", "Kills", 0, 24.0, |l, _| number(l.r.stats.kills)),
@@ -424,11 +437,12 @@ fn columns(premier: bool) -> Vec<Column> {
         Column::new("A", "Assists", 4, 20.0, |l, _| number(l.r.stats.assists)),
         Column::new("K/D", "Kills per death", 4, 36.0, |l, _| ui::graded(super::known("kd"), kills_per_death(l.r))),
         Column::new("ADR", "Average damage per round", 6, 34.0, |l, _| graded(l, "adr")),
+        Column::new("KAST", "Rounds with a kill, an assist, survived or traded", 4, 40.0, |l, _| graded(l, "kast")),
         Column::new("HS%", "Headshot kills: the share of kills that were headshots", 5, 40.0, |l, _| graded(l, "hs_kills")),
         Column::new("S. Acc", "Spotted accuracy: shots that hit, of those fired with an enemy in view", 5, 42.0, |l, _| {
             graded(l, "spotted_accuracy")
         }),
-        Column::new("KAST", "Rounds with a kill, an assist, survived or traded", 4, 40.0, |l, _| graded(l, "kast")),
+        Column::new("C-Str", strafe, 5, 40.0, |l, _| graded(l, "counter_strafe")),
         Column::new("Xhair", xhair, 5, 44.0, |l, _| graded(l, "crosshair")),
         Column::new("TTD", "Time to damage", 5, 56.0, |l, _| graded(l, "ttd")),
         Column::new("Rating", "", 0, 42.0, |l, _| ui::metric_value(super::known("rating"), l.numbers.values.key("rating"))),
@@ -448,6 +462,13 @@ fn columns(premier: bool) -> Vec<Column> {
         Column::new("4K", "Rounds with 4 kills", 2, 20.0, |l, cx| count(l.r.stats.multikill_4k, cx)),
         Column::new("3K", "Rounds with 3 kills", 2, 20.0, |l, cx| count(l.r.stats.multikill_3k, cx)),
     ]);
+    if sensitivity {
+        let sens = Column::new("Sens", SENSITIVITY, 2, 42.0, |l, cx| match l.numbers.sensitivity {
+            Some(s) => div().child(format::sensitivity(s)),
+            None => ui::dim("–", cx),
+        });
+        columns.push(sens.starting_group());
+    }
     columns
 }
 
@@ -552,17 +573,17 @@ mod tests {
     #[test]
     fn a_narrow_scoreboard_drops_the_same_columns_with_and_without_premier() {
         for premier in [false, true] {
-            let columns = columns(premier);
+            let columns = columns(premier, true);
             let dropped = |at| columns.iter().filter(|c| c.drop == at).map(|c| c.name.as_str()).collect::<Vec<_>>();
             let names: Vec<Vec<&str>> = (1..=6).map(dropped).collect();
             assert_eq!(
                 names,
                 [
                     vec!["1v5", "1v4", "1v3", "1v2", "1v1"],
-                    vec!["5K", "4K", "3K"],
+                    vec!["5K", "4K", "3K", "Sens"],
                     vec!["EF", "FKD"],
                     vec!["A", "K/D", "KAST"],
-                    vec!["HS%", "S. Acc", "Xhair", "TTD"],
+                    vec!["HS%", "S. Acc", "C-Str", "Xhair", "TTD"],
                     vec!["ADR"],
                 ]
             );
@@ -571,11 +592,18 @@ mod tests {
 
     #[test]
     fn a_scoreboard_keeps_what_fits_and_always_the_basics() {
-        let columns = columns(true);
+        let columns = columns(true, true);
         assert_eq!(shown(&columns, 2000.0).len(), columns.len());
         let names = |width| shown(&columns, width).into_iter().map(|i| columns[i].name.as_str()).collect::<Vec<_>>();
         assert_eq!(names(0.0), ["Premier", "K", "D", "Rating"]);
         assert!(!names(800.0).contains(&"1v5") && names(800.0).contains(&"ADR"));
+        // The clutches make room for the sensitivity.
+        assert!(!names(1000.0).contains(&"1v5") && names(1000.0).contains(&"Sens"));
+    }
+
+    #[test]
+    fn a_match_without_input_data_has_no_sensitivity_column() {
+        assert!(columns(true, false).iter().all(|c| c.name != "Sens"));
     }
 
     fn report(steamid: u64, stats: cs2_analysis::stats::PlayerStats) -> PlayerReport {
