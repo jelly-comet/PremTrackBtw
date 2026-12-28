@@ -21,6 +21,14 @@ const NET: f64 = 32.0;
 const REACH: f64 = 40.0;
 /// Highest step a player walks up.
 const STEP: f64 = 18.0;
+/// Highest thing a player jumps onto, ducking in the air.
+const JUMP: f64 = 66.0;
+/// How high a player is over the ground for most of a running jump.
+const LEAP: f64 = 40.0;
+/// How many steps, jumps and drops to go on from the walkable areas.
+const FURTHEST: u32 = 12;
+/// Deepest drop looked at.
+const DROP: f64 = 600.0;
 /// Corners closer to each other than this are one.
 const SAME: f64 = 6.0;
 
@@ -96,6 +104,20 @@ impl Body {
         Some(at)
     }
 
+    /// Where a player lands who steps, jumps or drops sideways from `at`, first
+    /// rising by `lift`.
+    fn hop(&self, at: Vec3, by: [f64; 2], lift: f64) -> Option<Vec3> {
+        let free = |from: Vec3, by: Vec3| self.tree.sweep(from, by, |_| true).is_none();
+        let low = [at[0], at[1], at[2] + BODY[2] + 1.0];
+        let high = [low[0], low[1], low[2] + lift];
+        let over = [high[0] + by[0], high[1] + by[1], high[2]];
+        if !free(low, [0.0, 0.0, lift]) || !free(high, [by[0], by[1], 0.0]) {
+            return None;
+        }
+        let hit = self.tree.sweep(over, [0.0, 0.0, -DROP], |_| true)?;
+        (hit.at > 0.0 && hit.normal[2] > 0.7).then(|| [over[0], over[1], over[2] - DROP * hit.at - BODY[2] + 1.0 / 32.0])
+    }
+
     /// Walks from `at` straight in a direction until a wall, at most `far`.
     fn walk(&self, at: Vec3, by: [f64; 2], far: f64) -> Option<Vec3> {
         // Lifted a little, so as not to catch on the ground.
@@ -135,6 +157,27 @@ pub fn find(nav: &Nav, body: &Body) -> Vec<Spot> {
         if !any {
             net.extend(body.stand(centre));
         }
+    }
+    // Boxes and ledges are not among the walkable areas, but players throw from
+    // them: from what is known, go on wherever a player can.
+    let cell = |p: Vec3| [(p[0] / 16.0).round() as i32, (p[1] / 16.0).round() as i32, (p[2] / 24.0).round() as i32];
+    let mut known: HashSet<[i32; 3]> = net.iter().map(|p| cell(*p)).collect();
+    let mut steps = vec![0; net.len()];
+    let mut i = 0;
+    while i < net.len() {
+        // Walking and jumping up next to it, and running jumps over gaps.
+        for (far, lift) in [(16.0, STEP), (16.0, JUMP), (96.0, LEAP), (160.0, LEAP), (208.0, LEAP)] {
+            for (dx, dy) in (-1..=1).flat_map(|x| (-1..=1).map(move |y| (f64::from(x) * far, f64::from(y) * far))) {
+                if steps[i] < FURTHEST
+                    && let Some(p) = body.hop(net[i], [dx, dy], lift)
+                    && known.insert(cell(p))
+                {
+                    net.push(p);
+                    steps.push(steps[i] + 1);
+                }
+            }
+        }
+        i += 1;
     }
     let mut seen = HashSet::new();
     let mut out = Vec::new();

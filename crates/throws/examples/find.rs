@@ -1,5 +1,7 @@
-//! Searches a map for throws: `find CSGO_FOLDER MAP KIND THREADS OUT`. The
-//! list is written as CSV.
+//! Searches a map for throws: `find CSGO_FOLDER MAP KIND THREADS OUT`. Writes
+//! the standing spots as OUT.spots (x y z hold, as f32) and the throws as OUT:
+//! spot u32, yaw f32, x y z i16, ticks u16, pitch i16 in tenths, loose u16 in
+//! tenths, way u8, bounces u8, 20 bytes each, little endian.
 use std::collections::HashMap;
 use std::io::Write;
 
@@ -24,7 +26,7 @@ fn main() -> Result<()> {
     let tree = shapes.tree(flight::HALF, |p| p.entity.is_none() && flight::stops(p));
     let body = Body::new(&shapes, |p| p.entity.is_none());
     let all = spots::find(&spots::nav(csgo.as_ref(), map)?, &body);
-    let spots = spots::thin(&all, 40.0);
+    let spots = spots::thin(&all, 28.0);
     println!("{map}: {} places to stand, {} looked at, {:?}", all.len(), spots.len(), start.elapsed());
 
     // A landing is of use where players walk, or close enough for its cloud
@@ -48,16 +50,23 @@ fn main() -> Result<()> {
         }
     });
     println!("{} throws, {:?}", found.len(), start.elapsed());
+    let mut places = std::io::BufWriter::new(std::fs::File::create(format!("{out}.spots"))?);
+    for s in &spots {
+        for v in [s.at[0], s.at[1], s.at[2], f64::from(s.hold as u8)] {
+            places.write_all(&(v as f32).to_le_bytes())?;
+        }
+    }
     let mut out = std::io::BufWriter::new(std::fs::File::create(out)?);
-    writeln!(out, "way,hold,sx,sy,sz,yaw,pitch,x,y,z,ticks,bounces,loose")?;
     for f in found {
-        let s = spots[f.spot as usize];
-        let ([sx, sy, sz], [x, y, z]) = (s.at, f.at);
-        writeln!(
-            out,
-            "{},{:?},{sx:.2},{sy:.2},{sz:.2},{:.3},{:.2},{x:.1},{y:.1},{z:.1},{},{},{:.1}",
-            f.way, s.hold, f.yaw, f.pitch, f.ticks, f.bounces, f.loose
-        )?;
+        out.write_all(&f.spot.to_le_bytes())?;
+        out.write_all(&f.yaw.to_le_bytes())?;
+        for v in f.at {
+            out.write_all(&(v.round() as i16).to_le_bytes())?;
+        }
+        out.write_all(&f.ticks.to_le_bytes())?;
+        out.write_all(&((f.pitch * 10.0).round() as i16).to_le_bytes())?;
+        out.write_all(&((f.loose * 10.0).round() as u16).to_le_bytes())?;
+        out.write_all(&[f.way, f.bounces])?;
     }
     Ok(())
 }
