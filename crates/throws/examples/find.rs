@@ -3,7 +3,7 @@
 //! OUT-smoke.bin, OUT-flash.bin and OUT-fire.bin:
 //! spot u32, yaw f32, x y z i16, ticks u16, pitch i16 in tenths, loose u16 in
 //! tenths, way u8 (its highest bit if a door or window is in
-//! the way), bounces u8, 20 bytes each, little endian.
+//! the way), bounces u8, 22 bytes each, little endian.
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Mutex;
@@ -57,7 +57,7 @@ fn main() -> Result<()> {
         }
     };
     let found = |kind: usize, list: &[Found]| {
-        let mut bytes = Vec::with_capacity(list.len() * 20);
+        let mut bytes = Vec::with_capacity(list.len() * 22);
         for f in list {
             bytes.extend(f.spot.to_le_bytes());
             bytes.extend(f.yaw.to_le_bytes());
