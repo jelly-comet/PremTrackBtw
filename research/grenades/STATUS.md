@@ -1,6 +1,6 @@
 # Where this stands
 
-28 December 2026, 13:30. The finish line and its rules are in `EXAM.md`, the flight's rules in `PHYSICS.md`, a sceptic's review in `SCEPTIC.md`; what may be opened is in `seal.py`. Branch `grenade-finder`; nothing is pushed.
+28 December 2026, 16:30, **paused by the owner**. The finish line and its rules are in `EXAM.md`, the flight's rules in `PHYSICS.md`, a sceptic's review in `SCEPTIC.md`; what may be opened is in `seal.py`. Branch `grenade-finder`; nothing is pushed.
 
 ## The finish line
 | Goal | State |
@@ -29,11 +29,17 @@ In `page/`: `learn.py KIND MAP...` (what players tend to throw, from development
 - **Inferno's current version** is in one sealed match only: its rate rests on older ones.
 - **Cache** has no pro demos: no discovery result there.
 
-## Running
-The search of all seven maps (`~/.cache/prem-track-grenades/bin/find-all.sh`, results in `found/v2`, a map's files appear once they are whole).
+## Paused
+The search stops by itself once Inferno is saved. `found/v2` then holds Nuke, Ancient, Anubis, Dust2 and Inferno; a map's files appear there only once they are whole. Cache and Mirage are left, 30 to 54 minutes each on 22 threads:
+
+    ~/.cache/prem-track-grenades/bin/find-all.sh cache mirage
+
+Until Mirage has run again, its lists are those in `found/v1`, without the flashes that go off more than 200 units above the ground. The page's files as they were are in `~/.cache/prem-track-grenades/paused-2026-12-28/page`; use that folder as OUTDIR.
 
 ## Next
-1. For each map: `learn.py`, `pick.py`, the page. 2. The sealed discovery exam with the full lists and `shown/`. 3. Leave out maps below target. 4. The owner's 50 throws.
+Only when the owner says to go on.
+
+0. The search of Cache and Mirage. 1. All lists: `page/build.sh OUTDIR MAP...`, then `whole.py MAP KIND`. 2. The sealed discovery exam with the full lists and `shown/`, opened once by an agent that builds nothing, with its frozen script in `exam/`. 3. Leave out maps below target. 4. The owner's 50 throws.
 
 ## Things to know
 - **Data** is in `~/.cache/prem-track-grenades/`: `dumps1/` throws of the development demos, `exam/` (examiner only), `csgo` (link to the game's folder), `bin/`, `found/`, `dev-list.tsv` (private).
