@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
 use cs2_analysis::engagements::spaced;
@@ -21,7 +21,7 @@ use cs2_store::Store;
 use cs2_throws::advice::{self, Been, Cover, Mend};
 use cs2_throws::flight;
 use cs2_throws::ground::Ground;
-use cs2_throws::release::Technique;
+use cs2_throws::release::{Technique, Thrower};
 use cs2_throws::search::Way;
 use cs2_throws::smoke::Filler;
 
@@ -39,8 +39,35 @@ const MISSED: std::ops::Range<f64> = 40.0..400.0;
 const AGREES: f64 = 20.0;
 /// The share of a match's smokes for which that is so, on the same version of a map.
 const SAME_MAP: f64 = 0.8;
+/// A smoke that ends this close to where a fire burns may have landed in it.
+const IN_FIRE: f64 = 200.0;
+/// How long a fire burns, in ticks.
+const BURNS: i32 = 448;
+/// A mended throw flies about as long as the line-up: else it gets there by
+/// another way than was meant. In ticks, or as a share if that is more.
+const LONGER: (f64, f64) = (24.0, 0.2);
+/// Faster than who threw the line-up by this, in units a second, is a movement
+/// they didn't have.
+const MOVES: f64 = 5.0;
 /// How many deaths get a throw, at most.
 const COVERS: usize = 3;
+
+/// Why a smoke missed, and what to do about it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fix {
+    /// Only if it was meant for the line-up. In 101 matches nothing told such
+    /// throws apart from those meant for somewhere else (`examples/line_ups.rs`),
+    /// so the app says "if". For all the others here the aim itself tells.
+    Aim(Mend),
+    /// With the same aim from a standstill, it would have landed there.
+    StandStill,
+    /// The aim was right, but on its way it hit an enemy,
+    Struck,
+    /// or landed in a fire, where a smoke goes off at once,
+    Fire,
+    /// or there was a closed door or a window.
+    Shut,
+}
 
 /// A smoke that missed a line-up.
 #[derive(Debug, Clone)]
@@ -56,7 +83,7 @@ pub struct Missed {
     pub how: How,
     /// How far off it landed, in units.
     pub off: f64,
-    pub mend: Mend,
+    pub fix: Fix,
     /// In how many rounds of the player's matches the line-up was thrown.
     pub rounds: usize,
     /// To stand there in a practice match, looking where to aim.
@@ -94,28 +121,44 @@ pub struct Smokes {
     pub why_not: Option<&'static str>,
 }
 
-/// The last maps used, by name and when the game's file was changed.
-type Kept = Vec<(String, SystemTime, Arc<Ground>)>;
-static MAPS: Mutex<Kept> = Mutex::new(Vec::new());
-const KEPT: usize = 2;
+/// The last map used, by name and when the game's file was changed. A big one
+/// is more than a gigabyte, so it is let go of again after a while.
+struct Kept {
+    map: String,
+    changed: SystemTime,
+    ground: Arc<Ground>,
+    used: Instant,
+}
+
+static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+const KEPT_FOR: Duration = Duration::from_secs(60);
 
 /// A map from the game's folder, read the first time.
-fn ground(csgo: &Path, map: &str) -> Result<Arc<Ground>> {
+pub fn ground(csgo: &Path, map: &str) -> Result<Arc<Ground>> {
     let changed = csgo.join(format!("maps/{map}.vpk")).metadata()?.modified()?;
     // Whoever needs the same map meanwhile waits for it.
-    let mut maps = MAPS.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(i) = maps.iter().position(|(name, at, _)| name == map && *at == changed) {
-        let known = maps.remove(i);
-        maps.push(known);
-    } else {
-        let ground = Arc::new(Ground::load(csgo, map).with_context(|| format!("reading {map}'s walls from CS2"))?);
-        maps.retain(|(name, ..)| name != map);
-        maps.push((map.into(), changed, ground));
-        if maps.len() > KEPT {
-            maps.remove(0);
-        }
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(k) = kept.as_mut().filter(|k| k.map == map && k.changed == changed) {
+        k.used = Instant::now();
+        return Ok(k.ground.clone());
     }
-    Ok(maps.last().expect("just pushed").2.clone())
+    // Not two at once.
+    let first = kept.take().is_none();
+    let ground = Arc::new(Ground::load(csgo, map).with_context(|| format!("reading {map}'s walls from CS2"))?);
+    *kept = Some(Kept { map: map.into(), changed, ground: ground.clone(), used: Instant::now() });
+    if first {
+        std::thread::spawn(|| {
+            loop {
+                std::thread::sleep(KEPT_FOR / 4);
+                let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+                if kept.as_ref().is_none_or(|k| k.used.elapsed() >= KEPT_FOR) {
+                    *kept = None;
+                    return;
+                }
+            }
+        });
+    }
+    Ok(ground)
 }
 
 fn away(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -128,11 +171,11 @@ fn alike(a: &Thrown, b: &Thrown) -> bool {
 }
 
 /// The smokes of a player's matches on a map, with the match each is from.
-struct Known<'a>(Vec<(i64, &'a Thrown)>);
+pub struct Known<'a>(pub Vec<(i64, &'a Thrown)>);
 
 impl<'a> Known<'a> {
     /// In how many rounds the line-up of `like` was thrown, leaving out one round.
-    fn rounds(&self, like: &Thrown, without: (i64, i32)) -> usize {
+    pub fn rounds(&self, like: &Thrown, without: (i64, i32)) -> usize {
         let same = self.0.iter().filter(|(_, t)| alike(t, like) && away(t.at, like.at) < SAME);
         let mut rounds: Vec<(i64, i32)> = same.map(|(m, t)| (*m, t.round)).filter(|r| *r != without).collect();
         rounds.sort_unstable();
@@ -173,6 +216,15 @@ impl<'a> Known<'a> {
 /// Whether a throw lands on the installed map where it did in the match.
 fn agrees(ground: &Ground, t: &Thrown) -> bool {
     ground.throw(&t.thrower(), t.strength, flight::Kind::Smoke).is_some_and(|l| away(l.at, t.at) < AGREES)
+}
+
+/// Whether a smoke ended next to a fire that was burning.
+fn in_fire(t: &Thrown, throws: &Throws) -> bool {
+    let end = t.tick + t.ticks;
+    throws.thrown.iter().any(|f| {
+        let lit = f.tick + f.ticks;
+        f.kind == Kind::Fire && (lit..=lit + BURNS).contains(&end) && away(f.at, t.at) < IN_FIRE
+    })
 }
 
 /// How far up a player is when a jump throw's place is noted, from a standstill.
@@ -222,47 +274,86 @@ pub fn smokes_among(store: &Store, steamid: u64, player: u64, match_id: i64) -> 
 /// `others` are the player's other matches on the map.
 fn work_out(ground: &Ground, steamid: u64, match_id: i64, throws: &Throws, timeline: &Timeline, tickrate: f32, others: &[(i64, Throws)]) -> Smokes {
     let smokes: Vec<&Thrown> = throws.thrown.iter().filter(|t| t.kind == Kind::Smoke).collect();
-    let agree = smokes.iter().filter(|t| agrees(ground, t)).count();
-    if (agree as f64) < SAME_MAP * smokes.len() as f64 {
+    // Only the map stopped these.
+    let alone: Vec<&&Thrown> = smokes.iter().filter(|t| !t.struck && !in_fire(t, throws)).collect();
+    let agree = alone.iter().filter(|t| agrees(ground, t)).count();
+    if (agree as f64) < SAME_MAP * alone.len() as f64 {
         return Smokes { why_not: Some("The map has changed since this match, so its smokes can't be worked out."), ..Default::default() };
     }
     let all = others.iter().map(|(id, t)| (*id, t)).chain([(match_id, throws)]);
     let known = Known(all.flat_map(|(id, t)| t.thrown.iter().map(move |t| (id, t))).filter(|(_, t)| t.kind == Kind::Smoke).collect());
-    let missed = smokes.iter().filter(|t| t.steamid == steamid).filter_map(|t| missed(ground, &known, match_id, t, timeline, tickrate)).collect();
+    let missed = smokes.iter().filter(|t| t.steamid == steamid).filter_map(|t| known.missed(ground, match_id, t, throws, timeline, tickrate)).collect();
     Smokes { missed, covers: covers(ground, steamid, throws, timeline, tickrate), why_not: None }
 }
 
-fn missed(ground: &Ground, known: &Known, match_id: i64, t: &Thrown, timeline: &Timeline, tickrate: f32) -> Option<Missed> {
-    let meant = known.meant(match_id, t);
-    if meant.is_empty() || !agrees(ground, t) {
+/// What would have landed `t` at the line-up, if that can be told. `other` is
+/// whether where it landed is a known place for a throw from there itself.
+fn fix(ground: &Ground, t: &Thrown, target: &Thrown, throws: &Throws, other: bool) -> Option<Fix> {
+    let lands = |thrower: &Thrower| ground.throw(thrower, t.strength, flight::Kind::Smoke).map(|l| l.at);
+    let own = lands(&t.thrower())?;
+    if away(own, t.at) >= AGREES {
+        // Not where the aim alone would have brought it.
+        if away(own, target.at) >= SAME {
+            return None;
+        }
+        return match () {
+            _ if t.struck => Some(Fix::Struck),
+            _ if in_fire(t, throws) => Some(Fix::Fire),
+            _ if ground.may_be_shut(&t.thrower(), t.strength, flight::Kind::Smoke) => Some(Fix::Shut),
+            _ => None,
+        };
+    }
+    let fast = |t: &Thrown| t.speed[0].hypot(t.speed[1]);
+    let as_there = Thrower { speed: target.speed, ..t.thrower() };
+    if lands(&as_there).is_some_and(|at| away(at, target.at) < SAME) {
+        // The aim was good enough: they moved in another way.
+        let still = matches!(t.how, How::Stand | How::Crouch | How::Jump) && fast(t) > fast(target) + MOVES;
+        return still.then_some(Fix::StandStill);
+    }
+    if other {
         return None;
     }
-    let mends = meant.into_iter().filter(|(target, _)| agrees(ground, target)).filter_map(|(target, rounds)| {
-        let mend = advice::mend(ground, &t.thrower(), t.strength, target.at)?;
-        Some((target, rounds, mend))
-    });
-    let (target, rounds, mend) = mends.min_by(|a, b| a.2.left.hypot(a.2.up).total_cmp(&b.2.left.hypot(b.2.up)))?;
-    let (_, seconds) = timeline.at_tick(t.tick, tickrate)?;
-    let [x, y, z] = t.feet;
-    let spot = match t.how {
-        How::Stand | How::Crouch => Some([x, y, z]),
-        How::Jump => Some([x, y, z - risen()]),
-        _ => None,
-    };
-    Some(Missed {
-        round: t.round,
-        clock: timeline.clock(t.round, seconds),
-        seconds,
-        place: named(ground, target.at),
-        from: named(ground, t.feet),
-        how: t.how,
-        off: away(t.at, target.at),
-        mend,
-        rounds,
-        practice: spot.map(|spot| practice(spot, mend.pitch, mend.yaw)),
-        throw: (*t).clone(),
-        target: target.clone(),
-    })
+    let mend = advice::mend(ground, &t.thrower(), t.strength, target.at)?;
+    let ticks = f64::from(target.ticks);
+    ((f64::from(mend.landing.ticks) - ticks).abs() < LONGER.0.max(LONGER.1 * ticks)).then_some(Fix::Aim(mend))
+}
+
+impl Known<'_> {
+    /// What `t`, a throw of match `id` with these `throws`, did wrong if it was
+    /// meant for a known line-up.
+    pub fn missed(&self, ground: &Ground, id: i64, t: &Thrown, throws: &Throws, timeline: &Timeline, tickrate: f32) -> Option<Missed> {
+        // Somebody landed the same in another round: that was no accident.
+        let other = self.rounds(t, (id, t.round)) > 0;
+        let meant = self.meant(id, t).into_iter().filter(|(target, _)| agrees(ground, target));
+        let fixes = meant.filter_map(|(target, rounds)| Some((target, rounds, fix(ground, t, target, throws, other)?)));
+        // Of several, the smallest change.
+        let change = |f: &Fix| if let Fix::Aim(m) = f { m.left.hypot(m.up) } else { 0.0 };
+        let (target, rounds, fix) = fixes.min_by(|a, b| change(&a.2).total_cmp(&change(&b.2)))?;
+        let (_, seconds) = timeline.at_tick(t.tick, tickrate)?;
+        let [x, y, z] = t.feet;
+        let spot = match t.how {
+            How::Stand | How::Crouch => Some([x, y, z]),
+            How::Jump => Some([x, y, z - risen()]),
+            _ => None,
+        };
+        Some(Missed {
+            round: t.round,
+            clock: timeline.clock(t.round, seconds),
+            seconds,
+            place: named(ground, target.at),
+            from: named(ground, t.feet),
+            how: t.how,
+            off: away(t.at, target.at),
+            rounds,
+            practice: spot.map(|spot| match fix {
+                Fix::Aim(mend) => practice(spot, mend.pitch, mend.yaw),
+                _ => practice(spot, t.pitch, t.yaw),
+            }),
+            fix,
+            throw: t.clone(),
+            target: target.clone(),
+        })
+    }
 }
 
 /// The best throw for each of the player's deaths in the open, and of those the best few.
@@ -347,10 +438,21 @@ fn how(how: How) -> &'static str {
 }
 
 impl Missed {
-    /// "Your smoke for Top of Mid missed by 41 units: aim 1.2° left and 0.4° higher."
+    /// "If this smoke was meant for the usual place at Top of Mid, it missed by
+    /// 41 units: aim 1.2° left and 0.4° higher."
     pub fn text(&self) -> String {
-        let place = self.place.as_deref().map(|p| format!(" for {p}")).unwrap_or_default();
-        format!("Your smoke{place} missed by {:.0} units: aim {}.", self.off, turn(&self.mend))
+        let (place, off) = (self.place.as_deref(), self.off);
+        let why = match self.fix {
+            Fix::Aim(mend) => {
+                let place = place.map(|p| format!(" at {p}")).unwrap_or_default();
+                return format!("If this smoke was meant for the usual spot{place}, it missed by {off:.0} units: aim {}.", turn(&mend));
+            }
+            Fix::StandStill => "you were still moving. With the same aim from a standstill it lands there",
+            Fix::Struck => "your aim was right, but it hit an enemy on its way",
+            Fix::Fire => "your aim was right, but it landed in a fire and went off there",
+            Fix::Shut => "your aim was right, but a door or window was in its way",
+        };
+        format!("Your smoke{} missed by {off:.0} units: {why}.", place.map(|p| format!(" for {p}")).unwrap_or_default())
     }
 
     pub fn about(&self) -> String {

@@ -116,7 +116,7 @@ pub fn mend(ground: &Ground, thrower: &Thrower, strength: f64, target: Vec3) -> 
         let Some(landing) = land(left, up) else { continue };
         let t = turned(thrower, left, up);
         let (loose, _) = nudged(ground, &t, strength, landing.at);
-        if loose <= LOOSE {
+        if loose <= LOOSE && !ground.may_be_shut(&t, strength, Kind::Smoke) {
             best = Some(Mend { left, up, landing, loose, pitch: t.pitch, yaw: t.yaw });
         }
     }
@@ -244,7 +244,7 @@ pub fn cover(ground: &Ground, filler: &mut Filler, victim: Vec3, killer: Vec3, b
                         continue;
                     }
                     let cost = cost + loose / 4.0;
-                    if best.as_ref().is_some_and(|b| b.0 <= cost) || !landings.into_iter().all(&mut hides) {
+                    if best.as_ref().is_some_and(|b| b.0 <= cost) || !landings.into_iter().all(&mut hides) || ground.may_be_shut(&thrower, way.strength, Kind::Smoke) {
                         continue;
                     }
                     best = Some((cost, Cover { from, way, pitch, yaw: (yaw + 540.0).rem_euclid(360.0) - 180.0, landing, loose, along: t }));

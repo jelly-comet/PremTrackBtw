@@ -82,6 +82,9 @@ pub struct Thrown {
     /// Where the smoke, flash or fire went off, and how many ticks later.
     pub at: [f64; 3],
     pub ticks: i32,
+    /// Whether it hit a player on its way: only read for smokes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub struck: bool,
 }
 
 impl Thrown {
@@ -130,6 +133,14 @@ const WALKING: f64 = 135.0;
 /// A jump throw from a standstill is slower than this: a key held in the air
 /// gives 30.
 const STANDING_JUMP: f64 = 35.0;
+
+/// The share of its speed a grenade keeps when it hits a player is 0.3, against
+/// 0.4 for glass and 0.45 for walls: see [`cs2_throws::flight::PLAYER_KEPT`].
+const STRUCK: std::ops::Range<f64> = 0.22..0.36;
+/// Slower than this, in units a tick, it is about to rest.
+const ROLLS: f64 = 1.5;
+/// How far from a player's box a grenade that hit them is at the end of a tick.
+const TOUCHES: f64 = 8.0;
 
 const PROJECTILES: [(&str, Kind); 3] =
     [("CSmokeGrenadeProjectile", Kind::Smoke), ("CFlashbangProjectile", Kind::Flash), ("CMolotovProjectile", Kind::Fire)];
@@ -188,6 +199,9 @@ struct Flying {
     /// How it really left the hand.
     released: Option<State>,
     last: [f64; 3],
+    /// How far it went in the last two ticks, the older one first.
+    went: [f64; 2],
+    struck: bool,
 }
 
 #[derive(Default)]
@@ -245,6 +259,12 @@ struct FlyingKeys {
     throwers: [Option<u64>; 2],
     made: Option<u64>,
     released: [Option<u64>; 2],
+}
+
+/// Whether a grenade is about where it would hit a player.
+fn touches(feet: [f64; 3], at: [f64; 3]) -> bool {
+    let [x, y, z] = std::array::from_fn(|i| at[i] - feet[i]);
+    x.abs().max(y.abs()) < 16.0 + TOUCHES && (-TOUCHES..72.0 + TOUCHES).contains(&z)
 }
 
 fn vector(e: &Entity, key: Option<u64>) -> Option<[f64; 3]> {
@@ -323,10 +343,21 @@ fn part(parser: &Parser, segment: Option<(&PropertyFilter, (Option<usize>, i32))
                     made: e.get_f32(keys.made).into(),
                     released,
                     last: at,
+                    went: [0.0; 2],
+                    struck: false,
                 });
                 out.flying.len() - 1
             });
-            (out.flying[i].end, out.flying[i].last) = (tick, at);
+            let f = &mut out.flying[i];
+            // The tick in which it hits is part fast, part slow.
+            let goes = apart(at, f.last);
+            if f.kind == Kind::Smoke && !f.struck && f.went[0] > ROLLS && STRUCK.contains(&(goes / f.went[0])) {
+                f.struck = ctx.entities().iter().any(|(_, p)| {
+                    let alive = p.active && p.class_name.as_ref() == PAWN && p.get_i64(pawns.life) == 0;
+                    alive && exact(p, &pawns.origin).is_some_and(|feet| touches(feet, f.last))
+                });
+            }
+            (f.end, f.last, f.went) = (tick, at, [f.went[1], goes]);
         }
     };
     match segment {
@@ -361,7 +392,7 @@ fn join(parts: Vec<Part>) -> Raw {
         for f in part.flying {
             // Each part names what already flies again.
             match out.flying.iter_mut().rev().find(|o| o.entity == f.entity && f.start <= last + 1 && o.end >= last - 1) {
-                Some(o) => (o.end, o.last) = (f.end, f.last),
+                Some(o) => (o.end, o.last, o.struck) = (f.end, f.last, o.struck || f.struck),
                 None => out.flying.push(f),
             }
         }
@@ -502,6 +533,7 @@ pub(crate) fn thrown(raw: &Raw, events: &[GameEvent], seats: &[Seat], round: imp
                 strength: rounded(strength, 3),
                 at: at.map(|v| rounded(v, 2)),
                 ticks: end - f.start,
+                struck: f.struck,
             })
         })
         .collect();

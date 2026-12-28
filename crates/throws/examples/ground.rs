@@ -11,7 +11,6 @@ fn main() -> anyhow::Result<()> {
         let start = std::time::Instant::now();
         let ground = cs2_throws::ground::Ground::load(args[0].as_ref(), map)?;
         println!("{map}: {read:.1?} to read, {:.1?} in all, {} MB", start.elapsed(), memory() - before);
-        println!("{:?}", ground.sizes());
         drop(ground);
     }
     Ok(())
