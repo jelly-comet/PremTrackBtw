@@ -25,6 +25,7 @@ In `page/`: `learn.py KIND MAP...` (what players tend to throw, from development
 ## Known limits
 - **The shown list is not the full list.** The full one has tens of millions of throws a map. The page's 20 a landing place hold 45 of Mirage's 217 repeated smokes; the others are added from development demos and marked.
 - **Running throws** keep their promise less often: 88% within 40 units against 97% from a standstill. They come later in the list.
+- **Standing places 28 to 32 units apart are too coarse for some throws.** Mirage's standing smoke from (1148, -1184) to (-451, -1607) (11 rounds in the development demos) only works from a 16 unit stretch of a wall, x 1140 to 1156. The search tried 1136 and 1168, where next to no aim gets there. From 1148 the aims it tries would have hit (`examples/aims.rs`). Closer places along walls would find it, for a longer search.
 - **Inferno's current version** is in one sealed match only: its rate rests on older ones.
 - **Cache** has no pro demos: no discovery result there.
 
