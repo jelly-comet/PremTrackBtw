@@ -43,10 +43,10 @@ def feats(F,see,ix):
 def real(m,kind):
     """Real throws of the development demos: way, place of the feet on the ground, landing, (demo, round), aim."""
     out=[]
-    for n,f in enumerate(sorted(glob.glob(f'{D}dumps1/de_{m}-*.jsonl'))):
+    for demo,f in enumerate(sorted(glob.glob(f'{D}dumps1/de_{m}-*.jsonl'))):
         for i,l in enumerate(open(f)):
-            if i==0: continue
             t=json.loads(l)
+            if i==0: offset=t.get('server_tick_offset');continue
             if t['kind'] not in KINDS[kind]: continue
             s=t['state'];ev=[e['at'] for e in t['events'] if e['name']!='weapon_fire' and e.get('at')]
             if not ev and t.get('fire'): ev=[t['fire'].get('at')] if t['fire'].get('at') else []
@@ -57,7 +57,15 @@ def real(m,kind):
             if air:  # the ground below: the last tick on it
                 b=[i for i in range(j) if int(g('flags',i) or 0)&1]; z=g('z',b[-1]) if b else z-28
             b=g('throw_strength',j-1); b=1 if b is None or b>.75 else .5 if b>.25 else 0
-            out.append((('jump' if air else 'crouch' if (g('duck') or 0)>.5 else 'still' if v<5 else 'move',b),np.array([g('x'),g('y'),z,*ev[0]],float),(n,t['round']),(g('yaw'),g('pitch'))))
+            x,y,yaw,pitch=g('x'),g('y'),g('yaw'),g('pitch')
+            # A jump throw takes place and aim from 0.1 s after the jump, not from when it leaves the hand: players look elsewhere by then
+            when=[w for w in (s.get('stash_grenade_parameter_when') if isinstance(s.get('stash_grenade_parameter_when'),list) else [s.get('stash_grenade_parameter_when')]) if w]
+            if air and when and offset is not None:
+                w=float(np.float32(when[-1]))*64-offset;n=int(np.ceil(w-.001))
+                if 0<=t['start']-w<12.8 and n-1 in s['tick'] and n in s['tick']:
+                    p,q=s['tick'].index(n-1),s['tick'].index(n);f=w-(n-1)
+                    x,y=(g(k,p)*(1-f)+g(k,q)*f for k in 'xy');yaw,pitch=g('yaw',p),g('pitch',p)
+            out.append((('jump' if air else 'crouch' if (g('duck') or 0)>.5 else 'still' if v<5 else 'move',b),np.array([x,y,z,*ev[0]],float),(demo,t['round']),(yaw,pitch)))
     return out
 
 def known(throws):
