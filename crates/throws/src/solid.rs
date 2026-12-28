@@ -60,6 +60,8 @@ pub struct Hit {
     /// What was hit: the tag the solid was added with.
     pub tag: u16,
     pub solid: u32,
+    /// Whether it breaks instead of stopping what hits it.
+    pub breaks: bool,
 }
 
 /// Collects solids for a [`Tree`].
@@ -68,11 +70,13 @@ pub struct Builder {
     solids: Vec<Convex>,
     bounds: Vec<Bounds>,
     planes: Vec<[f32; 4]>,
+    /// The tags of what breaks when it is hit.
+    pub breaks: Vec<u16>,
 }
 
 impl Builder {
     pub fn new(half: Half) -> Self {
-        Self { half, solids: Vec::new(), bounds: Vec::new(), planes: Vec::new() }
+        Self { half, solids: Vec::new(), bounds: Vec::new(), planes: Vec::new(), breaks: Vec::new() }
     }
 
     /// Adds a convex solid by its corners, the outward normals of its faces,
@@ -154,7 +158,7 @@ impl Builder {
             planes.extend_from_slice(&self.planes[from..from + usize::from(s.count)]);
             solids.push(s);
         }
-        Tree { nodes, solids, planes }
+        Tree { nodes, solids, planes, breaks: self.breaks }
     }
 }
 
@@ -227,6 +231,7 @@ pub struct Tree {
     nodes: Vec<Node>,
     solids: Vec<Convex>,
     planes: Vec<[f32; 4]>,
+    breaks: Vec<u16>,
 }
 
 impl Tree {
@@ -267,7 +272,7 @@ impl Tree {
                         if let Some((t, normal)) = self.meet(solid, from, by)
                             && hit.is_none_or(|h| t < h.at)
                         {
-                            hit = Some(Hit { at: t, normal, tag: solid.tag, solid: i });
+                            hit = Some(Hit { at: t, normal, tag: solid.tag, solid: i, breaks: false });
                             limit = t as f32 + 1e-6;
                         }
                     }
@@ -289,7 +294,7 @@ impl Tree {
                 };
             }
         }
-        hit
+        hit.map(|h| Hit { breaks: self.breaks.contains(&h.tag), ..h })
     }
 
     /// The box around everything, as its lowest and highest corner.
@@ -436,10 +441,10 @@ fn enter(b: &Bounds, start: [f32; 3], inverse: [f32; 3], limit: f32) -> Option<f
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn cube(b: &mut Builder, min: Vec3, max: Vec3, tag: u16) {
+    pub(crate) fn cube(b: &mut Builder, min: Vec3, max: Vec3, tag: u16) {
         let corner = |i: usize| std::array::from_fn(|a| if i >> a & 1 == 1 { max[a] } else { min[a] });
         let corners: Vec<Vec3> = (0..8).map(corner).collect();
         let normals: Vec<Vec3> = (0..6).map(|i| std::array::from_fn(|a| if a == i / 2 { 1.0 - 2.0 * (i % 2) as f64 } else { 0.0 })).collect();

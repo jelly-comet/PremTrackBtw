@@ -8,7 +8,7 @@ Written on 28 December 2026, before any sealed throw was simulated. Only the exa
 - **Who counts:** every smoke that came to rest and whose thrower's commands are in the demo. A smoke that a fire set off never came to rest: reported apart. Smokes that touched a player count. Grenades that a dying player dropped are not throws (no throw time, or one that never came): counted apart, decided on 28 December 2026 before any sealed throw was simulated. Smokes left out for missing data are counted in the report.
 - **What the simulation may know of the world:** doors, breakables, players and fires as they were at the time.
 - **Pass, for each map alone:** 95% within 20 units. The table also gives the 95% range from drawing whole matches again 4,000 times, the share within 5 units, the median, the result for matches on the map's current version, and the result without knowing players and fires.
-- **Apart:** flashes and HE (place of going off, 20 units), molotovs and incendiaries (first place on the ground or in the air, 20 units).
+- **Apart:** flashes and HE (place of going off, 20 units), molotovs and incendiaries (where the bottle bursts, on the ground or in the air, 20 units; not where the game then puts the fire, up to 35 units away).
 - **Cache** is the map nothing is tuned on.
 
 ## Discovery

@@ -32,6 +32,24 @@ pub struct Part {
     pub starts_off: bool,
     pub spawnflags: i64,
     pub entity: Option<u32>,
+    /// Where the entity is placed, and its pitch, yaw and roll.
+    pub at: Vec3,
+    pub angles: Vec3,
+    /// Whether it breaks when a grenade hits it.
+    pub breaks: bool,
+}
+
+/// Whether an entity is there in a fresh round, with its doors closed and its
+/// windows whole. Which kinds a grenade meets was measured in demos; it flies
+/// through loose props, for example.
+pub fn there(part: &Part) -> bool {
+    match part.class.as_str() {
+        "" | "func_breakable" | "prop_door_rotating" => true,
+        // Solidity 1 is never solid, a prop's 0 isn't either.
+        "func_brush" => !part.starts_off && part.solid != Some(1),
+        "prop_dynamic" | "prop_dynamic_override" => !part.starts_off && part.solid != Some(0),
+        _ => false,
+    }
 }
 
 /// A map's shapes, to build a [`Tree`] of some of them.
@@ -39,6 +57,19 @@ pub struct Shapes {
     pub parts: Vec<Part>,
     hulls: Vec<(u16, Hull)>,
     triangles: Vec<(u16, [Vec3; 3])>,
+    /// For each door by its entity: its part, and its shapes as if it stood at
+    /// the map's origin without a turn, first whole and then ever more damaged.
+    doors: HashMap<u32, (u16, Vec<Vec<Hull>>)>,
+}
+
+/// A door that may be open or damaged.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Door {
+    pub entity: u32,
+    pub at: Vec3,
+    pub angles: Vec3,
+    /// How often it was damaged so much that its shape changed.
+    pub damage: usize,
 }
 
 struct Hull {
@@ -72,6 +103,11 @@ impl Place {
         let p: Vec3 = std::array::from_fn(|i| p[i] * self.scale[i]);
         std::array::from_fn(|i| crate::dot(self.rows[i], p) + self.origin[i])
     }
+
+    /// A direction in place of a point.
+    fn turn(&self, v: Vec3) -> Vec3 {
+        self.rows.map(|r| crate::dot(r, v))
+    }
 }
 
 fn floats(b: &[u8]) -> Vec<f64> {
@@ -82,9 +118,30 @@ fn points(b: &[u8]) -> Vec<Vec3> {
     floats(b).chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect()
 }
 
-/// The physics block of a compiled model, if it has one.
-fn physics(file: &[u8]) -> Result<Option<Value>> {
-    blocks(file)?.into_iter().find(|(name, _)| name == "PHYS").map(|(_, b)| kv3::parse(b)).transpose()
+/// A compiled model's block of that name, if it has one.
+fn block(file: &[u8], name: &str) -> Result<Option<Value>> {
+    blocks(file)?.into_iter().find(|(n, _)| n == name).map(|(_, b)| kv3::parse(b)).transpose()
+}
+
+/// A model's collision shapes, and what becomes of it when it is damaged.
+struct Model {
+    shape: Value,
+    /// Whether it has pieces to break into.
+    breaks: bool,
+    /// The models a door turns into, one after the other.
+    damaged: Vec<String>,
+}
+
+impl Model {
+    fn read(file: &[u8]) -> Result<Option<Self>> {
+        let Some(shape) = block(file, "PHYS")? else { return Ok(None) };
+        let data = block(file, "DATA")?;
+        let words = data.as_ref().and_then(|d| d.at("m_modelInfo/m_keyValueText")?.text()).unwrap_or_default();
+        // Such as: damage2 = "props/door_dm02"
+        let damage = |i: usize| Some(words.split_once(&format!("damage{i} = \""))?.1.split_once('"')?.0);
+        let damaged = (1..).map_while(damage).map(|name| format!("models/{name}.vmdl")).collect();
+        Ok(Some(Self { shape, breaks: words.contains("break_list"), damaged }))
+    }
 }
 
 impl Shapes {
@@ -92,10 +149,15 @@ impl Shapes {
     pub fn load(csgo: &Path, map: &str) -> Result<Self> {
         let own = Vpk::open(&csgo.join(format!("maps/{map}.vpk")))?;
         let game = Vpk::open(&csgo.join("pak01_dir.vpk"))?;
-        let mut out = Self { parts: Vec::new(), hulls: Vec::new(), triangles: Vec::new() };
-        let world = physics(&own.read(&format!("maps/{map}/world_physics.vmdl_c"))?)?.context("the map has no collision shapes")?;
+        let mut out = Self { parts: Vec::new(), hulls: Vec::new(), triangles: Vec::new(), doors: HashMap::new() };
+        let world = block(&own.read(&format!("maps/{map}/world_physics.vmdl_c"))?, "PHYS")?.context("the map has no collision shapes")?;
         out.add(&world, &Place::MAP, &Part::default())?;
-        let mut models: HashMap<String, Option<Value>> = HashMap::new();
+        let find = |model: &str| -> Result<Option<Model>> {
+            let name = format!("{model}_c");
+            let Some(from) = [&own, &game].into_iter().find(|v| v.contains(&name)) else { return Ok(None) };
+            Model::read(&from.read(&name)?).with_context(|| format!("reading {name}"))
+        };
+        let mut models: HashMap<String, Option<Model>> = HashMap::new();
         let mut lumps: Vec<&str> = own.names().filter(|n| n.ends_with(".vents_c")).collect();
         lumps.sort_unstable();
         let mut number = 0;
@@ -113,12 +175,9 @@ impl Shapes {
                     continue;
                 }
                 if !models.contains_key(&model) {
-                    let name = format!("{model}_c");
-                    let file = if own.contains(&name) { own.read(&name)? } else if game.contains(&name) { game.read(&name)? } else { Vec::new() };
-                    let shape = if file.is_empty() { None } else { physics(&file).with_context(|| format!("reading {name}"))? };
-                    models.insert(model.clone(), shape);
+                    models.insert(model.clone(), find(&model)?);
                 }
-                let Some(shape) = &models[&model] else { continue };
+                let Some(known) = &models[&model] else { continue };
                 let vector = |key: &str, or: f64| v.get(key).and_then(Value::vector).unwrap_or([or; 3]);
                 let number_of = |key: &str| v.get(key).and_then(Value::number);
                 let part = Part {
@@ -127,12 +186,24 @@ impl Shapes {
                     starts_off: number_of("StartDisabled").is_some_and(|n| n != 0.0),
                     spawnflags: number_of("spawnflags").unwrap_or(0.0) as i64,
                     entity: Some(number),
+                    at: vector("origin", 0.0),
+                    angles: vector("angles", 0.0),
+                    breaks: class == "func_breakable" || class.starts_with("prop_dynamic") && known.breaks,
                     class,
                     model: model.clone(),
                     ..Part::default()
                 };
-                let place = Place::new(vector("angles", 0.0), vector("scales", 1.0), vector("origin", 0.0));
-                out.add(shape, &place, &part).with_context(|| format!("placing {model}"))?;
+                let place = Place::new(part.angles, vector("scales", 1.0), part.at);
+                out.add(&known.shape, &place, &part).with_context(|| format!("placing {model}"))?;
+                if part.class == "prop_door_rotating" {
+                    let still = Place::new([0.0; 3], vector("scales", 1.0), [0.0; 3]);
+                    let tag = u16::try_from(out.parts.len() - 1)?;
+                    let mut shapes = vec![hulls(&known.shape, &still)?];
+                    for damaged in &known.damaged {
+                        shapes.push(find(damaged)?.map_or(Ok(Vec::new()), |m| hulls(&m.shape, &still))?);
+                    }
+                    out.doors.insert(number, (tag, shapes));
+                }
             }
         }
         ensure!(!out.triangles.is_empty() || !out.hulls.is_empty(), "{map} has no shapes");
@@ -169,7 +240,7 @@ impl Shapes {
         for shape in physics.get("m_parts").map_or(&[][..], Value::list) {
             for h in shape.at("m_rnShape/m_hulls").map_or(&[][..], Value::list) {
                 let tag = part(h, None)?;
-                self.hulls.push((tag, hull(h.get("m_Hull").context("a hull has no shape")?, place)?));
+                self.hulls.push((tag, hull(h, place)?));
             }
             for m in shape.at("m_rnShape/m_meshes").map_or(&[][..], Value::list) {
                 let mesh = m.get("m_Mesh").context("a mesh has no shape")?;
@@ -200,6 +271,27 @@ impl Shapes {
         for (tag, t) in self.triangles.iter().filter(|(t, _)| keep[usize::from(*t)]) {
             b.triangle(*t, *tag);
         }
+        b.breaks = self.breaking();
+        b.build()
+    }
+
+    /// The tags of the parts that break.
+    fn breaking(&self) -> Vec<u16> {
+        (0..).zip(&self.parts).filter(|(_, p)| p.breaks).map(|(tag, _)| tag).collect()
+    }
+
+    /// The shapes of doors, wherever they are by now.
+    pub fn moved(&self, half: Half, doors: &[Door]) -> Tree {
+        let mut b = Builder::new(half);
+        for d in doors {
+            let Some((tag, shapes)) = self.doors.get(&d.entity) else { continue };
+            let place = Place::new(d.angles, [1.0; 3], d.at);
+            for h in &shapes[d.damage.min(shapes.len() - 1)] {
+                let corners: Vec<Vec3> = h.corners.iter().map(|c| place.point(*c)).collect();
+                let normals: Vec<Vec3> = h.normals.iter().map(|n| place.turn(*n)).collect();
+                b.convex(&corners, &normals, &h.edges, *tag);
+            }
+        }
         b.build()
     }
 
@@ -224,8 +316,15 @@ impl Shapes {
     }
 }
 
+/// Every hull of a model's physics block.
+fn hulls(physics: &Value, place: &Place) -> Result<Vec<Hull>> {
+    let shapes = physics.get("m_parts").map_or(&[][..], Value::list).iter();
+    shapes.flat_map(|s| s.at("m_rnShape/m_hulls").map_or(&[][..], Value::list)).map(|h| hull(h, place)).collect()
+}
+
 /// A hull as the game stores it: half-edges of next, twin, origin and face.
 fn hull(h: &Value, place: &Place) -> Result<Hull> {
+    let h = h.get("m_Hull").context("a hull has no shape")?;
     let blob = |key: &str| h.get(key).and_then(Value::blob);
     // Older models keep the corners themselves where newer ones keep their edges.
     let corners = blob("m_VertexPositions").or_else(|| blob("m_Vertices")).context("a hull has no corners")?;
@@ -263,4 +362,43 @@ fn hull(h: &Value, place: &Place) -> Result<Hull> {
         normals.push(if outward { n } else { n.map(|x| -x) });
     }
     Ok(Hull { corners, normals, edges })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fresh_round_has_its_doors_and_glass_but_no_loose_props() {
+        let part = |class: &str| Part { class: class.into(), ..Part::default() };
+        for class in ["", "func_breakable", "prop_door_rotating", "func_brush", "prop_dynamic"] {
+            assert!(there(&part(class)), "{class}");
+        }
+        for class in ["prop_physics_multiplayer", "func_clip_vphysics", "func_button", CALLOUT] {
+            assert!(!there(&part(class)), "{class}");
+        }
+        assert!(!there(&Part { solid: Some(1), ..part("func_brush") }) && there(&Part { solid: Some(2), ..part("func_brush") }));
+        assert!(!there(&Part { solid: Some(0), ..part("prop_dynamic") }) && there(&Part { solid: Some(6), ..part("prop_dynamic") }));
+        assert!(!there(&Part { starts_off: true, ..part("func_brush") }));
+    }
+
+    #[test]
+    fn a_door_is_where_it_was_opened_to_and_loses_its_shape() {
+        let slab = |wide: f64| {
+            let corner = |i: usize| [if i & 1 == 1 { wide } else { 0.0 }, if i & 2 == 2 { 2.0 } else { 0.0 }, if i & 4 == 4 { 100.0 } else { 0.0 }];
+            let normals = vec![[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]];
+            let edges = (0..8usize).flat_map(|i| (0..3).filter(move |a| i >> a & 1 == 0).map(move |a| (i, i | 1 << a))).collect();
+            vec![Hull { corners: (0..8).map(corner).collect(), normals, edges }]
+        };
+        let doors = HashMap::from([(7, (0, vec![slab(60.0), slab(20.0)]))]);
+        let shapes = Shapes { parts: vec![Part::default()], hulls: Vec::new(), triangles: Vec::new(), doors };
+        let hits = |angle: f64, damage: usize, from: Vec3, by: Vec3| {
+            let door = Door { entity: 7, at: [100.0, 0.0, 0.0], angles: [0.0, angle, 0.0], damage };
+            shapes.moved([2.0; 3], &[door]).sweep(from, by, |_| true).is_some()
+        };
+        let (across, along) = (([150.0, -20.0, 50.0], [0.0, 40.0, 0.0]), ([80.0, 50.0, 50.0], [40.0, 0.0, 0.0]));
+        assert!(hits(0.0, 0, across.0, across.1) && !hits(0.0, 0, along.0, along.1));
+        assert!(!hits(90.0, 0, across.0, across.1) && hits(90.0, 0, along.0, along.1));
+        assert!(!hits(0.0, 1, across.0, across.1));
+    }
 }

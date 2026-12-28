@@ -3,7 +3,6 @@
 //! makes the search several times faster and ends in the same place.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::Vec3;
@@ -38,13 +37,18 @@ pub fn fly(tree: &Tree, kind: Kind, start: State) -> Landing {
             pass(&mut s, n);
             tick += n as u32;
         } else {
-            let mut burst = false;
-            flight::step(tree, &mut s, |_| true, |hit, _, _| {
+            let mut burst = None;
+            flight::step(tree, &mut s, |_| true, |hit, before, _| {
                 bounces += 1;
-                burst |= hit.normal[2] >= flight::FIRE_GROUND;
+                if hit.normal[2] >= flight::FIRE_GROUND {
+                    burst = burst.or(Some(before.at));
+                }
             });
             tick += 1;
-            if s.speed == [0.0; 3] && kind == Kind::Smoke || burst && kind == Kind::Fire {
+            if let Some(at) = burst.filter(|_| kind == Kind::Fire) {
+                return Landing { at, ticks: tick, bounces, settled: true };
+            }
+            if s.speed == [0.0; 3] && kind == Kind::Smoke {
                 return Landing { at: s.at, ticks: tick, bounces, settled: true };
             }
         }
@@ -53,6 +57,52 @@ pub fn fly(tree: &Tree, kind: Kind, start: State) -> Landing {
         }
     }
     Landing { at: s.at, ticks: tick, bounces, settled: kind != Kind::Smoke }
+}
+
+/// The kinds of grenade, in the order [`fly_all`] gives their ends.
+pub const KINDS: [Kind; 3] = [Kind::Smoke, Kind::Timed, Kind::Fire];
+
+/// Where each kind of grenade ends that leaves the hand like this. All fly the
+/// same until they go off, so one flight is enough.
+pub fn fly_all(tree: &Tree, start: State) -> [Option<Landing>; 3] {
+    let mut s = start;
+    let (mut tick, mut bounces) = (0, 0);
+    let (mut timed, mut fire) = (None, None);
+    let bottom = tree.bounds().map_or(f64::INFINITY, |(min, _)| f64::from(min[2]) - 100.0);
+    while tick < 64 * 20 {
+        // Not past a moment in which one goes off.
+        let next = [FUSE, FIRE_FUSE, 64 * 20].into_iter().find(|t| *t > tick).unwrap_or(tick + 1);
+        let clear = tree.clear(s.at, s.speed, GRAVITY, 0.01, f64::from((next - tick).min(32)) * TICK);
+        let n = (clear / TICK).floor();
+        let mut burst = None;
+        if n >= 1.0 {
+            pass(&mut s, n);
+            tick += n as u32;
+        } else {
+            flight::step(tree, &mut s, |_| true, |hit, before, _| {
+                bounces += 1;
+                if hit.normal[2] >= flight::FIRE_GROUND {
+                    burst = burst.or(Some(before.at));
+                }
+            });
+            tick += 1;
+        }
+        let here = Landing { at: s.at, ticks: tick, bounces, settled: true };
+        if fire.is_none() && (burst.is_some() || tick >= FIRE_FUSE) {
+            fire = Some(Landing { at: burst.unwrap_or(s.at), ..here });
+        }
+        let rests = s.speed == [0.0; 3];
+        if timed.is_none() && (tick >= FUSE || rests) {
+            timed = Some(Landing { ticks: FUSE, ..here });
+        }
+        if rests {
+            return [Some(here), timed, fire];
+        }
+        if s.at[2] < bottom {
+            break;
+        }
+    }
+    [None, timed, fire]
 }
 
 /// What the player does and how hard they throw.
@@ -80,8 +130,11 @@ pub const WAYS: [Way; 10] = [
 
 /// A map to search.
 pub struct Field<'a> {
-    /// What stops grenades.
+    /// What always stops grenades: without doors, and without windows and other
+    /// things that break.
     pub tree: &'a Tree,
+    /// The same with closed doors and whole windows.
+    pub fresh: &'a Tree,
     pub body: &'a Body,
 }
 
@@ -129,6 +182,8 @@ pub struct Found {
     pub at: [f32; 3],
     pub ticks: u16,
     pub bounces: u8,
+    /// Whether it lands the same with doors closed and windows whole.
+    pub free: bool,
     /// How far it lands off, in units, if the aim is a quarter of a degree off:
     /// the worst of four directions.
     pub loose: f32,
@@ -162,18 +217,19 @@ fn cost(hold: Hold, loose: f64, landing: &Landing) -> f64 {
 }
 
 /// Tries every way from every spot, and keeps for each zone of standing spots,
-/// way and landing place the best throw. `wanted` says which
-/// landings are of use. Runs on `threads` threads; `told` hears how many zones
-/// of how many are done.
+/// way and landing place the best throw of each kind. `wanted` says which
+/// landings are of use. Runs on `threads` threads. `found` gets the throws of a
+/// kind (its place in [`KINDS`]), a zone at a time, and `told` how many zones of
+/// how many are done.
 pub fn find(
     field: &Field,
-    kind: Kind,
     spots: &[Spot],
     ways: &[Way],
     wanted: impl Fn(Vec3) -> bool + Sync,
     threads: usize,
+    found: impl Fn(usize, &[Found]) + Sync,
     told: impl Fn(usize, usize) + Sync,
-) -> Vec<Found> {
+) {
     let cell = |x: f64, width: f64| (x / width).floor() as i32;
     let mut zones: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
     for (i, s) in spots.iter().enumerate() {
@@ -182,92 +238,110 @@ pub fn find(
     let mut zones: Vec<_> = zones.into_iter().collect();
     zones.sort_unstable();
     let rows = rows();
-    let (next, done, out) = (AtomicUsize::new(0), AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
-                let mut grid: Vec<Vec<Option<Landing>>> = rows.iter().map(|(_, n)| vec![None; *n]).collect();
+                let mut grid: Vec<Vec<[Option<Landing>; 3]>> = rows.iter().map(|(_, n)| vec![[None; 3]; *n]).collect();
                 while let Some((_, zone)) = zones.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let mut found = Vec::new();
+                    let mut out: [Vec<Found>; 3] = Default::default();
                     for (w, way) in ways.iter().enumerate() {
-                        let mut best: HashMap<[i32; 3], (f64, Found)> = HashMap::new();
+                        let mut best: [HashMap<[i32; 3], (f64, Found)>; 3] = Default::default();
                         for &spot in zone {
-                            let stand = &spots[spot as usize];
-                            // Where each direction leads, looked up only once.
-                            let (far, _) = way.technique.walks();
-                            let ends: Vec<Option<Vec3>> = (0..if far > 0.0 { WAYS_ROUND } else { 0 })
-                                .map(|i| field.body.run(stand.at, i as f64 * 360.0 / WAYS_ROUND as f64, far))
-                                .collect();
-                            let land = |yaw: f64, pitch: f64| {
-                                let mut from = stand.at;
-                                if far > 0.0 {
-                                    from[2] = ends[(yaw / 360.0 * WAYS_ROUND as f64).round() as usize % WAYS_ROUND]?[2];
-                                }
-                                let l = fly(field.tree, kind, field.leave(stand, from, *way, yaw, pitch)?);
-                                l.settled.then_some(l)
-                            };
-                            for (row, (pitch, n)) in grid.iter_mut().zip(&rows) {
-                                for (i, place) in row.iter_mut().enumerate() {
-                                    *place = land(360.0 * i as f64 / *n as f64, *pitch);
-                                }
-                            }
-                            for (r, (pitch, n)) in rows.iter().enumerate() {
-                                for i in 0..*n {
-                                    let Some(l) = grid[r][i].filter(|l| wanted(l.at)) else { continue };
-                                    // The aims around it, on its row and the two next to it.
-                                    let beside = |row: usize| {
-                                        let m = rows[row].1;
-                                        grid[row][((i as f64 / *n as f64 * m as f64).round() as usize) % m]
-                                    };
-                                    let around = [
-                                        grid[r][(i + 1) % n],
-                                        grid[r][(i + n - 1) % n],
-                                        r.checked_sub(1).and_then(beside),
-                                        (r + 1 < rows.len()).then(|| beside(r + 1)).flatten(),
-                                    ];
-                                    let mut off = around.map(|a| a.map_or(200.0, |a| away(a.at, l.at)));
-                                    off.sort_unstable_by(f64::total_cmp);
-                                    // As far as it would be for a nudge, going by the middle two.
-                                    let loose = (off[1] + off[2]) / 2.0 * NUDGE / APART;
-                                    let cost = cost(stand.hold, loose, &l);
-                                    let place = l.at.map(|x| cell(x, PLACE));
-                                    if best.get(&place).is_some_and(|b| b.0 <= cost) {
-                                        continue;
+                            try_all(field, &spots[spot as usize], *way, &rows, &mut grid);
+                            for (kind, best) in best.iter_mut().enumerate() {
+                                choose(&grid, &rows, kind, |yaw, pitch, l, loose| {
+                                    if !wanted(l.at) {
+                                        return;
                                     }
-                                    let yaw = 360.0 * i as f64 / *n as f64;
-                                    best.insert(
-                                        place,
-                                        (
-                                            cost,
-                                            Found {
-                                                spot,
-                                                way: w as u8,
-                                                yaw: yaw as f32,
-                                                pitch: *pitch as f32,
-                                                at: l.at.map(|x| x as f32),
-                                                ticks: l.ticks as u16,
-                                                bounces: l.bounces.min(255) as u8,
-                                                loose: 0.0,
-                                            },
-                                        ),
-                                    );
-                                }
+                                    let cost = cost(spots[spot as usize].hold, loose, l);
+                                    let place = l.at.map(|x| cell(x, PLACE));
+                                    if best.get(&place).is_none_or(|b| b.0 > cost) {
+                                        let f = Found {
+                                            spot,
+                                            way: w as u8,
+                                            yaw: yaw as f32,
+                                            pitch: pitch as f32,
+                                            at: l.at.map(|x| x as f32),
+                                            ticks: l.ticks as u16,
+                                            bounces: l.bounces.min(255) as u8,
+                                            free: true,
+                                            loose: 0.0,
+                                        };
+                                        best.insert(place, (cost, f));
+                                    }
+                                });
                             }
                         }
-                        for (_, mut f) in best.into_values() {
-                            f.loose = loose(field, kind, *way, &spots[f.spot as usize], &f);
-                            found.push(f);
+                        for (kind, best) in best.into_iter().enumerate() {
+                            out[kind].extend(best.into_values().map(|(_, f)| Found {
+                                free: is_free(field, KINDS[kind], *way, &spots[f.spot as usize], &f),
+                                loose: loose(field, KINDS[kind], *way, &spots[f.spot as usize], &f),
+                                ..f
+                            }));
                         }
                     }
-                    out.lock().unwrap().append(&mut found);
+                    for (kind, list) in out.iter_mut().enumerate() {
+                        list.sort_unstable_by(|a, b| (a.spot, a.way).cmp(&(b.spot, b.way)).then(a.yaw.total_cmp(&b.yaw)).then(a.pitch.total_cmp(&b.pitch)));
+                        found(kind, list);
+                    }
                     told(done.fetch_add(1, Ordering::Relaxed) + 1, zones.len());
                 }
             });
         }
     });
-    let mut out = out.into_inner().unwrap();
-    out.sort_unstable_by_key(|f| (f.spot, f.way, (f.yaw * 1000.0) as i32, (f.pitch * 1000.0) as i32));
-    out
+}
+
+/// Throws in every direction from a spot, and writes down where it ends.
+fn try_all(field: &Field, spot: &Spot, way: Way, rows: &[(f64, usize)], grid: &mut [Vec<[Option<Landing>; 3]>]) {
+    // Where each direction leads, looked up only once.
+    let (far, _) = way.technique.walks();
+    let ends: Vec<Option<Vec3>> = (0..if far > 0.0 { WAYS_ROUND } else { 0 })
+        .map(|i| field.body.run(spot.at, i as f64 * 360.0 / WAYS_ROUND as f64, far))
+        .collect();
+    for (row, (pitch, n)) in grid.iter_mut().zip(rows) {
+        for (i, ends_at) in row.iter_mut().enumerate() {
+            let yaw = 360.0 * i as f64 / *n as f64;
+            let mut from = Some(spot.at);
+            if far > 0.0 {
+                let end = ends[(yaw / 360.0 * WAYS_ROUND as f64).round() as usize % WAYS_ROUND];
+                from = end.map(|e| [spot.at[0], spot.at[1], e[2]]);
+            }
+            let start = from.and_then(|from| field.leave(spot, from, way, yaw, *pitch));
+            *ends_at = start.map_or([None; 3], |s| fly_all(field.tree, s));
+        }
+    }
+}
+
+/// Goes through the ends of one kind, each with its aim and about how far off
+/// it lands for a nudge, going by the aims around it.
+fn choose(grid: &[Vec<[Option<Landing>; 3]>], rows: &[(f64, usize)], kind: usize, mut take: impl FnMut(f64, f64, &Landing, f64)) {
+    for (r, (pitch, n)) in rows.iter().enumerate() {
+        for i in 0..*n {
+            let Some(l) = &grid[r][i][kind] else { continue };
+            // On its row and the two next to it.
+            let beside = |row: usize| {
+                let m = rows[row].1;
+                grid[row][((i as f64 / *n as f64 * m as f64).round() as usize) % m][kind]
+            };
+            let around = [
+                grid[r][(i + 1) % n][kind],
+                grid[r][(i + n - 1) % n][kind],
+                r.checked_sub(1).and_then(beside),
+                (r + 1 < rows.len()).then(|| beside(r + 1)).flatten(),
+            ];
+            let mut off = around.map(|a| a.map_or(200.0, |a| away(a.at, l.at)));
+            off.sort_unstable_by(f64::total_cmp);
+            // The middle two: one odd neighbour doesn't count.
+            take(360.0 * i as f64 / *n as f64, *pitch, l, (off[1] + off[2]) / 2.0 * NUDGE / APART);
+        }
+    }
+}
+
+/// Whether no door or window is in a throw's way.
+fn is_free(field: &Field, kind: Kind, way: Way, spot: &Spot, f: &Found) -> bool {
+    let start = field.release(spot, way, f.yaw.into(), f.pitch.into());
+    start.is_some_and(|s| away(fly(field.fresh, kind, s).at, f.at.map(f64::from)) < 1.0)
 }
 
 /// How far off a throw lands if the aim is a little off.

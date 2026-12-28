@@ -1,30 +1,28 @@
-//! Searches a map for throws: `find CSGO_FOLDER MAP KIND THREADS OUT`. Writes
-//! the standing spots as OUT.spots (x y z hold, as f32) and the throws as OUT:
+//! Searches a map for throws: `find CSGO_FOLDER MAP THREADS OUT`. Writes
+//! the standing spots as OUT.spots (x y z hold, as f32) and the throws as
+//! OUT-smoke.bin, OUT-flash.bin and OUT-fire.bin:
 //! spot u32, yaw f32, x y z i16, ticks u16, pitch i16 in tenths, loose u16 in
-//! tenths, way u8, bounces u8, 20 bytes each, little endian.
+//! tenths, way u8 (its highest bit if a door or window is in
+//! the way), bounces u8, 20 bytes each, little endian.
 use std::collections::HashMap;
 use std::io::Write;
+use std::sync::Mutex;
 
 use anyhow::{Result, bail};
 use cs2_throws::Vec3;
-use cs2_throws::flight::{self, Kind};
-use cs2_throws::search::{self, Field, WAYS};
+use cs2_throws::flight;
+use cs2_throws::search::{self, Field, Found, WAYS};
 use cs2_throws::spots::{self, Body, Hold};
-use cs2_throws::world::Shapes;
+use cs2_throws::world::{Shapes, there};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [csgo, map, kind, threads, out] = &args[..] else { bail!("find CSGO_FOLDER MAP KIND THREADS OUT") };
-    let kind = match kind.as_str() {
-        "smoke" => Kind::Smoke,
-        "flash" => Kind::Timed,
-        "fire" => Kind::Fire,
-        _ => bail!("no such grenade: {kind}"),
-    };
+    let [csgo, map, threads, out] = &args[..] else { bail!("find CSGO_FOLDER MAP THREADS OUT") };
     let start = std::time::Instant::now();
     let shapes = Shapes::load(csgo.as_ref(), map)?;
-    let tree = shapes.tree(flight::HALF, |p| p.entity.is_none() && flight::stops(p));
-    let body = Body::new(&shapes, |p| p.entity.is_none());
+    let fresh = shapes.tree(flight::HALF, |p| there(p) && flight::stops(p));
+    let tree = shapes.tree(flight::HALF, |p| there(p) && !p.breaks && p.class != "prop_door_rotating" && flight::stops(p));
+    let body = Body::new(&shapes, |p| there(p) && !p.breaks && p.class != "prop_door_rotating");
     let all = spots::find(&spots::nav(csgo.as_ref(), map)?, &body);
     let spots = spots::thin(&all, 28.0);
     println!("{map}: {} places to stand, {} looked at, {:?}", all.len(), spots.len(), start.elapsed());
@@ -43,30 +41,40 @@ fn main() -> Result<()> {
             (at[0] - s[0]).hypot(at[1] - s[1]) < 128.0 && (-100.0..200.0).contains(&up)
         })
     };
-    let start = std::time::Instant::now();
-    let found = search::find(&Field { tree: &tree, body: &body }, kind, &spots, &WAYS, wanted, threads.parse()?, |done, all| {
-        if done % (all / 10).max(1) == 0 {
-            println!("{done} of {all} zones, {:?}", start.elapsed());
-        }
-    });
-    println!("{} throws, {:?}", found.len(), start.elapsed());
     let mut places = std::io::BufWriter::new(std::fs::File::create(format!("{out}.spots"))?);
     for s in &spots {
         for v in [s.at[0], s.at[1], s.at[2], f64::from(s.hold as u8)] {
             places.write_all(&(v as f32).to_le_bytes())?;
         }
     }
-    let mut out = std::io::BufWriter::new(std::fs::File::create(out)?);
-    for f in found {
-        out.write_all(&f.spot.to_le_bytes())?;
-        out.write_all(&f.yaw.to_le_bytes())?;
-        for v in f.at {
-            out.write_all(&(v.round() as i16).to_le_bytes())?;
+    places.flush()?;
+    let files = ["smoke", "flash", "fire"].map(|kind| std::fs::File::create(format!("{out}-{kind}.bin")).map(|f| Mutex::new((f, 0))));
+    let files: Vec<_> = files.into_iter().collect::<Result<_, _>>()?;
+    let start = std::time::Instant::now();
+    let told = |done: usize, all: usize| {
+        if done % (all / 10).max(1) == 0 {
+            println!("{done} of {all} zones, {:?}", start.elapsed());
         }
-        out.write_all(&f.ticks.to_le_bytes())?;
-        out.write_all(&((f.pitch * 10.0).round() as i16).to_le_bytes())?;
-        out.write_all(&((f.loose * 10.0).round() as u16).to_le_bytes())?;
-        out.write_all(&[f.way, f.bounces])?;
+    };
+    let found = |kind: usize, list: &[Found]| {
+        let mut bytes = Vec::with_capacity(list.len() * 20);
+        for f in list {
+            bytes.extend(f.spot.to_le_bytes());
+            bytes.extend(f.yaw.to_le_bytes());
+            f.at.iter().for_each(|v| bytes.extend((v.round() as i16).to_le_bytes()));
+            bytes.extend(f.ticks.to_le_bytes());
+            bytes.extend(((f.pitch * 10.0).round() as i16).to_le_bytes());
+            bytes.extend(((f.loose * 10.0).round() as u16).to_le_bytes());
+            bytes.extend([f.way | u8::from(!f.free) << 7, f.bounces]);
+        }
+        let mut file = files[kind].lock().unwrap();
+        file.0.write_all(&bytes).expect("writing what was found");
+        file.1 += list.len();
+    };
+    search::find(&Field { tree: &tree, fresh: &fresh, body: &body }, &spots, &WAYS, wanted, threads.parse()?, found, told);
+    for (kind, file) in ["smokes", "flashes", "fires"].iter().zip(files) {
+        println!("{} {kind}", file.into_inner().unwrap().1);
     }
+    println!("{:?}", start.elapsed());
     Ok(())
 }

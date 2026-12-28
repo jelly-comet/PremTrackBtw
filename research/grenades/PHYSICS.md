@@ -11,10 +11,8 @@ Every number here was measured in development demos (101 demos, six maps, Decemb
 | Hard ground hits | leaving ground faster than about 310 units/s, with more than half of the speed upright: also times 1.5 less the upright share | 885 hits: 1.502 - 1.002 x share, median error 0.0006. The change lies between 306 and 311 |
 | Rest | leaving ground slower than 20 units/s: stays where it hit | 100% below 19, 0% above 20 |
 | Ground | the normal's upward part over 0.7 | |
-| Corners | one bounce per half tick; what is met on the way out waits for the next half | |
 | First tick | one whole step from `m_vInitialPosition` with `m_vInitialVelocity` | error 0.015 units median |
 | Flash, HE | go off 104 ticks after the release | every one |
-| Molotov | on ground, or in the air after 129 ticks (being checked) | |
 
 What stops it is what its own mask says (`m_nInteractsWith`): solid shapes, `window`, `passbullets` and `csgo_grenadeclip`; not `sky`, `playerclip` or `npcclip`. Shapes that exclude `csgo_thrown_grenade` let it through.
 
@@ -143,3 +141,69 @@ At most 16 flames, about 37 units apart, within 150 units of a molotov and 110 o
 - Drift: the older the smoke, the less exact (AUC on kills 0.98 in the first 2 s, 0.91 at the end). Of the kills through smoke, 8% pass more than 200 units from the rest place and 3% more than 240.
 - Growing (first half second) and thinning out (from 19 s) only as limits. Doors, and glass and props broken in the round.
 - Several smokes together: each line is asked of each smoke alone.
+
+## What a grenade meets on its way
+
+Measured 28 December 2026 on two thirds of the 101 development demos (18,000 flights) and checked once on the other third (by file hash, 10,672 flights). In code: `flight.rs` (rules), `world.rs` (what is there), `replay.rs` (what was there in a demo). All of it is checked by `examples/landing.rs` (whole flights) and `examples/ticks.rs` (each tick on its own).
+
+| Rule | Value | How it was measured |
+| --- | --- | --- |
+| When a surface is hit | as soon as a half tick would end within 0.025 of it. The grenade still stops 1/32 before it | between 0.022 and 0.027; ticks that don't fit: 206 without it, 119 with it |
+| Second surface in the same half tick, off the ground | waits there for the next half | |
+| ... off a wall | with more than half of what is left of its way to go: that rest is mirrored at full length, the speed isn't. Otherwise it waits | 137 clear cases, about 2 don't fit |
+| Glass and props that break | speed times 0.4, same direction, waits for the next half tick, the thing is gone. Not counted as a bounce | all seen cases |
+| Players | only enemies of the thrower, and only the first one hit. Counts when the grenade's middle is within 3 units of the player's box (32 wide, 72 tall, 54 when all the way ducked). Speed times 0.3, mirrored along the line from the middle of the player. Not counted as a bounce | 2.8 and 3.2 fit worse; the grenade at the end of the last tick, the player on the next one |
+| Bottle that hit a player | has no fuse any more, only ground sets it off | 27 of 27; all others burst after exactly 129 ticks, breaking glass changes nothing |
+| Bottle on the ground | bursts where it hits, on ground less steep than 30 degrees | 0.02 units off in the middle |
+| Smoke in a fire | on a bounce off the map: the rest of the half tick is flown, then the first burning flame (in the game's order) counts whose line from the flame to 40 above it is within 70 units, if nothing is between the smoke and the point 40 above the flame. The smoke moves towards that flame until something stops it, flies one more half tick through everything and goes off | 91 to 98% of these smokes within 20 units, against 11% without |
+
+No sign of dead bodies, chickens or team-mates: nothing is left in 28,000 flights that is slowed to 0.3 without an enemy there. Ladders and water were not looked at apart; no leftover pointed to them.
+
+### Where the fire is
+The fire's own place is usually right where the bottle burst. Near walls it is put into free space (up to 36 units sideways, up to 15 up), which looks random. After 129 ticks in the air there is a fire only if ground is within 128 units below. A smoke usually prevents the fire: of 93 bottles that burst on ground without one, 41 had a smoke within 130 units, of 2,973 with one only 3. Why the other 52 made no fire was not found. **So the exam has to compare the burst** (the last of the path, flown on to the ground; after 129 ticks the last of the path itself), not the fire's place: of 2,126 fires 18.5% start more than 20 units from the burst and 36% more than 5 (those after 129 ticks in the air are straight below it).
+
+### Which entities of the map count
+| Entity | |
+| --- | --- |
+| `func_brush` | solid, unless `StartDisabled` or `Solidity` 1 |
+| `prop_dynamic` | solid, unless `StartDisabled` or `solid` 0. Breaks if its model has a `break_list` |
+| `func_breakable` | breaks |
+| `prop_door_rotating` | solid at its angle. A shot door turns into the models `damage1` to `damage4` named in its own, which have holes |
+| `prop_physics*`, `func_clip_vphysics`, `func_button` | grenades fly through |
+
+`world::there` says this for a fresh round, `replay::Moment` for a moment in a demo. For the search: on Nuke the doors are usually open when somebody throws. With all doors shut 14% of the real Nuke smokes miss, with none 2.4%.
+
+### Flights from the recorded release, held-out demos
+Within 20 / within 5 units, in %. "Before" is the bare map; both are compared to the same truth (for bottles the burst). Smokes that landed in a fire count.
+
+| Map | Smokes | before | after | Flash after | HE after | Fire before | after |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Ancient | 229 | 95.2 / 92.6 | 99.1 / 99.1 | 99.6 / 99.6 | 100 / 99.5 | 98.1 / 94.4 | 99.4 / 99.4 |
+| Anubis | 250 | 96.4 / 95.2 | 99.6 / 99.6 | 100 / 100 | 99.1 / 99.1 | 98.9 / 92.0 | 100 / 100 |
+| Dust2 | 844 | 93.4 / 91.9 | 99.3 / 98.9 | 99.7 / 99.7 | 100 / 99.9 | 96.6 / 89.7 | 100 / 100 |
+| Inferno | 451 | 91.4 / 89.8 | 99.6 / 99.1 | 99.8 / 99.8 | 99.8 / 99.3 | 95.4 / 91.9 | 100 / 99.7 |
+| Mirage | 812 | 92.9 / 91.4 | 99.4 / 98.4 | 99.9 / 99.7 | 100 / 99.8 | 99.2 / 95.4 | 100 / 99.5 |
+| Nuke | 260 | 92.7 / 92.3 | 99.6 / 99.6 | 99.6 / 99.6 | 99.3 / 99.3 | 97.4 / 91.0 | 100 / 100 |
+
+These use the players, fires, doors and glass that were there. A suggested throw knows none of them: over all maps 97.6% of the smokes that came to rest are then right with the bare map (Nuke 97.6, Mirage 97.3, Inferno 96.7).
+
+### What is still more than 20 units off: 66 of 28,415
+| | |
+| --- | --- |
+| no single tick is wrong; the 1/32 to which positions are known decides whether an edge is met | 29 |
+| both hit, but another side or edge of the thing | 17 |
+| smoke in a fire: another flame, or a wall's edge between | 10 |
+| both hit the same side, then differ | 4 |
+| ours hits something the real one passes | 4 |
+| the real one hits something ours lacks | 2 |
+
+Builds: newest (10955) 0.1 to 0.8% of flights with a leftover, older ones up to 2.6%, but no place stands out in more than one or two old demos. Places with more than one leftover:
+- Mirage (-1975, -322, -152), a thin post by a wall, all builds, 9 smokes 6 to 11 units off: not explained.
+- Mirage crates and carts at x 244 to 354, y -770 to -500, z -140 to -85, all builds: about 10 flights.
+- Ancient (420 to 485, -400 to -340, 250), one demo of build 10896: 3 flights.
+- Dust2 (-2035, 1770, 80 to 143), builds 10896 and 10924: 3 flights.
+- Inferno (139 to 155, 599, 83), build 10924: 2 flights go through a floor.
+- One smoke on Anubis got wedged under a ceiling and kept 0.45 of its speed without turning round.
+
+### For better dumps
+Players on every tick instead of every 4th, and flames more often: with the usual dumps 91% of the smokes in a fire are right instead of 98%, everything else is the same to 0.2 points.
