@@ -10,6 +10,7 @@ pub mod flight;
 pub mod ground;
 pub mod kv3;
 pub mod release;
+pub mod replay;
 pub mod search;
 pub mod smoke;
 pub mod solid;

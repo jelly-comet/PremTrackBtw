@@ -1,7 +1,9 @@
 //! Like `landing`, but every grenade starts from what its thrower did: where
 //! they were, how they moved, where they looked and which keys they held.
-//! `from_aim CSGO_FOLDER OUT.csv WORLD DUMP...`. The projectile's own fields
-//! are only compared with.
+//! `from_aim CSGO_FOLDER OUT.csv DUMP...`. The projectile's own fields are only
+//! compared with. px, py, pz is where it lands from the aim in the world as it
+//! was, with its doors, windows, players and fires; bx from the aim on the bare
+//! map; qx from the recorded release in the world as it was.
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 
@@ -9,7 +11,8 @@ use anyhow::{Context, Result};
 use cs2_throws::flight::{self, Kind, State};
 use cs2_throws::release::{self, NOTE_KEPT, NOTED, Technique, Thrower};
 use cs2_throws::solid::Tree;
-use cs2_throws::world::{Part, Shapes};
+use cs2_throws::replay::{Fires, Moment, Things, burst, column, vector};
+use cs2_throws::world::{Shapes, there};
 use serde_json::Value;
 
 const JUMP: u64 = 1 << 1;
@@ -19,25 +22,6 @@ const LEFT: u64 = 1 << 9;
 const RIGHT: u64 = 1 << 10;
 const WALK: u64 = 1 << 16;
 const MOVES: u64 = JUMP | 1 << 2 | FORWARD | BACK | LEFT | RIGHT | WALK;
-
-fn vector(v: &Value) -> Option<[f64; 3]> {
-    let a = v.as_array()?;
-    Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?])
-}
-
-fn there(p: &Part, extra: &[&str]) -> bool {
-    let on = |word: &str| extra.contains(&word);
-    match p.class.as_str() {
-        "" => true,
-        "func_brush" => on("brush") && p.solid != Some(1) && (p.solid == Some(2) || !p.starts_off),
-        "prop_dynamic" | "prop_dynamic_override" => on("prop") && p.solid != Some(0) && !p.starts_off,
-        "prop_physics" | "prop_physics_multiplayer" => on("physics"),
-        "func_clip_vphysics" => on("clip"),
-        "prop_door_rotating" => on("door"),
-        "func_breakable" => on("breakable"),
-        _ => false,
-    }
-}
 
 /// A table of a dump, whose columns are lists or, if always the same, one value.
 struct Table<'a>(&'a Value);
@@ -195,11 +179,11 @@ fn line_up(t: &Value, d: &Done, tree: &Tree) -> Option<(Technique, Thrower)> {
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (csgo, out, extra, dumps) = (&args[0], &args[1], args[2].split(',').collect::<Vec<_>>(), &args[3..]);
+    let (csgo, out, dumps) = (&args[0], &args[1], &args[2..]);
     let mut out = std::io::BufWriter::new(std::fs::File::create(out)?);
     writeln!(
         out,
-        "dump,map,build,kind,throw,late,how,strength,place_off,aim_off,speed_off,room,end,rx,ry,rz,px,py,pz,qx,qy,qz,line_up,ticks,line_place_off,line_aim_off,line_speed_off,lx,ly,lz"
+        "dump,map,build,kind,throw,late,how,strength,place_off,aim_off,speed_off,room,end,rx,ry,rz,px,py,pz,bx,by,bz,qx,qy,qz,line_up,ticks,line_place_off,line_aim_off,line_speed_off,lx,ly,lz"
     )?;
     let mut trees = HashMap::new();
     let mut left_out: HashMap<&str, u32> = HashMap::new();
@@ -210,11 +194,16 @@ fn main() -> Result<()> {
         let Some(offset) = head["server_tick_offset"].as_f64() else { continue };
         if !trees.contains_key(&map) {
             let shapes = Shapes::load(csgo.as_ref(), &map)?;
-            trees.insert(map.clone(), shapes.tree(flight::HALF, |p| there(p, &extra) && flight::stops(p)));
+            let bare = shapes.tree(flight::HALF, |p| p.entity.is_none() && flight::stops(p));
+            // Doors are apart, as they may be open.
+            let full = shapes.tree(flight::HALF, |p| there(p) && p.class != "prop_door_rotating" && flight::stops(p));
+            let thin = shapes.tree([0.0; 3], |p| there(p) && flight::stops(p));
+            trees.insert(map.clone(), (shapes, bare, full, thin));
         }
-        let tree = &trees[&map];
-        for (number, line) in lines.enumerate() {
-            let t: Value = serde_json::from_str(&line?)?;
+        let (shapes, tree, full, thin) = &trees[&map];
+        let throws: Vec<Value> = lines.map(|l| Ok(serde_json::from_str(&l?)?)).collect::<Result<_>>()?;
+        let (things, fires) = (Things::new(&head, shapes, thin), Fires::new(&head, &throws));
+        for (number, t) in throws.iter().enumerate() {
             let kind = match t["kind"].as_str() {
                 Some("smoke") => Kind::Smoke,
                 Some("flash" | "he") => Kind::Timed,
@@ -226,11 +215,15 @@ fn main() -> Result<()> {
             }
             let (Some(at), Some(speed)) = (vector(&t["fields"]["m_vInitialPosition"]), vector(&t["fields"]["m_vInitialVelocity"])) else { continue };
             let real = State { at, speed };
-            let Some(d) = done(&t, offset) else {
+            let Some(d) = done(t, offset) else {
                 *left_out.entry("the thrower's state or keys are missing").or_default() += 1;
                 continue;
             };
             let mine = d.thrower.release(d.strength);
+            let Some(around) = Moment::new(&things, &fires, t) else {
+                *left_out.entry("the players are missing").or_default() += 1;
+                continue;
+            };
             let events = t["events"].as_array().cloned().unwrap_or_default();
             let event = |name: &str| events.iter().find(|e| e["name"].as_str().is_some_and(|x| x.ends_with(name)));
             let p = Table(&t["path"]);
@@ -245,14 +238,20 @@ fn main() -> Result<()> {
                     None => (None, "none"),
                 },
                 Kind::Timed => (event("detonate").and_then(|e| vector(&e["at"])), "timer"),
-                Kind::Fire => match vector(&t["fire"]["at"]) {
-                    Some(at) => (Some(at), "ground"),
-                    None => (n.checked_sub(1).map(|i| [p.get("x", i), p.get("y", i), p.get("z", i)]), "air"),
-                },
+                // Where the bottle burst, not where the fire was put.
+                Kind::Fire => {
+                    let c: Vec<Vec<f64>> = ["tick", "x", "y", "z", "vx", "vy", "vz", "bounces"].iter().map(|k| column(&t["path"], k, n)).collect();
+                    let Some(i) = n.checked_sub(1) else { continue };
+                    let end = [c[1][i], c[2][i], c[3][i]];
+                    let late = c[0][i] - c[0][0] + 1.0 == f64::from(flight::FIRE_FUSE);
+                    let ground = if late { None } else { burst(full, &around, &c, n) };
+                    (Some(ground.unwrap_or(end)), if ground.is_some() { "ground" } else { "air" })
+                }
             };
             let v = |a: [f64; 3]| format!("{},{},{}", a[0], a[1], a[2]);
             let nan = [f64::NAN; 3];
             let land = |s: State| flight::fly(tree, kind, s, |_| true, |_, _| {}).at;
+            let land_among = |s: State| flight::fly_among(full, &around, kind, s, |_, _| {}).at;
             let off = |s: State| {
                 let size = |a: [f64; 3]| a.iter().map(|x| x * x).sum::<f64>().sqrt();
                 let apart = |a: [f64; 3], b: [f64; 3]| size([a[0] - b[0], a[1] - b[1], a[2] - b[2]]);
@@ -262,7 +261,7 @@ fn main() -> Result<()> {
                 let turn = 2.0 * (apart(unit(s.speed, a), unit(real.speed, b)) / 2.0).min(1.0).asin().to_degrees();
                 format!("{},{turn},{}", apart(s.at, real.at), a - b)
             };
-            let line = line_up(&t, &d, tree);
+            let line = line_up(t, &d, tree);
             let (name, ticks) = match line.map(|l| l.0) {
                 None => ("", 0),
                 Some(Technique::Stand) => ("stand", 0),
@@ -275,7 +274,7 @@ fn main() -> Result<()> {
             let promised = line.map(|l| l.1.release(d.strength));
             writeln!(
                 out,
-                "{dump},{map},{},{},{number},{},{},{},{},{},{how},{},{},{},{name},{ticks},{},{}",
+                "{dump},{map},{},{},{number},{},{},{},{},{},{how},{},{},{},{},{name},{ticks},{},{}",
                 head["build"],
                 t["kind"].as_str().unwrap_or(""),
                 d.tick - t["start"].as_f64().unwrap_or(f64::NAN),
@@ -284,8 +283,9 @@ fn main() -> Result<()> {
                 off(mine),
                 d.thrower.has_room(d.strength, tree),
                 v(end.unwrap_or(nan)),
+                v(land_among(mine)),
                 v(land(mine)),
-                v(land(real)),
+                v(land_among(real)),
                 promised.map_or("NaN,NaN,NaN".into(), off),
                 v(promised.map_or(nan, land)),
             )?;

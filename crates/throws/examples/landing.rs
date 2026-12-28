@@ -1,45 +1,21 @@
 //! Flies every grenade of throw dumps again from its recorded release, and
-//! compares: `landing CSGO_FOLDER OUT.csv WORLD DUMP...`. WORLD is `map`, or a
-//! list of what else to hit: `brush,prop,physics,clip,door,breakable`.
+//! compares: `landing CSGO_FOLDER OUT.csv WORLD DUMP...`. WORLD is `map` for
+//! the bare map, `fresh` for one with its closed doors and whole windows, or
+//! `real` for everything as it was, with the players and fires.
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 
 use anyhow::{Context, Result};
 use cs2_throws::flight::{self, Kind, State};
-use cs2_throws::world::{Part, Shapes};
+use cs2_throws::replay::{Fires, Moment, Things, burst, column, vector};
+use cs2_throws::world::{Shapes, there};
 use serde_json::Value;
-
-fn column(t: &Value, name: &str, n: usize) -> Vec<f64> {
-    match &t[name] {
-        Value::Array(a) => a.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect(),
-        v => vec![v.as_f64().unwrap_or(f64::NAN); n],
-    }
-}
-
-fn vector(v: &Value) -> Option<[f64; 3]> {
-    let a = v.as_array()?;
-    Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?])
-}
-
-fn there(p: &Part, extra: &[&str]) -> bool {
-    let on = |word: &str| extra.contains(&word);
-    match p.class.as_str() {
-        "" => true,
-        "func_brush" => on("brush") && p.solid != Some(1) && (p.solid == Some(2) || !p.starts_off),
-        "prop_dynamic" | "prop_dynamic_override" => on("prop") && p.solid != Some(0) && !p.starts_off,
-        "prop_physics" | "prop_physics_multiplayer" => on("physics"),
-        "func_clip_vphysics" => on("clip"),
-        "prop_door_rotating" => on("door"),
-        "func_breakable" => on("breakable"),
-        _ => false,
-    }
-}
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (csgo, out, extra, dumps) = (&args[0], &args[1], args[2].split(',').collect::<Vec<_>>(), &args[3..]);
+    let (csgo, out, world, dumps) = (&args[0], &args[1], args[2].as_str(), &args[3..]);
     let mut out = std::io::BufWriter::new(std::fs::File::create(out)?);
-    writeln!(out, "dump,map,build,kind,throw,start,sx,sy,sz,vx,vy,vz,rx,ry,rz,rticks,px,py,pz,pticks,settled,bounces,seen,off_tick,off_x,off_y,off_z,off_vx,off_vy,off_vz,off_wx,off_wy,off_wz,how")?;
+    writeln!(out, "dump,map,build,kind,throw,start,sx,sy,sz,vx,vy,vz,rx,ry,rz,rticks,px,py,pz,pticks,settled,bounces,seen,off_tick,off_x,off_y,off_z,off_vx,off_vy,off_vz,off_wx,off_wy,off_wz,fx,fy,fz,how")?;
     let mut trees = HashMap::new();
     for dump in dumps {
         let mut lines = BufReader::new(std::fs::File::open(dump)?).lines();
@@ -47,11 +23,17 @@ fn main() -> Result<()> {
         let map = head["map"].as_str().context("no map")?.to_string();
         if !trees.contains_key(&map) {
             let shapes = Shapes::load(csgo.as_ref(), &map)?;
-            trees.insert(map.clone(), shapes.tree(flight::HALF, |p| there(p, &extra) && flight::stops(p)));
+            // In a real round the doors are apart, as they may be open.
+            let tree = shapes.tree(flight::HALF, |p| {
+                flight::stops(p) && if world == "map" { p.entity.is_none() } else { there(p) && (world != "real" || p.class != "prop_door_rotating") }
+            });
+            let thin = shapes.tree([0.0; 3], |p| flight::stops(p) && there(p));
+            trees.insert(map.clone(), (shapes, tree, thin));
         }
-        let tree = &trees[&map];
-        for (number, line) in lines.enumerate() {
-            let t: Value = serde_json::from_str(&line?)?;
+        let (shapes, tree, thin) = &trees[&map];
+        let throws: Vec<Value> = lines.map(|l| Ok(serde_json::from_str(&l?)?)).collect::<Result<_>>()?;
+        let (things, fires) = (Things::new(&head, shapes, thin), Fires::new(&head, &throws));
+        for (number, t) in throws.iter().enumerate() {
             let kind = match t["kind"].as_str() {
                 Some("smoke") => Kind::Smoke,
                 Some("flash" | "he") => Kind::Timed,
@@ -93,7 +75,7 @@ fn main() -> Result<()> {
             let Some(real) = real else { continue };
             // The first tick the flight is more than a unit off the real one.
             let (mut off, mut before) = (None, State { at, speed });
-            let landing = flight::fly(tree, kind, State { at, speed }, |_| true, |tick, s| {
+            let each = |tick: u32, s: &State| {
                 let i = tick as usize - 1;
                 if off.is_none() && i < n && c[0][i] == start + f64::from(tick) - 1.0 {
                     let d = (0..3).map(|k| (c[1 + k][i] - s.at[k]).abs()).fold(0.0, f64::max);
@@ -103,12 +85,29 @@ fn main() -> Result<()> {
                     }
                 }
                 before = *s;
-            });
-            let v = |a: [f64; 3]| format!("{},{},{}", a[0], a[1], a[2]);
+            };
+            let Some(around) = Moment::new(&things, &fires, t) else { continue };
             let nan = [f64::NAN; 3];
+            // A fire is put up to 35 units from where the bottle burst, into free
+            // space or on the ground below it. What counts is the bottle: where
+            // its path ends, flown on to the ground unless its time was up.
+            let fire = if kind == Kind::Fire { real } else { nan };
+            let real = if kind == Kind::Fire {
+                let end = [c[1][n - 1], c[2][n - 1], c[3][n - 1]];
+                let late = c[0][n - 1] - start + 1.0 == f64::from(flight::FIRE_FUSE);
+                if late { end } else { burst(tree, &around, &c, n).unwrap_or(end) }
+            } else {
+                real
+            };
+            let landing = if world == "real" {
+                flight::fly_among(tree, &around, kind, State { at, speed }, each)
+            } else {
+                flight::fly(tree, kind, State { at, speed }, |_| true, each)
+            };
+            let v = |a: [f64; 3]| format!("{},{},{}", a[0], a[1], a[2]);
             writeln!(
                 out,
-                "{dump},{map},{},{},{number},{start},{},{},{},{ticks},{},{},{},{},{},{},{},{},{},{how}",
+                "{dump},{map},{},{},{number},{start},{},{},{},{ticks},{},{},{},{},{},{},{},{},{},{},{how}",
                 head["build"],
                 t["kind"].as_str().unwrap_or(""),
                 v(at),
@@ -123,6 +122,7 @@ fn main() -> Result<()> {
                 v(off.map_or(nan, |o| o.1.at)),
                 v(off.map_or(nan, |o| o.1.speed)),
                 v(off.map_or(nan, |o| o.2)),
+                v(fire),
             )?;
         }
     }

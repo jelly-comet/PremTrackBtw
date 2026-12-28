@@ -33,5 +33,17 @@ fn main() -> Result<()> {
         let n = starts.len() as f64;
         println!("{kind:?}: {:.0} a second, tick by tick {:.0}; {other} of {n} land more than half a unit elsewhere, {fallen} fell out of the map", n / fast_time, n / slow_time);
     }
+    // One flight for all kinds against three.
+    let t = Instant::now();
+    let all: Vec<_> = starts.iter().map(|s| search::fly_all(&tree, *s)).collect();
+    println!("all kinds at once: {:.0} a second", starts.len() as f64 / t.elapsed().as_secs_f64());
+    for (i, kind) in search::KINDS.into_iter().enumerate() {
+        let other = starts.iter().zip(&all).filter(|(s, a)| {
+            let one = search::fly(&tree, kind, **s);
+            let same = a[i].is_some_and(|a| (0..3).all(|k| (a.at[k] - one.at[k]).abs() < 0.5));
+            one.settled && !same
+        });
+        println!("{kind:?}: {} differ", other.count());
+    }
     Ok(())
 }
