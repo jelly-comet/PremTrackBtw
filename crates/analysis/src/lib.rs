@@ -29,6 +29,7 @@ pub mod stats;
 pub mod story;
 pub mod rank;
 pub mod rating;
+pub mod throws;
 pub mod timeline;
 pub mod trends;
 pub mod weapons;
