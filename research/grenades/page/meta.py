@@ -2,10 +2,12 @@
 import math,json,os,random,sys,hashlib
 out=sys.argv[1]; maps=json.load(open(out+'/maps.json'))
 exam=json.load(open(os.path.dirname(os.path.abspath(__file__))+'/exam.json'))
-random.seed(5); tests=[]
+# Once chosen they stay: the owner may be about to throw them
+old=json.load(open(out+'/meta.json'))['tests'] if os.path.exists(out+'/meta.json') else []
+random.seed(5); tests=list(old)
 WANT=[(0,4),(4,4),(3,1),(6,1)]
 S=json.load(open(out+'/mirage-smoke.json'));T,Q,N=S['throws'],S['spots'],S['names']
-for w,n in WANT:
+for w,n in WANT if not old else []:
     c=[t for t in T if t[1]==w and t[9]<(14 if w!=6 else 30) and Q[t[0]][3]<=(w==6) and (t[7]>200 or w==2) and math.dist(t[4:6],Q[t[0]][:2])>(900 if w!=2 else 300) and '-' not in(N[t[10]],N[Q[t[0]][4]])]
     random.shuffle(c)
     for t in c:

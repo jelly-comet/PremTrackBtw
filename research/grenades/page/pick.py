@@ -19,15 +19,27 @@ cells=96 if kind=='flash' else 64;still=F.group<3
 k=np.concatenate([best(F,np.where(part,score,-1e9),n,cells) for part,n in((still,most-most//3),(~still,most//3))]);k=np.unique(k[(score[k]>-1e8)])
 os.makedirs(out+'/../shown',exist_ok=True);F.raw[k].tofile(f'{out}/../shown/{m}-{kind}.bin')
 # What players throw in at least two rounds of the development demos: marked, and added where the choice above left it out
-seen=np.zeros(len(F.way),np.uint16);end=cKDTree(F.end)
+seen=np.zeros(len(F.way),np.uint16);end=cKDTree(F.end);missing=[]
 for g in known(real(m,kind)):
     j=np.array(end.query_ball_point(g['c'][3:],40),int)
     if len(j): j=j[np.isin(F.way[j],TECH.get(g['k'],()))&(np.linalg.norm(F.hand[j]-g['c'][:3],axis=1)<64)&(score[j]>-1e8)]
-    if not len(j): continue
+    if not len(j): missing.append(g);continue
     c=np.linalg.norm(F.hand[j]-g['c'][:3],axis=1)+np.linalg.norm(F.end[j]-g['c'][3:],axis=1)+F.spot[j,3]*8+F.raw['loose'][j]/10
     x=j[np.argmin(c)];seen[x]=max(seen[x],len(g['r']))
 k=np.union1d(k,np.where(seen)[0]);print(int((seen>0).sum()),'thrown by players')
-F.raw[k].tofile(f'{out}/../shown/{m}-{kind}-page.bin')   # as the page has it
+# Those the search doesn't have as good: the players' own place and aim, if that works as a recipe
+own_=[(g,r) for g,r in zip(missing,recipes(m,kind,missing)) if r]
+print(len(missing),'known throws missing,',len(own_),'added as players throw them')
+if own_:
+    A=np.zeros(len(own_),T);n=len(F.places)
+    for i,(g,r) in enumerate(own_): A[i]=(n+i,r['yaw'],*np.round(r['end']),r['ticks'],round(r['pitch']*10),round(r['loose']*10),r['way'],r['bounces'])
+    P=np.array([[*r['at'],r['hold']] for _,r in own_],np.float32)
+    k=np.r_[k,len(F.way)+np.arange(len(own_))]
+    F.places=np.r_[F.places,P];F.raw=np.r_[F.raw,A];F.spot=np.r_[F.spot,P];F.way=np.r_[F.way,A['way']];F.end=np.r_[F.end,np.array([r['end'] for _,r in own_],np.float32)]
+    seen=np.r_[seen,[len(g['r']) for g,_ in own_]];score=np.r_[score,np.zeros(len(own_))]
+aim={len(F.way)-len(own_)+i:r['pitch'] for i,(_,r) in enumerate(own_)}
+# As the page has it, with its own places
+F.raw[k].tofile(f'{out}/../shown/{m}-{kind}-page.bin');F.places.astype('<f4').tofile(f'{out}/../shown/{m}-{kind}-page.spots')
 P=F.spot[k][:,:3].round(2);U,inv=np.unique(P,axis=0,return_inverse=True);inv=inv.ravel();hold=np.zeros(len(U),int);hold[inv]=F.spot[k][:,3];E=F.end[k]
 run=lambda tool,rows,*a:subprocess.run([D+'bin/'+tool,D+'csgo','de_'+m,*a],input='\n'.join(','.join('%.2f'%v for v in r) for r in rows),capture_output=True,text=True,check=True).stdout.split('\n')[:len(rows)]
 sn,ln=run('names',U),run('names',E);C=[[] for _ in k];own=[0]*len(k)
@@ -36,6 +48,6 @@ elif kind=='flash': R=[c.split() for c in run('covers',np.c_[E,P],'8','flash')];
 N=sorted(set(sn)|set(ln)|{p for c in C for t in c for p in t.split(':')[1:]});at={a:i for i,a in enumerate(N)}
 extra=[[v for t in c for v in (int(t.split(':')[0]),*(at[p] for p in t.split(':')[1:]))] for c in C]; A=F.raw[k]
 data={'names':N,'found':F.count,'spots':[[*(round(float(v),2) for v in u),int(h),at[a]] for u,h,a in zip(U,hold,sn)],
- 'throws':[[int(inv[j]),int(a['way']),round(float(a['yaw']),2),round(int(a['pitch'])/10,2),int(a['x']),int(a['y']),int(a['z']),int(a['ticks']),int(a['bounces']),int(a['loose'])/10,at[ln[j]],extra[j],own[j],round(float(score[k[j]]),1),int(seen[k[j]])] for j,a in enumerate(A)]}
+ 'throws':[[int(inv[j]),int(a['way']),round(float(a['yaw']),2),round(aim.get(k[j],int(a['pitch'])/10),2),int(a['x']),int(a['y']),int(a['z']),int(a['ticks']),int(a['bounces']),int(a['loose'])/10,at[ln[j]],extra[j],own[j],round(float(score[k[j]]),1),int(seen[k[j]]),int(k[j] in aim)] for j,a in enumerate(A)]}
 f=f'{out}/{m}-{kind}.json';json.dump(data,open(f,'w'),separators=(',',':'))
 print(m,kind,F.count,'found,',len(k),'kept,',len(U),'spots,',os.path.getsize(f)//1024,'KB',flush=True)

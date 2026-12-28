@@ -83,7 +83,7 @@ function find(){
  const va=$('va').value,vb=$('vb').value,see=kind==='smoke'&&va!==''&&vb!=='';
  if(to||from||see||played)for(const t of D.throws){if(off.has(t[1])||played&&!t[14])continue;if(MAPS[map][3]&&(t[6]<MAPS[map][3])!==low)continue;let c=0;if(see){for(const p of pairs(t))if(p[1]==va&&p[2]==vb||p[1]==vb&&p[2]==va)c=p[0];if(!c)continue}const s=D.spots[t[0]];
   const a=to?Math.hypot(t[4]-to[0],t[5]-to[1]):0,b=from?Math.hypot(s[0]-from[0],s[1]-from[1]):0;
-  if(a>(kind==='flash'?110:R)||b>(played?200:120))continue;all.push([(see?(100-c)*1.2:0)+(t[12]?60:0)+a*.6+b*.2+[0,8,15][s[3]]+t[9]+PEN[t[1]]-15*t[13]-(t[14]?70:0),t])}
+  if(a>(kind==='flash'?110:R)||b>(played?200:120))continue;all.push([(see?(100-c)*1.2:0)+(t[12]?60:0)+a*.6+b*.2+[0,8,15][s[3]]+Math.min(t[9],40)+PEN[t[1]]-15*t[13]-(t[14]?70+2*Math.min(t[14],30):0)-(played&&!to&&!from?1000*t[14]:0),t])}
  all.sort((a,b)=>a[0]-b[0]);const seen=new Set();shown=[];
  for(const[,t]of all){const s=D.spots[t[0]],k=[Math.round(s[0]/110),Math.round(s[1]/110),t[1],from&&!to?Math.round(t[4]/110)+','+Math.round(t[5]/110):0].join();if(seen.has(k))continue;seen.add(k);shown.push(t);if(shown.length>=(played?80:30))break}
  pick=shown[0]||null;draw()}
@@ -94,13 +94,13 @@ function draw(){
   if(on&&kind!=='flash')g.append(S('circle',{cx:c,cy:d,r:(kind==='smoke'?144:110)/K,fill:kind==='smoke'?'#fff':'#ff7a3d',opacity:.5}));
   g.append(S('line',{x1:a,y1:b,x2:c,y2:d,stroke:on?hot:'#fff','stroke-width':on?4:1.3,opacity:on?1:.45}),S('circle',{cx:a,cy:b,r:on?8:4.5,fill:on?hot:'#fff'}))}
  for(const[p,l]of[[to,'cover'],[from,'stand']])if(p){const[a,b]=px(...p);g.append(S('circle',{cx:a,cy:b,r:13,fill:'none',stroke:l==='cover'?hot:'#fff','stroke-width':4}))}
- $('count').textContent=!(to||from||played||kind==='smoke'&&$('va').value!==''&&$('vb').value!=='')?'Pick a spot on the map.':shown.length?`${shown.length}${shown.length===(played?80:30)?' best':''} throws, best first`:'No throw found here. Try a spot nearby or other filters.';
- $('list').replaceChildren(...shown.map(t=>{const b=el('button',{onclick(){pick=t;draw()}},el('b',{},title(t)),el('span',{},(t[7]/64).toFixed(1)+' s'),el('small',{},about(t)+(t[14]?` · thrown in ${t[14]} real rounds`:'')),el('small',{},'±'+Math.round(t[9])+' u'));b.setAttribute('aria-pressed',t===pick);return b}));
+ $('count').textContent=!(to||from||played||kind==='smoke'&&$('va').value!==''&&$('vb').value!=='')?'Pick a spot on the map.':shown.length?`${shown.length}${shown.length===(played?80:30)?' best':''} throws, ${played&&!to&&!from?'most thrown':'best'} first`:'No throw found here. Try a spot nearby or other filters.';
+ $('list').replaceChildren(...shown.map(t=>{const b=el('button',{onclick(){pick=t;draw()}},el('b',{},title(t)),el('span',{},(t[7]/64).toFixed(1)+' s'),el('small',{},about(t)+(t[14]?` · thrown in ${t[14]} real rounds`:'')),el('small',{},t[9]>=80?'exact aim':'±'+Math.round(t[9])+' u'));b.setAttribute('aria-pressed',t===pick);return b}));
  one($('one'),pick)}
 function one(box,t){box.hidden=!t;if(!t)return;
  box.replaceChildren(el('h3',{},title(t)),el('ol',{},el('li',{},`Stand ${HOLD[D.spots[t[0]][3]]} at the marked place.`),...HOW(t[1]).map(x=>el('li',{},x))),
- el('p',{},`Aim ${Math.abs(t[3]).toFixed(1)}° ${t[3]<0?'up':'down'}. It ${kind==='flash'?'goes off':'lands'} after ${(t[7]/64).toFixed(1)} seconds with ${t[8]} ${t[8]===1?'bounce':'bounces'}. If your aim is a quarter of a degree off, it lands up to ${Math.round(t[9])} units away. Real smokes thrown this way came to rest within 40 units ${rate(t[1])[0]}% of the time.`),
- ...effect(t),el('code',{},cmd(t)),copy(t))}
+ el('p',{},`Aim ${Math.abs(t[3]).toFixed(1)}° ${t[3]<0?'up':'down'}. It ${kind==='flash'?'goes off':'lands'} after ${(t[7]/64).toFixed(1)} seconds with ${t[8]} ${t[8]===1?'bounce':'bounces'}. ${t[9]>=80?'It needs an exact aim: a quarter of a degree off, and it can miss by '+(t[9]>=998?'a lot':Math.round(t[9])+' units or more')+'.':'If your aim is a quarter of a degree off, it lands up to '+Math.round(t[9])+' units away.'}${t[9]>=80?'':' Real smokes thrown this way came to rest within 40 units '+rate(t[1])[0]+'% of the time.'}`),
+ ...(t[14]?[el('p',{},`Players threw this in ${t[14]} rounds of matches I studied.`+(t[15]?' The search did not find it or left it out for needing too exact an aim, so this is a player\'s own place and aim.':''))]:[]),...effect(t),el('code',{},cmd(t)),copy(t))}
 function effect(t){const p=pairs(t),n=i=>nice(D.names[i]);if(kind==='smoke'&&p.length)return[el('p',{},'Closes the view between '+p.map(x=>`${n(x[1])} and ${n(x[2])} (${x[0]}%)`).join(', ')+'.')];if(kind==='flash')return[el('p',{},(p.length?'Seen from '+p.map(x=>`${n(x[1])} (${x[0]}%)`).join(', ')+'. ':'')+(t[12]?'You would see it yourself: turn away.':'You are out of its sight.'))];return[]}
 const copy=t=>copyLine(cmd(t));
 function copyLine(line){return el('button',{async onclick(e){try{await navigator.clipboard.writeText(line);e.target.textContent='Copied'}catch{e.target.textContent='Select the line above to copy it'}}},'Copy practice line')}

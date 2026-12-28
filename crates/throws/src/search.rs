@@ -301,6 +301,26 @@ pub fn find(
     });
 }
 
+/// One given throw, judged as [`find`] judges those it finds. `kind` is its place
+/// in [`KINDS`], `way` that in [`WAYS`]. `None` if it can't be thrown there or
+/// doesn't come to rest.
+pub fn check(field: &Field, kind: usize, way: u8, spot: &Spot, yaw: f64, pitch: f64) -> Option<Found> {
+    let technique = WAYS[usize::from(way)];
+    let l = fly(field.tree, KINDS[kind], field.release(spot, technique, yaw, pitch)?);
+    let f = Found {
+        spot: 0,
+        way,
+        yaw: yaw as f32,
+        pitch: pitch as f32,
+        at: l.at.map(|x| x as f32),
+        ticks: l.ticks as u16,
+        bounces: l.bounces.min(255) as u8,
+        free: false,
+        loose: 0.0,
+    };
+    l.settled.then(|| Found { free: is_free(field, KINDS[kind], technique, spot, &f), loose: loose(field, KINDS[kind], technique, spot, &f), ..f })
+}
+
 /// Throws in every direction from a spot, and writes down where it ends.
 fn try_all(field: &Field, spot: &Spot, way: Way, rows: &[(f64, usize)], grid: &mut [Vec<[Option<Landing>; 3]>]) {
     // Where each direction leads, looked up only once.

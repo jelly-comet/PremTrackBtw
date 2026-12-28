@@ -41,7 +41,7 @@ def feats(F,see,ix):
     return np.stack([np.ones(len(ix)),d,d*d,-p/30,(p/30)**2,A['ticks']/192,A['loose']/100,A['bounces']/5,h==0,h==1,*(w==k for k in range(1,10)),v,v*d],-1).astype(np.float32)
 
 def real(m,kind):
-    """Real throws of the development demos: way, place of the feet on the ground, landing, (demo, round)."""
+    """Real throws of the development demos: way, place of the feet on the ground, landing, (demo, round), aim."""
     out=[]
     for n,f in enumerate(sorted(glob.glob(f'{D}dumps1/de_{m}-*.jsonl'))):
         for i,l in enumerate(open(f)):
@@ -57,17 +57,38 @@ def real(m,kind):
             if air:  # the ground below: the last tick on it
                 b=[i for i in range(j) if int(g('flags',i) or 0)&1]; z=g('z',b[-1]) if b else z-28
             b=g('throw_strength',j-1); b=1 if b is None or b>.75 else .5 if b>.25 else 0
-            out.append((('jump' if air else 'crouch' if (g('duck') or 0)>.5 else 'still' if v<5 else 'move',b),np.array([g('x'),g('y'),z,*ev[0]],float),(n,t['round'])))
+            out.append((('jump' if air else 'crouch' if (g('duck') or 0)>.5 else 'still' if v<5 else 'move',b),np.array([g('x'),g('y'),z,*ev[0]],float),(n,t['round']),(g('yaw'),g('pitch'))))
     return out
 
 def known(throws):
     """Throws made in at least two rounds: same way, standing and landing within 48."""
     G=[]
-    for k,a,r in throws:
+    for k,a,r,aim in throws:
         for g in G:
-            if g['k']==k and np.linalg.norm(g['c'][:3]-a[:3])<48 and np.linalg.norm(g['c'][3:]-a[3:])<48: g['r'].add(r);break
-        else: G.append({'k':k,'c':a,'r':{r}})
+            if g['k']==k and np.linalg.norm(g['c'][:3]-a[:3])<48 and np.linalg.norm(g['c'][3:]-a[3:])<48: g['r'].add(r);g['m'].append((a,aim));break
+        else: G.append({'k':k,'c':a,'r':{r},'m':[(a,aim)]})
     return [g for g in G if len(g['r'])>1]
+
+def recipes(m,kind,G):
+    """For each known throw the best of its real throws that also works as a recipe: standing there, with that aim and way,
+    it lands within 40 units of where the players' did and has no door or window in the way. Some need an exact aim, which
+    their `loose` says: players make those all the same. None if there is none. A dict of place, hold, way, yaw, pitch, landing, ticks, bounces and loose."""
+    rows,of=[],[]
+    for n,g in enumerate(G):
+        for a,(yaw,pitch) in g['m']:
+            for w in TECH.get(g['k'],()):
+                r={5:far(7),6:far(47),7:far(47),9:far(40)+24.5}.get(w,0)
+                rows.append((a[0]-r*np.cos(np.radians(yaw)),a[1]-r*np.sin(np.radians(yaw)),a[2],w,yaw,pitch));of.append(n)
+    best=[None]*len(G)
+    if not rows: return best
+    out=subprocess.run([D+'bin/recipe',D+'csgo','de_'+m,str(list(KINDS).index(kind))],input='\n'.join(','.join('%.2f'%v for v in r) for r in rows),capture_output=True,text=True,check=True).stdout.split('\n')   # rounded as the page shows it
+    for r,n,l in zip(rows,of,out):
+        if l=='-': continue
+        hold,x,y,z,ticks,bounces,loose,free=map(float,l.split()); off=np.linalg.norm(np.array([x,y,z])-G[n]['c'][3:])
+        if off>40 or not free: continue
+        c=min(loose,300)+off+(20 if r[3]>4 else 0)
+        if best[n] is None or c<best[n]['cost']: best[n]=dict(cost=c,at=r[:3],hold=int(hold),way=int(r[3]),yaw=round(r[4]%360,2),pitch=round(r[5],2),end=(x,y,z),ticks=int(ticks),bounces=int(bounces),loose=loose)
+    return best
 
 cell=lambda a,w:np.floor(a/w).astype(np.int64)
 key=lambda P,w,h:(cell(P[:,0],w)+4096)*8192*8192+(cell(P[:,1],w)+4096)*8192+cell(P[:,2],h)+4096

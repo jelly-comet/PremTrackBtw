@@ -91,6 +91,20 @@ impl Body {
         self.thin.sweep(from, [0.0, 0.0, -40.0], |_| true).map_or(36.0, |hit| 40.0 * hit.at + 0.5 - 4.0)
     }
 
+    /// What a place somebody stood at has to find it again by.
+    pub fn spot(&self, at: Vec3) -> Spot {
+        // Lifted a little, so as not to catch on the ground.
+        let from = [at[0], at[1], at[2] + BODY[2] + 2.0];
+        let mut walls: Vec<Vec3> = Vec::new();
+        for k in 0..8 {
+            let (s, c) = (f64::from(k) * std::f64::consts::FRAC_PI_4).sin_cos();
+            walls.extend(self.tree.sweep(from, [2.0 * c, 2.0 * s, 0.0], |_| true).map(|hit| hit.normal).filter(|n| n[2].abs() <= 0.3));
+        }
+        let corner = walls.iter().any(|a| walls.iter().any(|b| crate::dot(*a, *b) < 0.7));
+        let hold = if corner { Hold::Corner } else if walls.is_empty() { Hold::Open } else { Hold::Wall };
+        Spot { at, hold, dip: self.dip(at) }
+    }
+
     /// Where a player's feet are who runs `far` in a direction over the ground,
     /// or nothing if something is in the way or the ground falls off.
     pub fn run(&self, feet: Vec3, yaw: f64, far: f64) -> Option<Vec3> {
