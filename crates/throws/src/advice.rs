@@ -255,3 +255,74 @@ pub fn cover(ground: &Ground, filler: &mut Filler, victim: Vec3, killer: Vec3, b
     }
     best.map(|b| b.1)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flight;
+    use crate::smoke;
+    use crate::solid::tests::cube;
+    use crate::solid::{Builder, Half, Tree};
+
+    /// A floor below 0 and, if asked for, a window all across at y = 300.
+    fn field(window: bool) -> Ground {
+        let floor = |half: Half| {
+            let mut b = Builder::new(half);
+            cube(&mut b, [-3000.0, -3000.0, -50.0], [3000.0, 3000.0, 0.0], 1);
+            b
+        };
+        let mut shut = Builder::new(flight::HALF);
+        if window {
+            cube(&mut shut, [-3000.0, 300.0, 0.0], [3000.0, 301.0, 2000.0], 2);
+        }
+        let shut: Tree = shut.build();
+        Ground::of(floor(flight::HALF).build(), shut, floor(smoke::HALF).build())
+    }
+
+    fn standing(pitch: f64, yaw: f64) -> Thrower {
+        Technique::Stand.thrower([0.0, 0.0, 0.03], 0.0, pitch, yaw)
+    }
+
+    #[test]
+    fn finds_back_the_aim_of_a_throw() {
+        let ground = field(false);
+        let target = ground.throw(&standing(-20.0, 91.5), 1.0, Kind::Smoke).unwrap().at;
+        let missed = standing(-19.0, 90.0);
+        let mend = mend(&ground, &missed, 1.0, target).expect("the aim that landed there");
+        assert!(away(mend.landing.at, target) <= HIT);
+        // On the screen a turn is smaller than in yaw. Landing within 10 units
+        // leaves some room.
+        assert!((mend.left - 1.5 * 19f64.to_radians().cos()).abs() < 0.4, "{mend:?}");
+        assert!((0.0..1.1).contains(&mend.up), "the smallest change that does: {mend:?}");
+        assert!(mend.loose <= LOOSE);
+    }
+
+    #[test]
+    fn no_small_change_reaches_a_place_far_away() {
+        let ground = field(false);
+        let target = ground.throw(&standing(-20.0, 100.0), 1.0, Kind::Smoke).unwrap().at;
+        assert_eq!(mend(&ground, &standing(-20.0, 90.0), 1.0, target), None);
+    }
+
+    #[test]
+    fn a_window_may_be_whole() {
+        let throw = standing(-20.0, 90.0);
+        assert!(field(true).may_be_shut(&throw, 1.0, Kind::Smoke));
+        assert!(!field(false).may_be_shut(&throw, 1.0, Kind::Smoke));
+        assert!(!field(true).may_be_shut(&standing(-20.0, 270.0), 1.0, Kind::Smoke), "thrown the other way");
+    }
+
+    #[test]
+    fn a_cover_hides_the_victim_and_comes_in_time() {
+        let ground = field(false);
+        let mut filler = Filler::default();
+        let (victim, killer) = ([0.0, 0.0, 64.0], [0.0, 1200.0, 64.0]);
+        let been = |before| [Been { feet: [100.0, -100.0, 0.03], before }];
+        let c = cover(&ground, &mut filler, victim, killer, &been(1000)).expect("open ground");
+        let cloud = ground.fill(&mut filler, c.landing.at);
+        assert!(cloud.blocks(killer, victim) && !cloud.holds(victim));
+        assert!(PART.0 <= c.along && c.along <= PART.1 && c.loose <= LOOSE);
+        assert_eq!(cover(&ground, &mut filler, victim, killer, &been(100)), None, "too late to bloom");
+        assert_eq!(cover(&ground, &mut filler, victim, [0.0, 400.0, 64.0], &been(1000)), None, "too close");
+    }
+}

@@ -8,7 +8,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::{AssetSource, Result, SharedString};
 
 icon_assets!(Chosen, [
-    Banknote, Bomb, Calendar, CircleQuestionMark, Cpu, Crosshair, ExternalLink, FileText, FolderOpen, Gauge, Hand, House, Info,
+    Banknote, Bomb, Calendar, CircleQuestionMark, Cloud, Cpu, Crosshair, ExternalLink, FileText, FolderOpen, Gauge, Hand, House, Info,
     List, MapPin, Mouse, Pause, Pencil, Play, Plus, RefreshCw, Scale, ScrollText, Settings, ShieldCheck, Sparkles, Target, Trash, Trophy, Undo2,
     UserRound, Zap,
 ]);

@@ -259,7 +259,7 @@ fn thousands(n: i32) -> String {
 }
 
 /// Where the replay starts for a moment, as it reads times.
-fn replay_time(seconds: f32) -> String {
+pub(super) fn replay_time(seconds: f32) -> String {
     let start = (seconds - LEAD_IN_SECONDS).max(0.0);
     format!("{}:{:04.1}", (start / 60.0) as i32, start % 60.0)
 }

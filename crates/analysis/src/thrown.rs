@@ -401,9 +401,12 @@ fn join(parts: Vec<Part>) -> Raw {
     out
 }
 
+/// When in a tick, from 0 to 1, which key, and whether it was pressed.
+type Change = (f64, u64, bool);
+
 /// The keys a player holds at the start of a tick's command that move them,
-/// and how they change in it: when, which and whether it was pressed.
-fn keys(seat: Option<&Seat>, tick: i32) -> Option<(u64, Vec<(f64, u64, bool)>)> {
+/// and how they change in it.
+fn keys(seat: Option<&Seat>, tick: i32) -> Option<(u64, Vec<Change>)> {
     let seat = seat?;
     let i = seat.commands.iter().rposition(|c| c.tick == tick)?;
     let mut changes: Vec<_> = seat.steps(&seat.commands[i]).iter().map(|s| (f64::from(s.when).max(0.0), s.button, s.pressed)).collect();
@@ -583,4 +586,97 @@ pub(crate) fn open(rounds: &[&Round], kills: &[Kill], snapshots: &HashMap<(i32, 
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(tick: i32, speed: [f64; 3], duck: f64, leaves: f64) -> Row {
+        let at = Thrower { feet: [0.0; 3], eye: 64.0, speed, pitch: 0.0, yaw: 0.0 };
+        let hand = Some(Hand { leaves, strength: 1.0, jump: false });
+        Row { tick, slot: 0, steamid: 1, at, duck, noted: 0.0, hand }
+    }
+
+    #[test]
+    fn says_how_the_thrower_moved() {
+        let how = |speed, duck| {
+            // Let go of at tick 100: out in the one after it.
+            let rows: Vec<Row> = (95..=101).map(|tick| row(tick, speed, duck, 100.0 * TICK)).collect();
+            done(&rows, None, 101, 0.0).map(|d| d.1)
+        };
+        assert_eq!(how([0.0; 3], 0.0), Some(How::Stand));
+        assert_eq!(how([0.0; 3], 1.0), Some(How::Crouch));
+        assert_eq!(how([100.0, 0.0, 0.0], 0.0), Some(How::Walk));
+        assert_eq!(how([0.0, 240.0, 0.0], 0.0), Some(How::Run));
+        assert_eq!(how([0.0, 240.0, 50.0], 0.0), Some(How::Air));
+        assert!(done(&[row(100, [0.0; 3], 0.0, 0.0)], None, 101, 0.0).is_none(), "never let go of");
+    }
+
+    #[test]
+    fn a_grenade_goes_on_in_the_next_part() {
+        let flying = |start, end, struck| Flying {
+            entity: (7, 1),
+            kind: Kind::Smoke,
+            steamid: Some(1),
+            start,
+            end,
+            made: 0.0,
+            released: None,
+            last: [f64::from(end); 3],
+            went: [0.0; 2],
+            struck,
+        };
+        let part = |first, last, f| Part { first: Some(first), last, rows: vec![row(first, [0.0; 3], 0.0, 0.0), row(last, [0.0; 3], 0.0, 0.0)], flying: vec![f] };
+        let raw = join(vec![part(0, 50, flying(40, 50, true)), part(50, 90, flying(50, 60, false))]);
+        assert_eq!(raw.flying.len(), 1);
+        let f = raw.flying[0];
+        assert_eq!((f.start, f.end, f.last[0], f.struck), (40, 60, 60.0, true));
+        assert_eq!(raw.rows[&1].iter().map(|r| r.tick).collect::<Vec<_>>(), [0, 50, 90], "the tick both have counts once");
+        // The same number much later is another grenade.
+        let raw = join(vec![part(0, 50, flying(10, 20, false)), part(50, 90, flying(70, 80, false))]);
+        assert_eq!(raw.flying.len(), 2);
+    }
+
+    #[test]
+    fn touches_a_player_only_close_to_their_box() {
+        assert!(touches([0.0; 3], [20.0, 0.0, 40.0]));
+        assert!(!touches([0.0; 3], [40.0, 0.0, 40.0]));
+        assert!(!touches([0.0; 3], [0.0, 0.0, 90.0]));
+    }
+
+    #[test]
+    fn deaths_a_smoke_could_have_prevented() {
+        let round = Round { round_num: 1, start_tick: Some(0), freeze_end_tick: Some(1000), end_tick: 9000, ..Default::default() };
+        let kill = Kill {
+            tick: 3000,
+            attacker_steamid: Some(1),
+            attacker_side: Some("CT".into()),
+            victim_steamid: Some(2),
+            victim_side: Some("T".into()),
+            ..Default::default()
+        };
+        // Walks along x, with a smoke until tick 2700.
+        let state = |tick: i32, id: u64| PlayerState {
+            tick,
+            steamid: Some(id),
+            health: 100,
+            x: Some(tick as f32),
+            y: Some(0.0),
+            z: Some(0.0),
+            smoke_grenades: i32::from(tick < 2700),
+            ..Default::default()
+        };
+        let mut snapshots: HashMap<(i32, u64), PlayerState> = ticks_before(std::slice::from_ref(&kill), 64.0).into_iter().map(|t| ((t, 2), state(t, 2))).collect();
+        snapshots.extend([1, 2].map(|id| ((2999, id), state(2999, id))));
+        let open = |kill: &Kill| open(&[&round], std::slice::from_ref(kill), &snapshots, 64.0);
+        let found = open(&kill);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].victim, found[0].kept, found[0].eye[2]), (2, false, 64.0));
+        let ticks: Vec<i32> = found[0].been.iter().map(|b| b.0).collect();
+        assert!(ticks.iter().all(|t| (1720..2700).contains(t)) && ticks.is_sorted() && ticks.len() == 8, "{ticks:?}");
+        assert!(open(&Kill { thrusmoke: true, ..kill.clone() }).is_empty());
+        assert!(open(&Kill { penetrated: 1, ..kill.clone() }).is_empty());
+        assert!(open(&Kill { attacker_side: Some("T".into()), ..kill }).is_empty(), "a teammate");
+    }
 }

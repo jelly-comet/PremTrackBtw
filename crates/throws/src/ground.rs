@@ -78,3 +78,11 @@ impl Ground {
         self.flight.sweep(from, [0.0, 0.0, -40.0], |_| true).map_or(36.0, |hit| 40.0 * hit.at + flight::HALF[2] - 4.0)
     }
 }
+
+#[cfg(test)]
+impl Ground {
+    /// A made-up map.
+    pub(crate) fn of(flight: Tree, shut: Tree, smoke: Tree) -> Self {
+        Self { flight, shut, smoke, shapes: Shapes::default() }
+    }
+}

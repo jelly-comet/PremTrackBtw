@@ -458,7 +458,7 @@ impl Missed {
     pub fn about(&self) -> String {
         let from = self.from.as_deref().map(|p| format!(" from {p}")).unwrap_or_default();
         let clock = self.clock.map(|c| format!(", {c}")).unwrap_or_default();
-        format!("Round {}{clock} · {}{from} · thrown in {} rounds of your matches", self.round, how(self.how), self.rounds)
+        format!("Round {}{clock} · {}{from} · landed there in {} rounds of your matches", self.round, how(self.how), self.rounds)
     }
 }
 
@@ -471,7 +471,117 @@ impl Covering {
 
     pub fn about(&self) -> String {
         let from = self.from.as_deref().map(|p| format!(" from {p}")).unwrap_or_default();
-        let had = if self.kept { "You died with that smoke unused." } else { "You still had a smoke then." };
-        format!("{}{from}, where you were {:.0} seconds before. {had}", way(self.throw.way), self.before)
+        let had = if self.kept { "your smoke stayed unused" } else { "you still had a smoke then, but not when you died" };
+        let clock = self.clock.map(|c| format!(", {c}")).unwrap_or_default();
+        format!("Round {}{clock} · {}{from}, where you were {:.0} seconds before you died · {had}", self.round, way(self.throw.way), self.before)
+    }
+}
+
+pub fn print(s: &Smokes) {
+    if let Some(why) = s.why_not {
+        println!("\n{why}");
+        return;
+    }
+    let tips = s.missed.iter().map(|m| (m.text(), m.about(), m.practice.as_deref()));
+    let tips: Vec<_> = tips.chain(s.covers.iter().map(|c| (c.text(), c.about(), Some(c.practice.as_str())))).collect();
+    if tips.is_empty() {
+        return;
+    }
+    println!("\nSmokes. With the commands you stand there in a practice match with cheats on, with that aim.");
+    for (text, about, practice) in tips {
+        println!("  {text}\n    {about}");
+        if let Some(practice) = practice {
+            println!("    {practice}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cs2_throws::flight::Landing;
+
+    /// A standing throw in a round that landed at `x`.
+    fn thrown(round: i32, x: f64) -> Thrown {
+        Thrown {
+            steamid: 1,
+            kind: Kind::Smoke,
+            round,
+            tick: round * 1000,
+            how: How::Stand,
+            feet: [0.0; 3],
+            eye: 64.0,
+            speed: [0.0; 3],
+            pitch: -20.0,
+            yaw: 0.0,
+            strength: 1.0,
+            at: [x, 0.0, 0.0],
+            ticks: 200,
+            struck: false,
+        }
+    }
+
+    fn mend(left: f64, up: f64) -> Mend {
+        let landing = Landing { at: [0.0; 3], ticks: 200, bounces: 3, settled: true };
+        Mend { left, up, landing, loose: 5.0, pitch: 0.0, yaw: 0.0 }
+    }
+
+    #[test]
+    fn a_line_up_takes_two_other_rounds() {
+        let missed = thrown(9, 100.0);
+        let meant = |others: &[Thrown]| Known(others.iter().chain([&missed]).map(|t| (1, t)).collect()).meant(1, &missed).len();
+        assert_eq!(meant(&[thrown(1, 0.0)]), 0);
+        assert_eq!(meant(&[thrown(1, 0.0), thrown(1, 5.0)]), 0, "the same round twice");
+        assert_eq!(meant(&[thrown(1, 0.0), thrown(2, 5.0)]), 1);
+        let jumped = Thrown { how: How::Jump, ..thrown(2, 5.0) };
+        assert_eq!(meant(&[thrown(1, 0.0), jumped]), 0, "thrown another way");
+        let from_elsewhere = Thrown { feet: [60.0, 0.0, 0.0], ..thrown(2, 5.0) };
+        assert_eq!(meant(&[thrown(1, 0.0), from_elsewhere]), 0);
+        assert_eq!(meant(&[thrown(1, 600.0), thrown(2, 600.0)]), 0, "too far to be meant");
+        assert_eq!(meant(&[thrown(1, 0.0), thrown(2, 5.0), thrown(3, 110.0), thrown(4, 112.0)]), 0, "it landed another");
+        assert_eq!(meant(&[thrown(1, 0.0), thrown(2, 5.0), thrown(3, 300.0), thrown(4, 300.0)]), 2);
+    }
+
+    #[test]
+    fn a_smoke_in_a_fire_that_burns() {
+        let smoke = thrown(1, 100.0);
+        let fire = |tick, x| Throws { thrown: vec![Thrown { kind: Kind::Fire, tick, ticks: 50, ..thrown(1, x) }], open: Vec::new() };
+        assert!(in_fire(&smoke, &fire(1000, 0.0)));
+        assert!(!in_fire(&smoke, &fire(1000, 400.0)), "elsewhere");
+        assert!(!in_fire(&smoke, &fire(1160, 0.0)), "lit after the smoke was there");
+        assert!(!in_fire(&smoke, &fire(600, 0.0)), "burnt out");
+    }
+
+    #[test]
+    fn turns_read_as_a_player_makes_them() {
+        assert_eq!(turn(&mend(1.21, 0.38)), "1.2° left and 0.4° higher");
+        assert_eq!(turn(&mend(-0.72, -0.04)), "0.7° right");
+        assert_eq!(turn(&mend(0.0, -2.0)), "2.0° lower");
+    }
+
+    #[test]
+    fn only_says_what_was_meant_when_the_aim_shows_it() {
+        let missed = |fix| Missed {
+            round: 3,
+            clock: None,
+            seconds: 20.0,
+            place: Some("Top of Mid".into()),
+            from: None,
+            how: How::Stand,
+            off: 41.2,
+            fix,
+            rounds: 4,
+            practice: None,
+            throw: thrown(3, 41.2),
+            target: thrown(1, 0.0),
+        };
+        assert_eq!(missed(Fix::Aim(mend(1.2, 0.4))).text(), "If this smoke was meant for the usual spot at Top of Mid, it missed by 41 units: aim 1.2° left and 0.4° higher.");
+        assert_eq!(missed(Fix::Struck).text(), "Your smoke for Top of Mid missed by 41 units: your aim was right, but it hit an enemy on its way.");
+        assert_eq!(missed(Fix::Struck).about(), "Round 3 · Standing throw · landed there in 4 rounds of your matches");
+    }
+
+    #[test]
+    fn the_commands_put_a_player_there() {
+        assert_eq!(practice([1.0, -2.5, 3.0], -20.0, 270.0), "setpos_exact 1.00 -2.50 3.00; setang_exact -20.00 -90.00 0");
     }
 }

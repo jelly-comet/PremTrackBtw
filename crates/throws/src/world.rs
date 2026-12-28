@@ -53,6 +53,7 @@ pub fn there(part: &Part) -> bool {
 }
 
 /// A map's shapes, to build a [`Tree`] of some of them.
+#[derive(Default)]
 pub struct Shapes {
     pub parts: Vec<Part>,
     hulls: Vec<(u16, Hull)>,

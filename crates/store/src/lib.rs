@@ -955,6 +955,7 @@ mod tests {
             swing: Vec::new(),
             recoil: Vec::new(),
             hands: Some(Vec::new()),
+            throws: None,
         }
     }
 
@@ -969,6 +970,20 @@ mod tests {
         assert_eq!(store.hands(without)?, Some(vec![]), "no input data in the demo");
         store.save("a", Path::new("a.dem"), &MatchReport { hands: None, ..r })?;
         assert_eq!(store.hands(id)?, None, "couldn't be read");
+        Ok(())
+    }
+
+    #[test]
+    fn how_grenades_were_thrown_comes_back() -> Result<()> {
+        use cs2_analysis::thrown::{Open, Throws};
+        let mut store = Store::open_in_memory()?;
+        let open = Open { death: 3, tick: 900, victim: 1, eye: [1.5; 3], killer_eye: [2.0; 3], been: vec![(700, [0.25; 3])], kept: true };
+        let throws = Throws { thrown: Vec::new(), open: vec![open] };
+        let r = MatchReport { throws: Some(throws.clone()), ..report(1, vec![player(1, "p", 0)]) };
+        let Saved::Inserted(id) = store.save("a", Path::new("a.dem"), &r)? else { panic!("expected an insert") };
+        assert_eq!(store.throws(id)?, Some(throws));
+        store.save("a", Path::new("a.dem"), &MatchReport { throws: None, ..r })?;
+        assert_eq!(store.throws(id)?, None);
         Ok(())
     }
 
