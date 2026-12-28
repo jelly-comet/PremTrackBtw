@@ -30,6 +30,7 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 dirs = "7.0.0"
 dunce = "1.0.5"
 cs2-store = { version = "0.4.0", path = "../store" }
+cs2-throws = { path = "../throws" }
 ureq = { version = "3.6.0", features = ["json"] }
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 serde = { workspace = true, features = ["derive"] }

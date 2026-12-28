@@ -5,7 +5,9 @@
 //! passed on. Every number of the flight was measured in demos: see
 //! `research/grenades/PHYSICS.md`.
 
+pub mod advice;
 pub mod flight;
+pub mod ground;
 pub mod kv3;
 pub mod release;
 pub mod search;
