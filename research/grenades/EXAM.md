@@ -31,3 +31,20 @@ The owner throws 50 suggested line-ups; 45 have to land within 40 units of the p
 ## Openings
 | Date | Commit | Result |
 | --- | --- | --- |
+| 2026-12-28 | 0c96e13 | Part 1 of 2. Landing within 20 units: Ancient 98.8%, Anubis 99.4, Cache 99.2, Dust2 99.4, Inferno 99.4, Mirage 99.2, Nuke 99.4: pass on all seven. Smoke shape: agrees on 96.7% of lines (balanced 94.3); best-sized ball 96.2 (94.5). Deaths near a smoke that the model calls blocked: 15.9%, all lines near a smoke: 22.3%. Discovery to follow. |
+
+### Release candidate 1, part 1, in full
+| Map | Smokes (matches) | Within 20, % | 95% range | Bare map | With smokes in fires | Current version (n) | Flashes | HE | Fires |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ancient | 1262 (12) | 98.8 | 97.9-99.8 | 97.3 | 97.3 | 100.0 (314) | 99.6 | 99.5 | 99.3 |
+| Anubis | 631 (8) | 99.4 | 98.6-99.9 | 97.8 | 99.1 | 99.3 (434) | 100.0 | 100.0 | 99.6 |
+| Cache | 514 (6) | 99.2 | 97.9-100 | 96.9 | 98.7 | 100.0 (163) | 99.8 | 100.0 | 100.0 |
+| Dust2 | 2319 (30) | 99.4 | 99.0-99.6 | 97.6 | 98.8 | 99.3 (1535) | 99.8 | 99.8 | 99.7 |
+| Inferno | 1899 (20) | 99.4 | 99.1-99.7 | 96.3 | 99.1 | one match only | 99.7 | 99.7 | 99.5 |
+| Mirage | 1696 (19) | 99.2 | 98.6-99.6 | 97.3 | 98.7 | 100.0 (196) | 99.7 | 99.5 | 99.9 |
+| Nuke | 869 (8) | 99.4 | 99.0-99.9 | 97.0 | 98.7 | 100.0 (150) | 100.0 | 100.0 | 99.6 |
+
+- "Bare map" knows no players, fires, doors or glass. With the projectile's own fields removed from the dumps all 34,983 landings stay the same.
+- From the recipe alone (place, way of throwing, aim), within 40 units: standing 97.0% (1,783), crouched 98.0 (102), jump throw 97.1 (1,421), running 88.0 (607), run and jump 83.7 (178), walking 77.4 (84). Fewer than half of the smokes follow such a recipe.
+- Fires: the truth is the program's own reading of where the bottle burst. The examiner's, from the height of the fire, gives 89.3 to 98.4%; it goes wrong where the game moves the fire.
+- **Usefulness is not met as written.** 15.9% of the deaths near a smoke are called blocked against 22.3% of all lines, which is not "far below". The real smoke gives 17.3%: players do die through smoke. Of the deaths the game doesn't call through smoke, the model calls 0.4% blocked. No number was set beforehand, and none is set now.
