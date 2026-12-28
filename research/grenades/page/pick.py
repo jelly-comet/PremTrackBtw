@@ -27,6 +27,7 @@ for g in known(real(m,kind)):
     c=np.linalg.norm(F.hand[j]-g['c'][:3],axis=1)+np.linalg.norm(F.end[j]-g['c'][3:],axis=1)+F.spot[j,3]*8+F.raw['loose'][j]/10
     x=j[np.argmin(c)];seen[x]=max(seen[x],len(g['r']))
 k=np.union1d(k,np.where(seen)[0]);print(int((seen>0).sum()),'thrown by players')
+F.raw[k].tofile(f'{out}/../shown/{m}-{kind}-page.bin')   # as the page has it
 P=F.spot[k][:,:3].round(2);U,inv=np.unique(P,axis=0,return_inverse=True);inv=inv.ravel();hold=np.zeros(len(U),int);hold[inv]=F.spot[k][:,3];E=F.end[k]
 run=lambda tool,rows,*a:subprocess.run([D+'bin/'+tool,D+'csgo','de_'+m,*a],input='\n'.join(','.join('%.2f'%v for v in r) for r in rows),capture_output=True,text=True,check=True).stdout.split('\n')[:len(rows)]
 sn,ln=run('names',U),run('names',E);C=[[] for _ in k];own=[0]*len(k)
