@@ -217,15 +217,16 @@ fn cost(hold: Hold, loose: f64, landing: &Landing) -> f64 {
 }
 
 /// Tries every way from every spot, and keeps for each zone of standing spots,
-/// way and landing place the best throw of each kind. `wanted` says which
-/// landings are of use. Runs on `threads` threads. `found` gets the throws of a
-/// kind (its place in [`KINDS`]), a zone at a time, and `told` how many zones of
+/// way and landing place the best throw of each kind. `wanted` says whether a
+/// kind (its place in [`KINDS`]) is of use at a place, and how far apart, in units,
+/// two such ends are different places, [`PLACE`] or more. Runs on `threads` threads. `found` gets the throws of a
+/// kind, a zone at a time, and `told` how many zones of
 /// how many are done.
 pub fn find(
     field: &Field,
     spots: &[Spot],
     ways: &[Way],
-    wanted: impl Fn(Vec3) -> bool + Sync,
+    wanted: impl Fn(usize, Vec3) -> Option<f64> + Sync,
     threads: usize,
     found: impl Fn(usize, &[Found]) + Sync,
     told: impl Fn(usize, usize) + Sync,
@@ -246,16 +247,15 @@ pub fn find(
                 while let Some((_, zone)) = zones.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let mut out: [Vec<Found>; 3] = Default::default();
                     for (w, way) in ways.iter().enumerate() {
-                        let mut best: [HashMap<[i32; 3], (f64, Found)>; 3] = Default::default();
+                        let mut best: [HashMap<[i32; 4], (f64, Found)>; 3] = Default::default();
                         for &spot in zone {
                             try_all(field, &spots[spot as usize], *way, &rows, &mut grid);
                             for (kind, best) in best.iter_mut().enumerate() {
                                 choose(&grid, &rows, kind, |yaw, pitch, l, loose| {
-                                    if !wanted(l.at) {
-                                        return;
-                                    }
+                                    let Some(apart) = wanted(kind, l.at) else { return };
                                     let cost = cost(spots[spot as usize].hold, loose, l);
-                                    let place = l.at.map(|x| cell(x, PLACE));
+                                    let [x, y, z] = l.at.map(|x| cell(x, apart));
+                                    let place = [x, y, z, apart as i32];
                                     if best.get(&place).is_none_or(|b| b.0 > cost) {
                                         let f = Found {
                                             spot,

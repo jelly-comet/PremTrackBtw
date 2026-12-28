@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use anyhow::{Result, bail};
 use cs2_throws::Vec3;
-use cs2_throws::flight;
+use cs2_throws::flight::{self, Kind};
 use cs2_throws::search::{self, Field, Found, WAYS};
 use cs2_throws::spots::{self, Body, Hold};
 use cs2_throws::world::{Shapes, there};
@@ -28,18 +28,28 @@ fn main() -> Result<()> {
     println!("{map}: {} places to stand, {} looked at, {:?}", all.len(), spots.len(), start.elapsed());
 
     // A landing is of use where players walk, or close enough for its cloud
-    // or fire to reach them.
+    // or fire to reach them. A flash is seen from further below: real ones go
+    // off up to a thousand units over their thrower.
     let mut near: HashMap<[i32; 2], Vec<Vec3>> = HashMap::new();
     let cell = |x: f64| (x / 128.0).floor() as i32;
     for s in all.iter().filter(|s| s.hold == Hold::Open) {
         near.entry([cell(s.at[0]), cell(s.at[1])]).or_default().push(s.at);
     }
-    let wanted = |at: Vec3| {
+    let wanted = |kind: usize, at: Vec3| {
         let (i, j) = (cell(at[0]), cell(at[1]));
-        (i - 1..=i + 1).flat_map(|i| (j - 1..=j + 1).map(move |j| [i, j])).filter_map(|c| near.get(&c)).flatten().any(|s| {
-            let up = at[2] - s[2];
-            (at[0] - s[0]).hypot(at[1] - s[1]) < 128.0 && (-100.0..200.0).contains(&up)
-        })
+        let up = (i - 1..=i + 1)
+            .flat_map(|i| (j - 1..=j + 1).map(move |j| [i, j]))
+            .filter_map(|c| near.get(&c))
+            .flatten()
+            .filter(|s| (at[0] - s[0]).hypot(at[1] - s[1]) < 128.0)
+            .map(|s| at[2] - s[2])
+            .filter(|up| *up >= -100.0)
+            .min_by(f64::total_cmp)?;
+        match up {
+            ..200.0 => Some(search::PLACE),
+            ..1100.0 if search::KINDS[kind] == Kind::Timed => Some(search::PLACE * 1.5),
+            _ => None,
+        }
     };
     let mut places = std::io::BufWriter::new(std::fs::File::create(format!("{out}.spots"))?);
     for s in &spots {

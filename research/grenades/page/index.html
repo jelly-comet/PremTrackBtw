@@ -48,10 +48,10 @@ code{display:block;font:14px/1.5 ui-monospace,Menlo,monospace;background:var(--m
  <section><div class="bar" id="ways"></div><p class="muted" id="count" role="status">Loading the throws…</p><div id="list"></div><div id="one" hidden></div></section>
 </main>
 <section class="band deep"><h2 id="ratehead">Smokes that land where the simulation says</h2>
- <p style="margin-top:10px">Share of real smokes that came to rest within 20 units (about 40 cm) of the calculated place, starting only from the player's position, movement and aim. The mark is the 95% goal. Measured on practice matches the rules were built with; the sealed exam matches have not been opened yet, so this is not the final result.</p>
+ <p style="margin-top:10px">Share of real smokes that came to rest within 20 units (about 40 cm) of the calculated place, starting from the player's recorded position, speed and aim, with the players, fires and doors of that moment. The mark is the 95% goal. <span id="examdate"></span></p>
  <div class="rates" id="rates"></div>
- <div class="cols"><div><h3>What isn't counted here</h3><p>Smokes set off early by a fire, and the effect of doors, breakable windows and players in the way. Running throws start from a less exact place than standing ones, so they rank lower in the list.</p></div>
- <div><h3>What the search has found so far</h3><p id="disc"></p></div></div></section>
+ <div class="cols"><div><h3>When you follow a line-up</h3><p id="recipe"></p></div>
+ <div><h3>Does the list hold the throws players use?</h3><p id="disc"></p></div></div></section>
 <section class="band"><h2>What I need from you</h2>
  <p style="margin-top:10px">Throw these on Mirage in a practice match and mark each one. They check early that the calculation holds in the game, before the final 50. In the console first: <span class="muted">sv_cheats 1; sv_infinite_ammo 1; sv_grenade_trajectory_prac_pipreview 1; mp_warmup_end</span>. Take the smoke in your hand, paste the line, then throw as described. It landed if it comes to rest within about 80 cm (40 units) of the place shown by “Show on map”.</p>
  <p id="saved" class="muted" style="margin-top:8px"></p><div id="tests"></div></section>
@@ -83,7 +83,7 @@ function find(){
  const va=$('va').value,vb=$('vb').value,see=kind==='smoke'&&va!==''&&vb!=='';
  if(to||from||see)for(const t of D.throws){if(off.has(t[1]))continue;if(MAPS[map][3]&&(t[6]<MAPS[map][3])!==low)continue;let c=0;if(see){for(const p of pairs(t))if(p[1]==va&&p[2]==vb||p[1]==vb&&p[2]==va)c=p[0];if(!c)continue}const s=D.spots[t[0]];
   const a=to?Math.hypot(t[4]-to[0],t[5]-to[1]):0,b=from?Math.hypot(s[0]-from[0],s[1]-from[1]):0;
-  if(a>(kind==='flash'?110:R)||b>120)continue;all.push([(see?(100-c)*1.2:0)+(t[12]?60:0)+a*.6+b*.2+[0,15,30][s[3]]+t[9]*1.5+t[7]/16+t[8]*3+PEN[t[1]]+Math.max(0,900-Math.hypot(t[4]-s[0],t[5]-s[1]))/8,t])}
+  if(a>(kind==='flash'?110:R)||b>120)continue;all.push([(see?(100-c)*1.2:0)+(t[12]?60:0)+a*.6+b*.2+[0,8,15][s[3]]+t[9]+PEN[t[1]]-15*t[13],t])}
  all.sort((a,b)=>a[0]-b[0]);const seen=new Set();shown=[];
  for(const[,t]of all){const s=D.spots[t[0]],k=[Math.round(s[0]/110),Math.round(s[1]/110),t[1],from&&!to?Math.round(t[4]/110)+','+Math.round(t[5]/110):0].join();if(seen.has(k))continue;seen.add(k);shown.push(t);if(shown.length>=30)break}
  pick=shown[0]||null;draw()}
@@ -99,7 +99,7 @@ function draw(){
  one($('one'),pick)}
 function one(box,t){box.hidden=!t;if(!t)return;
  box.replaceChildren(el('h3',{},title(t)),el('ol',{},el('li',{},`Stand ${HOLD[D.spots[t[0]][3]]} at the marked place.`),...HOW(t[1]).map(x=>el('li',{},x))),
- el('p',{},`Aim ${Math.abs(t[3]).toFixed(1)}° ${t[3]<0?'up':'down'}. It ${kind==='flash'?'goes off':'lands'} after ${(t[7]/64).toFixed(1)} seconds with ${t[8]} ${t[8]===1?'bounce':'bounces'}. If your aim is a quarter of a degree off, it lands up to ${Math.round(t[9])} units away.`),
+ el('p',{},`Aim ${Math.abs(t[3]).toFixed(1)}° ${t[3]<0?'up':'down'}. It ${kind==='flash'?'goes off':'lands'} after ${(t[7]/64).toFixed(1)} seconds with ${t[8]} ${t[8]===1?'bounce':'bounces'}. If your aim is a quarter of a degree off, it lands up to ${Math.round(t[9])} units away. Real smokes thrown this way came to rest within 40 units ${rate(t[1])[0]}% of the time.`),
  ...effect(t),el('code',{},cmd(t)),copy(t))}
 function effect(t){const p=pairs(t),n=i=>nice(D.names[i]);if(kind==='smoke'&&p.length)return[el('p',{},'Closes the view between '+p.map(x=>`${n(x[1])} and ${n(x[2])} (${x[0]}%)`).join(', ')+'.')];if(kind==='flash')return[el('p',{},(p.length?'Seen from '+p.map(x=>`${n(x[1])} (${x[0]}%)`).join(', ')+'. ':'')+(t[12]?'You would see it yourself: turn away.':'You are out of its sight.'))];return[]}
 const copy=t=>copyLine(cmd(t));
@@ -109,8 +109,11 @@ $('mode').onclick=e=>{const m=e.target.dataset?.m;if(m){mode=m;for(const b of $(
 $('clear').onclick=()=>{to=from=pick=null;$('va').value=$('vb').value='';shown=[];if(D)draw()};
 $('ways').append(...GROUP.map(([n,w])=>{const b=el('button',{onclick(){const o=off.has(w[0]);w.forEach(x=>o?off.delete(x):off.add(x));b.setAttribute('aria-pressed',o);find()}},n);b.setAttribute('aria-pressed',true);return b}));
 const M=await (await fetch('meta.json')).json();
-$('rates').append(...M.rates.map(([n,p,c])=>el('div',{className:'rate'},el('b',{},n),(()=>{const i=el('i'),u=el('u'),s=el('s');u.style.width=p+'%';s.style.left='95%';i.append(u,s);return i})(),el('span',{},`${p}% of ${c.toLocaleString('en')}`))));
+$('rates').append(...M.exam.landing.map(([n,p,c])=>el('div',{className:'rate'},el('b',{},n),(()=>{const i=el('i'),u=el('u'),s=el('s');u.style.width=p+'%';s.style.left='95%';i.append(u,s);return i})(),el('span',{},`${p}% of ${c.toLocaleString('en')}`))));
 $('disc').textContent=M.disc;
+$('examdate').textContent=`From matches that were kept sealed until ${M.exam.date}. Flashes: ${Math.min(...M.exam.landing.map(r=>r[3]))}% or more on every map, molotovs: ${Math.min(...M.exam.landing.map(r=>r[4]))}% or more.`;
+const RC=M.exam.recipe,rate=w=>RC[w<3?'stand':w===3?'crouch':w===4?'jump':w<8?'run':'runjump'];
+$('recipe').textContent=`A player only has a place, an aim and a way of throwing. From those alone, real smokes in the sealed matches came to rest within 40 units this often: standing ${RC.stand[0]}%, crouching ${RC.crouch[0]}%, jump throw ${RC.jump[0]}%, running ${RC.run[0]}%, run and jump ${RC.runjump[0]}%. So throws from a run come later in the list. An enemy, a fire or a door in the way can still change a throw.`;
 MAPS=M.maps;
 async function load(first){
  [X0,Y0,K]=MAPS[map];const split=MAPS[map][3];$('level').hidden=!split;if(!split)low=false;$('plan').src=map+(low?'-lower':'')+'.png';

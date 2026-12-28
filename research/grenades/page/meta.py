@@ -1,16 +1,7 @@
-"""What the page says besides its throws: meta.py OUTDIR FROM_AIM_CSV_FOLDER; reads OUTDIR's lists and maps.json"""
-import csv,math,json,os,random,sys,hashlib
-out,fa=sys.argv[1:3]; maps=json.load(open(out+'/maps.json'))
-rates=[]
-for m in maps:
-    f=f'{fa}/fa-{m}.csv'
-    if not os.path.exists(f): continue
-    R=[r for r in csv.DictReader(open(f)) if r['rx']!='NaN']
-    d=lambda r,a:math.dist([float(r[a+k]) for k in 'xyz'],[float(r['r'+k]) for k in 'xyz'])
-    def share(kinds,ends=None,a='p'):
-        Q=[r for r in R if r['kind'] in kinds and (not ends or r['end'] in ends)]
-        return [math.floor(1000*sum(d(r,a)<20 for r in Q)/len(Q))/10,len(Q)]
-    rates.append([m.capitalize(),*share(('smoke',),('rest',)),share(('smoke',),('rest',),'b')[0],share(('flash','he')),share(('molotov','incendiary'))])
+"""What the page says besides its throws: meta.py OUTDIR; reads OUTDIR's lists and maps.json, and the sealed exam's results in exam.json"""
+import math,json,os,random,sys,hashlib
+out=sys.argv[1]; maps=json.load(open(out+'/maps.json'))
+exam=json.load(open(os.path.dirname(os.path.abspath(__file__))+'/exam.json'))
 random.seed(5); tests=[]
 WANT=[(0,4),(4,3),(3,1),(2,1),(6,1)]
 S=json.load(open(out+'/mirage-smoke.json'));T,Q,N=S['throws'],S['spots'],S['names']
@@ -22,6 +13,6 @@ for w,n in WANT:
         if n and all(math.dist(t[4:6],u['at'][:2])>(350 if w!=6 else 100) and math.dist(q[:2],u['spot'][:2])>(300 if w!=6 else 60) for u in tests):
             yaw=round(t[2]-360 if t[2]>180 else t[2],2); n-=1
             tests.append({'id':'mirage-'+hashlib.sha1(repr((q,yaw,t[3],w)).encode()).hexdigest()[:10],'map':'mirage','kind':'smoke','way':w,'spot':q[:4],'yaw':yaw,'pitch':t[3],'at':t[4:7],'from':N[q[4]],'to':N[t[10]]})
-print(len(tests),'tests',rates)
+print(len(tests),'tests')
 disc=json.load(open(out+'/discovery.json')) if os.path.exists(out+'/discovery.json') else ''
-json.dump({'maps':maps,'rates':rates,'tests':tests,'start':[-400,-800],'disc':disc},open(out+'/meta.json','w'))
+json.dump({'maps':maps,'exam':exam,'tests':tests,'start':[-400,-800],'disc':disc},open(out+'/meta.json','w'))
