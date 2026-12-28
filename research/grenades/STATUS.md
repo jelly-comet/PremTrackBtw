@@ -1,26 +1,41 @@
 # Where this stands
 
-28 December 2026. The goal, its finish line and the rules are in `EXAM.md`; the flight's rules in `PHYSICS.md`; what may be opened in `seal.py`.
+28 December 2026, 13:30. The finish line and its rules are in `EXAM.md`, the flight's rules in `PHYSICS.md`, a sceptic's review in `SCEPTIC.md`; what may be opened is in `seal.py`. Branch `grenade-finder`; nothing is pushed.
 
-## Done
-- **Sealed set:** 103 demos, 9,806 smokes, at least 529 a map. Held by an examiner who builds nothing.
-- **Shapes:** `crates/throws` reads the full collision data of all seven maps from the installed CS2 in under a second (Inferno: 4 s with its tree).
-- **Reader:** `crates/analysis/src/throws.rs` and `examples/throw_dump.rs`, everything a demo has on a throw.
-- **Flight from the recorded release** (development demos, smokes that came to rest, within 20 units): Mirage 97.7%, Dust2 98.2%, Nuke 98.1%, Ancient 97.7%, Anubis 98.5%, Inferno 96.6%. Median error 0.02 units.
+## The finish line
+| Goal | State |
+| --- | --- |
+| 95% of real smokes land within 20 units, each map | **Met**, sealed: 98.8% (Ancient) to 99.4%. Opened once, commit 0c96e13 |
+| Flashes and fires, apart | Sealed: flashes 99.6% or more, fires 99.3% or more on every map |
+| The search finds 90% of hidden pro throws | Not opened yet: needs the lists of all maps. Development demos of Mirage: 213 of 217 repeated smokes in the full list |
+| Blocked views checked by rays and real rounds | Rays: 96.7% of lines agree with real smokes, sealed (best ball 96.2%). Real rounds: **not met as written** (`EXAM.md`) |
+| 45 of 50 land in the game | The owner's turn. Ten first throws are on the page |
 
-- **From the aim** (`release.rs`, `examples/from_aim.rs`), same demos: Mirage 97.1%, Dust2 98.0%, Nuke 97.9%, Anubis 98.5%, Ancient 96.8%, Inferno 96.4%. Not the exam: the rules were found on these demos.
-- **Search** (`search.rs`, `spots.rs`, `examples/find.rs`): 65,000 smokes a second per core. Mirage, ten ways of throwing. First run: 184 of 198 repeated smokes of the development demos and 835 of 878 single ones found, in a list of 21 million throws. The misses stood on ledges or needed a finer net; both are changed since.
-- **Smoke shape** (`smoke.rs`): agrees with real smokes on 96.4% of sight lines (a ball of 140: 94.7%).
-- **Page:** a private artifact, "Grenade finder" (https://claude.ai/artifact/CY4y4AJ9iEt6SyZVnoo3dP), Mirage smokes with ten test throws. The owner's marks are in its database, collection `tests`. Its files are made by scripts (`pick.py`, `meta.py`, `floor.py`), kept in `page/` here.
+## What there is
+- **Shapes** (`crates/throws`): the full collision data of all seven maps from the installed CS2, read only, never written to disk.
+- **Flight and release** (`flight.rs`, `release.rs`, `world.rs`, `replay.rs`): from the thrower's place, speed and aim, with players, fires, doors and glass.
+- **Search** (`search.rs`, `spots.rs`, `examples/find.rs`): ten ways of throwing from every standing place, all kinds at once, about half an hour a map on 22 threads.
+- **Smoke shape** (`smoke.rs`), views it closes (`examples/covers.rs`), line of sight (`examples/sight.rs`).
+- **App** (merged from `grenade-app`): `ANALYSIS_VERSION` 23, a Smokes section on the match page and in `prem-track-btw deaths`. Aim tips say "if this smoke was meant for": demos don't show what a player meant.
+- **Page:** a private artifact, "Grenade finder" (https://claude.ai/artifact/CY4y4AJ9iEt6SyZVnoo3dP). The owner's marks are in its database, collection `tests`.
+
+## Making the page
+In `page/`: `learn.py KIND MAP...` (what players tend to throw, from development demos), `pick.py MAP KIND OUTDIR`, `floor.py OUTDIR MAP...`, `meta.py OUTDIR`, `check.py`. The sealed rates are in `exam.json`. `pick.py` also writes the list without the throws seen in demos, for the exam.
+
+## Known limits
+- **The shown list is not the full list.** The full one has tens of millions of throws a map. The page's 20 a landing place hold 45 of Mirage's 217 repeated smokes; the others are added from development demos and marked.
+- **Running throws** keep their promise less often: 88% within 40 units against 97% from a standstill. They come later in the list.
+- **Inferno's current version** is in one sealed match only: its rate rests on older ones.
+- **Cache** has no pro demos: no discovery result there.
 
 ## Running
-Players, fires, doors and molotovs (notes will be in `notes/world.md`); a sceptic (`notes/sceptic.md`); the examiner makes the list of pro throws.
+The search of all seven maps (`~/.cache/prem-track-grenades/bin/find-all.sh`, results in `found/v2`, a map's files appear once they are whole).
 
 ## Next
-The other maps, flashes and fires in the search, the exam, the app.
+1. For each map: `learn.py`, `pick.py`, the page. 2. The sealed discovery exam with the full lists and `shown/`. 3. Leave out maps below target. 4. The owner's 50 throws.
 
 ## Things to know
-- **Data** is in `~/.cache/prem-track-grenades/`: `dev/` demos, `dumps1/` throws, `exam/` (examiner only), `csgo` (link to the game's folder), `bin/` scripts, `dev-list.tsv` (private).
+- **Data** is in `~/.cache/prem-track-grenades/`: `dumps1/` throws of the development demos, `exam/` (examiner only), `csgo` (link to the game's folder), `bin/`, `found/`, `dev-list.tsv` (private).
 - **Map versions** (from the checksums in awpy-data's releases since July 2026): Dust2, Nuke, Anubis unchanged. Ancient and Mirage changed on 23 September, Mirage, Inferno and Cache on 17 December, Inferno also on 24 November, Cache also on 4 August, 10 and 23 September.
+- **Licences:** the CAC 2026 pro demos (cs2povarchive) are Apache 2.0. The Valve demos (dkmgaming) say "other" without terms, and awpy-fixtures has no licence. So nothing made from those two may ship: that concerns the marks "thrown in real rounds" and `page/weights-*.json`. The app contains neither; it only uses the player's own matches and their own copy of CS2.
 - KEDevO/CounterQuant-CS2-Demos can't be reached (HTTP 401, not listed): not used.
-- `ANALYSIS_VERSION` is 22.
