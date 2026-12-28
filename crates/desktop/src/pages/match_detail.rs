@@ -276,18 +276,28 @@ impl Render for MatchPage {
                 .child(ui::premier_badge(average, Badge::Row))
         });
         let picked = data.m.players.iter().find(|p| Some(p.steamid) == self.picked);
+        let parts = Parts { gear: self.gear.clone(), smokes: self.smokes.clone(), review };
         let content = v_flex()
             .gap_4()
             .child(h_flex().justify_between().child(div().children(average)).child(self.watch_button(data)))
             .child(self.boards(data, width, cx))
             .child(ui::caption("Pick a player to see their breakdown.", cx))
-            .children(picked.map(|r| breakdown(r, data, &self.gear, self.smokes.as_ref(), review.clone(), &page, width, cx)));
+            .children(picked.map(|r| breakdown(r, data, parts.clone(), &page, width, cx)));
         ui::page("match", WIDTH, content)
     }
 }
 
+/// The parts of a breakdown that load on their own. The gear and the smokes
+/// are your own, and only show in yours.
+#[derive(Clone)]
+struct Parts {
+    gear: Entity<MatchGear>,
+    smokes: Option<Entity<MatchSmokes>>,
+    review: Option<Entity<Review>>,
+}
+
 /// `r` is one of the match's players.
-fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, smokes: Option<&Entity<MatchSmokes>>, review: Option<Entity<Review>>, page: &WeakEntity<MatchPage>, width: Pixels, cx: &App) -> impl IntoElement + use<> {
+fn breakdown(r: &PlayerReport, data: &Data, Parts { gear, smokes, review }: Parts, page: &WeakEntity<MatchPage>, width: Pixels, cx: &App) -> impl IntoElement + use<> {
     let mine = data.summary.as_ref().filter(|s| s.steamid == r.steamid && s.matches.len() > 1);
     let Numbers { values, sensitivity, .. } = &data.numbers[&r.steamid];
     let premier = r.rank.and_then(|rank| Some((rank, rank.standing_before()?))).map(|(rank, standing)| {
@@ -347,9 +357,9 @@ fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, smokes: Op
         .child(h_flex().flex_wrap().gap_3().child(div().text_xl().font_semibold().child(r.name.clone())).children(premier).children(sensitivity))
         .children(review)
         .children(parts)
-        .children(data.summary.as_ref().filter(|s| s.steamid == r.steamid).map(|_| gear.clone()))
+        .children(data.summary.as_ref().filter(|s| s.steamid == r.steamid).map(|_| gear))
         .child(ui::group("Insights", None, ui::insights(&r.insights, "No insights.", cx), cx))
-        .children(data.summary.as_ref().filter(|s| s.steamid == r.steamid).and(smokes).cloned())
+        .children(data.summary.as_ref().filter(|s| s.steamid == r.steamid).and(smokes))
         .children(match data.timeline.as_ref().and_then(|t| cs2_analysis::economy::rounds(t, r.steamid)) {
             Some(rounds) => Some(super::economy::match_section(&rounds, cx)),
             None => data.m.can_reanalyze.then(|| {

@@ -39,6 +39,15 @@ fn main() -> Result<()> {
         let ground = smokes::ground(csgo, map)?;
         let shapes = Shapes::load(csgo, map)?;
         let fresh = shapes.tree(flight::HALF, |p| there(p) && flight::stops(p));
+        // Of each match's smokes, how many land on the installed map where they did.
+        let lands = |t: &&Thrown| ground.throw(&t.thrower(), t.strength, flight::Kind::Smoke).is_some_and(|l| dist(l.at, t.at) < 20.0);
+        let mut same: Vec<f64> = Vec::new();
+        for (_, t, _) in &all {
+            let smokes: Vec<&Thrown> = t.thrown.iter().filter(|t| t.kind == Kind::Smoke && !t.struck).collect();
+            same.push(100.0 * smokes.iter().filter(|t| lands(t)).count() as f64 / smokes.len().max(1) as f64);
+        }
+        same.sort_by(f64::total_cmp);
+        println!("{map}: smokes that land where they did, by match: least {:.0}%, middle {:.0}%", same[0], same[same.len() / 2]);
         let known = Known(all.iter().flat_map(|(id, t, _)| t.thrown.iter().map(move |t| (*id, t))).filter(|(_, t)| t.kind == Kind::Smoke).collect());
         let (next, out) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
         std::thread::scope(|scope| {

@@ -255,10 +255,10 @@ pub fn smokes_among(store: &Store, steamid: u64, player: u64, match_id: i64) -> 
     let mine = store.player_matches(steamid, None)?;
     let this = mine.iter().find(|m| m.match_id == match_id).context("that player isn't in this match")?;
     let (Some(throws), Some(timeline)) = (store.throws(match_id)?, store.timeline(match_id)?) else {
-        return nothing("The match was saved before throws were recorded.");
+        return nothing("No smoke tips: this match was saved before throws were recorded.");
     };
     if !throws.thrown.iter().any(|t| t.kind == Kind::Smoke) {
-        return nothing("This match's demo doesn't say how its smokes were thrown.");
+        return nothing("No smoke tips: this match's demo doesn't say how its smokes were thrown.");
     }
     let Some(csgo) = local::cs2_game_dir().filter(|dir| dir.join(format!("maps/{}.vpk", this.map)).is_file()) else {
         return nothing("Smoke tips need CS2 on this computer, for the walls of its maps.");
@@ -278,7 +278,7 @@ fn work_out(ground: &Ground, steamid: u64, match_id: i64, throws: &Throws, timel
     let alone: Vec<&&Thrown> = smokes.iter().filter(|t| !t.struck && !in_fire(t, throws)).collect();
     let agree = alone.iter().filter(|t| agrees(ground, t)).count();
     if (agree as f64) < SAME_MAP * alone.len() as f64 {
-        return Smokes { why_not: Some("The map has changed since this match, so its smokes can't be worked out."), ..Default::default() };
+        return Smokes { why_not: Some("No smoke tips: the map has changed since this match."), ..Default::default() };
     }
     let all = others.iter().map(|(id, t)| (*id, t)).chain([(match_id, throws)]);
     let known = Known(all.flat_map(|(id, t)| t.thrown.iter().map(move |t| (id, t))).filter(|(_, t)| t.kind == Kind::Smoke).collect());
