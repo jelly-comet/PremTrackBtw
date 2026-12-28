@@ -17,7 +17,7 @@ fn main() -> Result<()> {
         println!("{k:?}: {} parts, {} hulls, {} triangles", v.0, v.1, v.2);
     }
     let start = std::time::Instant::now();
-    let tree = shapes.tree(2.0, |_| true);
+    let tree = shapes.tree([2.0; 3], |_| true);
     println!("{map}: read in {read:?}, {} solids in a tree in {:?}", tree.len(), start.elapsed());
     Ok(())
 }

@@ -1629,9 +1629,9 @@ name = "cs2-throws"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "awpy",
  "lz4_flex",
  "ruzstd",
- "serde",
  "serde_json",
 ]
 

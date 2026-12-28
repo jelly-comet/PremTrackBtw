@@ -7,8 +7,8 @@ use crate::{Vec3, cross, dot, sub, unit};
 /// box that starts inside one may be for the surface still to stop it.
 const TOUCH: f64 = 0.05;
 
-/// Half the box's size, its centre being the grenade's position.
-pub type Half = f64;
+/// Half the box's size each way. What moves is its centre.
+pub type Half = [f64; 3];
 
 /// A convex solid as the planes around it, already widened by the box.
 /// Relative to `origin`, so that 32 bits are enough.
@@ -85,7 +85,7 @@ impl Builder {
         let support = |n: Vec3| local.iter().map(|c| dot(*c, n)).fold(f64::NEG_INFINITY, f64::max);
         let planes = &mut self.planes;
         let mut add = |n: Vec3, corners: f64| {
-            let d = corners + half * (n[0].abs() + n[1].abs() + n[2].abs());
+            let d = corners + half[0] * n[0].abs() + half[1] * n[1].abs() + half[2] * n[2].abs();
             let plane = [n[0] as f32, n[1] as f32, n[2] as f32, d as f32];
             let same = |p: &[f32; 4]| {
                 p[0] * plane[0] + p[1] * plane[1] + p[2] * plane[2] > 0.999_999 && (p[3] - plane[3]).abs() < 1e-3
@@ -104,7 +104,7 @@ impl Builder {
                 n[axis] = sign;
                 let s = support(n);
                 add(n, s);
-                let edge = (origin[axis] + sign * (s + half + 2.0 * TOUCH)) as f32;
+                let edge = (origin[axis] + sign * (s + half[axis] + 2.0 * TOUCH)) as f32;
                 if sign > 0.0 { bounds.max[axis] = edge } else { bounds.min[axis] = edge }
             }
         }
@@ -292,6 +292,95 @@ impl Tree {
         hit
     }
 
+    /// The box around everything, as its lowest and highest corner.
+    pub fn bounds(&self) -> Option<([f32; 3], [f32; 3])> {
+        self.nodes.first().map(|n| (n.bounds.min, n.bounds.max))
+    }
+
+    /// How long, at most `longest` seconds, a thing thrown from `from` at
+    /// `speed` that falls by `gravity` surely stays more than `gap` clear of
+    /// everything.
+    pub fn clear(&self, from: Vec3, speed: Vec3, gravity: f64, gap: f32, longest: f64) -> f64 {
+        let mut left = longest as f32;
+        let (at, v, g) = (from.map(|x| x as f32), speed.map(|x| x as f32), gravity as f32);
+        // Where it is within the time left, along each axis.
+        let reach = |left: f32| -> ([f32; 3], [f32; 3]) {
+            let mut min = at;
+            let mut max = at;
+            for i in 0..3 {
+                let fall = if i == 2 { g / 2.0 * left * left } else { 0.0 };
+                let end = at[i] + v[i] * left - fall;
+                min[i] = min[i].min(end) - gap;
+                max[i] = max[i].max(end) + gap;
+            }
+            if v[2] > 0.0 && v[2] < g * left {
+                max[2] = max[2].max(at[2] + v[2] * v[2] / (2.0 * g) + gap);
+            }
+            (min, max)
+        };
+        let (mut min, mut max) = reach(left);
+        let mut stack = [0u32; 64];
+        let mut depth = usize::from(!self.nodes.is_empty());
+        while depth > 0 {
+            depth -= 1;
+            let node = &self.nodes[stack[depth] as usize];
+            if (0..3).any(|i| node.bounds.min[i] > max[i] || node.bounds.max[i] < min[i]) {
+                continue;
+            }
+            if node.count == 0 {
+                // The nearer one last, to be looked at first: it may shorten the time.
+                let (a, b) = (stack[depth] + 1, node.first);
+                let away = |n: u32| {
+                    let b = &self.nodes[n as usize].bounds;
+                    (0..3).map(|i| (b.min[i] - at[i]).max(at[i] - b.max[i]).max(0.0)).fold(0.0, f32::max)
+                };
+                let (near, far) = if away(a) <= away(b) { (a, b) } else { (b, a) };
+                stack[depth] = far;
+                stack[depth + 1] = near;
+                depth += 2;
+                continue;
+            }
+            for s in &self.solids[node.first as usize..(node.first + node.count) as usize] {
+                let time = self.apart(s, from, v, g, gap, left);
+                if time < left {
+                    left = time;
+                    if left <= 0.0 {
+                        return 0.0;
+                    }
+                    (min, max) = reach(left);
+                }
+            }
+        }
+        left.into()
+    }
+
+    /// How long one of a solid's planes keeps it apart from the thrown thing.
+    fn apart(&self, s: &Convex, from: Vec3, v: [f32; 3], g: f32, gap: f32, enough: f32) -> f32 {
+        let at: [f32; 3] = std::array::from_fn(|i| (from[i] - f64::from(s.origin[i])) as f32);
+        let mut best = 0.0f32;
+        for p in &self.planes[s.first as usize..s.first as usize + usize::from(s.count)] {
+            let here = p[0] * at[0] + p[1] * at[1] + p[2] * at[2] - p[3] - gap;
+            if here <= 0.0 {
+                continue;
+            }
+            // here + speed t - fall t² = 0
+            let speed = p[0] * v[0] + p[1] * v[1] + p[2] * v[2];
+            let fall = g / 2.0 * p[2];
+            let root = speed * speed + 4.0 * fall * here;
+            let time = if root < 0.0 {
+                f32::INFINITY
+            } else {
+                let below = root.sqrt() - speed;
+                if below > 0.0 { 2.0 * here / below } else { f32::INFINITY }
+            };
+            best = best.max(time);
+            if best >= enough {
+                break;
+            }
+        }
+        best
+    }
+
     /// Where the line enters a solid, and through which face.
     fn meet(&self, s: &Convex, from: Vec3, by: Vec3) -> Option<(f64, Vec3)> {
         let start: [f32; 3] = std::array::from_fn(|i| (from[i] - f64::from(s.origin[i])) as f32);
@@ -361,7 +450,7 @@ mod tests {
 
     #[test]
     fn the_box_stops_at_its_own_width() {
-        let mut b = Builder::new(2.0);
+        let mut b = Builder::new([2.0; 3]);
         b.triangle([[-100.0, -100.0, 0.0], [100.0, -100.0, 0.0], [0.0, 200.0, 0.0]], 7);
         let t = b.build();
         let hit = t.sweep([0.0, 0.0, 12.0], [0.0, 0.0, -20.0], |_| true).unwrap();
@@ -377,7 +466,7 @@ mod tests {
 
     #[test]
     fn the_nearest_of_many_is_hit() {
-        let mut b = Builder::new(2.0);
+        let mut b = Builder::new([2.0; 3]);
         for i in 0..200u16 {
             let x = f64::from(i) * 10.0;
             cube(&mut b, [x, -5.0, -5.0], [x + 1.0, 5.0, 5.0], i);
@@ -394,7 +483,7 @@ mod tests {
     #[test]
     fn an_edge_is_met_along_its_own_slope() {
         // A roof's ridge along y; the box falls beside it.
-        let mut b = Builder::new(2.0);
+        let mut b = Builder::new([2.0; 3]);
         b.triangle([[0.0, -50.0, 0.0], [0.0, 50.0, 0.0], [50.0, 0.0, -50.0]], 0);
         b.triangle([[0.0, -50.0, 0.0], [-50.0, 0.0, -50.0], [0.0, 50.0, 0.0]], 1);
         let t = b.build();
@@ -405,7 +494,7 @@ mod tests {
 
     #[test]
     fn touching_stops_and_deep_inside_does_not() {
-        let mut b = Builder::new(2.0);
+        let mut b = Builder::new([2.0; 3]);
         cube(&mut b, [-10.0; 3], [10.0; 3], 0);
         let t = b.build();
         assert_eq!(t.sweep([0.0, 0.0, 12.0], [0.0, 0.0, -1.0], |_| true).unwrap().at, 0.0);

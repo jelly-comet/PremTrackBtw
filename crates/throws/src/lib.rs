@@ -7,7 +7,10 @@
 
 pub mod flight;
 pub mod kv3;
+pub mod release;
+pub mod search;
 pub mod solid;
+pub mod spots;
 pub mod vpk;
 pub mod world;
 

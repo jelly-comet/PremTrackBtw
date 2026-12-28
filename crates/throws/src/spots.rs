@@ -1,0 +1,188 @@
+//! Where on a map a player can stand to throw: a net of places over the
+//! game's own walkable areas, and next to them the walls and corners that a
+//! player can press against to find the exact place again.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use awpy::nav::Nav;
+
+use crate::Vec3;
+use crate::solid::Tree;
+use crate::vpk::Vpk;
+use crate::world::{Part, Shapes};
+
+/// Half the size of the box a standing player collides as.
+pub const BODY: Vec3 = [16.0, 16.0, 36.0];
+/// How far apart the places of the net are.
+const NET: f64 = 32.0;
+/// How far a wall may be from a place to walk up to it.
+const REACH: f64 = 40.0;
+/// Highest step a player walks up.
+const STEP: f64 = 18.0;
+/// Corners closer to each other than this are one.
+const SAME: f64 = 6.0;
+
+/// What a place has to find it again by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Hold {
+    /// Pressed into a corner: only one place is like that.
+    Corner,
+    Wall,
+    Open,
+}
+
+/// A place to stand, at the player's feet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spot {
+    pub at: Vec3,
+    pub hold: Hold,
+    /// How far below the feet's middle the ground is, on slopes and edges.
+    pub dip: f64,
+}
+
+/// Whether a surface stops players.
+pub fn stops(part: &Part) -> bool {
+    let has = |words: &str, word: &str| words.split(',').any(|w| w.eq_ignore_ascii_case(word));
+    if has(&part.excludes, "player") {
+        return false;
+    }
+    part.acts_as.is_empty() || ["solid", "window", "passbullets", "playerclip"].iter().any(|w| has(&part.acts_as, w))
+}
+
+/// The map's walkable areas, from the player's own copy of the game.
+pub fn nav(csgo: &Path, map: &str) -> Result<Nav> {
+    let file = Vpk::open(&csgo.join(format!("maps/{map}.vpk")))?.read(&format!("maps/{map}.nav"))?;
+    Nav::from_bytes(&file).with_context(|| format!("reading {map}'s walkable areas"))
+}
+
+/// A player's body among the map's shapes.
+pub struct Body {
+    tree: Tree,
+    /// For the ground under the feet's middle.
+    thin: Tree,
+}
+
+impl Body {
+    pub fn new(shapes: &Shapes, there: impl Fn(&Part) -> bool) -> Self {
+        let tree = |half| shapes.tree(half, |p| there(p) && stops(p));
+        Self { tree: tree(BODY), thin: tree([0.5; 3]) }
+    }
+
+    /// The feet of a player who is let down at `at`, from a step higher.
+    pub fn stand(&self, at: Vec3) -> Option<Vec3> {
+        let from = [at[0], at[1], at[2] + BODY[2] + STEP];
+        let hit = self.tree.sweep(from, [0.0, 0.0, -3.0 * STEP], |_| true)?;
+        // Not already in something, and on ground to stand on.
+        (hit.at > 0.0 && hit.normal[2] > 0.7).then(|| [at[0], at[1], from[2] - 3.0 * STEP * hit.at - BODY[2] + 1.0 / 32.0])
+    }
+
+    fn dip(&self, at: Vec3) -> f64 {
+        let from = [at[0], at[1], at[2] + 4.0];
+        self.thin.sweep(from, [0.0, 0.0, -40.0], |_| true).map_or(36.0, |hit| 40.0 * hit.at + 0.5 - 4.0)
+    }
+
+    /// Where a player's feet are who runs `far` in a direction over the ground,
+    /// or nothing if something is in the way or the ground falls off.
+    pub fn run(&self, feet: Vec3, yaw: f64, far: f64) -> Option<Vec3> {
+        let (sin, cos) = yaw.to_radians().sin_cos();
+        let mut at = feet;
+        let steps = (far / 12.0).ceil().max(1.0);
+        for _ in 0..steps as u32 {
+            let next = [at[0] + cos * far / steps, at[1] + sin * far / steps, at[2]];
+            at = self.stand(next).filter(|n| (n[2] - at[2]).abs() < 12.0)?;
+        }
+        Some(at)
+    }
+
+    /// Walks from `at` straight in a direction until a wall, at most `far`.
+    fn walk(&self, at: Vec3, by: [f64; 2], far: f64) -> Option<Vec3> {
+        // Lifted a little, so as not to catch on the ground.
+        let from = [at[0], at[1], at[2] + BODY[2] + 2.0];
+        let hit = self.tree.sweep(from, [by[0] * far, by[1] * far, 0.0], |_| true)?;
+        if hit.normal[2].abs() > 0.3 {
+            return None;
+        }
+        let way = (hit.at * far - 1.0 / 32.0).max(0.0);
+        let end = self.stand([at[0] + by[0] * way, at[1] + by[1] * way, at[2]])?;
+        ((end[2] - at[2]).abs() <= STEP).then_some(end)
+    }
+}
+
+/// All places to throw from.
+pub fn find(nav: &Nav, body: &Body) -> Vec<Spot> {
+    let mut net = Vec::new();
+    let mut areas: Vec<_> = nav.areas.iter().collect();
+    areas.sort_by_key(|a| a.area_id);
+    for area in areas {
+        let range = |axis: usize| {
+            let along = area.corners.iter().map(|c| f64::from(c[axis]));
+            along.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| (a.min(x), b.max(x)))
+        };
+        let ((x0, x1), (y0, y1)) = (range(0), range(1));
+        let centre = area.centroid().map(f64::from);
+        let mut any = false;
+        for i in (x0 / NET).ceil() as i32..=(x1 / NET).floor() as i32 {
+            for j in (y0 / NET).ceil() as i32..=(y1 / NET).floor() as i32 {
+                let (x, y) = (f64::from(i) * NET, f64::from(j) * NET);
+                if area.contains_xy(x as f32, y as f32) {
+                    any = true;
+                    net.extend(body.stand([x, y, centre[2]]).or_else(|| body.stand([x, y, centre[2] + STEP])));
+                }
+            }
+        }
+        if !any {
+            net.extend(body.stand(centre));
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut add = |at: Vec3, hold: Hold, width: f64| {
+        let cell = |x: f64| (x / width).round() as i32;
+        if seen.insert((hold, cell(at[0]), cell(at[1]), (at[2] / 32.0).round() as i32)) {
+            out.push(Spot { at, hold, dip: body.dip(at) });
+        }
+    };
+    for &at in &net {
+        for k in 0..8 {
+            let (s, c) = (f64::from(k) * std::f64::consts::FRAC_PI_4).sin_cos();
+            let Some(wall) = body.walk(at, [c, s], REACH) else { continue };
+            add(wall, Hold::Wall, NET);
+            // Along the wall into its corners.
+            for (dx, dy) in [(-s, c), (s, -c)] {
+                if let Some(corner) = body.walk(wall, [dx, dy], 2.0 * REACH)
+                    // Still at the first wall.
+                    && body.walk(corner, [c, s], 1.0).is_some()
+                {
+                    add(corner, Hold::Corner, SAME);
+                }
+            }
+        }
+        add(at, Hold::Open, NET);
+    }
+    out
+}
+
+/// Leaves out places closer than `gap` to one that is as easy to find again or
+/// easier.
+pub fn thin(spots: &[Spot], gap: f64) -> Vec<Spot> {
+    let mut sorted: Vec<&Spot> = spots.iter().collect();
+    sorted.sort_by_key(|s| s.hold);
+    let cell = |x: f64| (x / gap).floor() as i32;
+    let mut kept: HashMap<[i32; 3], Vec<Vec3>> = HashMap::new();
+    let mut out = Vec::new();
+    for s in sorted {
+        let [i, j, k] = s.at.map(cell);
+        let close = (-1..=1)
+            .flat_map(|a| (-1..=1).flat_map(move |b| (-1..=1).map(move |c| [i + a, j + b, k + c])))
+            .filter_map(|c| kept.get(&c))
+            .flatten()
+            .any(|o| crate::length(crate::sub(*o, s.at)) < gap);
+        if !close {
+            kept.entry([i, j, k]).or_default().push(s.at);
+            out.push(*s);
+        }
+    }
+    out
+}

@@ -4,8 +4,8 @@ use crate::solid::{Hit, Tree};
 use crate::world::Part;
 use crate::{Vec3, dot, length};
 
-/// Half the width of the box a grenade collides as.
-pub const HALF: f64 = 2.0;
+/// Half the size of the box a grenade collides as.
+pub const HALF: [f64; 3] = [2.0; 3];
 pub const TICK: f64 = 1.0 / 64.0;
 /// Units per second, each second.
 pub const GRAVITY: f64 = 320.0;
@@ -58,9 +58,9 @@ pub fn bounce(speed: Vec3, normal: Vec3) -> Vec3 {
 
 /// Moves a grenade by one tick, which the game does in two halves with at most
 /// one bounce each: after it, a grenade that meets another surface waits there
-/// for the next half. `hits` is told of every bounce, with the speed before and
-/// after.
-pub fn step(tree: &Tree, s: &mut State, wanted: impl Fn(u16) -> bool + Copy, mut hits: impl FnMut(&Hit, Vec3, Vec3)) {
+/// for the next half. `hits` is told of every bounce: what was hit, where the
+/// grenade was and how fast, and its speed afterwards.
+pub fn step(tree: &Tree, s: &mut State, wanted: impl Fn(u16) -> bool + Copy, mut hits: impl FnMut(&Hit, &State, Vec3)) {
     for _ in 0..2 {
         let falls = GRAVITY * TICK / 2.0;
         s.speed[2] -= falls;
@@ -69,9 +69,9 @@ pub fn step(tree: &Tree, s: &mut State, wanted: impl Fn(u16) -> bool + Copy, mut
         let (at, hit) = slide(tree, s.at, [x, y, z + falls / 2.0].map(|v| v * TICK / 2.0), wanted);
         s.at = at;
         let Some((hit, left)) = hit else { continue };
-        let before = s.speed;
+        let before = State { at, speed: s.speed };
         s.speed = bounce(s.speed, hit.normal);
-        hits(&hit, before, s.speed);
+        hits(&hit, &before, s.speed);
         if s.speed == [0.0; 3] {
             return;
         }
