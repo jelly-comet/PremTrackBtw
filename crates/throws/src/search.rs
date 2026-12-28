@@ -168,6 +168,10 @@ pub const ZONE: f64 = 64.0;
 /// How far the aim is moved to see how exact it has to be, in degrees.
 const NUDGE: f64 = 0.25;
 
+/// A throw that lands this far off for a small slip, in units, is of no use to
+/// anyone: how far exactly isn't worth the time.
+pub const HOPELESS: f64 = 80.0;
+
 /// Directions a run is looked up for.
 const WAYS_ROUND: usize = 120;
 
@@ -182,10 +186,11 @@ pub struct Found {
     pub at: [f32; 3],
     pub ticks: u16,
     pub bounces: u8,
-    /// Whether it lands the same with doors closed and windows whole.
+    /// Whether it lands the same with doors closed and windows whole. Only
+    /// known if `loose` is below [`HOPELESS`], else `false`.
     pub free: bool,
     /// How far it lands off, in units, if the aim is a quarter of a degree off:
-    /// the worst of four directions.
+    /// the worst of four directions. From [`HOPELESS`] on only roughly.
     pub loose: f32,
 }
 
@@ -265,8 +270,8 @@ pub fn find(
                                             at: l.at.map(|x| x as f32),
                                             ticks: l.ticks as u16,
                                             bounces: l.bounces.min(255) as u8,
-                                            free: true,
-                                            loose: 0.0,
+                                            free: false,
+                                            loose: loose as f32,
                                         };
                                         best.insert(place, (cost, f));
                                     }
@@ -274,10 +279,14 @@ pub fn find(
                             }
                         }
                         for (kind, best) in best.into_iter().enumerate() {
-                            out[kind].extend(best.into_values().map(|(_, f)| Found {
-                                free: is_free(field, KINDS[kind], *way, &spots[f.spot as usize], &f),
-                                loose: loose(field, KINDS[kind], *way, &spots[f.spot as usize], &f),
-                                ..f
+                            out[kind].extend(best.into_values().map(|(_, f)| {
+                                let spot = &spots[f.spot as usize];
+                                if f64::from(f.loose) >= HOPELESS {
+                                    return f;
+                                }
+                                let loose = loose(field, KINDS[kind], *way, spot, &f);
+                                let free = f64::from(loose) < HOPELESS && is_free(field, KINDS[kind], *way, spot, &f);
+                                Found { free, loose, ..f }
                             }));
                         }
                     }
@@ -349,11 +358,13 @@ fn loose(field: &Field, kind: Kind, way: Way, spot: &Spot, f: &Found) -> f32 {
     let (yaw, pitch) = (f64::from(f.yaw), f64::from(f.pitch));
     let sideways = NUDGE / pitch.to_radians().cos().max(0.05);
     let at = f.at.map(f64::from);
-    [(sideways, 0.0), (-sideways, 0.0), (0.0, NUDGE), (0.0, -NUDGE)]
-        .into_iter()
-        .map(|(dy, dp)| {
-            let l = field.release(spot, way, yaw + dy, pitch + dp).map(|s| fly(field.tree, kind, s));
-            l.filter(|l| l.settled).map_or(999.0, |l| away(l.at, at))
-        })
-        .fold(0.0, f64::max) as f32
+    let mut worst: f64 = 0.0;
+    for (dy, dp) in [(sideways, 0.0), (-sideways, 0.0), (0.0, NUDGE), (0.0, -NUDGE)] {
+        let l = field.release(spot, way, yaw + dy, pitch + dp).map(|s| fly(field.tree, kind, s));
+        worst = worst.max(l.filter(|l| l.settled).map_or(999.0, |l| away(l.at, at)));
+        if worst >= HOPELESS {
+            break;
+        }
+    }
+    worst as f32
 }

@@ -18,9 +18,10 @@ def far(n):
 
 class Found:
     """A found list: only what a small slip of the aim doesn't spoil and no door or window is in the way of."""
-    def __init__(s,m,kind,loose=20,folder='v1',all=False):
+    def __init__(s,m,kind,loose=20,all=False):
+        folder='v2' if os.path.exists(f'{D}found/v2/{m}-{kind}.bin') else 'v1'
         A=np.fromfile(f'{D}found/{folder}/{m}-{kind}.bin',T); S=np.fromfile(f'{D}found/{folder}/{m}.spots','<f4').reshape(-1,4)
-        s.count=len(A); free=A['way']<128; A['way']&=127
+        s.places=S;s.count=len(A); free=A['way']<128; A['way']&=127
         P=S[A['spot']]; d=np.hypot(A['x']-P[:,0],A['y']-P[:,1])
         if not all: q=free&(A['loose']<loose*10)&(d>250); A,P,d=A[q],P[q],d[q]
         s.raw,s.spot,s.dist=A,P,d.astype(np.float32); s.way=A['way']; s.group=GROUP[s.way]

@@ -3,10 +3,10 @@ import math,json,os,random,sys,hashlib
 out=sys.argv[1]; maps=json.load(open(out+'/maps.json'))
 exam=json.load(open(os.path.dirname(os.path.abspath(__file__))+'/exam.json'))
 random.seed(5); tests=[]
-WANT=[(0,4),(4,3),(3,1),(2,1),(6,1)]
+WANT=[(0,4),(4,4),(3,1),(6,1)]
 S=json.load(open(out+'/mirage-smoke.json'));T,Q,N=S['throws'],S['spots'],S['names']
 for w,n in WANT:
-    c=[t for t in T if t[1]==w and t[9]<(14 if w!=6 else 30) and Q[t[0]][3]==0 and (t[7]>200 or w==2) and math.dist(t[4:6],Q[t[0]][:2])>(900 if w!=2 else 300) and '-' not in(N[t[10]],N[Q[t[0]][4]])]
+    c=[t for t in T if t[1]==w and t[9]<(14 if w!=6 else 30) and Q[t[0]][3]<=(w==6) and (t[7]>200 or w==2) and math.dist(t[4:6],Q[t[0]][:2])>(900 if w!=2 else 300) and '-' not in(N[t[10]],N[Q[t[0]][4]])]
     random.shuffle(c)
     for t in c:
         q=Q[t[0]]
@@ -15,4 +15,5 @@ for w,n in WANT:
             tests.append({'id':'mirage-'+hashlib.sha1(repr((q,yaw,t[3],w)).encode()).hexdigest()[:10],'map':'mirage','kind':'smoke','way':w,'spot':q[:4],'yaw':yaw,'pitch':t[3],'at':t[4:7],'from':N[q[4]],'to':N[t[10]]})
 print(len(tests),'tests')
 disc=json.load(open(out+'/discovery.json')) if os.path.exists(out+'/discovery.json') else ''
-json.dump({'maps':maps,'exam':exam,'tests':tests,'start':[-400,-800],'disc':disc},open(out+'/meta.json','w'))
+have={m:v for m,v in maps.items() if all(os.path.exists(f'{out}/{m}-{k}.json') for k in('smoke','flash','fire'))}
+json.dump({'maps':have,'exam':exam,'tests':tests,'start':[-400,-800],'disc':disc},open(out+'/meta.json','w'))
