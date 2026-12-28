@@ -15,6 +15,7 @@ pub mod replay;
 mod review;
 mod sensitivity;
 mod skills;
+mod smokes;
 mod swing;
 mod weapons;
 

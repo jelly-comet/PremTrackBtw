@@ -607,9 +607,14 @@ impl Place {
     }
 
     fn of(&self, e: &Entity) -> Option<[f64; 3]> {
-        e.field_value(self.0[3])?;
-        Some([0, 1, 2].map(|i| world(e.get_i64(self.0[i]), e.get_f32(self.0[i + 3]))))
+        exact(e, &self.0)
     }
+}
+
+/// Where `e` is, by the keys of the fields that [`crate::engagements::Origin::fields`] names.
+pub(crate) fn exact(e: &Entity, keys: &[Option<u64>; 6]) -> Option<[f64; 3]> {
+    e.field_value(keys[3])?;
+    Some([0, 1, 2].map(|i| world(e.get_i64(keys[i]), e.get_f32(keys[i + 3]))))
 }
 
 /// A coordinate from its cell and the place in it, without the rounding of an `f32`.

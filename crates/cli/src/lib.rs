@@ -19,5 +19,6 @@ pub mod profile;
 pub mod report;
 pub mod review;
 pub mod skills;
+pub mod smokes;
 pub mod sync;
 pub mod texts;

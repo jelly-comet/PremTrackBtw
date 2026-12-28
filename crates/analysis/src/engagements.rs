@@ -169,8 +169,9 @@ impl Keys {
     }
 }
 
-/// "Bombsite A" for the game's `BombsiteA`, "Top of Mid" for `TopofMid`.
-fn spaced(place: &str) -> String {
+/// The map's name for a place as the app writes it: "Bombsite A" for the
+/// game's `BombsiteA`, "Top of Mid" for `TopofMid`.
+pub fn spaced(place: &str) -> String {
     let place = place.replace("Topof", "TopOf").replace("Sideof", "SideOf").replace("Backof", "BackOf");
     let mut out = String::with_capacity(place.len() + 2);
     let mut previous = ' ';
