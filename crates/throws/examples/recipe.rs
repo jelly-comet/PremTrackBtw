@@ -1,7 +1,7 @@
 //! Judges given throws as the search judges its own:
 //! `recipe CSGO_FOLDER MAP KIND < x,y,z,way,yaw,pitch lines`, with the feet where
 //! the throw begins, KIND 0 smoke, 1 flash or 2 fire, and `way` the place in
-//! `search::WAYS`. For each a line: how the place is held (0 corner, 1 wall, 2
+//! `search::WAYS` and then `search::MORE`. For each a line: how the place is held (0 corner, 1 wall, 2
 //! open), x, y, z of the landing, ticks, bounces, how far off for a small slip of
 //! the aim, and 1 if no door or window is in the way. `-` if it can't be thrown.
 use anyhow::{Result, ensure};

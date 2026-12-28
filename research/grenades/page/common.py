@@ -4,8 +4,9 @@ from scipy.spatial import cKDTree
 D=os.path.expanduser('~/.cache/prem-track-grenades/')
 KINDS={'smoke':('smoke',),'flash':('flash',),'fire':('molotov','incendiary')}
 GROUP=np.array([0,0,0,1,2,3,3,3,4,4])   # stand, crouch, jump, run, run and jump: by search.rs WAYS
-# Which ways a real throw can be: by how the player moved, and the buttons (1 left, .5 both, 0 right)
-TECH={('still',1):(0,),('still',.5):(1,),('still',0):(2,),('crouch',1):(3,),('jump',1):(4,8,9),('move',1):(5,6),('move',0):(7,)}
+# Which ways a real throw can be: by how the player moved, and the buttons (1 left, .5 both, 0 right).
+# 10 and 11 are search.rs MORE: only for throws taken from players, the search doesn't try them
+TECH={('still',1):(0,),('still',.5):(1,),('still',0):(2,),('crouch',1):(3,),('jump',1):(4,8,9),('jump',0):(10,),('jump',.5):(11,),('move',1):(5,6),('move',0):(7,)}
 T=np.dtype([('spot','<u4'),('yaw','<f4'),('x','<i2'),('y','<i2'),('z','<i2'),('ticks','<u2'),('pitch','<i2'),('loose','<u2'),('way','u1'),('bounces','u1')])
 
 def far(n):
@@ -94,7 +95,7 @@ def recipes(m,kind,G):
         if l=='-': continue
         hold,x,y,z,ticks,bounces,loose,free=map(float,l.split()); off=np.linalg.norm(np.array([x,y,z])-G[n]['c'][3:])
         if off>40 or not free: continue
-        c=min(loose,300)+off+(20 if r[3]>4 else 0)
+        c=min(loose,300)+off+(20 if 4<r[3]<10 else 0)
         if best[n] is None or c<best[n]['cost']: best[n]=dict(cost=c,at=r[:3],hold=int(hold),way=int(r[3]),yaw=round(r[4]%360,2),pitch=round(r[5],2),end=(x,y,z),ticks=int(ticks),bounces=int(bounces),loose=loose)
     return best
 

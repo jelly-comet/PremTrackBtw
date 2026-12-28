@@ -128,6 +128,13 @@ pub const WAYS: [Way; 10] = [
     Way { technique: Technique::RunJump(40), strength: 1.0 },
 ];
 
+/// Ways players use that the search leaves out, for [`check`] only. Their places
+/// go on after those of [`WAYS`].
+pub const MORE: [Way; 2] = [
+    Way { technique: Technique::Jump, strength: 0.0 },
+    Way { technique: Technique::Jump, strength: 0.5 },
+];
+
 /// A map to search.
 pub struct Field<'a> {
     /// What always stops grenades: without doors, and without windows and other
@@ -302,10 +309,10 @@ pub fn find(
 }
 
 /// One given throw, judged as [`find`] judges those it finds. `kind` is its place
-/// in [`KINDS`], `way` that in [`WAYS`]. `None` if it can't be thrown there or
-/// doesn't come to rest.
+/// in [`KINDS`], `way` that in [`WAYS`] and then [`MORE`]. `None` if there is no such way, it
+/// can't be thrown there or doesn't come to rest.
 pub fn check(field: &Field, kind: usize, way: u8, spot: &Spot, yaw: f64, pitch: f64) -> Option<Found> {
-    let technique = WAYS[usize::from(way)];
+    let technique = *WAYS.iter().chain(&MORE).nth(usize::from(way))?;
     let l = fly(field.tree, KINDS[kind], field.release(spot, technique, yaw, pitch)?);
     let f = Found {
         spot: 0,
