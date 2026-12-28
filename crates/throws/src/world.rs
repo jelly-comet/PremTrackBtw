@@ -112,11 +112,11 @@ impl Place {
 }
 
 fn floats(b: &[u8]) -> Vec<f64> {
-    b.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]).into()).collect()
+    b.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]).into()).collect()
 }
 
 fn points(b: &[u8]) -> Vec<Vec3> {
-    floats(b).chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect()
+    floats(b).as_chunks::<3>().0.iter().map(|p| [p[0], p[1], p[2]]).collect()
 }
 
 /// A compiled model's block of that name, if it has one.
@@ -249,7 +249,7 @@ impl Shapes {
                     points(mesh.get("m_Vertices").and_then(Value::blob).context("a mesh has no corners")?).into_iter().map(|p| place.point(p)).collect();
                 let materials = mesh.get("m_Materials").map_or(&[][..], Value::list);
                 let triangles = mesh.get("m_Triangles").and_then(Value::blob).context("a mesh has no triangles")?;
-                for (i, t) in triangles.chunks_exact(12).enumerate() {
+                for (i, t) in triangles.as_chunks::<12>().0.iter().enumerate() {
                     let corner = |k: usize| corners.get(u32::from_le_bytes([t[k], t[k + 1], t[k + 2], t[k + 3]]) as usize).copied();
                     let (Some(a), Some(b), Some(c)) = (corner(0), corner(4), corner(8)) else {
                         anyhow::bail!("a triangle has a corner that isn't there");

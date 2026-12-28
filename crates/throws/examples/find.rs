@@ -62,7 +62,7 @@ fn main() -> Result<()> {
     let files: Vec<_> = files.into_iter().collect::<Result<_, _>>()?;
     let start = std::time::Instant::now();
     let told = |done: usize, all: usize| {
-        if done % (all / 10).max(1) == 0 {
+        if done.is_multiple_of((all / 10).max(1)) {
             println!("{done} of {all} zones, {:?}", start.elapsed());
         }
     };

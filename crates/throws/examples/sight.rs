@@ -18,7 +18,7 @@ fn main() -> Result<()> {
         for (out, pairs) in out.chunks_mut(part).zip(bytes.chunks(part * 24)) {
             let tree = &tree;
             scope.spawn(move || {
-                for (o, p) in out.iter_mut().zip(pairs.chunks_exact(24)) {
+                for (o, p) in out.iter_mut().zip(pairs.as_chunks::<24>().0) {
                     let v: [f64; 6] = std::array::from_fn(|i| f32::from_le_bytes([p[4 * i], p[4 * i + 1], p[4 * i + 2], p[4 * i + 3]]).into());
                     let from = [v[0], v[1], v[2]];
                     *o = u8::from(tree.sweep(from, std::array::from_fn(|i| v[3 + i] - v[i]), |_| true).is_none());

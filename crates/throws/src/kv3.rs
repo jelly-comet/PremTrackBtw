@@ -311,7 +311,7 @@ pub fn parse(block: &[u8]) -> Result<Value> {
                 // LZ4 in frames, each building on those before it.
                 // Their packed sizes are the rest of the buffer.
                 let lengths = data.get(end..).context("KV3 is cut short")?;
-                let mut lengths = lengths.chunks_exact(2).map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])));
+                let mut lengths = lengths.as_chunks::<2>().0.iter().map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])));
                 let mut all: Vec<u8> = Vec::with_capacity(blob_bytes);
                 for size in &sizes {
                     let until = all.len() + size;
@@ -342,7 +342,7 @@ pub fn parse(block: &[u8]) -> Result<Value> {
 
 fn words(data: &[u8], at: usize, count: usize) -> Result<Vec<usize>> {
     let bytes = data.get(at..at + 4 * count).context("KV3 is cut short")?;
-    Ok(bytes.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).collect())
+    Ok(bytes.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).collect())
 }
 
 /// `count` strings, each ending in a zero byte. Moves `at` past them.

@@ -4,7 +4,8 @@ from scipy.spatial import cKDTree
 D=os.path.expanduser('~/.cache/prem-track-grenades/')
 KINDS={'smoke':('smoke',),'flash':('flash',),'fire':('molotov','incendiary')}
 GROUP=np.array([0,0,0,1,2,3,3,3,4,4])   # stand, crouch, jump, run, run and jump: by search.rs WAYS
-TECH={'still':(0,),'crouch':(1,),'jump':(2,4),'move':(3,)}
+# Which ways a real throw can be: by how the player moved, and the buttons (1 left, .5 both, 0 right)
+TECH={('still',1):(0,),('still',.5):(1,),('still',0):(2,),('crouch',1):(3,),('jump',1):(4,8,9),('move',1):(5,6),('move',0):(7,)}
 T=np.dtype([('spot','<u4'),('yaw','<f4'),('x','<i2'),('y','<i2'),('z','<i2'),('ticks','<u2'),('pitch','<i2'),('loose','<u2'),('way','u1'),('bounces','u1')])
 
 def far(n):
@@ -27,7 +28,8 @@ class Found:
         s.raw,s.spot,s.dist=A,P,d.astype(np.float32); s.way=A['way']; s.group=GROUP[s.way]
         s.end=np.stack([A[k] for k in'xyz'],-1).astype(np.float32)
         r=np.zeros(len(A),np.float32)
-        for w,n in((5,7),(6,47),(7,47),(9,40)): r[s.way==w]=far(n)
+        for w,n in((5,7),(6,47),(7,47)): r[s.way==w]=far(n)
+        r[s.way==9]=far(40)+24.5   # where a jump throw takes its place from: 0.1 s after the jump
         y=np.radians(A['yaw']); s.hand=np.stack([P[:,0]+r*np.cos(y),P[:,1]+r*np.sin(y),P[:,2]],-1).astype(np.float32)
     def sees(s,m):
         """Whether the thrower sees the air above the landing."""
@@ -54,7 +56,8 @@ def real(m,kind):
             z=g('z')
             if air:  # the ground below: the last tick on it
                 b=[i for i in range(j) if int(g('flags',i) or 0)&1]; z=g('z',b[-1]) if b else z-28
-            out.append(('jump' if air else 'crouch' if (g('duck') or 0)>.5 else 'still' if v<5 else 'move',np.array([g('x'),g('y'),z,*ev[0]],float),(n,t['round'])))
+            b=g('throw_strength',j-1); b=1 if b is None or b>.75 else .5 if b>.25 else 0
+            out.append((('jump' if air else 'crouch' if (g('duck') or 0)>.5 else 'still' if v<5 else 'move',b),np.array([g('x'),g('y'),z,*ev[0]],float),(n,t['round'])))
     return out
 
 def known(throws):
@@ -79,8 +82,8 @@ def best(F,score,most,land=64,stand=160):
 def holds(F,ix,G):
     """How many known throws a list holds: same way, standing within 64 and landing within 40."""
     n=0;out=[]
-    H=F.hand[ix];E=F.end[ix];g=F.group[ix]
-    trees={k:(np.where(np.isin(g,q))[0]) for k,q in TECH.items()}; kt={k:cKDTree(H[i]) if len(i) else None for k,i in trees.items()}
+    H=F.hand[ix];E=F.end[ix];g=F.way[ix]
+    trees={k:np.where(np.isin(g,TECH.get(k,())))[0] for k in {x['k'] for x in G}}; kt={k:cKDTree(H[i]) if len(i) else None for k,i in trees.items()}
     for x in G:
         i=trees[x['k']]
         near=kt[x['k']].query_ball_point(x['c'][:3],64) if len(i) else []

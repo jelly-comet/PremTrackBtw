@@ -22,7 +22,7 @@ os.makedirs(out+'/../shown',exist_ok=True);F.raw[k].tofile(f'{out}/../shown/{m}-
 seen=np.zeros(len(F.way),np.uint16);end=cKDTree(F.end)
 for g in known(real(m,kind)):
     j=np.array(end.query_ball_point(g['c'][3:],40),int)
-    if len(j): j=j[np.isin(F.group[j],TECH[g['k']])&(np.linalg.norm(F.hand[j]-g['c'][:3],axis=1)<64)&(score[j]>-1e8)]
+    if len(j): j=j[np.isin(F.way[j],TECH.get(g['k'],()))&(np.linalg.norm(F.hand[j]-g['c'][:3],axis=1)<64)&(score[j]>-1e8)]
     if not len(j): continue
     c=np.linalg.norm(F.hand[j]-g['c'][:3],axis=1)+np.linalg.norm(F.end[j]-g['c'][3:],axis=1)+F.spot[j,3]*8+F.raw['loose'][j]/10
     x=j[np.argmin(c)];seen[x]=max(seen[x],len(g['r']))

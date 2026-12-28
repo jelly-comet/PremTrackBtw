@@ -10,7 +10,7 @@ for m in maps:
     for g in G:
         o=np.array(allt.query_ball_point(g['c'][3:],40),int)
         if not len(o): continue
-        h=o[np.isin(F.group[o],TECH[g['k']])&(np.linalg.norm(F.hand[o]-g['c'][:3],axis=1)<64)]
+        h=o[np.isin(F.way[o],TECH.get(g['k'],()))&(np.linalg.norm(F.hand[o]-g['c'][:3],axis=1)<64)]
         if not len(h): continue
         o=rng.choice(o,min(len(o),400),replace=False);h=rng.choice(h,min(len(h),10),replace=False)
         X+=[feats(F,see,h),feats(F,see,o)];Y+=[np.ones(len(h)),np.zeros(len(o))];W+=[np.ones(len(h))/len(h),np.ones(len(o))/len(o)]
