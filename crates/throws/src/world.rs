@@ -12,6 +12,9 @@ use crate::solid::{Builder, Half, Tree};
 use crate::vpk::{Vpk, blocks};
 use crate::{Vec3, cross, sub, unit};
 
+/// The volumes that carry the map's own names for its places. Nothing hits them.
+const CALLOUT: &str = "env_cs_place";
+
 /// What a surface belongs to.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Part {
@@ -105,7 +108,7 @@ impl Shapes {
                 let Some(v) = e.at("keyValues3Data/values") else { continue };
                 let text = |key: &str| v.get(key).and_then(Value::text).unwrap_or_default().to_string();
                 let (class, model) = (text("classname"), text("model"));
-                let solid = class.starts_with("prop_") || matches!(class.as_str(), "func_brush" | "func_breakable" | "func_button" | "func_door" | "func_door_rotating" | "func_clip_vphysics" | "func_wall" | "func_physbox" | "func_movelinear");
+                let solid = class.starts_with("prop_") || matches!(class.as_str(), "func_brush" | "func_breakable" | "func_button" | "func_door" | "func_door_rotating" | "func_clip_vphysics" | "func_wall" | "func_physbox" | "func_movelinear" | CALLOUT);
                 if !solid || model.is_empty() {
                     continue;
                 }
@@ -119,7 +122,7 @@ impl Shapes {
                 let vector = |key: &str, or: f64| v.get(key).and_then(Value::vector).unwrap_or([or; 3]);
                 let number_of = |key: &str| v.get(key).and_then(Value::number);
                 let part = Part {
-                    name: text("targetname"),
+                    name: text(if class == CALLOUT { "place_name" } else { "targetname" }),
                     solid: number_of("solid").or_else(|| number_of("Solidity")).map(|n| n as i64),
                     starts_off: number_of("StartDisabled").is_some_and(|n| n != 0.0),
                     spawnflags: number_of("spawnflags").unwrap_or(0.0) as i64,
@@ -198,6 +201,18 @@ impl Shapes {
             b.triangle(*t, *tag);
         }
         b.build()
+    }
+
+    /// The map's own name for a place, such as `TSpawn`: of the nearest volume
+    /// that has one, at most `reach` away.
+    pub fn callout(&self, at: Vec3, reach: f64) -> Option<&str> {
+        let away = |h: &Hull| {
+            let beyond = |n: &Vec3| crate::dot(*n, at) - h.corners.iter().map(|c| crate::dot(*n, *c)).fold(f64::NEG_INFINITY, f64::max);
+            h.normals.iter().map(beyond).fold(0.0, f64::max)
+        };
+        let named = self.hulls.iter().filter(|(t, _)| self.parts[usize::from(*t)].class == CALLOUT);
+        let (tag, far) = named.map(|(t, h)| (*t, away(h))).min_by(|a, b| a.1.total_cmp(&b.1))?;
+        (far <= reach).then(|| self.parts[usize::from(tag)].name.as_str())
     }
 
     /// How many hulls and triangles each part has.

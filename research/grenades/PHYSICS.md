@@ -82,3 +82,64 @@ A third of the demos (by the hash of their name) gives the same numbers. It is n
 - **Jump throw:** stand still, touch no movement key, aim, hold the button, jump, let go at about the same time, and keep the aim until the grenade is out.
 - **Run / walk:** from the spot hold forward only, straight at the aim, for the given time, let go of the button and keep running. A tick more or less is 3.8 units at full speed.
 - **Run and jump throw:** the same, then jump with forward held. The letting go is as free as for the jump throw; the moment of the jump is not.
+
+# What a smoke covers, as measured (28 December 2026)
+
+101 development demos, six maps (no Cache), 7,453 smokes. Code: `crates/throws/src/smoke.rs`; check: `crates/throws/examples/smoke_check.rs CSGO DUMPS LIST THREADS` (1 minute with 6 cores).
+
+## m_VoxelFrameData
+Little-endian frames, one every 7 ticks: number u16, length of the rest u16, fading u8 (1 from frame 174, 19 s), contents u8 (1 sources, 2 tiles).
+- Sources (first frame only): count u8, then 8 bytes each: x, y, z, strength (5; about 8% have 0), four zeros. About 40-44, on a net of 40 units.
+- Tiles: count u16, then 10 bytes each: index u16 and 64 bits, 1 = solid. A tile is 4x4x4 voxels and is sent when the smoke first gets there.
+- A 0 ends the frame. All 7,453 smokes parse to the last byte.
+- Grid 32x32x32, voxel 20 units, its middle exactly at `m_vSmokeDetonationPos`. Index and bits take the bits of x, y, z in turns (x lowest).
+- There is NO density in it. Sources and walls are networked, the rest is simulated by server and client.
+
+## What holds smoke back
+A voxel is solid when its 20-unit box overlaps a solid shape or `window`, also shapes that let grenades or players through. Not: `passbullets`, all clips, sky, `blocksound`. Props: physics props yes, `func_brush`/`prop_dynamic` when on; doors left out (14% solid). From the map alone 99.9% of 36.5 million voxels are right.
+
+## Model
+1. From the resting place fill the 250 nearest voxels (a step up costs 1.25, down 0.6, no cutting corners).
+2. Spread by up to 2.35 voxels: hides. By 3.52: the game calls a kill `thrusmoke`. At least 10 units of the line have to be inside.
+Where exactly the net of sources lies jumps by a voxel between nearly equal throws (the grenade sits on a voxel corner), so nobody can predict it: two real smokes within 1.5 units of each other share 0.90 on average, a quarter of the pairs less than 0.78 (56 pairs). Predicted and real share 0.74 (median).
+
+## Truths used
+- `thrusmoke` of `player_death`: of 922 flagged kills with positions, 921 are within 400 units of a decoded smoke.
+- `m_bSpottedByMask`: bit = the viewer's slot. The server looks every 32 ticks, all viewers of one target at once, so a change of the mask gives the exact tick. With a clear view and no smoke near, 5.4% are still not marked: noise that also sits in the numbers below.
+- The two differ: a kill counts as through smoke with less smoke than it takes to hide somebody.
+
+## Held-out demos (33 of 101)
+The limits were set on the other 68. The model's form was looked for in all, so the exam is the clean test.
+
+| | ball 140 | real voxels | predicted |
+| --- | --- | --- | --- |
+| lines between places within 400 units, agree with real | 94.7% | | 96.4% |
+| of those the real smoke blocks | 96.1% | | 89.8% |
+| of those it leaves open | 94.2% | | 98.7% |
+| kills, agree with `thrusmoke` | 89.4% | 91.3% | 91.4% |
+| of 252 through smoke | 73.8% | 79.8% | 82.5% |
+| of 734 not | 94.7% | 95.2% | 94.4% |
+| kills not through smoke but called hidden | 39 | 8 | 8 (1.1%) |
+| server's sight, agree | 86.6% | 91.8% | 91.5% |
+| of 364 not seen | 60.7% | 59.1% | 53.0% |
+| of 1,988 seen | 91.3% | 97.8% | 98.5% |
+
+By map (predicted: agree / blocked / open): Ancient 96.8/92.3/98.7, Anubis 96.8/91.0/99.0, Dust2 96.0/88.9/98.6, Inferno 96.6/93.3/98.4, Mirage 96.4/89.6/98.5, Nuke 97.0/85.9/99.3.
+
+## Time
+Nothing is hidden before tick 32 (0 of 39 deep kills flagged). From tick 32 on every one is, until about 1,300 (20 s); `UNTIL` is 1,280. After 1,344 none.
+
+## Flash
+`player_blind`'s duration is (5.359 - 0.001785 x distance) s, times 1 within 53 degrees of the view, 0.7 to 72.5, 0.4 to 101.5, else 0.2. 93% within 0.1 s, reaches 3,000 units. Some (6.5%) without a clear line are blinded too, mostly for a fifth or less.
+
+## Fire
+At most 16 flames, about 37 units apart, within 150 units of a molotov and 110 of an incendiary, for 7 s. `burns` (walkable flood on the ground): 91% of flames in the area, 85% of the area within 40 units of a flame.
+
+## Speed
+0.73 ms a smoke and 0.23 ms to look up its views, on one core: 10,000 rest places in 10 s.
+
+## Not modelled
+- HE and bullets. The server's truths don't notice them: all 78 kills through the middle of a smoke after an HE went off within 250 units of it are still flagged. What a player sees through the hole can't be read from a demo.
+- Drift: the older the smoke, the less exact (AUC on kills 0.98 in the first 2 s, 0.91 at the end). Of the kills through smoke, 8% pass more than 200 units from the rest place and 3% more than 240.
+- Growing (first half second) and thinning out (from 19 s) only as limits. Doors, and glass and props broken in the round.
+- Several smokes together: each line is asked of each smoke alone.
