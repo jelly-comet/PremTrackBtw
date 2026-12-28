@@ -1,0 +1,12 @@
+[package]
+name = "cs2-throws"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-decode"] }
+ruzstd = "0.9"
