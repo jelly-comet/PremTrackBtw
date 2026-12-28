@@ -30,6 +30,7 @@ pub mod story;
 pub mod rank;
 pub mod rating;
 pub mod throws;
+pub mod thrown;
 pub mod timeline;
 pub mod trends;
 pub mod weapons;
@@ -40,7 +41,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 22;
+pub const ANALYSIS_VERSION: i32 = 23;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -80,6 +81,11 @@ pub struct MatchReport {
     /// be read and before analysis version 20. Kept apart from the players.
     #[serde(default)]
     pub hands: Option<Vec<hand::Hand>>,
+    /// How every smoke, flash and fire was thrown, and the deaths a smoke
+    /// could have prevented. `None` when that couldn't be read and before
+    /// analysis version 23. Kept apart from the players.
+    #[serde(default)]
+    pub throws: Option<thrown::Throws>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,10 +171,12 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
 
     // Independent passes over the demo, run side by side. The long ones,
     // positions and events, each split the demo over the cores.
-    let (positions, inputs, events, all_rounds, raw_events, convars) = std::thread::scope(|scope| {
+    let (positions, inputs, throws, events, all_rounds, raw_events, convars) = std::thread::scope(|scope| {
         let positions = scope.spawn(|| engagements::positions(&parser));
         // What the players' mice and keys did.
         let inputs = scope.spawn(|| inputs::read(path));
+        // The grenades, and their throwers as they let go of them.
+        let throws = scope.spawn(|| thrown::read(&parser));
         let rounds = scope.spawn(|| parser.rounds());
         // The raw event stream, for smokes and the recoil each hit reports.
         let raw_events = scope.spawn(|| parser.events_shared());
@@ -179,11 +187,13 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         let positions = positions.join().map_err(|_| join("position"))?;
         // An extra: a match is analyzed without it.
         let inputs = inputs.join().map_err(|_| join("input"))?;
+        // This one too.
+        let throws = throws.join().map_err(|_| join("throw"))?;
         let rounds = rounds.join().map_err(|_| join("round"))?.context("reading rounds")?;
         let raw_events = raw_events.join().map_err(|_| join("event"))?;
         // The clock is an extra: without the server settings, times stay counted from the round's start.
         let convars = convars.join().map_err(|_| join("server settings"))?.ok();
-        anyhow::Ok((positions, inputs, events, rounds, raw_events, convars))
+        anyhow::Ok((positions, inputs, throws, events, rounds, raw_events, convars))
     })?;
     // Without a mesh, positions are an extra too: ranks and the hands come from them.
     let ranks_read = positions.is_ok();
@@ -209,6 +219,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     let mut ticks = metrics::snapshot_ticks(&events.shots, &events.kills);
     ticks.extend(rounds.iter().map(|r| timeline::live_tick(r)));
     ticks.extend(rounds.iter().filter_map(|r| r.start_tick));
+    ticks.extend(thrown::ticks_before(&events.kills, tickrate));
     let snapshots: HashMap<(i32, u64), awpy::PlayerState> = parser
         .snapshots_query(None, &ticks, 0, i32::MAX)
         .context("reading player snapshots")?
@@ -221,6 +232,11 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     let players = hand::players(inputs.as_deref().unwrap_or_default(), &positions, &events.shots, &events.damages, &live_windows, tickrate);
     let hands = hand::read(&players, &positions);
     drop(players);
+    let throws = throws.inspect_err(|e| eprintln!("prem-track-btw: the throws of {}: {e:#}", path.display())).ok();
+    let throws = throws.map(|raw| {
+        let round = |tick: i32| rounds.iter().rposition(|r| r.start_tick.is_some_and(|start| start <= tick)).map(|i| i as i32 + 1);
+        thrown::thrown(&raw, raw_events.as_deref().unwrap_or_default(), inputs.as_deref().unwrap_or_default(), round)
+    });
     // Whose commands are whose comes from the positions.
     let hands_read = inputs.is_some() && ranks_read;
     drop(inputs);
@@ -228,6 +244,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     let scored = stats::scored(&events, &all_rounds);
     // The rest reads positions only along with lines of sight.
     let engagements::Positions { frames, places, .. } = if mesh.is_some() { positions } else { Default::default() };
+    let throws = throws.map(|thrown| thrown::Throws { thrown, open: thrown::open(&rounds, &scored.kills, &snapshots, tickrate) });
     let lines = match &mesh {
         Some(mesh) => engagements::lines(&frames, mesh, &smokes, &live_windows),
         None => Vec::new(),
@@ -308,6 +325,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
 
     Ok(MatchReport {
         hands: hands_read.then_some(hands),
+        throws,
         recoil,
         timeline,
         line_of_sight: mesh.is_some(),
