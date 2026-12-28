@@ -112,7 +112,6 @@ impl AddAssign for Sums {
 pub const PROMPT_MS: f32 = 100.0;
 pub const LATE_MS: f32 = 2.0;
 
-const RIFLES: [&str; 7] = ["ak47", "m4a1", "m4a1_silencer", "galilar", "famas", "aug", "sg556"];
 /// The key, the opposite one, and where it leads from the view, in degrees.
 const KEYS: [(u64, u64, f64); 4] = [
     (button::FORWARD, button::BACK, 0.0),
@@ -143,7 +142,7 @@ pub fn read(player: &Player, motion: impl Fn(i32) -> Option<Motion>) -> Vec<Even
         let first = shot.tick - last >= BURST;
         last = shot.tick;
         let live = timeline::is_live(player.live_windows, shot.tick);
-        if !first || !live || shot.scoped == Some(true) || !RIFLES.contains(&weapons::short_name(&shot.weapon)) {
+        if !first || !live || shot.scoped == Some(true) || !weapons::is_rifle(&shot.weapon) {
             continue;
         }
         let from = shot.tick - BEFORE - 1;
@@ -348,7 +347,7 @@ mod tests {
         let (mut v, mut held) = ([0.0, TOP], button::LEFT);
         let mut ticks = Vec::new();
         for (i, steps) in by_tick.iter().enumerate() {
-            let start = Motion { velocity: v.map(|v| v as f32), free: true };
+            let start = Motion { velocity: v.map(|v| v as f32), free: true, scoped: false };
             let own = steps.iter().filter(|s| s.button & MOVES != 0).map(|s| (f64::from(s.when), s.button, s.pressed));
             v = walk_tick(v, held, own, 1.0, TOP, 0.0).0;
             for s in steps.iter().filter(|s| s.button & MOVES != 0) {

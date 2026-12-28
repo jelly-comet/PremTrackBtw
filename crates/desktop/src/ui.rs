@@ -95,6 +95,11 @@ pub fn dim(text: impl Into<SharedString>, cx: &App) -> Div {
     div().text_sm().text_color(cx.theme().muted_foreground).child(text.into())
 }
 
+/// Text whose digits are all as wide.
+pub fn digits(text: impl Into<SharedString>) -> Div {
+    div().font_features(tnum()).child(text.into())
+}
+
 pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
     div().text_xs().text_color(cx.theme().muted_foreground).child(text.into())
 }

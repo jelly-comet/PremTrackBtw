@@ -20,7 +20,7 @@ use crate::ui::{self, Choice, Choices};
 
 /// The numbers of a keyboard, beside its win rate: how well you stop before
 /// you shoot in place of a mouse's aim.
-const KEYBOARD_TILES: [&str; 5] = ["rating", "kd", "adr", "moving_first_shots", "moving_shots"];
+const KEYBOARD_TILES: [&str; 6] = ["rating", "kd", "adr", "counter_strafe", "moving_first_shots", "moving_shots"];
 
 fn noun(kind: GearKind) -> &'static str {
     match kind {
@@ -81,15 +81,8 @@ impl GearPage {
         }
         let cards = uses.iter().enumerate().map(|(i, u)| {
             let id = u.gear.id;
-            let card = card(u, i == picked, cx)
-                .id(("gear", id as u64))
-                .role(Role::Button)
-                .aria_label(u.gear.name.clone())
-                .on_click(cx.listener(move |page, _, _, cx| {
-                    page.picked[slot] = Some(id);
-                    cx.notify();
-                }));
-            ui::keyboard(card, cx)
+            let card = card(u, i == picked, cx);
+            super::pick_card(("gear", id as u64), u.gear.name.clone(), card, cx, move |page: &mut Self| page.picked[slot] = Some(id))
         });
         let cards = ui::grid(ui::fitting(width, px(220.), 4), cards.collect::<Vec<_>>());
         content.child(div().pt_2().font_semibold().child(format!("Every {}", noun(kind)))).child(cards)
@@ -114,10 +107,9 @@ impl GearPage {
             .icon(crate::assets::Lucide::Trash)
             .tooltip("Delete")
             .on_click(move |_, window, cx| delete(&state, &gear, matches, current, window, cx));
-        let number = |text: String| div().font_features(ui::tnum()).child(text);
-        let mut facts: Vec<Div> = facts(&u.gear.settings).into_iter().map(|(title, value)| super::fact(title, number(value), cx)).collect();
+        let mut facts: Vec<Div> = facts(&u.gear.settings).into_iter().map(|(title, value)| super::fact(title, ui::digits(value), cx)).collect();
         if matches > 0 {
-            facts.push(super::fact("Played with", number(super::when(u.played.first, u.played.last)), cx));
+            facts.push(super::fact("Played with", ui::digits(super::when(u.played.first, u.played.last)), cx));
         }
         let use_now = if current {
             div().text_xs().text_color(cx.theme().blue).child("In use: your next matches count for it.").into_any_element()
@@ -187,11 +179,7 @@ impl Render for GearPage {
 /// The settings as titles and values.
 fn facts(settings: &GearSettings) -> Vec<(&'static str, String)> {
     match *settings {
-        GearSettings::Mouse { dpi, sensitivity } => vec![
-            ("DPI", dpi.to_string()),
-            ("Sensitivity", sensitivity.to_string()),
-            ("eDPI (DPI × sensitivity)", format!("{:.0}", f64::from(dpi) * sensitivity)),
-        ],
+        GearSettings::Mouse { dpi } => vec![("DPI", dpi.to_string())],
         GearSettings::Keyboard { actuation, rapid_trigger } => {
             vec![("Actuation point", format!("{actuation} mm")), ("Rapid trigger", rapid(rapid_trigger))]
         }
@@ -205,7 +193,7 @@ fn rapid(mm: f64) -> String {
 /// The settings on one line.
 fn summary(settings: &GearSettings) -> String {
     match *settings {
-        GearSettings::Mouse { dpi, sensitivity } => format!("{dpi} DPI · {sensitivity}"),
+        GearSettings::Mouse { dpi } => format!("{dpi} DPI"),
         GearSettings::Keyboard { actuation, rapid_trigger } if rapid_trigger > 0.0 => {
             format!("{actuation} mm · rapid trigger {rapid_trigger} mm")
         }
@@ -222,7 +210,7 @@ fn card(u: &GearUse, picked: bool, cx: &App) -> Div {
     let top = h_flex()
         .gap_2()
         .child(div().flex_1().min_w_0().truncate().text_sm().font_semibold().child(u.gear.name.clone()))
-        .when(u.current, |d| d.child(div().flex_none().text_xs().text_color(cx.theme().blue).child("In use")));
+        .when(u.current, |d| d.child(super::in_use("In use", cx)));
     super::choice(picked, cx)
         .child(top)
         .child(ui::caption(summary(&u.gear.settings), cx))
@@ -323,11 +311,11 @@ const fn field(title: &'static str, about: &'static str, (min, max, step): (f64,
     Field { title, about, min, max, step, digits }
 }
 
-fn fields(kind: GearKind) -> [Field; 2] {
+fn fields(kind: GearKind) -> Vec<Field> {
     match kind {
-        GearKind::Mouse => [field("DPI", "", (50.0, 50_000.0, 50.0), 0), field("Sensitivity", "As set in the game", (0.001, 20.0, 0.01), 3)],
+        GearKind::Mouse => vec![field("DPI", "", (50.0, 50_000.0, 50.0), 0)],
         GearKind::Keyboard => {
-            [field("Actuation point", "In mm", (0.01, 5.0, 0.1), 2), field("Rapid trigger", "In mm, 0 for off", (0.0, 5.0, 0.05), 2)]
+            vec![field("Actuation point", "In mm", (0.01, 5.0, 0.1), 2), field("Rapid trigger", "In mm, 0 for off", (0.0, 5.0, 0.05), 2)]
         }
     }
 }
@@ -336,7 +324,8 @@ fn fields(kind: GearKind) -> [Field; 2] {
 struct Form {
     kind: GearKind,
     name: Entity<InputState>,
-    numbers: [Entity<InputState>; 2],
+    /// One for each of its [`fields`].
+    numbers: Vec<Entity<InputState>>,
     /// Whether a new one is in use from now on; not asked of an existing one.
     in_use: Option<bool>,
     _changes: Vec<Subscription>,
@@ -345,15 +334,12 @@ struct Form {
 impl Form {
     fn new(kind: GearKind, name: &str, start: GearSettings, in_use: Option<bool>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let values = match start {
-            GearSettings::Mouse { dpi, sensitivity } => [f64::from(dpi), sensitivity],
-            GearSettings::Keyboard { actuation, rapid_trigger } => [actuation, rapid_trigger],
+            GearSettings::Mouse { dpi } => vec![f64::from(dpi)],
+            GearSettings::Keyboard { actuation, rapid_trigger } => vec![actuation, rapid_trigger],
         };
         let name = cx.new(|cx| InputState::new(window, cx).default_value(name.to_string()));
-        let mut fields = fields(kind).into_iter().zip(values);
-        let numbers = std::array::from_fn(|_| {
-            let (field, value) = fields.next().expect("two of them");
-            cx.new(|cx| number_input(&field, value, window, cx))
-        });
+        let numbers: Vec<_> =
+            fields(kind).iter().zip(values).map(|(field, value)| cx.new(|cx| number_input(field, value, window, cx))).collect();
         let mut changes = Vec::new();
         changes.push(cx.subscribe(&name, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -374,12 +360,11 @@ impl Form {
     /// What was typed; nothing while the name is missing or a number is none.
     fn read(&self, cx: &App) -> Option<(String, GearSettings)> {
         let name = self.name.read(cx).value().trim().to_string();
-        let [a, b] = fields(self.kind);
-        let a = a.read(&self.numbers[0].read(cx).value())?;
-        let b = b.read(&self.numbers[1].read(cx).value())?;
+        let fields = fields(self.kind);
+        let number = |i: usize| fields[i].read(&self.numbers[i].read(cx).value());
         let settings = match self.kind {
-            GearKind::Mouse => GearSettings::Mouse { dpi: a as i32, sensitivity: b },
-            GearKind::Keyboard => GearSettings::Keyboard { actuation: a, rapid_trigger: b },
+            GearKind::Mouse => GearSettings::Mouse { dpi: number(0)? as i32 },
+            GearKind::Keyboard => GearSettings::Keyboard { actuation: number(0)?, rapid_trigger: number(1)? },
         };
         (!name.is_empty()).then_some((name, settings))
     }
@@ -407,7 +392,7 @@ impl Render for Form {
 /// those `like` the current one, or of `gear`.
 fn edit(state: &Entity<State>, kind: GearKind, gear: Option<Gear>, like: Option<GearSettings>, window: &mut Window, cx: &mut App) {
     let start = gear.as_ref().map(|g| g.settings).or(like).unwrap_or(match kind {
-        GearKind::Mouse => GearSettings::Mouse { dpi: 800, sensitivity: 1.0 },
+        GearKind::Mouse => GearSettings::Mouse { dpi: 800 },
         GearKind::Keyboard => GearSettings::Keyboard { actuation: 2.0, rapid_trigger: 0.0 },
     });
     let (heading, body, ok) = match gear {
@@ -548,11 +533,12 @@ mod tests {
 
     #[test]
     fn what_is_typed_stays_within_what_is_allowed() {
-        let [dpi, sensitivity] = fields(GearKind::Mouse);
+        let (mouse, keyboard) = (fields(GearKind::Mouse), fields(GearKind::Keyboard));
+        let ([dpi], [actuation, _]) = (mouse.as_slice(), keyboard.as_slice()) else { panic!("other fields") };
         assert_eq!(dpi.read("800.4"), Some(800.0));
         assert_eq!(dpi.read("1"), Some(50.0));
-        assert_eq!(sensitivity.read("0,8512"), Some(0.851));
-        assert_eq!(sensitivity.read("fast"), None);
+        assert_eq!(actuation.read("0,857"), Some(0.86));
+        assert_eq!(actuation.read("fast"), None);
     }
 
     #[test]
@@ -571,7 +557,7 @@ mod tests {
 
     #[test]
     fn a_match_offers_the_gear_in_use_then_first_and_none_last() {
-        let gear = |id, name: &str| Gear { id, name: name.into(), settings: GearSettings::Mouse { dpi: 800, sensitivity: 0.85 } };
+        let gear = |id, name: &str| Gear { id, name: name.into(), settings: GearSettings::Mouse { dpi: 800 } };
         let choice = |in_use, gear_of_match| GearChoice {
             kind: GearKind::Mouse,
             gear: vec![gear(2, "B"), gear(1, "A")],
@@ -579,7 +565,7 @@ mod tests {
         };
         let (all, selected) = options(&choice(Some(1), Some(1)));
         let all: Vec<_> = all.iter().map(|option| (option.title.as_ref(), option.value)).collect();
-        assert_eq!(all, [("A · 800 DPI · 0.85 (in use then)", Some(1)), ("B · 800 DPI · 0.85", Some(2)), ("None", None)]);
+        assert_eq!(all, [("A · 800 DPI (in use then)", Some(1)), ("B · 800 DPI", Some(2)), ("None", None)]);
         assert_eq!(selected, 0);
         assert_eq!(options(&choice(Some(1), Some(2))).1, 1);
         assert_eq!(options(&choice(Some(1), None)).1, 2);

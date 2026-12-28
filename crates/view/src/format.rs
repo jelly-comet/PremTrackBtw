@@ -80,6 +80,7 @@ pub fn grades(key: &str) -> Option<(usize, [f64; 6])> {
         "kd" => (2, [1.75, 1.45, 1.11, 0.83, 0.60, 0.47]),
         "hs_kills" => (0, [69.0, 58.0, 50.0, 35.0, 27.0, 20.0]),
         "spotted_accuracy" => (0, [37.0, 34.0, 30.0, 25.0, 22.0, 19.0]),
+        "counter_strafe" => (0, [92.0, 88.0, 83.0, 72.0, 64.0, 55.0]),
         _ => return None,
     })
 }
@@ -98,6 +99,11 @@ pub fn grade_step(m: &Metric, v: f64) -> Option<usize> {
     let sign = if m.better == Better::Lower { -1.0 } else { 1.0 };
     let (v, cuts) = (sign * v, cuts.map(|cut| sign * cut));
     (0..3).find(|&i| v >= cuts[i]).or_else(|| (3..6).rev().find(|&i| v <= cuts[i]))
+}
+
+/// An in-game sensitivity, up to three decimals as players write it: 0.5, 1.25.
+pub fn sensitivity(v: f64) -> String {
+    format!("{v:.3}").trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 /// The game's colour tiers: one per 5000 rating, the last from 30000 up.
@@ -201,6 +207,7 @@ mod tests {
         assert_eq!(steps("kd", [2.5, 1.5, 1.2, 1.0, 0.75, 0.5, 0.2]), all);
         assert_eq!(steps("hs_kills", [80.0, 60.0, 52.0, 43.0, 30.0, 23.0, 8.0]), all);
         assert_eq!(steps("spotted_accuracy", [47.0, 35.0, 31.0, 27.0, 24.0, 20.0, 12.0]), all);
+        assert_eq!(steps("counter_strafe", [95.0, 90.0, 85.0, 77.0, 70.0, 60.0, 40.0]), all);
         // Lower is better.
         assert_eq!(steps("crosshair", [2.0, 3.2, 4.0, 4.9, 6.6, 8.0, 13.3]), all);
         assert_eq!(steps("ttd", [390.0, 438.0, 453.0, 516.0, 600.0, 672.0, 900.0]), all);
@@ -219,6 +226,11 @@ mod tests {
         assert_eq!(grade_step("ttd", f64::NAN), None);
         // Not graded here.
         assert_eq!(grade_step("rating", 2.0), None);
+    }
+
+    #[test]
+    fn a_sensitivity_reads_as_players_write_it() {
+        assert_eq!([3.499999, 0.47002, 1.25, 2.0, 1.7408, 10.0].map(sensitivity), ["3.5", "0.47", "1.25", "2", "1.741", "10"]);
     }
 
     #[test]

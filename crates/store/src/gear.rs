@@ -31,7 +31,7 @@ impl GearKind {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GearSettings {
-    Mouse { dpi: i32, sensitivity: f64 },
+    Mouse { dpi: i32 },
     /// In millimetres of key travel; a rapid trigger of 0 is off.
     Keyboard { actuation: f64, rapid_trigger: f64 },
 }
@@ -44,11 +44,13 @@ impl GearSettings {
         }
     }
 
-    /// The columns `dpi`, `sensitivity`, `actuation` and `rapid_trigger`.
-    fn columns(&self) -> (Option<i32>, Option<f64>, Option<f64>, Option<f64>) {
+    /// The columns `dpi`, `actuation` and `rapid_trigger`. The table also has
+    /// a `sensitivity`, typed in before it was read from the demos: it keeps
+    /// what was typed, but nothing reads it.
+    fn columns(&self) -> (Option<i32>, Option<f64>, Option<f64>) {
         match *self {
-            GearSettings::Mouse { dpi, sensitivity } => (Some(dpi), Some(sensitivity), None, None),
-            GearSettings::Keyboard { actuation, rapid_trigger } => (None, None, Some(actuation), Some(rapid_trigger)),
+            GearSettings::Mouse { dpi } => (Some(dpi), None, None),
+            GearSettings::Keyboard { actuation, rapid_trigger } => (None, Some(actuation), Some(rapid_trigger)),
         }
     }
 }
@@ -88,8 +90,8 @@ const MATCH_GEAR: &str = "
 
 fn read_gear(kind: GearKind, r: &Row) -> rusqlite::Result<Gear> {
     let settings = match kind {
-        GearKind::Mouse => GearSettings::Mouse { dpi: r.get(2)?, sensitivity: r.get(3)? },
-        GearKind::Keyboard => GearSettings::Keyboard { actuation: r.get(4)?, rapid_trigger: r.get(5)? },
+        GearKind::Mouse => GearSettings::Mouse { dpi: r.get(2)? },
+        GearKind::Keyboard => GearSettings::Keyboard { actuation: r.get(3)?, rapid_trigger: r.get(4)? },
     };
     Ok(Gear { id: r.get(0)?, name: r.get(1)?, settings })
 }
@@ -98,7 +100,7 @@ impl Store {
     /// A player's configurations of one kind, the newest first.
     pub fn gear(&self, steamid: u64, kind: GearKind) -> Result<Vec<Gear>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, dpi, sensitivity, actuation, rapid_trigger FROM gear
+            "SELECT id, name, dpi, actuation, rapid_trigger FROM gear
              WHERE steamid = ?1 AND kind = ?2 ORDER BY id DESC",
         )?;
         let rows = stmt.query_map(params![steamid as i64, kind.key()], |r| read_gear(kind, r))?;
@@ -107,22 +109,22 @@ impl Store {
 
     /// Save a new configuration. Gives its ID.
     pub fn add_gear(&self, steamid: u64, name: &str, settings: &GearSettings) -> Result<i64> {
-        let (dpi, sensitivity, actuation, rapid_trigger) = settings.columns();
+        let (dpi, actuation, rapid_trigger) = settings.columns();
         self.conn.execute(
-            "INSERT INTO gear (steamid, kind, name, dpi, sensitivity, actuation, rapid_trigger)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![steamid as i64, settings.kind().key(), name, dpi, sensitivity, actuation, rapid_trigger],
+            "INSERT INTO gear (steamid, kind, name, dpi, actuation, rapid_trigger)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![steamid as i64, settings.kind().key(), name, dpi, actuation, rapid_trigger],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
 
     /// Change a configuration, for every match played with it.
     pub fn update_gear(&self, steamid: u64, id: i64, name: &str, settings: &GearSettings) -> Result<()> {
-        let (dpi, sensitivity, actuation, rapid_trigger) = settings.columns();
+        let (dpi, actuation, rapid_trigger) = settings.columns();
         let changed = self.conn.execute(
-            "UPDATE gear SET name = ?4, dpi = ?5, sensitivity = ?6, actuation = ?7, rapid_trigger = ?8
+            "UPDATE gear SET name = ?4, dpi = ?5, actuation = ?6, rapid_trigger = ?7
              WHERE id = ?1 AND steamid = ?2 AND kind = ?3",
-            params![id, steamid as i64, settings.kind().key(), name, dpi, sensitivity, actuation, rapid_trigger],
+            params![id, steamid as i64, settings.kind().key(), name, dpi, actuation, rapid_trigger],
         )?;
         if changed == 0 {
             bail!("this configuration no longer exists");

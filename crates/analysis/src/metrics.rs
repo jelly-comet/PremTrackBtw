@@ -128,6 +128,11 @@ pub struct MovementStats {
     pub first_shots_checked: u32,
     pub moving_first_shots: u32,
     pub moving_first_shot_pct: f32,
+    /// Rifle shots with an enemy in view, not crouched, and those of them slow
+    /// enough to be accurate: counter-strafing as Leetify's glossary defines
+    /// it (analysis version 21 on).
+    pub strafe_shots: u32,
+    pub stopped_shots: u32,
     pub airborne_shots: u32,
     pub airborne_shot_pct: f32,
     pub crouched_shots: u32,
@@ -442,7 +447,8 @@ fn aim_and_movement(inp: &Inputs, steamid: u64, m: &mut PlayerMetrics) {
         let gun = by_gun.entry(weapons::short_name(&shot.weapon)).or_default();
         gun.shots += 1;
         gun.hits += u32::from(hit[i]);
-        if in_view.iter().any(|&(from, until)| shot.tick >= from && shot.tick <= until) {
+        let spotted = in_view.iter().any(|&(from, until)| shot.tick >= from && shot.tick <= until);
+        if spotted {
             aim.spotted_shots += 1;
             aim.spotted_hits += u32::from(hit[i]);
         }
@@ -464,6 +470,10 @@ fn aim_and_movement(inp: &Inputs, steamid: u64, m: &mut PlayerMetrics) {
         mv.moving_shots += u32::from(moving);
         mv.airborne_shots += u32::from(state.is_jumping);
         mv.crouched_shots += u32::from(state.is_crouched);
+        if spotted && !state.is_crouched && weapons::is_rifle(&shot.weapon) {
+            mv.strafe_shots += 1;
+            mv.stopped_shots += u32::from(!moving);
+        }
         if first {
             mv.first_shots_checked += 1;
             mv.moving_first_shots += u32::from(moving);
@@ -707,6 +717,28 @@ mod tests {
         assert_eq!(m.utility.flashes_leading_to_kill, 1);
         assert_eq!((m.aim.shots_fired, m.aim.spotted_shots, m.aim.spotted_hits), (3, 2, 1));
         assert_eq!(m.aim.spotted_accuracy_pct, 50.0);
+    }
+
+    #[test]
+    fn only_rifle_shots_at_an_enemy_in_view_and_not_crouched_are_counter_strafed() {
+        let shot = |tick, weapon: &str| Shot { tick, steamid: Some(1), weapon: weapon.into(), ..Default::default() };
+        let shots = [
+            shot(100, "weapon_ak47"),
+            shot(110, "weapon_ak47"),
+            // Crouched, a pistol, and with nobody in view.
+            shot(120, "weapon_ak47"),
+            shot(130, "weapon_glock"),
+            shot(900, "weapon_ak47"),
+        ];
+        let state = |tick, speed, is_crouched| {
+            let (key, state) = state(tick, 1, T, 0.0);
+            (key, PlayerState { velocity_x: Some(speed), velocity_y: Some(0.0), is_crouched, ..state })
+        };
+        // An AK-47 is accurate up to 73 units per second.
+        let snapshots = HashMap::from([state(100, 70.0, false), state(110, 80.0, false), state(120, 0.0, true), state(130, 0.0, false), state(900, 0.0, false)]);
+        let sightings = [Sighting { tick: 90, until: 200, observer: 1, target: 8, angle: 0.0, pitch_below: 0.0, yaw_off: 0.0, distance: 0.0 }];
+        let m = compute(&inputs(&[], &[], &shots, &[], &sightings, &snapshots), 1, 1);
+        assert_eq!((m.movement.strafe_shots, m.movement.stopped_shots, m.movement.shots_checked), (2, 1, 5));
     }
 
     #[test]

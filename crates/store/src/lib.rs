@@ -1305,7 +1305,7 @@ mod tests {
 
     #[test]
     fn matches_count_for_the_gear_in_use_unless_another_is_picked() -> Result<()> {
-        let mouse = GearSettings::Mouse { dpi: 800, sensitivity: 0.85 };
+        let mouse = GearSettings::Mouse { dpi: 800 };
         let mut store = Store::open_in_memory()?;
         let mut ids = Vec::new();
         for at in [100, 200, 300] {
@@ -1313,7 +1313,7 @@ mod tests {
         }
         let old = store.add_gear(1, "Old", &mouse)?;
         assert_eq!(store.current_gear(1, GearKind::Mouse)?, None, "added, not in use yet");
-        let new = store.add_gear(1, "New", &GearSettings::Mouse { dpi: 1600, sensitivity: 0.425 })?;
+        let new = store.add_gear(1, "New", &GearSettings::Mouse { dpi: 1600 })?;
         store.use_gear(1, old, 150)?;
         store.use_gear(1, new, 250)?;
         assert_eq!(store.current_gear(1, GearKind::Mouse)?, Some(new));
@@ -1344,7 +1344,7 @@ mod tests {
     #[test]
     fn a_match_without_match_info_counts_for_no_gear_in_use() -> Result<()> {
         let mut store = Store::open_in_memory()?;
-        let mouse = store.add_gear(1, "Mouse", &GearSettings::Mouse { dpi: 800, sensitivity: 1.0 })?;
+        let mouse = store.add_gear(1, "Mouse", &GearSettings::Mouse { dpi: 800 })?;
         store.use_gear(1, mouse, 100)?;
         let synced = save_at(&mut store, 200, player(1, "me", 3))?;
         // Imported by hand: 300 is the time of its demo file.
@@ -1372,7 +1372,7 @@ mod tests {
         for (at, kind) in [(100, 11), (200, 11), (300, 11), (400, 11), (500, 12)] {
             ids.push(save_at(&mut store, at, ranked(1, Rank { kind, ..Default::default() }))?);
         }
-        let mouse = GearSettings::Mouse { dpi: 800, sensitivity: 1.0 };
+        let mouse = GearSettings::Mouse { dpi: 800 };
         let (a, b) = (store.add_gear(1, "A", &mouse)?, store.add_gear(1, "B", &mouse)?);
         store.use_gear(1, a, 300)?;
         store.pick_match_gear(1, ids[1], GearKind::Mouse, Some(a))?;
@@ -1405,7 +1405,7 @@ mod tests {
         assert_eq!(store.gear(1, GearKind::Keyboard)?, [Gear { id, name: "Board 2".into(), settings }]);
 
         assert!(store.update_gear(2, id, "Mine", &settings).is_err());
-        assert!(store.update_gear(1, id, "Mouse", &GearSettings::Mouse { dpi: 800, sensitivity: 1.0 }).is_err());
+        assert!(store.update_gear(1, id, "Mouse", &GearSettings::Mouse { dpi: 800 }).is_err());
         assert!(store.use_gear(2, id, 0).is_err());
         assert!(store.pick_match_gear(1, played, GearKind::Mouse, Some(id)).is_err());
         Ok(())

@@ -1,6 +1,7 @@
 //! Everything the pages show, read from the match database on a worker
 //! thread. Nothing here touches a toolkit, so it can all be sent between threads.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -344,7 +345,6 @@ pub struct Hand {
     pub stats: cs2_analysis::hand::HandStats,
     /// For each of [`cs2_analysis::hand::coach::NUMBERS`], the moments that show the habit, newest match first.
     pub moments: Vec<Vec<HandMoment>>,
-    pub sensitivity: Vec<Sensitivity>,
 }
 
 /// A moment of your hand, to open in the replay.
@@ -362,36 +362,13 @@ pub struct HandMoment {
     pub what: String,
 }
 
-/// Matches in a row with one sensitivity, by their demos and by the mouse saved for them.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Sensitivity {
-    /// The in-game setting the turns show.
-    pub shown: f64,
-    /// The one saved for these matches, with the mouse's name.
-    pub saved: Option<(String, f64)>,
-    pub matches: usize,
-    pub first: i64,
-    pub last: i64,
-}
-
-impl Sensitivity {
-    /// Whether two settings are the same, as closely as a demo shows them.
-    fn same(a: f64, b: f64) -> bool {
-        (a - b).abs() <= 0.005
-    }
-
-    /// Whether the saved setting is the one played with: `None` if none is saved.
-    pub fn matches_saved(&self) -> Option<bool> {
-        self.saved.as_ref().map(|(_, saved)| Self::same(*saved, self.shown))
-    }
-
-    /// Put a match, older than those before it, into the list.
-    fn add(list: &mut Vec<Sensitivity>, shown: f64, saved: Option<(String, f64)>, played_at: i64) {
-        match list.last_mut().filter(|s| Self::same(s.shown, shown) && s.saved == saved) {
-            Some(s) => (s.matches, s.first) = (s.matches + 1, played_at),
-            None => list.push(Sensitivity { shown, saved, matches: 1, first: played_at, last: played_at }),
-        }
-    }
+/// A player's hand in a match, with 0 commands if the demo has no input data.
+/// `None` if it was saved before the hand was read, or its input data
+/// couldn't be read.
+fn read_hand(store: &Store, match_id: i64, steamid: u64) -> Result<Option<cs2_analysis::hand::Hand>> {
+    let Some(hands) = store.hands(match_id)? else { return Ok(None) };
+    let hand = hands.into_iter().find(|h| h.steamid == steamid).unwrap_or_default();
+    Ok((hand.commands > 0 || !hand.unread).then_some(hand))
 }
 
 /// The rating the latest rated match of this season left, of a player's `matches`, newest first.
@@ -408,13 +385,6 @@ pub fn hand(db: &Path, steamid: u64, last: usize) -> Result<Hand> {
     let store = open(db)?;
     let all = store.player_matches(steamid, None)?;
     let shown = &all[..all.len().min(last)];
-    let mice = store.gear(steamid, GearKind::Mouse)?;
-    let played_with = store.match_gear(steamid, GearKind::Mouse)?;
-    let saved = |id: i64| {
-        let mouse = mice.iter().find(|g| Some(g.id) == played_with.get(&id).and_then(|w| w.gear))?;
-        let GearSettings::Mouse { sensitivity, .. } = mouse.settings else { return None };
-        Some((mouse.name.clone(), sensitivity))
-    };
     let mut out = Hand {
         no_input: 0,
         not_by_mouse: 0,
@@ -422,28 +392,19 @@ pub fn hand(db: &Path, steamid: u64, last: usize) -> Result<Hand> {
         rating: rating_now(&all),
         stats: Default::default(),
         moments: NUMBERS.iter().map(|_| Vec::new()).collect(),
-        sensitivity: Vec::new(),
     };
     let mut before = Vec::new();
     for m in shown {
-        let Some(hands) = store.hands(m.match_id)? else {
+        let Some(hand) = read_hand(&store, m.match_id, steamid)? else {
             before.push(m);
             continue;
         };
-        let hand = hands.into_iter().find(|h| h.steamid == steamid);
-        if hand.as_ref().is_some_and(|h| h.unread && h.commands == 0) {
-            before.push(m);
-            continue;
-        }
-        let Some(hand) = hand.filter(|h| h.commands > 0) else {
+        if hand.commands == 0 {
             out.no_input += 1;
             continue;
-        };
+        }
         out.stats += hand.stats();
         out.not_by_mouse += usize::from(!hand.by_mouse());
-        if let Some(shown) = hand.sensitivity.filter(|_| hand.by_mouse()) {
-            Sensitivity::add(&mut out.sensitivity, shown, saved(m.match_id), m.played_at);
-        }
         let Some(timeline) = store.timeline(m.match_id)? else { continue };
         for (number, moments) in NUMBERS.iter().zip(&mut out.moments) {
             moments.extend(number.moments(&hand).into_iter().filter_map(|(tick, what)| {
@@ -664,22 +625,93 @@ pub fn crosshairs(db: &Path, steamid: u64) -> Result<Crosshairs> {
     Ok(Crosshairs { uses: crosshair_uses(&matches), missing: Missing::of(&store, matches.iter().filter(|m| before_weapons(m)))? })
 }
 
-/// `matches` (newest first) grouped by the crosshair they were played with.
-fn crosshair_uses(matches: &[PlayerMatch]) -> Vec<CrosshairUse> {
-    let mut groups: Vec<(&str, Vec<&PlayerMatch>)> = Vec::new();
-    for m in matches {
-        let Some(code) = m.report.crosshair.as_deref() else { continue };
-        match groups.iter_mut().find(|(c, _)| *c == code) {
+/// Matches (newest first) by what they were played with, the last used first.
+fn grouped<'a, K>(matches: impl IntoIterator<Item = (K, &'a PlayerMatch)>, same: impl Fn(&K, &K) -> bool) -> Vec<(K, Vec<&'a PlayerMatch>)> {
+    let mut groups: Vec<(K, Vec<&PlayerMatch>)> = Vec::new();
+    for (key, m) in matches {
+        match groups.iter_mut().find(|(k, _)| same(k, &key)) {
             Some((_, played)) => played.push(m),
-            None => groups.push((code, vec![m])),
+            None => groups.push((key, vec![m])),
         }
     }
     groups
+}
+
+/// `matches` (newest first) grouped by the crosshair they were played with.
+fn crosshair_uses(matches: &[PlayerMatch]) -> Vec<CrosshairUse> {
+    grouped(matches.iter().filter_map(|m| Some((m.report.crosshair.as_deref()?, m))), |a, b| a == b)
         .into_iter()
         .map(|(code, played)| CrosshairUse {
             code: code.to_string(),
             crosshair: cs2_analysis::crosshair::Crosshair::decode(code),
             played: Played::of(&played),
+        })
+        .collect()
+}
+
+/// One in-game sensitivity and the matches played with it.
+pub struct SensitivityUse {
+    /// As the last of these matches shows it ([`same_sensitivity`]).
+    pub sensitivity: f64,
+    /// The mice saved for these matches, by name and DPI, the last used first.
+    pub mice: Vec<(String, i32)>,
+    pub played: Played,
+}
+
+pub struct Sensitivities {
+    /// Most recently used first: the first is the current one.
+    pub uses: Vec<SensitivityUse>,
+    /// Matches saved before the hand was read, or whose input data couldn't be read.
+    pub missing: Missing,
+    /// Matches whose demos have no input data, or don't show your sensitivity.
+    pub unknown: usize,
+    /// Whether any mouse is saved, for these matches or not.
+    pub has_mouse: bool,
+}
+
+/// Whether two sensitivities are one setting: a demo shows it with an error
+/// far under a thousandth, and players set it in steps of one or more.
+pub fn same_sensitivity(a: f64, b: f64) -> bool {
+    (a - b).abs() < 0.0005
+}
+
+pub fn sensitivities(db: &Path, steamid: u64) -> Result<Sensitivities> {
+    let store = open(db)?;
+    let matches = store.player_matches(steamid, None)?;
+    let (mut shown, mut before, mut unknown) = (Vec::new(), Vec::new(), 0);
+    for m in &matches {
+        let Some(hand) = read_hand(&store, m.match_id, steamid)? else {
+            before.push(m);
+            continue;
+        };
+        match hand.sensitivity() {
+            Some(sensitivity) => shown.push((m, sensitivity)),
+            None => unknown += 1,
+        }
+    }
+    let mice = store.gear(steamid, GearKind::Mouse)?;
+    let uses = sensitivity_uses(&shown, &mice, &store.match_gear(steamid, GearKind::Mouse)?);
+    Ok(Sensitivities { uses, missing: Missing::of(&store, before)?, unknown, has_mouse: !mice.is_empty() })
+}
+
+/// Matches (newest first) grouped by the sensitivity they were played with.
+fn sensitivity_uses(matches: &[(&PlayerMatch, f64)], mice: &[Gear], played_with: &HashMap<i64, MatchGear>) -> Vec<SensitivityUse> {
+    let mouse = |m: &PlayerMatch| {
+        let id = played_with.get(&m.match_id)?.gear?;
+        let gear = mice.iter().find(|g| g.id == id)?;
+        let GearSettings::Mouse { dpi } = gear.settings else { return None };
+        Some((gear.name.clone(), dpi))
+    };
+    grouped(matches.iter().map(|&(m, sensitivity)| (sensitivity, m)), |a, b| same_sensitivity(*a, *b))
+        .into_iter()
+        .map(|(sensitivity, played)| {
+            let mut mice = Vec::new();
+            for mouse in played.iter().filter_map(|m| mouse(m)) {
+                if !mice.contains(&mouse) {
+                    mice.push(mouse);
+                }
+            }
+            SensitivityUse { sensitivity, mice, played: Played::of(&played) }
         })
         .collect()
 }
@@ -720,7 +752,7 @@ fn gear_uses(
     gear: Vec<Gear>,
     current: Option<i64>,
     matches: &[PlayerMatch],
-    played_with: &std::collections::HashMap<i64, MatchGear>,
+    played_with: &HashMap<i64, MatchGear>,
 ) -> Vec<GearUse> {
     let mut uses: Vec<GearUse> = gear
         .into_iter()
@@ -883,12 +915,14 @@ pub fn moment_time(db: &Path, match_id: i64, round: i32, seconds: f32) -> Result
     Ok(timeline.clock(round, seconds).map(|c| c.to_string()))
 }
 
-/// A stored match and its rounds (`None` for matches analyzed before rounds
-/// were recorded).
-pub fn stored_match(db: &Path, id: i64) -> Result<(StoredMatch, Option<cs2_analysis::timeline::Timeline>)> {
+/// A stored match, its rounds (`None` for matches analyzed before rounds
+/// were recorded), and the in-game sensitivities its players' turns show, by
+/// SteamID64.
+pub fn stored_match(db: &Path, id: i64) -> Result<(StoredMatch, Option<cs2_analysis::timeline::Timeline>, HashMap<u64, f64>)> {
     let store = open(db)?;
     let m = store.stored_match(id)?.with_context(|| format!("no match {id}"))?;
-    Ok((m, store.timeline(id)?))
+    let hands = store.hands(id)?.unwrap_or_default();
+    Ok((m, store.timeline(id)?, hands.iter().filter_map(|h| Some((h.steamid, h.sensitivity()?))).collect()))
 }
 
 /// Whether no match is saved. Asking doesn't create the database.
@@ -1001,8 +1035,31 @@ mod tests {
     }
 
     #[test]
+    fn sensitivities_group_matches_newest_first_with_their_mice() {
+        let matches = [5, 4, 3, 2].map(|at| played(at, None, MatchResult::Win));
+        // The turns show a setting only almost exactly.
+        let shown: Vec<_> = matches.iter().zip([0.5, 0.47002, 0.499999, 0.95]).collect();
+        let mouse = |id, dpi| Gear { id, name: format!("Mouse {id}"), settings: GearSettings::Mouse { dpi } };
+        let with = [(5, Some(1)), (4, None), (3, Some(2)), (2, Some(1))].map(|(id, gear)| (id, MatchGear { in_use: None, gear }));
+        let uses = sensitivity_uses(&shown, &[mouse(1, 1600), mouse(2, 800)], &with.into_iter().collect());
+        let seen: Vec<_> = uses.iter().map(|u| (u.sensitivity, u.played.matches, u.played.first, u.played.last)).collect();
+        assert_eq!(seen, [(0.5, 2, 3, 5), (0.47002, 1, 4, 4), (0.95, 1, 2, 2)]);
+        assert_eq!(uses[0].mice, [("Mouse 1".to_string(), 1600), ("Mouse 2".to_string(), 800)]);
+        assert!(uses[1].mice.is_empty(), "no mouse saved for it");
+    }
+
+    #[test]
+    fn a_sensitivity_between_two_roundings_is_one() {
+        let matches = [5, 4, 3, 2].map(|at| played(at, None, MatchResult::Win));
+        // The last one is a thousandth less: another setting.
+        let shown: Vec<_> = matches.iter().zip([1.0624999, 1.0625001, 1.0625, 1.0615]).collect();
+        let uses = sensitivity_uses(&shown, &[], &HashMap::new());
+        assert_eq!(uses.iter().map(|u| u.played.matches).collect::<Vec<_>>(), [3, 1]);
+    }
+
+    #[test]
     fn gear_counts_the_matches_played_with_it_and_puts_the_current_first() {
-        let mouse = |id| Gear { id, name: format!("Mouse {id}"), settings: GearSettings::Mouse { dpi: 800, sensitivity: 1.0 } };
+        let mouse = |id| Gear { id, name: format!("Mouse {id}"), settings: GearSettings::Mouse { dpi: 800 } };
         let matches = [
             played(5, None, MatchResult::Win),
             played(4, None, MatchResult::Loss),

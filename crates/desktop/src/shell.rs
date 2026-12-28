@@ -34,12 +34,13 @@ const fn tab(group: &'static str, name: &'static str, title: &'static str, icon:
     Tab { name, title, group, icon }
 }
 
-pub const TABS: [Tab; 15] = [
+pub const TABS: [Tab; 16] = [
     tab(YOU, "overview", "Overview", || Icon::new(Lucide::House)),
     tab(YOU, "matches", "Matches", || Icon::new(Lucide::List)),
     tab(YOU, "maps", "Maps", || Icon::new(Lucide::MapPin)),
     tab(YOU, "weapons", "Weapons", || assets::own("weapons")),
     tab(YOU, "crosshair", "Crosshair", || Icon::new(Lucide::Crosshair)),
+    tab(YOU, "sensitivity", "Sensitivity", || Icon::new(Lucide::Gauge)),
     tab(YOU, "gear", "Gear", || Icon::new(Lucide::Mouse)),
     tab(SKILLS, "impact", "Impact", || Icon::new(Lucide::Zap)),
     tab(SKILLS, "aim", "Aim", || Icon::new(Lucide::Target)),

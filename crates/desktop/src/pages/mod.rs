@@ -13,6 +13,7 @@ mod overview;
 mod profile;
 pub mod replay;
 mod review;
+mod sensitivity;
 mod skills;
 mod swing;
 mod weapons;
@@ -54,6 +55,7 @@ pub fn open(tab: &'static Tab, state: &Entity<State>, window: &mut Window, cx: &
         "economy" => cx.new(|cx| economy::Economy::new(state, cx)).into(),
         "weapons" => cx.new(|cx| weapons::Weapons::new(state, cx)).into(),
         "crosshair" => cx.new(|cx| crosshair::Crosshair::new(state, cx)).into(),
+        "sensitivity" => cx.new(|cx| sensitivity::Sensitivity::new(state, cx)).into(),
         "gear" => cx.new(|cx| gear::GearPage::new(state, cx)).into(),
         "compare" => cx.new(|cx| compare::Compare::new(state, cx)).into(),
         "profile" => cx.new(|cx| profile::ProfilePage::new(state, window, cx)).into(),
@@ -271,6 +273,20 @@ fn record(p: &Played) -> String {
 fn choice(picked: bool, cx: &App) -> Div {
     let border = if picked { cx.theme().blue } else { cx.theme().border };
     ui::card(cx).border_color(border).cursor_pointer().hover(|d| d.bg(cx.theme().list_hover))
+}
+
+/// A [`choice`] card as a button that picks what it shows.
+fn pick_card<V: 'static>(id: impl Into<ElementId>, label: String, card: Div, cx: &mut Context<V>, pick: impl Fn(&mut V) + 'static) -> AnyElement {
+    let card = card.id(id).role(Role::Button).aria_label(label).on_click(cx.listener(move |page, _, _, cx| {
+        pick(page);
+        cx.notify();
+    }));
+    ui::keyboard(card, cx)
+}
+
+/// Marks the card of what is in use.
+fn in_use(text: &'static str, cx: &App) -> Div {
+    div().flex_none().text_xs().text_color(cx.theme().blue).child(text)
 }
 
 /// `main`, given its width, with `side` to its right, or under it where that

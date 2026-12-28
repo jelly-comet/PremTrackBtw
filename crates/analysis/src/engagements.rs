@@ -141,6 +141,7 @@ struct Keys {
     flags: Option<u64>,
     duck: Option<u64>,
     slowed: Option<u64>,
+    scoped: Option<u64>,
 }
 
 impl Keys {
@@ -163,6 +164,7 @@ impl Keys {
             flags: pawn("m_fFlags"),
             duck: pawn("m_pMovementServices.m_flDuckAmount"),
             slowed: pawn("m_flVelocityModifier"),
+            scoped: pawn("m_bIsScoped"),
         }
     }
 }
@@ -182,12 +184,13 @@ fn spaced(place: &str) -> String {
     out.replace(" Of ", " of ")
 }
 
-/// How a player moved, at the end of a tick.
+/// How a player moved, and whether they looked through a scope, at the end of a tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Motion {
     pub velocity: [f32; 2],
     /// On the ground, standing up, and not slowed by a hit.
     pub free: bool,
+    pub scoped: bool,
 }
 
 /// What one pass over the demo's players and their controllers reads.
@@ -296,7 +299,8 @@ fn positions_in(parser: &Parser, segment: Option<(Option<usize>, i32)>) -> awpy:
             let alive = e.get_i64(k.life_state) == 0 && e.get_i64(k.health) > 0;
             if alive {
                 let free = e.get_i64(k.flags) & 1 != 0 && e.get_f32(k.duck) == 0.0 && e.get_f32(k.slowed) >= 1.0;
-                motions.entry(steamid).or_default().push((tick, Motion { velocity: k.velocity.map(|v| e.get_f32(v)), free }));
+                let motion = Motion { velocity: k.velocity.map(|v| e.get_f32(v)), free, scoped: e.get_bool(k.scoped) };
+                motions.entry(steamid).or_default().push((tick, motion));
             }
             if tick % TICK_STEP != 0 {
                 continue;

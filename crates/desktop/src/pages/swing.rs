@@ -84,7 +84,6 @@ fn line(label: String, value: Div) -> Div {
 fn breakdown(d: &Breakdown, cx: &App) -> Div {
     let (impact, rating) = (d.impact, d.rating);
     let swing = rating.swing;
-    let number = |text: String| div().font_features(ui::tnum()).child(text);
     let events = d.events.as_deref().unwrap_or_default();
     let kinds = [
         (SwingKind::Kill, "Kills and damage on enemies who died"),
@@ -107,13 +106,13 @@ fn breakdown(d: &Breakdown, cx: &App) -> Div {
         ))
         .child(line(
             format!("Impact rating: per round ({:+.1} ÷ {})", 100.0 * impact.win_prob_added, impact.rounds),
-            number(format!("{:+.2}", impact.rating)),
+            ui::digits(format!("{:+.2}", impact.rating)),
         ));
     let sums = match d.weight {
         Some(weight) => sums
             .child(line(
                 "Round swing".into(),
-                number(format!("1.00 + ({:+.2} − {AVERAGE_IMPACT:.2}) ÷ {IMPACT_PER_POINT:.0} = {swing:.2}", impact.rating)),
+                ui::digits(format!("1.00 + ({:+.2} − {AVERAGE_IMPACT:.2}) ÷ {IMPACT_PER_POINT:.0} = {swing:.2}", impact.rating)),
             ))
             .child(ui::caption(
                 format!("{AVERAGE_IMPACT:.2} is an average match's impact; every {IMPACT_PER_POINT:.0} points above or below it move the swing by 1."),
@@ -121,7 +120,7 @@ fn breakdown(d: &Breakdown, cx: &App) -> Div {
             ))
             .child(line(
                 format!("Its {:.0}% share of the rating ({:.2})", weight * 100.0, rating.rating),
-                number(format!("{swing:.2} × {weight:.2} = {:.2}", swing * weight)),
+                ui::digits(format!("{swing:.2} × {weight:.2} = {:.2}", swing * weight)),
             )),
         None => sums.child(ui::caption(
             format!("{AVERAGE_IMPACT:+.2} is an average match's. The round swing in the rating comes from this number."),

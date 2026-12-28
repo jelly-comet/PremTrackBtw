@@ -27,6 +27,8 @@ const NEAR: f64 = 5e-4;
 const SAMPLE: usize = 1000;
 /// Fewer turns than this say nothing about the player.
 const ENOUGH: u32 = 1000;
+/// Turns in a row that are taken to be made with one setting.
+const BLOCK: usize = 200;
 
 /// What turned a player's view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,10 +57,11 @@ pub struct Turn {
     pub pitch: f64,
     /// The in-game sensitivity: `pitch` over 0.022, as many players change `m_yaw`.
     /// It holds all the digits of the setting, which can be more than the two the
-    /// menu shows. None where `mouse_dx` has another scale: `m_pitch` is changed too.
+    /// menu shows. Of a sensitivity changed during the match, the one used most.
+    /// None where `mouse_dx` has another scale: `m_pitch` is changed too.
     pub sensitivity: Option<f64>,
-    /// The steps, sideways and up or down, of the turns that aren't on the first
-    /// ones: scopes, and a sensitivity changed during the match.
+    /// The steps, sideways and up or down, of the turns that aren't on those:
+    /// scopes, and a sensitivity changed during the match.
     pub others: Vec<(f64, f64)>,
     /// The share of the turns without a turn key that are whole counts.
     pub whole: f32,
@@ -76,6 +79,8 @@ struct Change {
     /// A turn key was held in it, in one of the two before it or in the next one:
     /// the view goes on turning a little when the key is let go.
     keyed: bool,
+    /// Made through a scope, which turns in steps of its own.
+    scoped: bool,
 }
 
 /// Find the step of a player's turns and whether the mouse explains them.
@@ -85,7 +90,9 @@ struct Change {
 /// sensitivity turns in steps too fine to tell, a quarter of a sniper's turns),
 /// under 10% have mouse counts, or the mouse went the view's way in under 95% of
 /// those; else the mouse.
-pub fn fit(player: &Player) -> Turn {
+///
+/// `scoped` says whether the player looked through a scope at a tick.
+pub fn fit(player: &Player, scoped: impl Fn(i32) -> bool) -> Turn {
     let commands = player.commands;
     let key = |c: &Command| c.buttons[0] & (button::TURN_LEFT | button::TURN_RIGHT) != 0;
     // Dead players have another pawn, and turn with whoever they watch. The
@@ -105,7 +112,7 @@ pub fn fit(player: &Player) -> Turn {
         let (yaw, pitch) = (-wrap(f64::from(b.yaw) - f64::from(a.yaw)), f64::from(b.pitch) - f64::from(a.pitch));
         if yaw != 0.0 || pitch != 0.0 {
             let keyed = commands[at.saturating_sub(2)..(at + 2).min(commands.len())].iter().any(key);
-            changes.push(Change { at, yaw, pitch, mouse_dx: b.mouse_dx, keyed });
+            changes.push(Change { at, yaw, pitch, mouse_dx: b.mouse_dx, keyed, scoped: scoped(b.tick) });
         }
     }
     let mut turn = explain(&changes);
@@ -139,7 +146,7 @@ fn explain(changes: &[Change]) -> Turn {
         found.push((yaw, pitch));
     }
     let whole = 1.0 - off.len() as f32 / mouse.len().max(1) as f32;
-    let (yaw, pitch) = if found.is_empty() { (0.0, 0.0) } else { found.remove(0) };
+    let (yaw, pitch) = if found.is_empty() { (0.0, 0.0) } else { found.remove(most_used(&found, &mouse)) };
     let verdict = if turns < ENOUGH {
         Verdict::TooLittle
     } else if keyed > 0.05 {
@@ -151,6 +158,26 @@ fn explain(changes: &[Change]) -> Turn {
     };
     let sensitivity = (pitch > 0.0).then_some(pitch / UNIT);
     Turn { yaw, pitch, sensitivity, others: found, whole, verdict }
+}
+
+/// The place in `found` of the steps that most turns outside a scope were made
+/// with. Counting the turns on each isn't enough: half of those at one setting
+/// are on the steps of twice that setting too. A setting is kept for a while,
+/// so each stretch of turns goes to the largest steps that fit nearly all of it
+/// that any do.
+fn most_used(found: &[(f64, f64)], mouse: &[&Change]) -> usize {
+    let mut made = vec![0; found.len()];
+    let unscoped: Vec<&&Change> = mouse.iter().filter(|c| !c.scoped).collect();
+    for block in unscoped.chunks(BLOCK) {
+        let fits = found.iter().map(|&(yaw, pitch)| block.iter().filter(|c| on(c.yaw, yaw) && on(c.pitch, pitch)).count());
+        let fits: Vec<usize> = fits.collect();
+        let most = fits.iter().copied().max().unwrap_or(0);
+        let largest = (0..found.len()).filter(|&i| 10 * fits[i] >= 9 * most).max_by(|&a, &b| found[a].1.total_cmp(&found[b].1));
+        if let Some(i) = largest {
+            made[i] += fits[i];
+        }
+    }
+    (0..found.len()).max_by_key(|&i| (made[i], std::cmp::Reverse(i))).unwrap_or(0)
 }
 
 /// The steps sideways and up or down that go together: a sensitivity changed during the match has two of each.
@@ -271,6 +298,7 @@ mod tests {
                 pitch: f64::from(y) * pitch_step,
                 mouse_dx: (f64::from(x) * pitch_step / UNIT) as i32,
                 keyed: false,
+                scoped: false,
             })
             .collect()
     }
@@ -305,7 +333,8 @@ mod tests {
     fn scoped_turns_are_a_step_of_their_own() {
         let q = 1.25 * UNIT;
         let mut all = turns(hand(4000), q, q);
-        let scoped = turns(hand(2000), q * 40.0 / 90.0, q * 40.0 / 90.0);
+        let mut scoped = turns(hand(2000), q * 40.0 / 90.0, q * 40.0 / 90.0);
+        scoped.iter_mut().for_each(|c| c.scoped = true);
         all.extend(scoped);
         let turn = explain(&all);
         assert!((turn.sensitivity.unwrap() - 1.25).abs() < 1e-4, "{turn:?}");
@@ -322,6 +351,29 @@ mod tests {
         let turn = explain(&all);
         assert!((turn.yaw - turn.pitch).abs() < 1e-6 && turn.others.len() == 2, "{turn:?}");
         assert_eq!(turn.verdict, Verdict::Mouse);
+    }
+
+    #[test]
+    fn of_two_sensitivities_the_one_used_most_counts() {
+        // The largest step that fits comes first, however little it was used;
+        // and half the turns at 0.5 are whole counts at 1 too.
+        for (most, less) in [(0.5, 0.6), (0.6, 0.5), (0.5, 0.95), (0.5, 1.0), (1.0, 0.5)] {
+            let at = |n, sensitivity: f64| turns(hand(n), sensitivity * UNIT, sensitivity * UNIT);
+            let all: Vec<_> = at(3300, less).into_iter().chain(at(4700, most)).collect();
+            let turn = explain(&all);
+            assert!((turn.sensitivity.unwrap() - most).abs() < 1e-4, "{most} over {less}: {turn:?}");
+            assert_eq!(turn.verdict, Verdict::Mouse);
+        }
+    }
+
+    #[test]
+    fn a_sniper_s_sensitivity_is_the_one_without_the_scope() {
+        let q = 1.25 * UNIT;
+        let mut all = turns(hand(6000), q * 40.0 / 90.0, q * 40.0 / 90.0);
+        all.iter_mut().for_each(|c| c.scoped = true);
+        all.extend(turns(hand(3000), q, q));
+        let turn = explain(&all);
+        assert!((turn.sensitivity.unwrap() - 1.25).abs() < 1e-4, "{turn:?}");
     }
 
     #[test]

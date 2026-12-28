@@ -172,8 +172,10 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
 - **Matches:** every saved match, filterable by map. Open one for both
   scoreboards and any player's full breakdown, compared with your own average.
   The scoreboards show each player's Premier rating going into the match, with the average per team and for the match,
-  their K/D, headshot kills (HS%) and accuracy with an enemy in view (S. Acc),
+  their K/D, headshot kills (HS%), accuracy with an enemy in view (S. Acc) and counter-strafing (C-Str),
   and count enemies flashed (EF), first kill difference (FKD), clutches won by size and rounds with 3, 4 and 5 kills.
+  They also show the in-game sensitivity each player used (Sens), worked out from the demo's input data;
+  a demo doesn't show a mouse's DPI.
   The Steam icon next to a name opens that player's profile in the browser.
 - **Maps:** your record, CT and T round win rates, K/D and ADR on every map.
   Pick a map for a heatmap of where you got your kills and where you died,
@@ -199,11 +201,17 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   any earlier one to see its numbers. Codes are CS2's own since
   30 September 2026 (`CS` and 44 characters); the preview is drawn from the
   code's settings at rest, so a dynamic crosshair opens up in game.
-- **Gear:** your mice (DPI and sensitivity) and keyboards (actuation point
+- **Sensitivity:** the in-game sensitivity you played each match with, worked
+  out from the demo's input data, and how you did with each: win rate,
+  rating, headshot kills, K/D, ADR, spray accuracy, crosshair placement, and
+  how your flicks and sprays went. A match you changed it in counts for the
+  one you used most. A demo doesn't show your DPI: with a mouse set for the
+  matches, on the Gear page or a match's own, you also see your eDPI.
+- **Gear:** your mice (DPI) and keyboards (actuation point
   and rapid trigger), as you enter them, and how you did with each
   configuration. A mouse shows the same numbers as a crosshair; a keyboard
-  shows win rate, rating, K/D, ADR and how often you shot while still
-  moving. The configuration marked as in use counts for every match played
+  shows win rate, rating, K/D, ADR, counter-strafing and how often you shot
+  while still moving. The configuration marked as in use counts for every match played
   from then on, going by when it was played, not when it was synced. A
   match imported from a demo without Valve's match info (its `.dem.info`
   file) doesn't say when it was played, so it counts for none until you
@@ -655,7 +663,7 @@ placement and reaction look far better than it is.
 - **Crosshair:** each player's crosshair code, read from their controller (`crosshair.rs` decodes it)
 - **When an enemy appears:** crosshair distance from their head (median, share within 5°, and whether it sits low), reaction time to your first shot, time to damage
 - **Angles:** what you did when a line of sight opened between you and an enemy (`angles.rs`): the share of enemies who stepped out while you held still that met your crosshair within 5° of the head, the same share for enemies you stepped out on, how often you were moving across the enemy's view rather than towards or away from them as a fight began, and of your fights (gun damage within 3 s), the share with an enemy who wasn't on your screen and the share begun in view of a second enemy. In 7,200 fights to the death from 47 matches, players holding still won 65% with the crosshair within 5° and under half beyond 10°, 15% against an enemy who wasn't on their screen, and about a third with a second enemy looking on, whichever team had more players left. Peeks won 60% with the crosshair within 5° and under half beyond 10°, and moving across the enemy's view won 54% against 49% for moving more towards them. How far from the corner each player stood and whether a peek was run or shift-walked made no difference, so neither is measured
-- **Movement:** shots fired above 34% of the weapon's max speed (missed counter-strafe), mid-air and crouched shots, speed at shot
+- **Movement:** shots fired above 34% of the weapon's max speed (missed counter-strafe); counter-strafing as Leetify's glossary defines it: of the rifle shots with an enemy in view and not crouched, the share at or below that speed; mid-air and crouched shots, speed at shot
 - **Utility:** grenades thrown, enemies and teammates flashed, blind seconds, flash assists, flashes that blinded an enemy your team killed while blind, HE and fire damage, grenade value still held at death
 - **Deaths:** traded share, died while blind or reloading
 - **Trading:** teammates' deaths you traded, and your deaths that were traded, counting only those with a teammate within 800 units (about 15 m)
@@ -675,6 +683,7 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 | **Buy** | What you carry into a round, by value: eco (little), force buy (what you can afford) or full buy (rifle, armor, grenades) |
 | **Clutch** | A round you win as the last one alive on your team, such as 1v2 |
 | **Counter-strafe** | Tapping the opposite movement key to stand still before you shoot |
+| **C-Str** | Counter-strafing: share of your rifle shots, with an enemy in view and not crouched, that you had slowed down enough for |
 | **Crosshair placement (Xhair)** | How far your crosshair is from an enemy's head when they appear, in degrees |
 | **EF** | Enemies flashed |
 | **eDPI** | Mouse DPI × in-game sensitivity |

@@ -9,9 +9,8 @@ use cs2_analysis::hand::coach::{self, NUMBERS, Number, Standing, Verdict};
 use cs2_analysis::trends::Unit;
 use cs2_cli::cs2::LEAD_IN_SECONDS;
 use cs2_coach::Rewatch;
-use cs2_view::data::{self, HandMoment, Sensitivity};
+use cs2_view::data::{self, HandMoment};
 use cs2_view::format::{date, fmt_to, map_name, plural};
-use gpui_kit::component::IconName;
 
 use crate::assets::Lucide;
 use crate::prelude::*;
@@ -129,7 +128,6 @@ impl Render for HandPage {
             .child(v_flex().gap_1().child(ui::section_title(players.map_or("Your numbers".into(), |p| format!("Next to {p}")))).child(ui::dim(against, cx)))
             .child(self.numbers(&d, picked, width, cx))
             .child(self.moments(&NUMBERS[picked], &d.moments[picked], cx))
-            .children((!d.sensitivity.is_empty()).then(|| sensitivity(&d.sensitivity, cx)))
             .child(ui::caption(
                 "What players higher up do comes from 109 other Premier matches. Each number here differs with rating in 57 more that were kept sealed until it was final.",
                 cx,
@@ -241,27 +239,6 @@ fn bar(n: &Number, s: Standing, cx: &App) -> Div {
         .child(div().absolute().top(px(6.)).left(at(s.value)).ml(px(-6.)).size(px(12.)).rounded_full().bg(cx.theme().foreground))
 }
 
-/// The settings the demos show, next to the saved ones.
-fn sensitivity(list: &[Sensitivity], cx: &App) -> Div {
-    let rows = list.iter().map(|s| {
-        let when = super::when(s.first, s.last);
-        let title = format!("{} · {}", setting(s.shown), super::matches(s.matches));
-        match (&s.saved, s.matches_saved()) {
-            (Some((name, _)), Some(true)) => ui::with_icon(IconName::Check, cx.theme().green, ui::row(title, Some(format!("{when}. The same as saved for {name}.").into()), div(), cx)),
-            (Some((name, saved)), _) => ui::warning(title, format!("{when}. You saved {} for {name}: change it on the Gear page if that is out of date.", setting(*saved)), cx),
-            (None, _) => ui::info(Lucide::Mouse, title, format!("{when}. No mouse is saved for these matches."), cx),
-        }
-    });
-    let rows: Vec<AnyElement> = rows.collect();
-    let about = "The in-game setting, worked out from how far each mouse count turned your view.";
-    v_flex().gap_3().child(v_flex().gap_1().child(ui::section_title("Sensitivity in your demos")).child(ui::dim(about, cx))).child(ui::boxed(rows, cx))
-}
-
-/// Up to three decimals, as players write it: 0.5, 1.25.
-fn setting(v: f64) -> String {
-    format!("{v:.3}").trim_end_matches('0').trim_end_matches('.').to_string()
-}
-
 fn value(unit: Unit, v: f64) -> String {
     let (v, decimals) = match unit {
         Unit::Percent => (100.0 * v, 0),
@@ -318,7 +295,6 @@ mod tests {
 
     #[test]
     fn numbers_read_as_players_write_them() {
-        assert_eq!((setting(0.4999997), setting(1.25), setting(2.0)), ("0.5".into(), "1.25".into(), "2".into()));
         assert_eq!((thousands(950), thousands(16_057)), ("950".into(), "16,057".into()));
         assert_eq!((value(Unit::Percent, 0.326), value(Unit::Degrees, -0.024)), ("33%".into(), "-0.02°".into()));
     }
