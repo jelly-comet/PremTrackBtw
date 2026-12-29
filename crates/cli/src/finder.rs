@@ -136,20 +136,17 @@ pub struct Query {
     /// Where it should land, and where to stand.
     pub to: Option<[f64; 2]>,
     pub from: Option<[f64; 2]>,
-    /// Two places a smoke should close the view between.
-    pub between: [Option<u8>; 2],
+    /// Two places a smoke should close the view between, from [`LineUps::closed`].
+    pub between: Option<[u8; 2]>,
     pub how: Option<Move>,
     /// Only what lands on this side of a height: whether below it.
     pub level: Option<(f64, bool)>,
 }
 
 impl Query {
-    /// The pair of places, if both are picked.
+    /// The view to close: only smokes do.
     pub fn view(&self) -> Option<[u8; 2]> {
-        match (self.kind, self.between) {
-            (Kind::Smoke, [Some(a), Some(b)]) => Some([a, b]),
-            _ => None,
-        }
+        self.between.filter(|_| self.kind == Kind::Smoke)
     }
 
     /// Whether anything is asked for.
@@ -399,12 +396,17 @@ impl LineUps {
         found.into_iter().filter(new).take(MOST).map(|(_, i)| i).collect()
     }
 
-    /// The places that a smoke of this map closes a view of, by name.
-    pub fn places(&self) -> Vec<(&str, u8)> {
-        let mut used: Vec<u8> = self.kinds[0].1.iter().flat_map(|v| v.places).collect();
-        used.sort_unstable();
-        used.dedup();
-        let mut out: Vec<(&str, u8)> = used.into_iter().map(|p| (self.names[usize::from(p)].as_str(), p)).filter(|(name, _)| !name.is_empty()).collect();
+    /// The views that smokes of this map close, by name: "CT Spawn and Mid Doors".
+    pub fn closed(&self) -> Vec<(String, [u8; 2])> {
+        let mut out: Vec<(String, [u8; 2])> = Vec::new();
+        for v in &self.kinds[0].1 {
+            let mut places = v.places;
+            places.sort_unstable_by_key(|p| self.name(*p));
+            if out.iter().any(|(_, known)| *known == places) || places.iter().any(|p| self.names[usize::from(*p)].is_empty()) {
+                continue;
+            }
+            out.push((format!("{} and {}", self.name(places[0]), self.name(places[1])), places));
+        }
         out.sort_unstable();
         out
     }
@@ -564,14 +566,15 @@ mod tests {
         LineUps::read(MAPS.iter().find(|m| m.name == "de_dust2").expect("listed").list).expect("a list")
     }
 
-    const ASKED: Query = Query { kind: Kind::Smoke, to: None, from: None, between: [None, None], how: None, level: None };
+    const ASKED: Query = Query { kind: Kind::Smoke, to: None, from: None, between: None, how: None, level: None };
 
     #[test]
     fn every_list_can_be_read() {
         for m in &MAPS {
             let list = LineUps::read(m.list).unwrap_or_else(|e| panic!("{}: {e:#}", m.name));
             assert!(list.kinds.iter().all(|(throws, _)| throws.len() > 10_000), "{}", m.name);
-            assert!(list.places().len() > 5, "{}", m.name);
+            println!("{}: {} views", m.name, list.closed().len());
+            assert!(list.closed().len() > 5, "{}", m.name);
             assert!(has(m.name) && left_out(m.name).is_none());
         }
         assert!(LineUps::read(b"nothing").is_err());
@@ -614,12 +617,13 @@ mod tests {
     #[test]
     fn finds_what_closes_a_view() {
         let list = dust2();
-        let v = list.kinds[0].1.iter().find(|v| v.places[0] != v.places[1]).expect("a view");
-        let asked = |a, b| list.search(&Query { between: [Some(a), Some(b)], ..ASKED });
-        let found = asked(v.places[0], v.places[1]);
-        assert!(!found.is_empty());
-        assert_eq!(found, asked(v.places[1], v.places[0]), "either way round");
-        assert!(list.search(&Query { between: [Some(v.places[0]), None], ..ASKED }).is_empty(), "one place is no view");
+        let closed = list.closed();
+        assert!(closed.windows(2).all(|w| w[0].0 < w[1].0), "in order, each once");
+        for (name, [a, b]) in closed {
+            let found = list.search(&Query { between: Some([a, b]), ..ASKED });
+            assert!(!found.is_empty(), "{name}");
+            assert_eq!(found, list.search(&Query { between: Some([b, a]), ..ASKED }), "either way round");
+        }
     }
 
     #[test]

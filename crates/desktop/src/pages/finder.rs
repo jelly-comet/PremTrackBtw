@@ -47,9 +47,8 @@ pub struct Finder {
     /// The throws found, best first, and which of them is picked.
     found: Vec<usize>,
     picked: usize,
-    /// The two places a smoke should close the view between. Made when first
-    /// drawn: they need the window.
-    between: Option<[Picker<Option<u8>>; 2]>,
+    /// The view a smoke should close. Made when first drawn: it needs the window.
+    view: Option<Picker<Option<[u8; 2]>>>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     _events: Vec<Subscription>,
 }
@@ -65,10 +64,10 @@ impl Finder {
             level,
             lower: false,
             click: Click::Target,
-            query: Query { kind: Kind::Smoke, to: None, from: None, between: [None; 2], how: None, level: None },
+            query: Query { kind: Kind::Smoke, to: None, from: None, between: None, how: None, level: None },
             found: Vec::new(),
             picked: 0,
-            between: None,
+            view: None,
             bounds: Rc::default(),
             _events: Vec::new(),
         }
@@ -83,8 +82,8 @@ impl Finder {
     }
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        (self.query.to, self.query.from, self.query.between) = (None, None, [None; 2]);
-        for picker in self.between.iter().flatten() {
+        (self.query.to, self.query.from, self.query.between) = (None, None, None);
+        if let Some(picker) = &self.view {
             picker.update(cx, |picker, cx| picker.set_selected_value(&None, window, cx));
         }
         self.update(cx);
@@ -108,29 +107,31 @@ impl Finder {
         self.throws.get(self.query.kind, self.found[i])
     }
 
-    /// The selects for the two places, made the first time.
-    fn pickers(&mut self, window: &mut Window, cx: &mut Context<Self>) -> [Picker<Option<u8>>; 2] {
-        if let Some(pickers) = &self.between {
-            return pickers.clone();
+    /// The select for the view, made the first time.
+    fn view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Picker<Option<[u8; 2]>> {
+        if let Some(picker) = &self.view {
+            return picker.clone();
         }
-        let choices: Choices<Option<u8>> = std::iter::once(Choice::new("Any place", None))
-            .chain(self.throws.places().into_iter().map(|(name, place)| Choice::new(name.to_string(), Some(place))))
+        let choices: Choices<Option<[u8; 2]>> = std::iter::once(Choice::new("Any view", None))
+            .chain(self.throws.closed().into_iter().map(|(name, places)| Choice::new(name, Some(places))))
             .collect();
-        let pickers = [0, 1].map(|i| {
-            let picker = ui::picker(choices.clone(), 0, window, cx);
-            self._events.push(cx.subscribe(&picker, move |finder, _, event: &SelectEvent<Choices<Option<u8>>>, cx| {
-                let SelectEvent::Confirm(picked) = event;
-                finder.query.between[i] = picked.flatten();
-                // Any smoke that closes it, wherever it lands; a click after this narrows it down.
-                if finder.query.view().is_some() {
-                    finder.query.to = None;
-                }
+        let picker = ui::picker(choices, 0, window, cx);
+        self._events.push(cx.subscribe(&picker, |finder, _, event: &SelectEvent<Choices<Option<[u8; 2]>>>, cx| {
+            let SelectEvent::Confirm(picked) = event;
+            finder.query.between = picked.flatten();
+            // Any smoke that closes it, wherever it lands; a click after this narrows it down.
+            if finder.query.between.is_some() {
+                finder.query.to = None;
+            }
+            finder.update(cx);
+            if finder.query.between.is_some() && finder.found.is_empty() && finder.level.lower.is_some() {
+                // Its smokes land on the other level.
+                finder.lower = !finder.lower;
                 finder.update(cx);
-            }));
-            picker
-        });
-        self.between = Some(pickers.clone());
-        pickers
+            }
+        }));
+        self.view = Some(picker.clone());
+        picker
     }
 
     fn filters(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -165,9 +166,8 @@ impl Finder {
         });
         let clear = Button::new("clear").ghost().small().label("Clear").on_click(cx.listener(|finder, _, window, cx| finder.clear(window, cx)));
         let between = (self.query.kind == Kind::Smoke).then(|| {
-            let [a, b] = self.pickers(window, cx);
-            let select = |picker: &Picker<Option<u8>>, label: &'static str| div().w(px(170.)).child(Select::new(picker).small().accessibility_label(label));
-            h_flex().flex_wrap().gap_2().text_sm().child("Close the view between").child(select(&a, "First place")).child("and").child(select(&b, "Second place"))
+            let view = Select::new(&self.view(window, cx)).small().accessibility_label("View to close");
+            h_flex().flex_wrap().gap_2().text_sm().child("Close the view between").child(div().w(px(260.)).child(view))
         });
         let top = h_flex().flex_wrap().gap_3().child(kinds).child(ways);
         let bottom = h_flex().flex_wrap().gap_3().child(clicks).children(levels).when(self.query.asks(), |d| d.child(clear));
@@ -246,7 +246,7 @@ impl Finder {
         if self.found.is_empty() {
             let nothing = match (self.query.asks(), self.query.view()) {
                 (false, _) => "Click a spot on the map.",
-                (true, Some(_)) => "No smoke found that closes this view.",
+                (true, Some(_)) => "No smoke like that closes this view. Try another way of throwing, or clear the spot.",
                 (true, None) => "No throw found here. Try a spot nearby, or another way of throwing.",
             };
             return ui::boxed([ui::nothing(nothing, cx)], cx);
