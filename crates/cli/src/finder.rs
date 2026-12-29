@@ -142,18 +142,47 @@ pub struct LineUps {
     pub tested: String,
 }
 
+/// One level of a map that has two.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Level {
+    /// The height between them.
+    pub split: f64,
+    pub lower: bool,
+}
+
+impl Level {
+    fn has(self, at: [f64; 3]) -> bool {
+        (at[2] < self.split) == self.lower
+    }
+}
+
+/// A place picked on the map.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub at: [f64; 2],
+    /// The level it was picked on, if the map has two.
+    pub level: Option<Level>,
+}
+
+impl Place {
+    /// How far `at` is from it, seen from above; `None` on the other level.
+    fn away(self, at: [f64; 3]) -> Option<f64> {
+        self.level.is_none_or(|level| level.has(at)).then(|| (at[0] - self.at[0]).hypot(at[1] - self.at[1]))
+    }
+}
+
 /// What to look for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Query {
     pub kind: Kind,
     /// Where it should land, and where to stand.
-    pub to: Option<[f64; 2]>,
-    pub from: Option<[f64; 2]>,
+    pub to: Option<Place>,
+    pub from: Option<Place>,
     /// Two places a smoke should close the view between, from [`LineUps::closed`].
     pub between: Option<[u8; 2]>,
     pub how: Option<Move>,
-    /// Only what lands on this side of a height: whether below it.
-    pub level: Option<(f64, bool)>,
+    /// With no place picked, only what lands on this level.
+    pub level: Option<Level>,
 }
 
 impl Query {
@@ -386,13 +415,13 @@ impl LineUps {
         }
         let (throws, views) = &self.kinds[which(q.kind)];
         let reach = if q.kind == Kind::Flash { FLASH_REACH } else { REACH };
-        let flat = |a: &[f64; 3], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+        let level = q.level.filter(|_| q.to.is_none() && q.from.is_none());
+        let off = |place: Option<Place>, at| place.map_or(Some(0.0), |place| place.away(at));
         let mut found: Vec<(f64, usize)> = Vec::new();
         for (i, t) in throws.iter().enumerate() {
             let spot = self.spot(t);
-            let to = q.to.map_or(0.0, |to| flat(&t.at, to));
-            let from = q.from.map_or(0.0, |from| flat(&spot.feet, from));
-            if to > reach || from > STAND_REACH || q.level.is_some_and(|(split, lower)| (t.at[2] < split) != lower) || q.how.is_some_and(|how| how != self.moves(t)) {
+            let (Some(to), Some(from)) = (off(q.to, t.at), off(q.from, spot.feet)) else { continue };
+            if to > reach || from > STAND_REACH || level.is_some_and(|level| !level.has(t.at)) || q.how.is_some_and(|how| how != self.moves(t)) {
                 continue;
             }
             let mut worse = 0.0;
@@ -412,11 +441,12 @@ impl LineUps {
         let cell = |v: f64| (v / APART).round() as i32;
         let mut seen = std::collections::HashSet::new();
         // With only a place to stand, where it lands makes the difference.
-        let only_from = q.to.is_none() && q.from.is_some();
+        let only_from = q.from.filter(|_| q.to.is_none());
         let new = |(_, i): &(f64, usize)| {
             let t = &throws[*i];
             let feet = self.spot(t).feet;
-            seen.insert((cell(feet[0]), cell(feet[1]), t.way, if only_from { (cell(t.at[0]), cell(t.at[1])) } else { (0, 0) }))
+            let lands = only_from.map(|from| (cell(t.at[0]), cell(t.at[1]), from.level.is_some_and(|level| level.has(t.at))));
+            seen.insert((cell(feet[0]), cell(feet[1]), t.way, lands))
         };
         found.into_iter().filter(new).take(MOST).map(|(_, i)| i).collect()
     }
@@ -604,17 +634,44 @@ mod tests {
         let list = dust2();
         assert!(list.search(&ASKED).is_empty(), "nothing asked");
         let to = [-311.0, 1453.0];
-        let found = list.search(&Query { to: Some(to), ..ASKED });
+        let place = |at| Some(Place { at, level: None });
+        let found = list.search(&Query { to: place(to), ..ASKED });
         assert!(!found.is_empty() && found.len() <= MOST);
         for i in &found {
             let t = list.get(Kind::Smoke, *i);
             assert!((t.at[0] - to[0]).hypot(t.at[1] - to[1]) <= REACH);
         }
         let from = list.spot(list.get(Kind::Smoke, found[0])).feet;
-        let both = list.search(&Query { to: Some(to), from: Some([from[0], from[1]]), ..ASKED });
+        let both = list.search(&Query { to: place(to), from: place([from[0], from[1]]), ..ASKED });
         assert!(both.contains(&found[0]));
-        let standing = list.search(&Query { to: Some(to), how: Some(Move::Stand), ..ASKED });
+        let standing = list.search(&Query { to: place(to), how: Some(Move::Stand), ..ASKED });
         assert!(standing.iter().all(|i| list.moves(list.get(Kind::Smoke, *i)) == Move::Stand));
+    }
+
+    #[test]
+    fn a_picked_place_is_on_its_own_level() {
+        let list = LineUps::read(MAPS.iter().find(|m| m.name == "de_nuke").expect("listed").list).expect("a list");
+        // The height its radar gives.
+        let split = -495.0;
+        let level = |at: [f64; 3]| Level { split, lower: at[2] < split };
+        let place = |at: [f64; 3]| Some(Place { at: [at[0], at[1]], level: Some(level(at)) });
+        let smokes = list.all(Kind::Smoke);
+        let mut crossed = 0;
+        for t in smokes.iter().step_by(400).chain(smokes.iter().filter(|t| level(t.at) != level(list.spot(t).feet)).step_by(100)) {
+            let feet = list.spot(t).feet;
+            // Which level the map shows makes no difference to a place.
+            let shown = Some(Level { split, lower: !level(feet).lower });
+            for i in list.search(&Query { from: place(feet), level: shown, ..ASKED }) {
+                let found = list.get(Kind::Smoke, i);
+                assert_eq!(level(list.spot(found).feet), level(feet), "stands on the other level");
+                crossed += u32::from(level(found.at) != level(feet));
+            }
+            for i in list.search(&Query { to: place(t.at), from: place(feet), ..ASKED }) {
+                let found = list.get(Kind::Smoke, i);
+                assert_eq!((level(list.spot(found).feet), level(found.at)), (level(feet), level(t.at)));
+            }
+        }
+        assert!(crossed > 0, "throws to the other level are found too");
     }
 
     #[test]

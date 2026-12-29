@@ -5,6 +5,7 @@
 //! analysis on top of its rows.
 
 use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -41,7 +42,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 23;
+pub const ANALYSIS_VERSION: i32 = 24;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -185,10 +186,9 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         let events = parser.event_datasets_selected(EventDatasetSelection::ALL).context("decoding demo events")?;
         let join = |name: &str| anyhow::anyhow!("{name} pass panicked");
         let positions = positions.join().map_err(|_| join("position"))?;
-        // An extra: a match is analyzed without it.
-        let inputs = inputs.join().map_err(|_| join("input"))?;
-        // This one too.
-        let throws = throws.join().map_err(|_| join("throw"))?;
+        // These two are extras: a match is analyzed without them.
+        let inputs = extra("input", inputs.join());
+        let throws = extra("throw", throws.join());
         let rounds = rounds.join().map_err(|_| join("round"))?.context("reading rounds")?;
         let raw_events = raw_events.join().map_err(|_| join("event"))?;
         // The clock is an extra: without the server settings, times stay counted from the round's start.
@@ -232,19 +232,22 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     let players = hand::players(inputs.as_deref().unwrap_or_default(), &positions, &events.shots, &events.damages, &live_windows, tickrate);
     let hands = hand::read(&players, &positions);
     drop(players);
-    let throws = throws.inspect_err(|e| eprintln!("prem-track-btw: the throws of {}: {e:#}", path.display())).ok();
-    let throws = throws.map(|raw| {
+    // What the metrics and the timeline count, as the scoreboard does.
+    let scored = stats::scored(&events, &all_rounds);
+    let throws = throws.and_then(|raw| {
         let round = |tick: i32| rounds.iter().rposition(|r| r.start_tick.is_some_and(|start| start <= tick)).map(|i| i as i32 + 1);
-        thrown::thrown(&raw, raw_events.as_deref().unwrap_or_default(), inputs.as_deref().unwrap_or_default(), round)
+        let work_out = || thrown::Throws {
+            thrown: thrown::thrown(&raw, raw_events.as_deref().unwrap_or_default(), inputs.as_deref().unwrap_or_default(), round),
+            open: thrown::open(&rounds, &scored.kills, &snapshots, tickrate),
+        };
+        extra("throw", catch_unwind(AssertUnwindSafe(|| Ok(work_out()))))
     });
+    let throws = throws.inspect_err(|e| eprintln!("prem-track-btw: the throws of {}: {e:#}", path.display())).ok();
     // Whose commands are whose comes from the positions.
     let hands_read = inputs.is_some() && ranks_read;
     drop(inputs);
-    // What the metrics and the timeline count, as the scoreboard does.
-    let scored = stats::scored(&events, &all_rounds);
     // The rest reads positions only along with lines of sight.
     let engagements::Positions { frames, places, .. } = if mesh.is_some() { positions } else { Default::default() };
-    let throws = throws.map(|thrown| thrown::Throws { thrown, open: thrown::open(&rounds, &scored.kills, &snapshots, tickrate) });
     let lines = match &mesh {
         Some(mesh) => engagements::lines(&frames, mesh, &smokes, &live_windows),
         None => Vec::new(),
@@ -399,6 +402,11 @@ fn team_results(
     teams.into_iter().map(|(id, team)| (id, MatchResult::of(won[team], won[1 - team]))).collect()
 }
 
+/// What a pass that a match can do without came to: a panic is an error like any other.
+fn extra<T>(name: &str, done: std::thread::Result<Result<T>>) -> Result<T> {
+    done.unwrap_or_else(|_| Err(anyhow::anyhow!("{name} pass panicked")))
+}
+
 /// Valve match demos come with a `<demo>.dem.info` protobuf holding the match
 /// time, match ID and scores.
 fn read_match_info(demo: &Path) -> Option<awpy_proto::proto::CDataGccStrike15V2MatchInfo> {
@@ -418,6 +426,14 @@ fn file_mtime(path: &Path) -> Option<i64> {
 mod tests {
     use super::*;
     use awpy::PlayerState;
+
+    #[test]
+    fn a_panic_in_an_extra_is_an_error_of_that_extra() {
+        let run = |f: fn() -> Result<i32>| extra("throw", std::thread::spawn(f).join()).map_err(|e| e.to_string());
+        assert_eq!(run(|| Ok(3)), Ok(3));
+        assert_eq!(run(|| anyhow::bail!("no throws")), Err("no throws".into()));
+        assert_eq!(run(|| panic!("bad demo")), Err("throw pass panicked".into()));
+    }
 
     const T: &str = "terrorist";
     const CT: &str = "counter-terrorist";

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cs2_analysis::thrown::Kind;
-use cs2_cli::finder::{LineUp, LineUps, MOST, Move, Query};
+use cs2_cli::finder::{self, LineUp, LineUps, MOST, Move, Place, Query};
 use cs2_cli::maps::Radar;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -40,7 +40,7 @@ pub struct Finder {
     level: Level,
     lower: bool,
     click: Click,
-    /// Without the level, which depends on the one shown.
+    /// Its places are on the level that was shown when they were picked.
     query: Query,
     /// The throws found, best first, and which of them is picked.
     found: Vec<usize>,
@@ -71,9 +71,14 @@ impl Finder {
         }
     }
 
+    /// The level the map shows, if it has two.
+    fn shown(&self) -> Option<finder::Level> {
+        self.level.lower.as_ref().map(|(_, split)| finder::Level { split: f64::from(*split), lower: self.lower })
+    }
+
     /// Look again, after something about the question changed.
     fn update(&mut self, cx: &mut Context<Self>) {
-        self.query.level = self.level.lower.as_ref().map(|(_, split)| (f64::from(*split), self.lower));
+        self.query.level = self.shown();
         self.found = self.throws.search(&self.query);
         self.picked = 0;
         cx.notify();
@@ -93,7 +98,7 @@ impl Finder {
         let k = self.level.size() / bounds.size.width.as_f32();
         let at = pointer - bounds.origin;
         let (x, y) = self.radar.to_game(at.x.as_f32() * k, at.y.as_f32() * k);
-        let spot = Some([f64::from(x), f64::from(y)]);
+        let spot = Some(Place { at: [f64::from(x), f64::from(y)], level: self.shown() });
         match self.click {
             Click::Target => self.query.to = spot,
             Click::Stand => self.query.from = spot,
@@ -122,7 +127,8 @@ impl Finder {
                 finder.query.to = None;
             }
             finder.update(cx);
-            if finder.query.between.is_some() && finder.found.is_empty() && finder.level.lower.is_some() {
+            // With a place to stand, both levels were looked at.
+            if finder.query.between.is_some() && finder.query.from.is_none() && finder.found.is_empty() && finder.level.lower.is_some() {
                 // Its smokes land on the other level.
                 finder.lower = !finder.lower;
                 finder.update(cx);
@@ -188,7 +194,7 @@ impl Finder {
             })
             .collect();
         lines.sort_by_key(|(_, _, picked)| *picked);
-        let marks = [(self.query.to.map(place), PICKED), (self.query.from.map(place), OTHERS)];
+        let marks = [(self.query.to, PICKED), (self.query.from, OTHERS)].map(|(picked, color)| (picked.map(|p| place(p.at)), color));
         let reach = match self.query.kind {
             Kind::Smoke => Some((SMOKE_RADIUS, 0xffffff)),
             Kind::Fire => Some((FIRE_RADIUS, PICKED)),

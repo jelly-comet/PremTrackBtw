@@ -20,6 +20,7 @@ use crate::engagements::{CONTROLLER, Origin, PAWN, event_value};
 use crate::grenades::{self, CONTROLLERS, STEAMID, THROWERS};
 use crate::inputs::{Seat, button};
 use crate::timeline;
+use crate::weapons;
 
 /// Everything about a match's throws that is stored with it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -564,7 +565,9 @@ pub(crate) fn open(rounds: &[&Round], kills: &[Kill], snapshots: &HashMap<(i32, 
     for (death, (k, victim, r)) in timeline::deaths_of(rounds, kills).into_iter().enumerate() {
         let round = rounds[r];
         let Some(killer) = timeline::killer_of(k, victim).filter(|_| k.attacker_side != k.victim_side) else { continue };
-        if k.thrusmoke || k.penetrated > 0 || k.tick > round.end_tick {
+        // A grenade or a fire needs no view of who it kills.
+        let shot = weapons::kind(&k.weapon) == weapons::Kind::Gun;
+        if !shot || k.thrusmoke || k.penetrated > 0 || k.tick > round.end_tick {
             continue;
         }
         let state = |tick: i32, id: u64| snapshots.get(&(tick, id));
@@ -652,6 +655,7 @@ mod tests {
             attacker_side: Some("CT".into()),
             victim_steamid: Some(2),
             victim_side: Some("T".into()),
+            weapon: "ak47".into(),
             ..Default::default()
         };
         // Walks along x, with a smoke until tick 2700.
@@ -675,6 +679,9 @@ mod tests {
         assert!(ticks.iter().all(|t| (1720..2700).contains(t)) && ticks.is_sorted() && ticks.len() == 8, "{ticks:?}");
         assert!(open(&Kill { thrusmoke: true, ..kill.clone() }).is_empty());
         assert!(open(&Kill { penetrated: 1, ..kill.clone() }).is_empty());
+        for weapon in ["hegrenade", "inferno", "molotov", "knife_karambit"] {
+            assert!(open(&Kill { weapon: weapon.into(), ..kill.clone() }).is_empty(), "{weapon}");
+        }
         assert!(open(&Kill { attacker_side: Some("T".into()), ..kill }).is_empty(), "a teammate");
     }
 }
