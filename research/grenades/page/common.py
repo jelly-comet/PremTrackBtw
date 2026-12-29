@@ -103,6 +103,11 @@ def known(throws):
         else: G.append({'k':k,'c':a,'r':{r},'m':[(a,aim)]})
     return [g for g in G if len(g['r'])>1]
 
+def aim_off(g,yaw,pitch):
+    """How many degrees these aims are off the nearest of the players' in a known throw."""
+    A=np.array([a for _,a in g['m']],float);turn=(np.asarray(yaw,float)[:,None]-A[:,0]+180)%360-180
+    return np.hypot(turn*np.cos(np.radians(A[:,1])),np.asarray(pitch,float)[:,None]-A[:,1]).min(1)
+
 def recipes(m,kind,G):
     """For each known throw the best of its real throws that also works as a recipe: standing there, with that aim and way,
     it lands within 40 units of where the players' did and has no door or window in the way. Some need an exact aim, which

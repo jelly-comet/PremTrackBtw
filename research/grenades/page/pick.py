@@ -25,6 +25,7 @@ os.makedirs(out+'/../shown',exist_ok=True);F.raw[k].tofile(f'{out}/../shown/{m}-
 seen=np.zeros(len(F.way),np.uint16);missing=[];G=known(real(m,kind))
 for g,j in zip(G,near(F.end,np.array([g['c'][3:] for g in G]),40)):
     if len(j): j=j[np.isin(F.way[j],TECH.get(g['k'],()))&(np.linalg.norm(F.hand[j]-g['c'][:3],axis=1)<64)&(score[j]>-1e8)]
+    if len(j): j=j[aim_off(g,F.raw['yaw'][j],F.raw['pitch'][j]/10)<5]   # another aim is another throw, even from the same place to the same place
     if not len(j): missing.append(g);continue
     c=np.linalg.norm(F.hand[j]-g['c'][:3],axis=1)+np.linalg.norm(F.end[j]-g['c'][3:],axis=1)+F.spot(j)[:,3]*8+F.raw['loose'][j]/10
     x=j[np.argmin(c)];seen[x]=max(seen[x],len(g['r']))
@@ -39,6 +40,8 @@ if own_:
     k=np.r_[k,len(F.way)+np.arange(len(own_))]
     F.places=np.r_[F.places,P];F.raw=np.r_[F.raw,A];F.way=np.r_[F.way,A['way']];F.end=np.r_[F.end,np.array([r['end'] for _,r in own_],np.float32)]
     seen=np.r_[seen,[len(g['r']) for g,_ in own_]];score=np.r_[score,np.zeros(len(own_))]
+score-=np.median(score[k])   # only differences count; players' own throws are put in the middle
+score[len(F.way)-len(own_):]=0
 aim={len(F.way)-len(own_)+i:r['pitch'] for i,(_,r) in enumerate(own_)}
 # As the page has it, with its own places
 F.raw[k].tofile(f'{out}/../shown/{m}-{kind}-page.bin');F.places.astype('<f4').tofile(f'{out}/../shown/{m}-{kind}-page.spots')
