@@ -51,9 +51,6 @@ const LONGER: (f64, f64) = (24.0, 0.2);
 const MOVES: f64 = 5.0;
 /// How many deaths get a throw, at most.
 const COVERS: usize = 3;
-/// Maps without such throws: the search found too few of the pros' smokes on
-/// Mirage, and on Cache there were none to test it with (research/grenades/EXAM.md).
-const NO_COVERS: [&str; 2] = ["de_mirage", "de_cache"];
 
 /// Why a smoke missed, and what to do about it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -277,7 +274,7 @@ pub fn smokes_among(store: &Store, steamid: u64, player: u64, match_id: i64) -> 
         others.extend(store.throws(m.match_id)?.map(|t| (m.match_id, t)));
     }
     let mut smokes = work_out(&ground, player, match_id, &throws, &timeline, this.tickrate, &others);
-    if smokes.why_not.is_none() && !NO_COVERS.contains(&this.map.as_str()) {
+    if smokes.why_not.is_none() {
         smokes.covers = covers(&ground, player, &throws, &timeline, this.tickrate);
     }
     Ok(smokes)

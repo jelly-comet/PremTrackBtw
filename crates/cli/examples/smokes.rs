@@ -1,8 +1,8 @@
 //! The smoke tips of every saved match of a player, to look into. It prints
 //! no names. `all` takes every player of the matches in turn, with the same
-//! line-ups.
+//! line-ups. With maps it takes only the matches on those.
 //!
-//!     cargo run --release -p prem-track-btw --example smokes -- matches.db STEAMID [all]
+//!     cargo run --release -p prem-track-btw --example smokes -- matches.db STEAMID [all] [MAP...]
 
 use anyhow::{Context, Result};
 use cs2_analysis::thrown::{Open, Thrown};
@@ -80,10 +80,11 @@ fn main() -> Result<()> {
     let store = Store::open(args.first().context("which database?")?.as_ref())?;
     let me: u64 = args.get(1).context("whose matches?")?.parse()?;
     let all = args.get(2).is_some_and(|a| a == "all");
+    let maps = &args[if all { 3 } else { 2 }..];
     let mut trees = None;
     let mut checked = Vec::new();
     let (mut matches, mut missed, mut covers) = (0, 0, 0);
-    for (n, m) in store.player_matches(me, None)?.into_iter().enumerate() {
+    for (n, m) in store.player_matches(me, None)?.into_iter().filter(|m| maps.is_empty() || maps.contains(&m.map)).enumerate() {
         let players = if all { store.stored_match(m.match_id)?.map(|m| m.players.iter().map(|p| p.steamid).collect()).unwrap_or_default() } else { vec![me] };
         for (i, player) in players.into_iter().enumerate() {
             let start = std::time::Instant::now();
