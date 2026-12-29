@@ -138,8 +138,8 @@ pub fn eye(ducked: bool, dip: f64) -> f64 {
     full - HOVER - SINKS * dip
 }
 
-/// A way to throw that a player can do the same again. All movement is straight
-/// ahead, with the forward key alone.
+/// A way to throw that a player can do the same again. Movement is straight
+/// ahead, with the forward key alone, unless it says otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Technique {
     /// Stand still, aim, let go of the button.
@@ -159,6 +159,12 @@ pub enum Technique {
     /// of the button as in [`Technique::Jump`]. With 0 ticks, forward and jump
     /// are pressed together.
     RunJump(u32),
+    /// [`Technique::Run`] with other keys: so many degrees to the left of the
+    /// aim, 90 with the left key alone, 45 with forward and left, less than 0 to
+    /// the right.
+    RunTo(u32, i16),
+    /// [`Technique::RunJump`] with other keys, held in the air too.
+    RunJumpTo(u32, i16),
 }
 
 /// Ticks from letting go of the button until the grenade is out: 6.4, and on to
@@ -171,11 +177,19 @@ impl Technique {
     pub fn walks(self) -> (f64, f64) {
         let (ticks, top, from) = match self {
             Technique::Stand | Technique::Crouch | Technique::Jump => return (0.0, 0.0),
-            Technique::Run(n) => (n + OUT, RUN, RUN),
+            Technique::Run(n) | Technique::RunTo(n, _) => (n + OUT, RUN, RUN),
             Technique::Walk(n) => (n + OUT, RUN * WALK_SHARE, WALK_FROM * WALK_SHARE),
-            Technique::RunJump(n) => (n, RUN, RUN),
+            Technique::RunJump(n) | Technique::RunJumpTo(n, _) => (n, RUN, RUN),
         };
         speed_up(ticks, top, from)
+    }
+
+    /// How many degrees to the left of the aim the player moves.
+    pub fn side(self) -> f64 {
+        match self {
+            Technique::RunTo(_, side) | Technique::RunJumpTo(_, side) => side.into(),
+            _ => 0.0,
+        }
     }
 
     /// The player at the moment that counts, if they start with their feet at
@@ -183,13 +197,14 @@ impl Technique {
     /// nothing in the way: whether that is so is up to the caller.
     pub fn thrower(self, spot: Vec3, dip: f64, pitch: f64, yaw: f64) -> Thrower {
         let (far, fast) = self.walks();
-        let (sin, cos) = yaw.to_radians().sin_cos();
+        let (sin, cos) = (yaw + self.side()).to_radians().sin_cos();
         let feet = [spot[0] + far * cos, spot[1] + far * sin, spot[2]];
         let speed = [fast * cos, fast * sin, 0.0];
         let on_ground = Thrower { feet, eye: eye(self == Technique::Crouch, dip), speed, pitch, yaw };
         let keys = match self {
             Technique::Jump => [0.0; 2],
             Technique::RunJump(_) => [1.0, 0.0],
+            Technique::RunJumpTo(_, side) => [f64::from(side).to_radians().cos(), f64::from(side).to_radians().sin()],
             _ => return on_ground,
         };
         // In the air the eye is back at its full height before the note.
@@ -256,6 +271,19 @@ mod tests {
         let spot = [-624.2924, -2128.0313, -153.2896];
         let t = Technique::Jump.thrower(spot, HOVER, -30.907974, 86.82736);
         same(t.release(1.0), [-623.5896, -2115.3525, -53.6719], [29.6472, 534.8818, 684.2771], 0.02, 0.05);
+    }
+
+    #[test]
+    fn running_to_the_side() {
+        // The same run, seen by a player who looks another way.
+        for side in [90, -90, 45] {
+            let turned = 30.0 - f64::from(side);
+            for (to, ahead) in [(Technique::RunTo(40, side), Technique::Run(40)), (Technique::RunJumpTo(40, side), Technique::RunJump(40))] {
+                let (a, b) = (to.thrower([1.0, 2.0, 3.0], HOVER, -20.0, turned), ahead.thrower([1.0, 2.0, 3.0], HOVER, -20.0, 30.0));
+                assert!((0..3).all(|i| (a.feet[i] - b.feet[i]).abs() < 1e-6 && (a.speed[i] - b.speed[i]).abs() < 1e-6), "{a:?} {b:?}");
+                assert_eq!(a.yaw, turned);
+            }
+        }
     }
 
     #[test]

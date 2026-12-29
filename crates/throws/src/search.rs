@@ -130,12 +130,20 @@ pub const WAYS: [Way; 10] = [
 
 /// Ways players use less often. The usual search leaves them out; a map can be
 /// searched for them apart. Their places go on after those of [`WAYS`].
-pub const MORE: [Way; 5] = [
+pub const MORE: [Way; 13] = [
     Way { technique: Technique::Jump, strength: 0.0 },
     Way { technique: Technique::Jump, strength: 0.5 },
     Way { technique: Technique::Run(0), strength: 0.5 },
     Way { technique: Technique::Run(40), strength: 0.5 },
     Way { technique: Technique::RunJump(40), strength: 0.0 },
+    Way { technique: Technique::RunTo(40, 90), strength: 1.0 },
+    Way { technique: Technique::RunTo(40, 90), strength: 0.5 },
+    Way { technique: Technique::RunTo(40, 90), strength: 0.0 },
+    Way { technique: Technique::RunTo(40, -90), strength: 1.0 },
+    Way { technique: Technique::RunTo(40, -90), strength: 0.5 },
+    Way { technique: Technique::RunTo(40, -90), strength: 0.0 },
+    Way { technique: Technique::RunJumpTo(40, 45), strength: 0.0 },
+    Way { technique: Technique::RunJumpTo(40, -45), strength: 0.0 },
 ];
 
 /// A map to search.
@@ -156,7 +164,7 @@ impl Field<'_> {
         let mut from = spot.at;
         if far > 0.0 {
             // The height at the end counts, the way there is level.
-            from[2] = self.body.run(spot.at, yaw, far)?[2];
+            from[2] = self.body.run(spot.at, yaw + way.technique.side(), far)?[2];
         }
         self.leave(spot, from, way, yaw, pitch)
     }
@@ -343,7 +351,8 @@ fn try_all(field: &Field, spot: &Spot, way: Way, rows: &[(f64, usize)], grid: &m
             let yaw = 360.0 * i as f64 / *n as f64;
             let mut from = Some(spot.at);
             if far > 0.0 {
-                let end = ends[(yaw / 360.0 * WAYS_ROUND as f64).round() as usize % WAYS_ROUND];
+                let to = (yaw + way.technique.side()).rem_euclid(360.0);
+                let end = ends[(to / 360.0 * WAYS_ROUND as f64).round() as usize % WAYS_ROUND];
                 from = end.map(|e| [spot.at[0], spot.at[1], e[2]]);
             }
             let start = from.and_then(|from| field.leave(spot, from, way, yaw, *pitch));

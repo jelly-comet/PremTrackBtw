@@ -153,19 +153,31 @@ fn line_up(t: &Value, d: &Done, tree: &Tree) -> Option<(Technique, Thrower)> {
     }
     moves.sort_by(|a, b| a.0.total_cmp(&b.0));
     let held = keys(t, begun + 1.0)?.0 & MOVES & !JUMP;
-    let forward = moves.iter().find(|m| m.1 == FORWARD && m.2).map(|m| m.0);
-    let others = moves.iter().any(|m| !(m.1 == JUMP || m.1 == FORWARD && m.2));
+    // Forward, a side or both, pressed within two ticks and held.
+    let to = |m: &&(f64, u64, bool)| m.2 && [FORWARD, LEFT, RIGHT].contains(&m.1);
+    let forward = moves.iter().find(to).map(|m| m.0);
+    let others = moves.iter().any(|m| !(m.1 == JUMP || to(&m) && forward.is_some_and(|f| m.0 <= f + 2.0)));
+    let side = match moves.iter().filter(to).fold(0, |keys, m| keys | m.1) {
+        0 | FORWARD => 0,
+        LEFT => 90,
+        RIGHT => -90,
+        k if k == FORWARD | LEFT => 45,
+        k if k == FORWARD | RIGHT => -45,
+        _ => return None,
+    };
     let ducked = state.get("duck", spot) == 1.0;
     let ticks = |to: f64| Some((to - forward?).round().max(0.0) as u32);
     // The button is let go 0.1 seconds before the grenade is out.
     let technique = match (d.noted, forward) {
         _ if others || state.get("duck", spot) > 0.0 && !ducked => return None,
         (Some(_), None) if held == 0 => Technique::Jump,
+        (Some(_), Some(_)) if held == 0 && side != 0 => Technique::RunJumpTo(ticks(d.jumped)?, side),
         (Some(_), Some(_)) if held == 0 => Technique::RunJump(ticks(d.jumped)?),
         (None, None) if ducked && still(counts) => Technique::Crouch,
         (None, None) if still(counts) => Technique::Stand,
+        (None, Some(_)) if held == 0 && side != 0 => Technique::RunTo(ticks(d.tick)?.checked_sub(7)?, side),
         (None, Some(_)) if held == 0 => Technique::Run(ticks(d.tick)?.checked_sub(7)?),
-        (None, Some(_)) if held == WALK => Technique::Walk(ticks(d.tick)?.checked_sub(7)?),
+        (None, Some(_)) if held == WALK && side == 0 => Technique::Walk(ticks(d.tick)?.checked_sub(7)?),
         _ => return None,
     };
     if ducked != (technique == Technique::Crouch) {
@@ -263,13 +275,15 @@ fn main() -> Result<()> {
             };
             let line = line_up(t, &d, tree);
             let (name, ticks) = match line.map(|l| l.0) {
-                None => ("", 0),
-                Some(Technique::Stand) => ("stand", 0),
-                Some(Technique::Crouch) => ("crouch", 0),
-                Some(Technique::Jump) => ("jump", 0),
-                Some(Technique::Run(n)) => ("run", n),
-                Some(Technique::Walk(n)) => ("walk", n),
-                Some(Technique::RunJump(n)) => ("run jump", n),
+                None => (String::new(), 0),
+                Some(Technique::Stand) => ("stand".into(), 0),
+                Some(Technique::Crouch) => ("crouch".into(), 0),
+                Some(Technique::Jump) => ("jump".into(), 0),
+                Some(Technique::Run(n)) => ("run".into(), n),
+                Some(Technique::Walk(n)) => ("walk".into(), n),
+                Some(Technique::RunJump(n)) => ("run jump".into(), n),
+                Some(Technique::RunTo(n, side)) => (format!("run {side}"), n),
+                Some(Technique::RunJumpTo(n, side)) => (format!("run jump {side}"), n),
             };
             let promised = line.map(|l| l.1.release(d.strength));
             writeln!(
