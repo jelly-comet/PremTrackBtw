@@ -40,6 +40,8 @@ The owner throws 50 suggested line-ups; 45 have to land within 40 units of the p
 | Date | Commit | Result |
 | --- | --- | --- |
 | 2026-12-28 | 0c96e13 | Part 1 of 2. Landing within 20 units: Ancient 98.8%, Anubis 99.4, Cache 99.2, Dust2 99.4, Inferno 99.4, Mirage 99.2, Nuke 99.4: pass on all seven. Smoke shape: agrees on 96.7% of lines (balanced 94.3); best-sized ball 96.2 (94.5). Deaths near a smoke that the model calls blocked: 15.9%, all lines near a smoke: 22.3%. Discovery to follow. |
+| 2026-12-29 | edd8517 | Never ran: the examiner's command failed before the script started. Nothing was compared. |
+| 2026-12-29 | e1567f2 | Part 2 of 2, discovery (scripts f1d7ee392e27, ranges.py 36ad291f3617). Known pro smokes in the whole list: Ancient 93.9%, Anubis 91.3, Dust2 96.4, Inferno 90.6, Nuke 97.5: pass. **Mirage 88.6: fail** (101 of 114, 103 needed). Cache not tested, no pro throws. |
 
 ### Release candidate 1, part 1, in full
 | Map | Smokes (matches) | Within 20, % | 95% range | Bare map | With smokes in fires | Current version (n) | Flashes | HE | Fires |
@@ -56,3 +58,24 @@ The owner throws 50 suggested line-ups; 45 have to land within 40 units of the p
 - From the recipe alone (place, way of throwing, aim), within 40 units: standing 97.0% (1,783), crouched 98.0 (102), jump throw 97.1 (1,421), running 88.0 (607), run and jump 83.7 (178), walking 77.4 (84). Fewer than half of the smokes follow such a recipe.
 - Fires: the truth is the program's own reading of where the bottle burst. The examiner's, from the height of the fire, gives 89.3 to 98.4%; it goes wrong where the game moves the fire.
 - **Usefulness is not met as written.** 15.9% of the deaths near a smoke are called blocked against 22.3% of all lines, which is not "far below". The real smoke gives 17.3%: players do die through smoke. Of the deaths the game doesn't call through smoke, the model calls 0.4% blocked. No number was set beforehand, and none is set now.
+
+### Release candidate 1, part 2, in full
+Known throws found in the whole list. "Chance": the same rule for another real landing 150 to 400 units away. Range: 95%, throws taken as independent / whole matches drawn again.
+
+| Map | Smokes | Range | Chance | Aim within 3 / 1.5 | Fires (chance) | Flashes (chance) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ancient | 93 of 99, 93.9% | 87-97 / 91-97 | 77.4 | 80.8 / 65.7 | 72 of 93, 77.4% (59.3) | 64 of 68, 94.1% (45.5) |
+| Anubis | 21 of 23, 91.3% | 73-98 / two matches only | 82.7 | 73.9 / 65.2 | 16 of 22, 72.7% (33.7) | 8 of 11, 72.7% (31.5) |
+| Dust2 | 80 of 83, 96.4% | 90-99 / 94-99 | 83.6 | 91.6 / 77.1 | 72 of 81, 88.9% (67.1) | 68 of 75, 90.7% (41.5) |
+| Inferno | 96 of 106, 90.6% | 84-95 / 88-94 | 81.7 | 82.1 / 70.8 | 97 of 104, 93.3% (65.7) | 79 of 89, 88.8% (37.2) |
+| **Mirage** | 101 of 114, 88.6% | 82-93 / 85-92 | 75.0 | 81.6 / 73.7 | 51 of 59, 86.4% (58.8) | 65 of 78, 83.3% (40.3) |
+| Nuke | 78 of 80, 97.5% | 91-99 / 94-100 | 75.7 | 92.5 / 87.5 | 53 of 65, 81.5% (44.6) | 48 of 48, 100% (38.1) |
+
+- All maps: smokes 469 of 505 (92.9%), fires 361 of 424 (85.1%), flashes 332 of 369 (90.0%).
+- **A pass is weak evidence for smokes:** the lists are so dense that three quarters or more are reached by chance. One smoke fewer would have failed Inferno or Anubis, two more would have passed Mirage.
+- **The lists a user sees** hold far less: of the known smokes 15.2% without and 31.9% with the throws of the development demos (fires 24.3 and 32.3, flashes 9.5 and 17.9). On the development demos themselves the second figure is far higher, because those throws come from there: not a hit rate.
+- **Thrown in one round only:** smokes 88.8% (Anubis) to 94.8, fires 90.5 to 96.3, flashes 72.5 to 84.5.
+- **On the move:** nearly all go straight ahead (smokes 203 of 212, fires 360 of 369, flashes 215 of 223). Found of the flashes: 90.2% of those straight ahead, 3 of 8 of the others.
+- **Ancient's flashes** with the usual ways only: 61 of 68, 89.7%.
+- **Missed smokes, all maps:** 36 of 505. 30 are jump throws. By button: 23 of the 27 with both, 11 of 471 with the left, 2 of 7 with the right. The search has both buttons only from a standstill. The development demos show the same gap (8 of 10): a next release candidate has to be built on those.
+- **This set has now been used.** A second candidate made after these counts gets a less independent test.

@@ -44,16 +44,19 @@ code{display:block;font:14px/1.5 ui-monospace,Menlo,monospace;background:var(--m
 <header class="band top"><h1>Grenade finder</h1><p id="hint">Click the spot you want to cover.</p></header>
 <main class="band work">
  <section><div class="bar"><label>Map <select id="mapsel"></select></label><label>Grenade <select id="kind"><option value="smoke">Smoke</option><option value="flash">Flash</option><option value="fire">Fire</option></select></label><button id="level" hidden aria-pressed="false">Lower floor</button></div><div class="bar" id="mode"><button data-m="to" aria-pressed="true">Spot to cover</button><button data-m="from" aria-pressed="false">Where I stand</button><button id="clear">Clear</button></div><div class="bar" id="block"><label>Block the view between <select id="va"></select></label><label>and <select id="vb"></select></label></div>
- <div id="map"><img id="plan" src="mirage.png" alt="Floor plan, higher ground in warmer colours"><svg viewBox="0 0 1024 1024" id="svg" aria-hidden="true"></svg></div></section>
+ <div id="map"><img id="plan" src="dust2.png" alt="Floor plan, higher ground in warmer colours"><svg viewBox="0 0 1024 1024" id="svg" aria-hidden="true"></svg></div></section>
  <section><div class="bar" id="ways"></div><p class="muted" id="count" role="status">Loading the throws…</p><div id="list"></div><div id="one" hidden></div></section>
 </main>
 <section class="band deep"><h2 id="ratehead">Smokes that land where the simulation says</h2>
  <p style="margin-top:10px">Share of real smokes that came to rest within 20 units (about 40 cm) of the calculated place, starting from the player's recorded position, speed and aim, with the players, fires and doors of that moment. The mark is the 95% goal. <span id="examdate"></span></p>
  <div class="rates" id="rates"></div>
+ <h2 style="margin-top:34px">Pro smokes that the search finds</h2>
+ <p style="margin-top:10px">Share of the smokes that pros threw in two rounds or more of the sealed matches, and that the full search has too: same way of throwing, from the same spot to the same place. The mark is the 90% goal. <span id="discdate"></span></p>
+ <div class="rates" id="found"></div>
  <div class="cols"><div><h3>When you follow a line-up</h3><p id="recipe"></p></div>
- <div><h3>Does the list hold the throws players use?</h3><p id="disc"></p></div></div></section>
+ <div><h3>How far to trust the search</h3><p id="disc"></p></div></div></section>
 <section class="band"><h2>What I need from you</h2>
- <p style="margin-top:10px">Throw these on Mirage in a practice match and mark each one. They check early that the calculation holds in the game, before the final 50. In the console first: <span class="muted">sv_cheats 1; sv_infinite_ammo 1; sv_grenade_trajectory_prac_pipreview 1; mp_warmup_end</span>. Take the smoke in your hand, paste the line, then throw as described. It landed if it comes to rest within about 80 cm (40 units) of the place shown by “Show on map”.</p>
+ <p style="margin-top:10px">Throw these on Mirage in a practice match and mark each one. They check early that the calculation holds in the game, before the final 50. Mirage is not on the map list above because the search missed its goal there, but the place where a smoke lands is right 99.2% of the time. In the console first: <span class="muted">sv_cheats 1; sv_infinite_ammo 1; sv_grenade_trajectory_prac_pipreview 1; mp_warmup_end</span>. Take the smoke in your hand, paste the line, then throw as described. It landed if it comes to rest within about 80 cm (40 units) of the place named “lands at” (type getpos in the console when you stand there).</p>
  <p id="saved" class="muted" style="margin-top:8px"></p><div id="tests"></div></section>
 <script type="module">
 const $=i=>document.getElementById(i);let MAPS,X0,Y0,K;
@@ -74,7 +77,7 @@ const HOW=w=>{const b={left:'the left button',both:'both buttons',right:'the rig
 const nice=s=>s==='-'?'the map':s.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/([A-Z])([A-Z][a-z])/g,'$1 $2').replace('Bombsite','Site').replace('Topof','Top of');
 const el=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a)k in e?e[k]=a[k]:e.setAttribute(k,a[k]);e.append(...c);return e};
 const S=(t,a)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',t);for(const k in a)e.setAttribute(k,a[k]);return e};
-let D,map='mirage',kind='smoke',low=false,mode='to',to=null,from=null,off=new Set(),played=false,pick=null,shown=[];
+let D,map='dust2',kind='smoke',low=false,mode='to',to=null,from=null,off=new Set(),played=false,pick=null,shown=[];
 const PEN=[0,6,6,8,6,45,45,55,70,70,8,8,45,55,70,60,60,60,60,60,60,75,75];
 const cmd=t=>{const s=D.spots[t[0]];return `setpos_exact ${s[0]} ${s[1]} ${s[2]}; setang_exact ${t[3]} ${t[2]>180?+(t[2]-360).toFixed(2):t[2]} 0`};
 const title=t=>`From ${nice(D.names[D.spots[t[0]][4]])} to ${nice(D.names[t[10]])}`;
@@ -113,7 +116,10 @@ $('ways').append(...GROUP.map(([n,w])=>{const b=el('button',{onclick(){const o=o
 {const b=el('button',{onclick(){played=!played;if(played){to=from=null;$('va').value=$('vb').value=''}b.setAttribute('aria-pressed',played);if(D)find()}},'Only from real rounds');b.setAttribute('aria-pressed',false);$('ways').append(b)}
 const M=await (await fetch('meta.json')).json();
 $('rates').append(...M.exam.landing.map(([n,p,c])=>el('div',{className:'rate'},el('b',{},n),(()=>{const i=el('i'),u=el('u'),s=el('s');u.style.width=p+'%';s.style.left='95%';i.append(u,s);return i})(),el('span',{},`${p}% of ${c.toLocaleString('en')}`))));
-$('disc').textContent=M.disc;
+const DS=M.exam.discovery;
+$('found').append(...M.exam.landing.map(([n])=>{const r=DS.smokes.find(r=>r[0]===n),p=r&&100*r[1]/r[2];return el('div',{className:'rate'},el('b',{},n),(()=>{const i=el('i'),u=el('u'),s=el('s');u.style.width=(p||0)+'%';s.style.left=DS.pass+'%';i.append(u,s);return i})(),el('span',{},r?`${p.toFixed(1)}%, ${r[1]} of ${r[2]}${p<DS.pass?'. Left out':''}`:'No pro matches. Left out'))}));
+$('discdate').textContent=`Tested once, on ${DS.date}. Maps below a goal, or without a test, are left out of this page.`;
+$('disc').textContent=`The full search holds tens of millions of throws a map, so it would reach ${Math.round(Math.min(...DS.smokes.map(r=>r[3])))} to ${Math.round(Math.max(...DS.smokes.map(r=>r[3])))}% of other real landing places too. This page shows only the best for each place. In matches I had not studied, those lists hold about a third of the pros' repeated smokes (${DS.all.page}%). A good throw missing here does not mean it doesn't exist. Molotovs found: ${Math.round(Math.min(...DS.smokes.map(r=>r[4])))} to ${Math.round(Math.max(...DS.smokes.map(r=>r[4])))}%, flashes: ${Math.round(Math.min(...DS.smokes.map(r=>r[5])))} to ${Math.round(Math.max(...DS.smokes.map(r=>r[5])))}%, by map.`;
 $('examdate').textContent=`From matches that were kept sealed until ${M.exam.date}. Flashes: ${Math.min(...M.exam.landing.map(r=>r[3]))}% or more on every map, molotovs: ${Math.min(...M.exam.landing.map(r=>r[4]))}% or more.`;
 const RC=M.exam.recipe,rate=w=>RC[w<3?'stand':w===3?'crouch':w===4||w===10||w===11?'jump':w<8||w===12||w===13||w>14&&w<21?'run':'runjump'];
 $('recipe').textContent=`A player only has a place, an aim and a way of throwing. From those alone, real smokes in the sealed matches came to rest within 40 units this often: standing ${RC.stand[0]}%, crouching ${RC.crouch[0]}%, jump throw ${RC.jump[0]}%, running ${RC.run[0]}%, run and jump ${RC.runjump[0]}%. So throws from a run come later in the list. An enemy, a fire or a door in the way can still change a throw.`;
@@ -125,7 +131,7 @@ async function load(first){
  if(want!==map+'-'+kind)return;D=d;$('block').hidden=kind!=='smoke';
  const names=d.names.map((n,i)=>[nice(n),i,n]).filter(n=>n[2]!=='-').sort((a,b)=>a[0]<b[0]?-1:1);
  for(const v of['va','vb'])$(v).replaceChildren(el('option',{value:''},'any'),...names.map(([n,i])=>el('option',{value:String(i)},n)));
- if(first)to=M.start;find()}
+ if(first&&map===M.start[0])to=M.start.slice(1);find()}
 $('mapsel').append(...Object.keys(MAPS).map(m=>el('option',{value:m},m[0].toUpperCase()+m.slice(1))));$('mapsel').value=map;
 $('mapsel').onchange=e=>{map=e.target.value;to=from=pick=null;load()};
 $('kind').onchange=e=>{kind=e.target.value;load()};
@@ -140,7 +146,7 @@ function own(u){if(!D||!u.more)return;const name=n=>{let i=D.names.indexOf(n);re
 const KIND={smoke:'smoke',flash:'flash',fire:'molotov'};
 const cards=M.tests.map((t,i)=>{const id=t.id,line=`setpos_exact ${t.spot.slice(0,3).join(' ')}; setang_exact ${t.pitch} ${t.yaw} 0`,bs=[['landed','Landed'],['missed','Missed']].map(([k,n])=>{const b=el('button',{onclick:()=>save(id,k,t,line)},n);b.setAttribute('aria-pressed',false);b.dataset.k=k;return b});
  const show=el('button',{async onclick(){map=t.map;kind=t.kind;low=!!MAPS[map][3]&&t.at[2]<MAPS[map][3];$('mapsel').value=map;$('kind').value=kind;to=t.at.slice(0,2);from=t.spot.slice(0,2);await load();own(t);$('map').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'center'})}},'Show on map');
- return{id,bs,node:el('article',{},el('h3',{},`${i+1}. ${t.map[0].toUpperCase()+t.map.slice(1)} ${KIND[t.kind]}: ${nice(t.from)} to ${nice(t.to)}`),el('p',{},`${WAYS[t.way][0]}, ${WAYS[t.way][1]==='both'?'both buttons':WAYS[t.way][1]+' button'}. `+HOW(t.way).join(' ')),el('code',{},line),el('div',{className:'bar'},copyLine(line),show,...bs))}});
+ return{id,bs,node:el('article',{},el('h3',{},`${i+1}. ${t.map[0].toUpperCase()+t.map.slice(1)} ${KIND[t.kind]}: ${nice(t.from)} to ${nice(t.to)}`),el('p',{},`${WAYS[t.way][0]}, ${WAYS[t.way][1]==='both'?'both buttons':WAYS[t.way][1]+' button'}. `+HOW(t.way).join(' ')),el('code',{},line),el('p',{className:'muted'},`Lands at ${t.at.join(' ')}, after ${(t.more[0]/64).toFixed(1)} seconds.`),el('div',{className:'bar'},copyLine(line),...(MAPS[t.map]?[show]:[]),...bs))}});
 $('tests').append(...cards.map(c=>c.node));
 let db=null;const state={};
 const paint=()=>{for(const c of cards)for(const b of c.bs)b.setAttribute('aria-pressed',state[c.id]===b.dataset.k);const n=Object.values(state);$('saved').textContent=n.length?`${n.length} of ${cards.length} thrown, ${n.filter(x=>x==='landed').length} landed.`:''};

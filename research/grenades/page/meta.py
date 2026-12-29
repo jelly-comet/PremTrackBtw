@@ -16,6 +16,7 @@ for w,n in WANT if not old else []:
             yaw=round(t[2]-360 if t[2]>180 else t[2],2); n-=1
             tests.append({'id':'mirage-'+hashlib.sha1(repr((q,yaw,t[3],w)).encode()).hexdigest()[:10],'map':'mirage','kind':'smoke','way':w,'spot':q[:4],'yaw':yaw,'pitch':t[3],'at':t[4:7],'from':N[q[4]],'to':N[t[10]]})
 print(len(tests),'tests')
-disc=json.load(open(out+'/discovery.json')) if os.path.exists(out+'/discovery.json') else ''
-have={m:v for m,v in maps.items() if all(os.path.exists(f'{out}/{m}-{k}.json') for k in('smoke','flash','fire'))}
-json.dump({'maps':have,'exam':exam,'tests':tests,'start':[-400,-800],'disc':disc},open(out+'/meta.json','w'))
+# Only maps that reach every goal of the sealed exam (EXAM.md)
+good={r[0].lower() for r in exam['discovery']['smokes'] if r[1]*100>=r[2]*exam['discovery']['pass']}&{r[0].lower() for r in exam['landing'] if r[1]>=95}
+have={m:v for m,v in maps.items() if m in good and all(os.path.exists(f'{out}/{m}-{k}.json') for k in('smoke','flash','fire'))}
+json.dump({'maps':have,'exam':exam,'tests':tests,'start':['dust2',-311,1453]},open(out+'/meta.json','w'))

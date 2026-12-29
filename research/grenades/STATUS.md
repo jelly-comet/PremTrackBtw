@@ -1,13 +1,13 @@
 # Where this stands
 
-29 December 2026, 11:40, running again since the morning. The finish line and its rules are in `EXAM.md`, the flight's rules in `PHYSICS.md`, a sceptic's review in `SCEPTIC.md`; what may be opened is in `seal.py`. Branch `grenade-finder`; nothing is pushed.
+29 December 2026, 13:40. The finish line and its rules are in `EXAM.md`, the flight's rules in `PHYSICS.md`, a sceptic's review in `SCEPTIC.md`; what may be opened is in `seal.py`. Branch `grenade-finder`; nothing is pushed.
 
 ## The finish line
 | Goal | State |
 | --- | --- |
 | 95% of real smokes land within 20 units, each map | **Met**, sealed: 98.8% (Ancient) to 99.4%. Opened once, commit 0c96e13 |
 | Flashes and fires, apart | Sealed: flashes 99.6% or more, fires 99.3% or more on every map |
-| The search finds 90% of hidden pro throws | Not opened yet: needs the lists of all maps. Development demos of Mirage: 213 of 217 repeated smokes in the full list |
+| The search finds 90% of hidden pro throws | Sealed, opened once at e1567f2: **met on Ancient (93.9%), Anubis (91.3), Dust2 (96.4), Inferno (90.6) and Nuke (97.5), not on Mirage (88.6)**. Cache has no pro throws, so no result |
 | Blocked views checked by rays and real rounds | Rays: 96.7% of lines agree with real smokes, sealed (best ball 96.2%). Real rounds: **not met as written** (`EXAM.md`) |
 | 45 of 50 land in the game | The owner's turn. Ten first throws are on the page |
 
@@ -30,8 +30,8 @@ In `page/`: `learn.py KIND MAP...` (what players tend to throw, from development
 - **Inferno's current version** is in one sealed match only: its rate rests on older ones.
 - **Cache** has no pro demos: no discovery result there.
 
-## Running
-The search of Cache and Mirage, the last two maps (`~/.cache/prem-track-grenades/bin/polite.sh find-all.sh cache mirage`; `polite.sh` keeps it on the slow cores while CS2 is open). `found/v2` holds a map's files only once they are whole. Smoke and fire lists of the other five maps are built; flashes wait for Mirage, so that all maps rank by the same weights.
+## The lists
+All seven maps are searched (`found/v2`) and have their lists. The page shows the five maps that pass; `meta.py` leaves out the others by `exam.json`. All seven maps' page files are in `~/.cache/prem-track-grenades/paused-2026-12-28/page7`.
 
 Repeated throws of the development demos that the full lists hold:
 
@@ -51,7 +51,8 @@ Against real throws of all development demos (`from_aim`, line-ups from a stands
 `pick.py` needs up to 6 GB for a smoke or fire list, `learn.py` 8 GB; flashes more.
 
 ## Next
-1. All lists: `page/build.sh OUTDIR MAP...`, then `whole.py MAP KIND`. 2. The sealed discovery exam with the full lists and `shown/`, opened once by an agent that builds nothing, with its frozen script in `exam/`. 3. Leave out maps below target. 4. The owner's 50 throws.
+1. **Mirage.** Over all maps, 23 of the 36 missed pro smokes were thrown with both buttons, which the search only tries from a standstill (8 of 10 are missing in the development demos too). `find CSGO MAP THREADS OUT 10,11,12,13,14` adds those ways. It has to be the same for all maps and a new release candidate; the sealed set has been used once, so its second test is less independent. The owner decides.
+2. The owner's ten test throws (Mirage, landing only), then the 50.
 
 ## Things to know
 - **Data** is in `~/.cache/prem-track-grenades/`: `dumps1/` throws of the development demos, `exam/` (examiner only), `csgo` (link to the game's folder), `bin/`, `found/`, `dev-list.tsv` (private).
