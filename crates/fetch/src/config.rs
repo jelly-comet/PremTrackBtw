@@ -29,7 +29,8 @@ known_share_code = ""
 # You type its password once when fetching; after that a login token is reused.
 account_name = ""
 
-# Your SteamID64. Leave commented out to use the account you log in with.
+# Your SteamID64. Leave commented out to use the account you log in with. Set it
+# to log in with a second account: the codes above are then this account's.
 # steam_id = 76561198000000000
 
 "#;

@@ -30,13 +30,17 @@ pub enum Step {
 
 #[derive(Debug, Default)]
 pub struct Synced {
-    /// Steam was skipped because CS2 is running (see [`run`]).
-    pub cs2_running: bool,
+    /// Steam was skipped because CS2 is running on the account that would
+    /// log in (see [`run`]).
+    pub fetch_skipped: bool,
     /// New matches saved.
     pub added: usize,
     /// Those of them that are of other modes than Premier, which the app
     /// leaves out.
     pub added_other_modes: usize,
+    /// New matches analyzed without the data of their map, which waits while
+    /// CS2 is running: the next sync gets it and analyzes them again.
+    pub without_map: usize,
     /// Saved matches analyzed again with a newer analysis.
     pub updated: usize,
     /// Saved matches left for the next sync: analyzing them all again is
@@ -61,7 +65,7 @@ impl Synced {
     /// that failed don't change that, unless no match was added at all.
     pub fn fetched(&self) -> bool {
         let missed = self.recent_error.is_some() || !self.failed.is_empty();
-        !self.cs2_running && self.fetch_error.is_none() && (self.added > 0 || !missed)
+        !self.fetch_skipped && self.fetch_error.is_none() && (self.added > 0 || !missed)
     }
 }
 
@@ -202,6 +206,8 @@ struct Analyzed<'a> {
     saved: usize,
     /// Saved matches of other modes than Premier.
     other_modes: usize,
+    /// Saved matches there was no map mesh for.
+    without_map: usize,
     failed: Vec<Failed<'a>>,
 }
 
@@ -238,10 +244,11 @@ fn analyze_all<'a>(
         // The database is written from this thread only.
         for (done, (demo, report)) in receive.into_iter().enumerate() {
             let unreadable = report.is_err();
-            match report.and_then(|report| save(store, demo, &report).map(|_| cs2_store::other_mode(&report))) {
-                Ok(other_mode) => {
+            match report.and_then(|report| save(store, demo, &report).map(|_| (cs2_store::other_mode(&report), report.line_of_sight))) {
+                Ok((other_mode, line_of_sight)) => {
                     analyzed.saved += 1;
                     analyzed.other_modes += usize::from(other_mode);
+                    analyzed.without_map += usize::from(!line_of_sight);
                 }
                 Err(e) => analyzed.failed.push(Failed { demo, reason: format!("{e:#}"), unreadable }),
             }
@@ -286,17 +293,21 @@ fn fetch(me: Option<u64>, known: &HashSet<u64>, progress: impl Fn(usize, usize))
 /// the error says to log in from a terminal.
 ///
 /// Fetching logs the account into CS2 for a moment, which can disconnect a
-/// running game from its match, so while CS2 runs nothing is fetched. Saved
-/// matches aren't analyzed again then either: that takes every core for
-/// minutes, and [`Synced::waiting`] says how many are left. When
+/// running game from its match, so while CS2 runs nothing is fetched, unless
+/// a second account logs in ([`local::login_is_second_account`]). Saved
+/// matches aren't analyzed again while it runs, whichever account it is: that
+/// takes every core for minutes, and [`Synced::waiting`] says how many are
+/// left. The map data waits too, and [`Synced::without_map`] says how many new
+/// matches miss it. When
 /// fetching fails (no `fetch.toml`, no network, an expired login), the rest
 /// still runs and [`Synced::fetch_error`] says why. The same goes for map
 /// data, which comes before the analysis that needs it and is checked once
 /// a day at most ([`maps::checked_lately`]).
 pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced> {
     let me = local::my_steamid();
-    let cs2_running = local::cs2_running();
-    let (fetched, fetch_error) = if cs2_running {
+    let playing = local::cs2_running();
+    let fetch_skipped = playing && !local::login_is_second_account(me);
+    let (fetched, fetch_error) = if fetch_skipped {
         (cs2_fetch::Outcome::default(), None)
     } else {
         let known = Store::open(db)?.valve_match_ids()?;
@@ -309,13 +320,14 @@ pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced
 
     let mut store = Store::open(db)?;
     let mut synced = Synced {
-        cs2_running,
+        fetch_skipped,
         failed: fetched.failed.iter().map(|(code, reason)| format!("{code}: {reason}")).collect(),
         fetch_error,
         recent_error: fetched.recent_error,
         ..Default::default()
     };
-    if !cs2_running && !maps::checked_lately(maps_dir) {
+    let maps_due = !maps::checked_lately(maps_dir);
+    if maps_due && !playing {
         match update_maps(&store, maps_dir, false, |done, total| progress(Step::Maps { done, total })) {
             Ok((maps, _)) => synced.maps = maps,
             // Offline, once is enough to say so. Any other reason is said
@@ -329,9 +341,12 @@ pub fn run(db: &Path, maps_dir: &Path, progress: impl Fn(Step)) -> Result<Synced
     let added = analyze_all(&mut store, &demos, maps_dir, |done, total| progress(Step::Analyzing { done, total }))?;
     synced.added = added.saved;
     synced.added_other_modes = added.other_modes;
+    if maps_due && playing {
+        synced.without_map = added.without_map;
+    }
     synced.failed.extend(added.failed.iter().map(Failed::to_string));
 
-    if cs2_running {
+    if playing {
         synced.waiting = outdated_demos(&store)?.len();
     } else {
         let (updated, failed) = update(&mut store, maps_dir, |done, total| progress(Step::Updating { done, total }))?;
@@ -353,7 +368,7 @@ mod tests {
         assert!(failed(1).fetched());
         assert!(!Synced { recent_error: Some("no answer".into()), ..Default::default() }.fetched());
         assert!(!Synced { fetch_error: Some("no network".into()), added: 1, ..Default::default() }.fetched());
-        assert!(!Synced { cs2_running: true, ..Default::default() }.fetched());
+        assert!(!Synced { fetch_skipped: true, ..Default::default() }.fetched());
     }
 
     #[test]

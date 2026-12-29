@@ -57,8 +57,10 @@ impl Render for Preferences {
             Page::Steam => {
                 let steam = match &self.steam {
                     Ok(steam) => {
-                        let (login, history) = steam.update(cx, |steam, cx| (steam.login_group("Login", cx), steam.history_group(cx)));
-                        v_flex().gap_6().child(login).child(history)
+                        let groups = steam.update(cx, |steam, cx| {
+                            [steam.login_group("Login", cx), steam.other_account_group(cx), steam.history_group(cx)]
+                        });
+                        v_flex().gap_6().children(groups)
                     }
                     Err(why) => {
                         let about = "Fix the file by hand, or delete it to start over, then open the preferences again.";

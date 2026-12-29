@@ -24,9 +24,15 @@ const API_KEY_PAGE: &str = "https://steamcommunity.com/dev/apikey";
 const MATCH_HISTORY_PAGE: &str = "https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&issueid=128";
 
 /// Why the app needs a Steam login.
-const WHY_LOG_IN: &str = "Sync asks CS2's Game Coordinator for your demos' download links, which needs your \
-                          Steam account logged in. You log in once; the login is kept for about 200 days, \
-                          and your password is never stored.";
+const WHY_LOG_IN: &str = "Sync asks CS2's Game Coordinator for your demos' download links, which needs a \
+                          Steam account logged in: the one you play on, or a second one. You log in once; the \
+                          login is kept for about 200 days, and your password is never stored.";
+
+/// What the SteamID64 is for.
+const WHOSE_MATCHES: &str = "Leave this empty to see the matches of the account you log in with. If you log in with a \
+                             second account, enter the one you play on here: Sync then fetches its matches without \
+                             logging it in, so it also works while you play. The authentication code and the share \
+                             code must be from the account entered here.";
 
 /// What the Steam Web API said to the settings.
 enum Checked {
@@ -368,16 +374,17 @@ impl Steam {
         ]
     }
 
-    pub fn steam_id_row(&self, cx: &App) -> AnyElement {
-        const NAME: &str = "SteamID64 or login name (optional)";
-        ui::field(NAME, Input::new(&self.steam_id).aria_label(NAME), None, cx)
+    /// Whose matches to show, when that isn't the account logged in with.
+    pub fn other_account_group(&self, cx: &App) -> Div {
+        const NAME: &str = "SteamID64 or login name of the account you play on (optional)";
+        let row = ui::field(NAME, Input::new(&self.steam_id).aria_label(NAME), None, cx);
+        ui::group("Show another account's matches", Some(WHOSE_MATCHES.into()), ui::boxed([row], cx), cx)
     }
 
     /// The settings finding new matches needs, and their check.
     pub fn history_group(&self, cx: &mut Context<Self>) -> Div {
         let about = "How Sync finds your new matches. The key, the authentication code and a share code come from the \
-                     pages behind the link buttons. The app shows the matches of the account you log in with: enter a \
-                     SteamID64 only for another one.";
+                     pages behind the link buttons.";
         let said: SharedString = match &self.checked {
             Checked::NotYet => "Asks the Steam Web API whether it accepts these settings".into(),
             Checked::Asking => "Asking Steam…".into(),
@@ -393,7 +400,6 @@ impl Steam {
             .on_click(cx.listener(|steam, _, _, cx| steam.check(cx).detach()));
         let mut rows = vec![self.api_key_row(cx)];
         rows.extend(self.code_rows(cx));
-        rows.push(self.steam_id_row(cx));
         rows.push(ui::row("Check with Steam", Some(said), button, cx));
         ui::group("Match history", Some(about.into()), ui::boxed(rows, cx), cx)
     }

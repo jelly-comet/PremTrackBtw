@@ -190,14 +190,12 @@ impl Setup {
                            for a domain name, any will do, such as localhost.";
                 let codes = "Both are on Steam's match history page, which the buttons open: create the authentication code there, and copy \
                              the share code of a recent match (it starts with CSGO-).";
-                let other = "The app shows the matches of the account you logged in with, so you can leave this empty. If you enter another \
-                             one, the codes above must be that account's.";
                 v_flex()
                     .gap_6()
                     .children(steam.rejected().map(|why| ui::boxed([ui::warning_line(&why, cx)], cx)))
                     .child(ui::group("Steam Web API key", Some(key.into()), ui::boxed([steam.api_key_row(cx)], cx), cx))
                     .child(ui::group("Match history codes", Some(codes.into()), ui::boxed(steam.code_rows(cx), cx), cx))
-                    .child(ui::group("Another account", Some(other.into()), ui::boxed([steam.steam_id_row(cx)], cx), cx))
+                    .child(steam.other_account_group(cx))
             }
             Step::Sync => {
                 let about = "Downloads the demos of your recent matches and the map data, then analyzes them. Valve deletes demos after \
@@ -206,7 +204,7 @@ impl Setup {
                     ui::info(
                         IconName::TriangleAlert,
                         "Close CS2 before a sync",
-                        "The app logs your account in to CS2 for a few seconds, which could drop you from a match.",
+                        "The app logs your account in to CS2 for a few seconds, which could drop you from a match. A second account can't.",
                         cx,
                     ),
                     ui::info(

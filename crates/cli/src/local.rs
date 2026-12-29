@@ -422,19 +422,27 @@ pub fn steam_accounts() -> Vec<(u64, String)> {
 }
 
 fn accounts_in_vdf(text: &str) -> Vec<(u64, String)> {
-    let mut accounts = Vec::new();
+    users_in_vdf(text, "AccountName").map(|(id, name)| (id, name.to_string())).collect()
+}
+
+/// The SteamID64 that logged in to Steam last on this machine.
+fn last_login_in_vdf(text: &str) -> Option<u64> {
+    let logins = users_in_vdf(text, "Timestamp").filter_map(|(id, at)| Some((at.parse::<u64>().ok()?, id)));
+    logins.max().map(|(_, id)| id)
+}
+
+/// Each account's SteamID64 and `field`, for those that have it. Steam has
+/// written the fields' names in more than one case.
+fn users_in_vdf<'a>(text: &'a str, field: &'a str) -> impl Iterator<Item = (u64, &'a str)> {
     let mut id = None;
-    for line in text.lines().map(str::trim) {
-        let key = line.trim_matches('"');
+    text.lines().filter_map(move |line| {
+        let mut quoted = line.split('"').skip(1).step_by(2);
+        let key = quoted.next()?;
         if is_steamid64(key) {
             id = key.parse().ok();
-        } else if let Some(name) = line.strip_prefix("\"AccountName\"")
-            && let Some(id) = id.take()
-        {
-            accounts.push((id, name.trim().trim_matches('"').to_string()));
         }
-    }
-    accounts
+        id.zip(quoted.next().filter(|_| key.eq_ignore_ascii_case(field)))
+    })
 }
 
 /// Whose matches the app and the commands show: the SteamID64 in
@@ -445,12 +453,33 @@ pub fn my_steamid() -> Option<u64> {
     let for_sync = || {
         let paths = fetch_paths().ok()?;
         let config = cs2_fetch::config::Config::read(&paths.config).ok()?;
-        config.steam_id.or_else(|| {
-            let login = cs2_fetch::gc::saved_login(&paths.login)?;
-            login.steam_id.filter(|_| login.account_name == config.account_name)
-        })
+        config.steam_id.or_else(|| login_steamid(&paths, &config))
     };
     for_sync().or_else(local_steamid)
+}
+
+/// The SteamID64 of the account Sync logs in with.
+fn login_steamid(paths: &cs2_fetch::Paths, config: &cs2_fetch::config::Config) -> Option<u64> {
+    let login = cs2_fetch::gc::saved_login(&paths.login)?;
+    login.steam_id.filter(|_| login.account_name == config.account_name)
+}
+
+/// Whether Sync logs in with a second account, not the one played on: then
+/// fetching can't drop a running game from its match. `mine` is [`my_steamid`].
+pub fn login_is_second_account(mine: Option<u64>) -> bool {
+    let login = || {
+        let paths = fetch_paths().ok()?;
+        login_steamid(&paths, &cs2_fetch::config::Config::read(&paths.config).ok()?)
+    };
+    let playing = login_users().and_then(|text| last_login_in_vdf(&text));
+    is_second_account(login(), mine, playing)
+}
+
+/// Whether `login` is another account than `mine`, whose matches are shown,
+/// and than `playing`, the one logged in to Steam here: it may be `mine` that
+/// is someone else's. If Steam doesn't say who plays, it may be `login`.
+fn is_second_account(login: Option<u64>, mine: Option<u64>, playing: Option<u64>) -> bool {
+    login.is_some() && login != mine && playing.is_some() && login != playing
 }
 
 /// Have [`my_steamid`] give `steamid`, by writing it to `fetch.toml` as
@@ -511,6 +540,25 @@ mod tests {
                    \t\"76561198000000002\"\n\t{\n\t\t\"AccountName\"\t\t\"other\"\n\t}\n}\n";
         assert_eq!(accounts_in_vdf(vdf), [(76561198000000001, "me".into()), (76561198000000002, "other".into())]);
         assert_eq!(accounts_in_vdf(""), []);
+    }
+
+    #[test]
+    fn the_account_playing_is_the_last_one_logged_in() {
+        let vdf = "\"users\"\n{\n\t\"76561198000000001\"\n\t{\n\t\t\"AccountName\"\t\t\"me\"\n\t\t\"timestamp\"\t\t\"200\"\n\t}\n\
+                   \t\"76561198000000002\"\n\t{\n\t\t\"Timestamp\"\t\t\"100\"\n\t}\n}\n";
+        assert_eq!(last_login_in_vdf(vdf), Some(76561198000000001));
+        assert_eq!(last_login_in_vdf(""), None);
+    }
+
+    #[test]
+    fn only_a_second_account_can_log_in_during_a_game() {
+        let (main, second, friend) = (Some(1), Some(2), Some(3));
+        assert!(is_second_account(second, main, main));
+        assert!(!is_second_account(second, main, None), "Steam doesn't say who plays here");
+        assert!(!is_second_account(main, main, main));
+        assert!(!is_second_account(main, friend, main), "a friend's matches, but the login is the account playing");
+        assert!(!is_second_account(second, main, second), "playing on the second account");
+        assert!(!is_second_account(None, main, main), "not logged in");
     }
 
     #[test]

@@ -33,17 +33,8 @@ pub fn sync_tooltip(step: Step) -> String {
 pub fn sync_report(synced: &Synced) -> Vec<String> {
     let mut lines = Vec::new();
     // Why nothing was fetched, if so: the rest of the sync still ran.
-    if synced.cs2_running {
+    if synced.fetch_skipped {
         lines.push("Close CS2 to fetch new matches: fetching logs your account in and could drop you from a match".to_string());
-        if synced.waiting > 0 {
-            lines.push(format!(
-                "{} updated once CS2 is closed: sync again then",
-                match synced.waiting {
-                    1 => "1 saved match is".to_string(),
-                    n => format!("{n} saved matches are"),
-                }
-            ));
-        }
     } else if let Some(error) = &synced.fetch_error {
         lines.push(format!("Couldn't fetch new matches: {error}"));
     }
@@ -66,6 +57,14 @@ pub fn sync_report(synced: &Synced) -> Vec<String> {
         lines.push(done.join(" · "));
     } else if lines.is_empty() && synced.failed.is_empty() {
         lines.push("No new matches".to_string());
+    }
+    if synced.without_map > 0 {
+        let without = plural(synced.without_map, "new match has", "new matches have");
+        lines.push(format!("{without} no crosshair and reaction stats yet: the map data is downloaded once CS2 is closed, sync again then"));
+    }
+    if synced.waiting > 0 {
+        let waiting = plural(synced.waiting, "saved match is", "saved matches are");
+        lines.push(format!("{waiting} updated once CS2 is closed: sync again then"));
     }
     match synced.maps.as_slice() {
         [] => {}
@@ -174,10 +173,15 @@ mod tests {
             report(no_maps(Some("no fetch.toml".into()))),
             ["Couldn't fetch new matches: no fetch.toml", "Couldn't check for new map data: no network"]
         );
-        let playing = Synced { cs2_running: true, waiting: 3, ..Default::default() };
+        let playing = Synced { fetch_skipped: true, waiting: 3, ..Default::default() };
         let lines = report(playing);
         assert!(lines[0].starts_with("Close CS2"));
         assert_eq!(lines[1], "3 saved matches are updated once CS2 is closed: sync again then");
+        let second_account = Synced { added: 1, waiting: 1, ..Default::default() };
+        assert_eq!(report(second_account), ["1 new match", "1 saved match is updated once CS2 is closed: sync again then"]);
+        let no_map_data = report(Synced { added: 2, without_map: 2, ..Default::default() });
+        assert_eq!(no_map_data[0], "2 new matches");
+        assert!(no_map_data[1].starts_with("2 new matches have no crosshair and reaction stats yet"));
     }
 
     #[test]
