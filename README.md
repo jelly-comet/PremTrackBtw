@@ -1,13 +1,16 @@
 # PremTrackBtw
 
 A desktop app for Windows and Linux that reads your CS2 demos and shows you what
-to work on: match stats, aim, movement, utility and economy, a 2D replay of
-every round, and an AI coach that runs on your own computer.
+to work on: match stats, aim, movement, utility and economy, what your mouse and
+keys do, a finder for smokes and other throws, a 2D replay of every round, and
+an AI coach that runs on your own computer.
 
 ![The Overview page: Premier rating, the last 10 matches against the 10 before, and focus areas](docs/screenshots/overview.webp)
 
 - **Gets your matches by itself.** Sync downloads your new matchmaking demos from Valve and analyzes them.
 - **Compares you with your own lobbies.** Every skill is ranked against the players in your matches, weakest first, with what to practise.
+- **Shows what your hands do.** From the input data in your demos: when you shoot after a stop, where your flicks end, how your sprays follow the recoil.
+- **Finds your grenades.** Click a spot on a map and get smokes, flashes and molotovs for it. After a match, see which smokes missed, and which would have hidden you from who shot you.
 - **Coaches you with a local AI model.** It reviews matches, explains rounds and answers questions. Nothing leaves your computer.
 - **Also works in a terminal.** The `prem-track-btw` command has the stats, the demo download and the AI coach without the app.
 
@@ -28,6 +31,7 @@ analysis on top.
 - [AI review](#ai-review): models, video memory and your own notes
 - [Skills and focus areas](#skills-and-focus-areas): how you are ranked
 - [Deaths](#deaths): what was going on around each one
+- [Finding throws](#finding-throws): smokes, flashes and molotovs for a spot, and smoke tips after a match
 - [Command line](#command-line): all commands
 
 **Behind the numbers**
@@ -69,6 +73,31 @@ A heatmap per map of your kills and deaths, with the places you die in most.
 
 ![The Maps page with a heatmap of kills and deaths on Mirage](docs/screenshots/maps.webp)
 
+### Find a smoke, flash or molotov for any spot
+
+Click where it should land, or where you stand, and get the throws for it, best
+first, with how to throw each. A button copies the console commands to try one
+in a practice match. It knows Ancient, Anubis, Cache, Dust2, Inferno, Mirage and
+Nuke.
+
+![Find a throw on the Maps page: smokes for Jungle on Mirage, with the steps of the picked one](docs/screenshots/find-a-throw.webp)
+
+### See which smokes would have helped
+
+Your match's page shows the smokes that missed a spot you often smoke, and why,
+and for deaths in the open the smoke that would have hidden you from who shot
+you. Each opens in the replay.
+
+![Smoke tips on a match page](docs/screenshots/smokes.webp)
+
+### See what your mouse and keys do
+
+The **Hand** page puts your stops, flicks and sprays next to those of players
+5,000 Premier points higher, and names the one habit to train first. Pick a
+number to see what it means, as a short animation, and the moments behind it.
+
+![The Hand page with the habit to train first and an explained number](docs/screenshots/hand.webp)
+
 ### Compare your spray with the recoil pattern
 
 Your average spray, bullet by bullet, over the movement that would cancel the
@@ -82,7 +111,8 @@ gun's recoil.
 |---|---|
 | **Trends** for every skill, against the players in your matches<br>![Trend charts on the Aim page](docs/screenshots/trends.webp) | **Compare** every metric with your lobbies<br>![The Compare page](docs/screenshots/compare.webp) |
 | **Economy**: how your rounds go by what you bought<br>![The Economy page](docs/screenshots/economy.webp) | **Crosshair**: how you did with each one you played<br>![The Crosshair page](docs/screenshots/crosshair.webp) |
-| **Gear**: your mouse and keyboard settings, and your results with them<br>![The Gear page](docs/screenshots/gear.webp) | **Matches**: all of them, with your Premier rating<br>![The Matches page](docs/screenshots/matches.webp) |
+| **Gear**: your mouse and keyboard settings, and your results with them<br>![The Gear page](docs/screenshots/gear.webp) | **Sensitivity**: each one you played with, and how you did<br>![The Sensitivity page](docs/screenshots/sensitivity.webp) |
+| **Weapons**: every gun you used, and where your hits landed<br>![The Weapons page](docs/screenshots/weapons.webp) | **Matches**: all of them, with your Premier rating<br>![The Matches page](docs/screenshots/matches.webp) |
 
 ## The AI coach
 
@@ -165,8 +195,9 @@ database. It is always dark. In narrow windows the sidebar shows only its icons.
 you can click also works with the keyboard: Tab goes from one to the next, Enter or Space
 opens it, Esc goes back. Starting the app again shows the window that is open. Its pages:
 
-- **Overview:** your last matches against as many before them, focus areas,
-  your Premier rating, what your latest match flagged, and recent matches.
+- **Overview:** your Premier rating and your last matches against as many before
+  them, focus areas, what to work on and your strengths from your latest match,
+  duels and clutches, and recent matches.
   How many matches count (5, 10, 20 or 30) is one choice, shared with the
   skill area pages.
 - **Matches:** every saved match, filterable by map. Open one for both
@@ -177,20 +208,15 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   They also show the in-game sensitivity each player used (Sens), worked out from the demo's input data;
   a demo doesn't show a mouse's DPI.
   The Steam icon next to a name opens that player's profile in the browser.
+  Your own breakdown also has [smoke tips](#smoke-tips).
 - **Maps:** your record, CT and T round win rates, K/D and ADR on every map.
   Pick a map for a heatmap of where you got your kills and where you died,
   filterable by side (and by level on Nuke, Train and Vertigo), with the
   places you die and kill in most. Matches saved before positions were
   recorded get them at the next sync. A **briefing** for your next match on
   the map is written on request.
-  On Ancient, Anubis, Cache, Dust2, Inferno, Mirage and Nuke, "Find a throw"
-  gives you smokes, flashes and molotovs for a spot you click, with how to throw
-  each and the console commands to practice it. The throws come from a search of
-  every standing place on the map ([how well it does](research/grenades/EXAM.md):
-  Mirage is just short of the goal, and Cache's search couldn't be tested); the
-  order they are kept in was learned from the CAC 2026 demos in
-  [cs2povarchive/cs2-demos](https://huggingface.co/datasets/cs2povarchive/cs2-demos)
-  (Apache 2.0).
+  Below it, **Find a throw** gives you smokes, flashes and molotovs for a spot:
+  see [Finding throws](#finding-throws).
 - **Weapons:** every gun you used, over all your matches: kills, headshot
   kills, accuracy, damage, and where your hits landed (head, chest, stomach,
   arms, legs). Under it, **recoil control**: for the automatic guns you pick,
@@ -240,7 +266,8 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   your rifle sprays follow the recoil. Each number is next to that of players
   5,000 Premier points higher (at most 29,000), with how far it can be off by
   luck; the one furthest behind, by more than luck, is the habit to train
-  first. Pick a number to see its moments; each opens in the replay. The
+  first. Pick a number to see what it means, as a short animation of the habit
+  and of how it should look, and its moments; each opens in the replay. The
   comparison comes from 109 other Premier matches and needs a Premier rating
   of this season.
 - **Economy:** how your rounds go by what you bought and against what the enemy
@@ -281,7 +308,8 @@ matches again if an update changed the analysis. It also downloads the data of n
 maps, as `prem-track-btw maps update` does. It never asks for your Steam password: if the
 saved login has expired, log in again under Preferences → Steam. While CS2 is
 running it fetches nothing, because fetching logs your account in and
-could drop you from a match, and it leaves saved matches for the next sync,
+could drop you from a match (unless you log in with a
+[second account](#a-second-account-for-syncing)), and it leaves saved matches for the next sync,
 because analyzing them all again takes every core for minutes. When fetching fails (no `fetch.toml`, no
 network), saved matches are still brought up to date. A demo the new analysis
 can't read is left alone until the analysis changes again.
@@ -331,7 +359,8 @@ from Valve into `~/.local/share/prem-track-btw/demos`, and adds them to your his
      [match history page](https://help.steampowered.com/en/wizard/HelpWithGameIssue/?appid=730&issueid=128),
      create the authentication code and copy the share code of a recent match
    - `account_name`: your Steam login name
-   - `steam_id`: only for another account than the one you log in with
+   - `steam_id`: only for another account than the one you log in with (see
+     [A second account for syncing](#a-second-account-for-syncing))
 
    In the app, both fields take a login name or a SteamID64, for an account
    Steam remembers on this computer.
@@ -361,13 +390,28 @@ month, so fetch at least that often.
 **Things to know:**
 
 - Fetching logs your account in and shows it as playing CS2 for a few seconds.
-  Don't run it while you're in a CS2 match: Steam allows one game session, so
-  it can disconnect you.
+  Don't run it while you're in a CS2 match on that account: Steam allows one
+  game session, so it can disconnect you.
 - Only Valve matchmaking (Premier, Competitive, Wingman) has share codes.
   FACEIT matches aren't included.
 - Login data (`steam-login.json`, `steam-guard.json`) is kept in
   `~/.local/share/prem-track-btw/`, readable only by you. Your password is never
   stored, by the app or the command.
+
+### A second account for syncing
+
+The account that logs in only asks for the demos' download links; it doesn't
+have to be the one whose matches you want. So you can log in with a second
+account, and the one you play on is never logged in by a sync:
+
+- `account_name` (**Login** in the app): the second account
+- `steam_id` (**Show another account's matches**): the account you play on
+- `auth_code` and `known_share_code`: from the account you play on
+
+Sync then fetches new matches while CS2 is running too. It still doesn't when
+the account that logs in is the one last logged in to Steam on this computer,
+as when you play on it and follow a friend's matches, or when Steam's list of
+accounts (`loginusers.vdf`) can't be found, as with Steam from Flathub.
 
 ## Older matches
 
@@ -586,6 +630,56 @@ Place names and who-saw-whom need the map's mesh (`prem-track-btw maps update`).
 Matches saved before this existed have no deaths until their demos are
 analyzed again: `prem-track-btw import` does that for every demo it finds.
 
+## Finding throws
+
+**Find a throw** is on the **Maps** page, under the kills and deaths, for
+Ancient, Anubis, Cache, Dust2, Inferno, Mirage and Nuke. Pick smokes, flashes or
+molotovs and click the map:
+
+- **Spot to hit** is where it should land, **Where I stand** is where you throw
+  from. Use either, or both.
+- **Close the view between** lists smokes that block the view between two places.
+- The filters keep only one way of throwing: standing, crouched, a jump throw,
+  running or a running jump.
+
+You get up to 30 throws, best first. Pick one to see its steps, how far off it
+lands if your aim is a little off, how often real smokes thrown that way landed
+where they should, and what it blocks. It also says when a throw was used in two
+or more rounds of your own matches. **Copy practice commands** copies the console
+commands that put you in the right place with the right aim, for a practice match
+with cheats on.
+
+The throws come from a search of every standing place on each map, by the flight
+of real grenades measured in demos. [How well it does](research/grenades/EXAM.md)
+was tested on matches kept apart for that: on every map, 98.8% or more of real
+smokes landed within 20 units of where they were worked out to. Of the smokes
+pros throw again and again, the search had 90% or more on five maps and 88.6%
+on Mirage, just short of the goal; Cache had no pro matches to test it with. The
+app shows only the best of each search, so a good throw can be missing. The order
+they are kept in was learned from the CAC 2026 demos in
+[cs2povarchive/cs2-demos](https://huggingface.co/datasets/cs2povarchive/cs2-demos)
+(Apache 2.0).
+
+### Smoke tips
+
+Your breakdown on a match's page has a **Smokes** group, and `prem-track-btw
+deaths` prints the same below your deaths:
+
+- **Smokes that missed.** A usual spot is one that smokes landed at in two or
+  more rounds of your matches. If yours came down near one, it says by how much,
+  and what went wrong: the aim, still moving, an enemy in the way, a fire, or a
+  closed door or window. Whether you meant that spot can't always be told, so the
+  tip then starts with "If".
+- **Smokes that would have hidden you.** For up to three deaths by gun, a throw
+  from a place you had been at shortly before that would have blocked the view of
+  who shot you.
+
+Each tip opens the round in the replay and has the commands to practice it. They
+are tried out on the walls of the maps in your own CS2, so they need CS2 on the
+same computer. A match on an older version of the map has none. One saved before
+throws were recorded gets them once Sync has analyzed it again, if its demo is
+still there.
+
 ## Command line
 
 ```bash
@@ -606,7 +700,7 @@ prem-track-btw fetch --recent              # your last 8 matches from CS2's "You
 prem-track-btw fetch --from CSGO-xxxxx-…   # every match since an older share code (demos last ~4 weeks)
 prem-track-btw skills                      # percentile per skill and your focus areas
 prem-track-btw compare                     # vs the other players in your own matches
-prem-track-btw deaths                      # how you died in your newest match, death by death
+prem-track-btw deaths                      # how you died in your newest match, death by death, and smoke tips
 prem-track-btw review                      # an AI coach's review of your newest match (see "AI review")
 prem-track-btw coach                       # what to work on, from your last matches together
 prem-track-btw goals                       # what you track from that report, and whether it gets better
@@ -673,6 +767,9 @@ placement and reaction look far better than it is.
 - **Angles:** what you did when a line of sight opened between you and an enemy (`angles.rs`): the share of enemies who stepped out while you held still that met your crosshair within 5° of the head, the same share for enemies you stepped out on, how often you were moving across the enemy's view rather than towards or away from them as a fight began, and of your fights (gun damage within 3 s), the share with an enemy who wasn't on your screen and the share begun in view of a second enemy. In 7,200 fights to the death from 47 matches, players holding still won 65% with the crosshair within 5° and under half beyond 10°, 15% against an enemy who wasn't on their screen, and about a third with a second enemy looking on, whichever team had more players left. Peeks won 60% with the crosshair within 5° and under half beyond 10°, and moving across the enemy's view won 54% against 49% for moving more towards them. How far from the corner each player stood and whether a peek was run or shift-walked made no difference, so neither is measured
 - **Movement:** shots fired above 34% of the weapon's max speed (missed counter-strafe); counter-strafing as Leetify's glossary defines it: of the rifle shots with an enemy in view and not crouched, the share at or below that speed; mid-air and crouched shots, speed at shot
 - **Utility:** grenades thrown, enemies and teammates flashed, blind seconds, flash assists, flashes that blinded an enemy your team killed while blind, HE and fire damage, grenade value still held at death
+- **Throws:** how every grenade was thrown (place, aim, movement and button) and where it landed or went off, for the [smoke tips](#smoke-tips)
+- **Hand:** from the input data, which shows what happened between two ticks. For the first rifle shots after a run: the share fired while still too fast to shoot straight, the share within 100 ms of being slow enough, and the average wait from there to the shot. For stops: the share where the opposite key came more than 2 ms after you let go of the first. For flicks: the share whose main movement ends more than 1° below the head, and how far the first shot after it is from the head (up to 3°). For rifle sprays: how far each bullet lands above or below the last, and how far the spray climbs with each. How these were chosen and tested: [EXAM.md](research/hand-coach/EXAM.md)
+- **Sensitivity:** the in-game sensitivity, from how far each mouse count turned the view
 - **Deaths:** traded share, died while blind or reloading
 - **Trading:** teammates' deaths you traded, and your deaths that were traded, counting only those with a teammate within 800 units (about 15 m)
 - **Rating:** one number per match in the style of HLTV's Rating 3.0, whose formula isn't public, so this is the tool's own. Six sub-ratings, each 1.00 for an average match: kills per round (25%) and survival (12%), both weighted by the equipment gap in each fight, damage (15%), KAST (10%), multi-kills (8%) and round swing (30%), which is the impact rating below. The averages come from 500 player-matches around 15,000 Premier rating, where nine in ten matches rate between 0.66 and 1.34. It will not match HLTV's number for the same match
@@ -696,11 +793,13 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 | **EF** | Enemies flashed |
 | **eDPI** | Mouse DPI × in-game sensitivity |
 | **FKD** | First kill difference: rounds you got the first kill in, minus those you were the first to die in |
+| **Flick** | A quick mouse movement onto an enemy, before a shot |
 | **Focus area** | One of your three weakest skills, compared with the players in your matches |
 | **HS%** | Share of your kills that were headshots |
 | **Impact rating** | How much you moved your team's chance of winning, per round |
 | **KAST** | Share of rounds in which you got a kill or an assist, survived or were traded |
 | **Lobbies** | The other players in your saved matches: who you are compared with |
+| **Line-up** | A place and an aim that land a grenade on the same spot every time |
 | **Opening duel** | The first kill of a round |
 | **Peek** | Stepping out from cover to look or shoot |
 | **Premier rating** | Your number in CS2's Premier mode |
@@ -717,6 +816,7 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 |---|---|
 | `crates/analysis` | `analyze(path, maps_dir) -> MatchReport`: awpy stats plus the metrics in `metrics.rs`, line of sight in `engagements.rs` and the coaching rules in `insights.rs` |
 | `crates/engine` | the win-chance engine behind the replay's bar, with its trained model |
+| `crates/throws` | where a thrown grenade goes: CS2's collision shapes, the flight through them, a smoke's shape, and the search for throws |
 | `crates/store` | SQLite match history: save reports, read a player's matches |
 | `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download and unpacking |
 | `crates/cli` | `prem-track-btw` binary: analyze, fetch, import, history, trends, compare, maps; its modules double as a library for the app |
@@ -729,7 +829,8 @@ Examples in `crates/analysis/examples` help when adding or checking a metric:
 (line-of-sight coverage and crosshair angles), `angles` (every line that opens
 between two enemies, and who won the fight), `sprays` (each spray, bullet by
 bullet) and `win` (the win chance through a round). Run one with
-`cargo run --release -p cs2-analysis --example <name> -- …`.
+`cargo run --release -p cs2-analysis --example <name> -- …`. Those in
+`crates/throws/examples` check and search grenade throws (`-p cs2-throws`).
 
 ## Releases
 
