@@ -7,7 +7,7 @@
 | --- | --- |
 | 95% of real smokes land within 20 units, each map | **Met**, sealed: 98.8% (Ancient) to 99.4%. Opened once, commit 0c96e13 |
 | Flashes and fires, apart | Sealed: flashes 99.6% or more, fires 99.3% or more on every map |
-| The search finds 90% of hidden pro throws | Sealed, opened once at e1567f2: **met on Ancient (93.9%), Anubis (91.3), Dust2 (96.4), Inferno (90.6) and Nuke (97.5), not on Mirage (88.6)**. Cache has no pro throws, so no result |
+| The search finds 90% of hidden pro throws | Sealed, opened once at 9759800: **met on Ancient (93.9%), Anubis (91.3), Dust2 (96.4), Inferno (90.6) and Nuke (97.5), not on Mirage (88.6)**. Cache has no pro throws, so no result |
 | Blocked views checked by rays and real rounds | Rays: 96.7% of lines agree with real smokes, sealed (best ball 96.2%). Real rounds: **not met as written** (`EXAM.md`) |
 | 45 of 50 land in the game | The owner's turn: the 50 are on the page, none thrown yet |
 
@@ -60,5 +60,5 @@ Only the owner's 50 throws are left (page, "What I need from you"; 45 have to la
 ## Things to know
 - **Data** is in `~/.cache/prem-track-grenades/`: `dumps1/` throws of the development demos, `exam/` (examiner only), `csgo` (link to the game's folder), `bin/`, `found/`, `dev-list.tsv` (private).
 - **Map versions** (from the checksums in awpy-data's releases since July 2026): Dust2, Nuke, Anubis unchanged. Ancient and Mirage changed on 23 September, Mirage, Inferno and Cache on 17 December, Inferno also on 24 November, Cache also on 4 August, 10 and 23 September.
-- **Licences:** the CAC 2026 pro demos (cs2povarchive) are Apache 2.0. The Valve demos (dkmgaming) say "other" without terms, and awpy-fixtures has no licence. So nothing made from those two may ship: that concerns the marks "thrown in real rounds" and `page/weights-smoke.json`, `-flash` and `-fire`. The app contains neither; besides the finder's lists it only uses the player's own matches and their own copy of CS2.
+- **Licences:** the CAC 2026 pro demos (cs2povarchive) are Apache 2.0. The Valve demos (dkmgaming) say "other" without terms, and awpy-fixtures has no licence. So nothing made from those two may ship: that concerns the marks "thrown in real rounds" and `page/weights-smoke.json`, `-flash` and `-fire`. Those three files are kept out of the repository: `learn.py KIND MAP...` makes them, and `pick.py` needs them. The app contains neither; besides the finder's lists it only uses the player's own matches and their own copy of CS2.
 - KEDevO/CounterQuant-CS2-Demos can't be reached (HTTP 401, not listed): not used.

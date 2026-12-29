@@ -23,7 +23,7 @@ Written on 28 December 2026, before any sealed throw was simulated. Only the exa
 - **A run counts whatever its direction:** the rule for "found" asks for the technique, the place and the landing. Players also run sideways, up to 100 degrees off their aim, which the search only does for Ancient's flashes; it can be credited with such a throw for another one that runs forward. So the exam also reports, for throws on the move, how many the players made within 25 degrees of straight ahead, and the share found of those.
 - **Settled before the opening** (29 December 2026): a group is on the move if most of its throws are, for jumps faster than 40 units a second along the ground; it goes straight ahead if most of those go within 25 degrees of the aim. A run's list entry only has the height of its start, so the standing place may be 96 units higher or lower. The examiner's script is frozen with the hash f1d7ee392e27.
 - **The shown flash lists** use bigger landing places than those of smokes and fires (128 units instead of 64), set before the opening: a flash goes off anywhere in the air, and the lists were too big for a page.
-- **The `-page` lists were corrected before the opening** (29 December 2026): about one in five throws marked as thrown by players had an aim more than 5 degrees off theirs, so it was another throw between the same places. Those are no longer marked, and the players' own throw is added where it works as a recipe. A first go-ahead for the lists before that (edd8517) came to nothing: the examiner's command failed before the script started, and no list was compared. The whole lists are the same, and so are the shown lists without players' throws, but for one of Anubis's 191,548 flashes, where two had the same score.
+- **The `-page` lists were corrected before the opening** (29 December 2026): about one in five throws marked as thrown by players had an aim more than 5 degrees off theirs, so it was another throw between the same places. Those are no longer marked, and the players' own throw is added where it works as a recipe. A first go-ahead for the lists before that (540be30) came to nothing: the examiner's command failed before the script started, and no list was compared. The whole lists are the same, and so are the shown lists without players' throws, but for one of Anubis's 191,548 flashes, where two had the same score.
 - **Ranges:** the 95% range from drawing whole matches again, and the missed smokes by way of throwing, come from the examiner's `ranges.py` (hash 36ad291f3617), written before the opening. It uses the frozen script's own rule.
 - **Pass:** 90% of the known smokes on each map. Flashes and fires apart. Single pro throws are reported too.
 - Cache has no pro demos: no discovery result there.
@@ -37,11 +37,13 @@ Written on 28 December 2026, before any sealed throw was simulated. Only the exa
 The owner throws 50 suggested line-ups; 45 have to land within 40 units of the promised place, judged in the game. Drawn on 29 December 2026 before any was thrown: for ten random landing places on each of the five maps that pass, the smoke the page puts first there (`page/meta.py`). 41 are thrown standing, 7 are jump throws, 2 are full runs. Smokes only: where a flash or a bottle goes off is hard to judge by eye.
 
 ## Openings
+The commits 540be30 and 9759800 were edd8517 and e1567f2 when the set was opened. Before the branch was made public, three files learned from demos without a clear licence were taken out of its history, which changed nothing else.
+
 | Date | Commit | Result |
 | --- | --- | --- |
 | 2026-12-28 | 0c96e13 | Part 1 of 2. Landing within 20 units: Ancient 98.8%, Anubis 99.4, Cache 99.2, Dust2 99.4, Inferno 99.4, Mirage 99.2, Nuke 99.4: pass on all seven. Smoke shape: agrees on 96.7% of lines (balanced 94.3); best-sized ball 96.2 (94.5). Deaths near a smoke that the model calls blocked: 15.9%, all lines near a smoke: 22.3%. Discovery to follow. |
-| 2026-12-29 | edd8517 | Never ran: the examiner's command failed before the script started. Nothing was compared. |
-| 2026-12-29 | e1567f2 | Part 2 of 2, discovery (scripts f1d7ee392e27, ranges.py 36ad291f3617). Known pro smokes in the whole list: Ancient 93.9%, Anubis 91.3, Dust2 96.4, Inferno 90.6, Nuke 97.5: pass. **Mirage 88.6: fail** (101 of 114, 103 needed). Cache not tested, no pro throws. |
+| 2026-12-29 | 540be30 | Never ran: the examiner's command failed before the script started. Nothing was compared. |
+| 2026-12-29 | 9759800 | Part 2 of 2, discovery (scripts f1d7ee392e27, ranges.py 36ad291f3617). Known pro smokes in the whole list: Ancient 93.9%, Anubis 91.3, Dust2 96.4, Inferno 90.6, Nuke 97.5: pass. **Mirage 88.6: fail** (101 of 114, 103 needed). Cache not tested, no pro throws. |
 
 ### Release candidate 1, part 1, in full
 | Map | Smokes (matches) | Within 20, % | 95% range | Bare map | With smokes in fires | Current version (n) | Flashes | HE | Fires |
