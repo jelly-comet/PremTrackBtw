@@ -3,10 +3,11 @@ import os,glob,json,subprocess,numpy as np
 from scipy.spatial import cKDTree
 D=os.path.expanduser('~/.cache/prem-track-grenades/')
 KINDS={'smoke':('smoke',),'flash':('flash',),'fire':('molotov','incendiary')}
-GROUP=np.array([0,0,0,1,2,3,3,3,4,4])   # stand, crouch, jump, run, run and jump: by search.rs WAYS
+GROUP=np.array([0,0,0,1,2,3,3,3,4,4],np.int8)   # stand, crouch, jump, run, run and jump: by search.rs WAYS
 # Which ways a real throw can be: by how the player moved, and the buttons (1 left, .5 both, 0 right).
 # 10 and 11 are search.rs MORE: only for throws taken from players, the search doesn't try them
 TECH={('still',1):(0,),('still',.5):(1,),('still',0):(2,),('crouch',1):(3,),('jump',1):(4,8,9),('jump',0):(10,),('jump',.5):(11,),('move',1):(5,6),('move',0):(7,)}
+BLOCK=2*10**6   # throws looked at at once
 T=np.dtype([('spot','<u4'),('yaw','<f4'),('x','<i2'),('y','<i2'),('z','<i2'),('ticks','<u2'),('pitch','<i2'),('loose','<u2'),('way','u1'),('bounces','u1')])
 
 def far(n):
@@ -20,25 +21,45 @@ def far(n):
 
 class Found:
     """A found list: only what a small slip of the aim doesn't spoil and no door or window is in the way of."""
-    def __init__(s,m,kind,loose=20,all=False):
+    def __init__(s,m,kind,loose=20,all=False,rows=slice(None)):
         folder='v2' if os.path.exists(f'{D}found/v2/{m}-{kind}.bin') else 'v1'
-        A=np.fromfile(f'{D}found/{folder}/{m}-{kind}.bin',T); S=np.fromfile(f'{D}found/{folder}/{m}.spots','<f4').reshape(-1,4)
-        s.places=S;s.count=len(A); free=A['way']<128; A['way']&=127
-        P=S[A['spot']]; d=np.hypot(A['x']-P[:,0],A['y']-P[:,1])
-        if not all: q=free&(A['loose']<loose*10)&(d>250); A,P,d=A[q],P[q],d[q]
-        s.raw,s.spot,s.dist=A,P,d.astype(np.float32); s.way=A['way']; s.group=GROUP[s.way]
-        s.end=np.stack([A[k] for k in'xyz'],-1).astype(np.float32)
-        r=np.zeros(len(A),np.float32)
-        for w,n in((5,7),(6,47),(7,47)): r[s.way==w]=far(n)
-        r[s.way==9]=far(40)+24.5   # where a jump throw takes its place from: 0.1 s after the jump
-        y=np.radians(A['yaw']); s.hand=np.stack([P[:,0]+r*np.cos(y),P[:,1]+r*np.sin(y),P[:,2]],-1).astype(np.float32)
+        A=np.memmap(f'{D}found/{folder}/{m}-{kind}.bin',T,'r'); S=np.fromfile(f'{D}found/{folder}/{m}.spots','<f4').reshape(-1,4)
+        s.places=S;s.count=len(A);A=A[rows];keep=[]
+        for i in range(0,len(A),BLOCK):   # the lists are far bigger than what is kept of them
+            a=np.array(A[i:i+BLOCK]);free=a['way']<128;a['way']&=127
+            keep.append(a if all else a[free&(a['loose']<loose*10)&(s.off(a)>250)])
+        s.raw=A=np.concatenate(keep) if keep else np.zeros(0,T);del keep
+        n=len(A);s.way=A['way'].copy();s.group=GROUP[s.way]
+        s.dist=np.zeros(n,np.float32);s.end=np.zeros((n,3),np.float32);s.hand=np.zeros((n,3),np.float32)
+        reach=np.zeros(256,np.float32);reach[[5,6,7]]=far(7),far(47),far(47)
+        reach[9]=far(40)+24.5   # where a jump throw takes its place from: 0.1 s after the jump
+        for i in range(0,n,BLOCK):
+            a=A[i:i+BLOCK];b=slice(i,i+BLOCK);s.dist[b]=s.off(a);r=reach[a['way']];y=np.radians(a['yaw']);p=S[a['spot']]
+            for c,k in enumerate('xyz'): s.end[b,c]=a[k]
+            s.hand[b]=np.stack([p[:,0]+r*np.cos(y),p[:,1]+r*np.sin(y),p[:,2]],-1)
+    def off(s,a):
+        """How far from the thrower these land."""
+        p=s.places[a['spot']];return np.hypot(a['x']-p[:,0],a['y']-p[:,1])
+    def spot(s,ix):
+        """The standing places of these throws: x, y, z, hold."""
+        return s.places[s.raw['spot'][ix]]
     def sees(s,m):
         """Whether the thrower sees the air above the landing."""
-        q=np.concatenate([s.spot[:,:3]+np.array([0,0,64],np.float32),s.end+np.array([0,0,60],np.float32)],-1).astype('<f4')
-        return np.frombuffer(subprocess.run([D+'bin/sight',D+'csgo','de_'+m,'8'],input=q.tobytes(),capture_output=True).stdout,np.uint8)
+        out=[np.zeros(0,np.uint8)]
+        for i in range(0,len(s.way),4*BLOCK):
+            b=slice(i,i+4*BLOCK);q=np.concatenate([s.spot(b)[:,:3]+np.array([0,0,64],np.float32),s.end[b]+np.array([0,0,60],np.float32)],-1).astype('<f4')
+            out.append(np.frombuffer(subprocess.run([D+'bin/sight',D+'csgo','de_'+m,'8'],input=memoryview(q).cast('B'),capture_output=True,check=True).stdout,np.uint8))
+        return np.concatenate(out)
+
+def near(E,C,r):
+    """For each centre the throws that land within r of it, in order. Without a tree of all throws, which takes gigabytes."""
+    if not len(C) or not len(E): return [np.zeros(0,int) for _ in C]
+    t=cKDTree(C);i=np.concatenate([b+np.where(np.isfinite(t.query(E[b:b+BLOCK],distance_upper_bound=r+1,workers=8)[0]))[0] for b in range(0,len(E),BLOCK)])
+    if not len(i): return [np.zeros(0,int) for _ in C]
+    return [i[np.sort(np.array(j,int))] for j in cKDTree(E[i]).query_ball_point(C,r)]
 
 def feats(F,see,ix):
-    A=F.raw[ix];d=F.dist[ix]/1000;p=A['pitch']/10;h=F.spot[ix,3].astype(int);w=F.way[ix];v=see[ix]==1
+    A=F.raw[ix];d=F.dist[ix]/1000;p=A['pitch']/10;h=F.spot(ix)[:,3].astype(int);w=F.way[ix];v=see[ix]==1
     return np.stack([np.ones(len(ix)),d,d*d,-p/30,(p/30)**2,A['ticks']/192,A['loose']/100,A['bounces']/5,h==0,h==1,*(w==k for k in range(1,10)),v,v*d],-1).astype(np.float32)
 
 def real(m,kind):
@@ -102,20 +123,23 @@ def recipes(m,kind,G):
 cell=lambda a,w:np.floor(a/w).astype(np.int64)
 key=lambda P,w,h:(cell(P[:,0],w)+4096)*8192*8192+(cell(P[:,1],w)+4096)*8192+cell(P[:,2],h)+4096
 
-def best(F,score,most,land=64,stand=160):
-    """For each landing place the best throws, one for each standing area and way."""
-    L=key(F.end,land,64);S=key(F.hand,stand,96)*5+np.minimum(F.group,3)
-    o=np.lexsort((-score,S,L));a,b=L[o],S[o];j=o[np.r_[True,(a[1:]!=a[:-1])|(b[1:]!=b[:-1])]]
-    o=np.lexsort((-score[j],L[j]));a=L[j][o];n=np.arange(len(a));begin=np.maximum.accumulate(np.where(np.r_[True,a[1:]!=a[:-1]],n,0))
-    return j[o[n-begin<most]]
+def best(F,score,most,land=64,stand=160,part=None):
+    """For each landing place the best throws, one for each standing area and way. Of a part of the throws, if given."""
+    ix=np.arange(len(F.way)) if part is None else part; out=[np.zeros(0,int)]
+    x=cell(F.end[ix,0],land)
+    for lo in range(int(x.min()),int(x.max())+1,8) if len(ix) else ():   # a strip of landing places at a time
+        i=ix[(x>=lo)&(x<lo+8)]
+        if not len(i): continue
+        v=score[i];L=key(F.end[i],land,64);S=key(F.hand[i],stand,96)*5+np.minimum(F.group[i],3)
+        o=np.lexsort((-v,S,L));a,b=L[o],S[o];j=o[np.r_[True,(a[1:]!=a[:-1])|(b[1:]!=b[:-1])]]
+        o=np.lexsort((-v[j],L[j]));a=L[j][o];n=np.arange(len(a));begin=np.maximum.accumulate(np.where(np.r_[True,a[1:]!=a[:-1]],n,0))
+        out.append(i[j[o[n-begin<most]]])
+    return np.concatenate(out)
 
 def holds(F,ix,G):
     """How many known throws a list holds: same way, standing within 64 and landing within 40."""
-    n=0;out=[]
-    H=F.hand[ix];E=F.end[ix];g=F.way[ix]
-    trees={k:np.where(np.isin(g,TECH.get(k,())))[0] for k in {x['k'] for x in G}}; kt={k:cKDTree(H[i]) if len(i) else None for k,i in trees.items()}
-    for x in G:
-        i=trees[x['k']]
-        near=kt[x['k']].query_ball_point(x['c'][:3],64) if len(i) else []
-        out.append(bool(len(near)) and bool((np.linalg.norm(E[i[near]]-x['c'][3:],axis=1)<40).any()))
-    return np.array(out)
+    E=F.end if ix is None else F.end[ix]; out=[]
+    for g,i in zip(G,near(E,np.array([g['c'][3:] for g in G]).reshape(-1,3),40)):
+        j=i if ix is None else ix[i]
+        out.append(bool((np.isin(F.way[j],TECH.get(g['k'],()))&(np.linalg.norm(F.hand[j]-g['c'][:3],axis=1)<=64)&(np.linalg.norm(F.end[j]-g['c'][3:],axis=1)<40)).any()))
+    return np.array(out,bool)
