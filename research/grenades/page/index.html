@@ -132,9 +132,14 @@ $('kind').onchange=e=>{kind=e.target.value;load()};
 $('level').onclick=()=>{low=!low;$('level').setAttribute('aria-pressed',low);$('plan').src=map+(low?'-lower':'')+'.png';if(D)find()};
 $('va').onchange=$('vb').onchange=()=>{if($('va').value!==''&&$('vb').value!=='')to=null;find()};
 await load(true);
+// A test throw stays the one shown, also when the map's list no longer has it
+function own(u){if(!D||!u.more)return;const name=n=>{let i=D.names.indexOf(n);return i<0?D.names.push(n)-1:i};
+ let t=D.throws.find(t=>t[1]===u.way&&t[2]===(u.yaw<0?+(u.yaw+360).toFixed(2):u.yaw)&&t[3]===u.pitch&&D.spots[t[0]].slice(0,3).join()===u.spot.slice(0,3).join());
+ if(!t){const[ticks,bounces,loose,views]=u.more;D.spots.push([...u.spot,name(u.from)]);t=[D.spots.length-1,u.way,u.yaw<0?+(u.yaw+360).toFixed(2):u.yaw,u.pitch,...u.at,ticks,bounces,loose,name(u.to),views.map((v,i)=>i%3?name(v):v),0,0,0,0];D.throws.push(t)}
+ shown=[t,...shown.filter(x=>x!==t)];pick=t;draw()}
 const KIND={smoke:'smoke',flash:'flash',fire:'molotov'};
 const cards=M.tests.map((t,i)=>{const id=t.id,line=`setpos_exact ${t.spot.slice(0,3).join(' ')}; setang_exact ${t.pitch} ${t.yaw} 0`,bs=[['landed','Landed'],['missed','Missed']].map(([k,n])=>{const b=el('button',{onclick:()=>save(id,k,t,line)},n);b.setAttribute('aria-pressed',false);b.dataset.k=k;return b});
- const show=el('button',{async onclick(){map=t.map;kind=t.kind;low=!!MAPS[map][3]&&t.at[2]<MAPS[map][3];$('mapsel').value=map;$('kind').value=kind;to=t.at.slice(0,2);from=t.spot.slice(0,2);await load();$('map').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'center'})}},'Show on map');
+ const show=el('button',{async onclick(){map=t.map;kind=t.kind;low=!!MAPS[map][3]&&t.at[2]<MAPS[map][3];$('mapsel').value=map;$('kind').value=kind;to=t.at.slice(0,2);from=t.spot.slice(0,2);await load();own(t);$('map').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'center'})}},'Show on map');
  return{id,bs,node:el('article',{},el('h3',{},`${i+1}. ${t.map[0].toUpperCase()+t.map.slice(1)} ${KIND[t.kind]}: ${nice(t.from)} to ${nice(t.to)}`),el('p',{},`${WAYS[t.way][0]}, ${WAYS[t.way][1]==='both'?'both buttons':WAYS[t.way][1]+' button'}. `+HOW(t.way).join(' ')),el('code',{},line),el('div',{className:'bar'},copyLine(line),show,...bs))}});
 $('tests').append(...cards.map(c=>c.node));
 let db=null;const state={};
