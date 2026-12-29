@@ -33,7 +33,7 @@ In `page/`: `learn.py KIND MAP...` (what players tend to throw, from development
 - **Cache** has no pro demos: no discovery result there.
 
 ## The lists
-All seven maps are searched (`found/v2`) and have their lists. The page shows the five maps that pass; `meta.py` leaves out the others by `exam.json`. All seven maps' page files are in `~/.cache/prem-track-grenades/paused-2026-12-28/page7`.
+All seven maps are searched (`found/v2`) and have their lists. The page shows all seven, since 29 December 2026 at the owner's request; for Mirage and Cache it says what the exam found. The 50 test throws stay on the five maps that pass. All seven maps' page files are in `~/.cache/prem-track-grenades/paused-2026-12-28/page7`.
 
 Repeated throws of the development demos that the full lists hold:
 
@@ -55,7 +55,7 @@ Against real throws of all development demos (`from_aim`, line-ups from a stands
 ## Next
 Only the owner's 50 throws are left (page, "What I need from you"; 45 have to land). Read the marks with `db_list`, collection `tests`.
 
-**Mirage stays off the private page**, and the search stays as it is: the owner decided both on 29 December 2026. The app's finder has Mirage and Cache since later that day, at the owner's request. What would be next for the search: over all maps, 23 of the 36 missed pro smokes were thrown with both buttons, which the search only tries from a standstill (8 of 10 are missing in the development demos too). `find CSGO MAP THREADS OUT 10,11,12,13,14` adds those ways. It would have to be the same for all maps and a new release candidate, and the sealed set has been used once.
+**The search stays as it is:** the owner decided that on 29 December 2026, after Mirage fell short. The app and the private page show Mirage and Cache all the same, at the owner's request. What would be next for the search: over all maps, 23 of the 36 missed pro smokes were thrown with both buttons, which the search only tries from a standstill (8 of 10 are missing in the development demos too). `find CSGO MAP THREADS OUT 10,11,12,13,14` adds those ways. It would have to be the same for all maps and a new release candidate, and the sealed set has been used once.
 
 ## Things to know
 - **Data** is in `~/.cache/prem-track-grenades/`: `dumps1/` throws of the development demos, `exam/` (examiner only), `csgo` (link to the game's folder), `bin/`, `found/`, `dev-list.tsv` (private).

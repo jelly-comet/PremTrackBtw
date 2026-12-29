@@ -45,7 +45,7 @@ code{display:block;font:14px/1.5 ui-monospace,Menlo,monospace;background:var(--m
 <main class="band work">
  <section><div class="bar"><label>Map <select id="mapsel"></select></label><label>Grenade <select id="kind"><option value="smoke">Smoke</option><option value="flash">Flash</option><option value="fire">Fire</option></select></label><button id="level" hidden aria-pressed="false">Lower floor</button></div><div class="bar" id="mode"><button data-m="to" aria-pressed="true">Spot to cover</button><button data-m="from" aria-pressed="false">Where I stand</button><button id="clear">Clear</button></div><div class="bar" id="block"><label>Block the view between <select id="va"></select></label><label>and <select id="vb"></select></label></div>
  <div id="map"><img id="plan" src="dust2.png" alt="Floor plan, higher ground in warmer colours"><svg viewBox="0 0 1024 1024" id="svg" aria-hidden="true"></svg></div></section>
- <section><div class="bar" id="ways"></div><p class="muted" id="count" role="status">Loading the throws…</p><div id="list"></div><div id="one" hidden></div></section>
+ <section><div class="bar" id="ways"></div><p class="muted" id="note" style="margin-bottom:10px" hidden></p><p class="muted" id="count" role="status">Loading the throws…</p><div id="list"></div><div id="one" hidden></div></section>
 </main>
 <section class="band deep"><h2 id="ratehead">Smokes that land where the simulation says</h2>
  <p style="margin-top:10px">Share of real smokes that came to rest within 20 units (about 40 cm) of the calculated place, starting from the player's recorded position, speed and aim, with the players, fires and doors of that moment. The mark is the 95% goal. <span id="examdate"></span></p>
@@ -56,7 +56,7 @@ code{display:block;font:14px/1.5 ui-monospace,Menlo,monospace;background:var(--m
  <div class="cols"><div><h3>When you follow a line-up</h3><p id="recipe"></p></div>
  <div><h3>How far to trust the search</h3><p id="disc"></p></div></div></section>
 <section class="band"><h2>What I need from you</h2>
- <p style="margin-top:10px">Throw these 50 smokes in a practice match, ten on each map, and mark each one. The goal is that at least 45 land. They were drawn at random: for ten places on each map, the smoke this page puts first there. You can stop and go on whenever you like.</p>
+ <p style="margin-top:10px">Throw these 50 smokes in a practice match, ten on each of the five maps that reach both goals above, and mark each one. The goal is that at least 45 land. They were drawn at random: for ten places on each of those maps, the smoke this page puts first there. You can stop and go on whenever you like.</p>
  <ol style="margin-top:10px;padding-inline-start:1.3em;display:grid;gap:4px"><li>Type this in the console once per map:<code>sv_cheats 1; sv_infinite_ammo 1; mp_warmup_end; mp_roundtime_defuse 60; mp_freezetime 0; mp_restartgame 1</code></li><li>Take the smoke in your hand, paste the practice line in the console, and throw as described. For a run, start running from there.</li><li>Wait until the smoke lies still, then paste the landing line. It takes you to where the smoke should lie. It landed if it lies within about 80 cm (40 units) of your feet, a bit more than the width of a player.</li></ol>
  <p id="saved" class="muted" style="margin-top:8px"></p><div id="tests"></div></section>
 <script type="module">
@@ -100,7 +100,7 @@ function draw(){
   if(on&&kind!=='flash')g.append(S('circle',{cx:c,cy:d,r:(kind==='smoke'?144:110)/K,fill:kind==='smoke'?'#fff':'#ff7a3d',opacity:.5}));
   g.append(S('line',{x1:a,y1:b,x2:c,y2:d,stroke:on?hot:'#fff','stroke-width':on?4:1.3,opacity:on?1:.45}),S('circle',{cx:a,cy:b,r:on?8:4.5,fill:on?hot:'#fff'}))}
  for(const[p,l]of[[to,'cover'],[from,'stand']])if(p){const[a,b]=px(...p);g.append(S('circle',{cx:a,cy:b,r:13,fill:'none',stroke:l==='cover'?hot:'#fff','stroke-width':4}))}
- $('count').textContent=!(to||from||played||kind==='smoke'&&$('va').value!==''&&$('vb').value!=='')?'Pick a spot on the map.':shown.length?`${shown.length}${shown.length===(played?80:30)?' best':''} throws, ${played&&!to&&!from?'most thrown':'best'} first`:'No throw found here. Try a spot nearby or other filters.';
+ $('count').textContent=!(to||from||played||kind==='smoke'&&$('va').value!==''&&$('vb').value!=='')?'Pick a spot on the map.':shown.length?`${shown.length}${shown.length===(played?80:30)?' best':''} throws, ${played&&!to&&!from?'most thrown':'best'} first`:played&&D&&!D.throws.some(t=>t[14])?`There are no throws from real rounds for ${cap(map)} yet.`:'No throw found here. Try a spot nearby or other filters.';
  $('list').replaceChildren(...shown.map(t=>{const b=el('button',{onclick(){pick=t;draw()}},el('b',{},title(t)),el('span',{},(t[7]/64).toFixed(1)+' s'),el('small',{},about(t)+(t[14]?` · thrown in ${t[14]} real rounds`:'')),el('small',{},t[9]>=80?'exact aim':'±'+Math.round(t[9])+' u'));b.setAttribute('aria-pressed',t===pick);return b}));
  one($('one'),pick)}
 function one(box,t){box.hidden=!t;if(!t)return;
@@ -118,15 +118,17 @@ $('ways').append(...GROUP.map(([n,w])=>{const b=el('button',{onclick(){const o=o
 const M=await (await fetch('meta.json')).json();
 $('rates').append(...M.exam.landing.map(([n,p,c])=>el('div',{className:'rate'},el('b',{},n),(()=>{const i=el('i'),u=el('u'),s=el('s');u.style.width=p+'%';s.style.left='95%';i.append(u,s);return i})(),el('span',{},`${p}% of ${c.toLocaleString('en')}`))));
 const DS=M.exam.discovery;
-$('found').append(...M.exam.landing.map(([n])=>{const r=DS.smokes.find(r=>r[0]===n),p=r&&100*r[1]/r[2];return el('div',{className:'rate'},el('b',{},n),(()=>{const i=el('i'),u=el('u'),s=el('s');u.style.width=(p||0)+'%';s.style.left=DS.pass+'%';i.append(u,s);return i})(),el('span',{},r?`${p.toFixed(1)}%, ${r[1]} of ${r[2]}${p<DS.pass?'. Left out':''}`:'No pro matches. Left out'))}));
-$('discdate').textContent=`Tested once, on ${DS.date}. Maps below a goal, or without a test, are left out of this page.`;
+$('found').append(...M.exam.landing.map(([n])=>{const r=DS.smokes.find(r=>r[0]===n),p=r&&100*r[1]/r[2];return el('div',{className:'rate'},el('b',{},n),(()=>{const i=el('i'),u=el('u'),s=el('s');u.style.width=(p||0)+'%';s.style.left=DS.pass+'%';i.append(u,s);return i})(),el('span',{},r?`${p.toFixed(1)}%, ${r[1]} of ${r[2]}`:'No pro matches'))}));
+const cap=m=>m[0].toUpperCase()+m.slice(1),test=m=>DS.smokes.find(r=>r[0]===cap(m)),short=m=>{const r=test(m);return r&&100*r[1]/r[2]<DS.pass};
+const caution=m=>!test(m)?`There were no pro matches on ${cap(m)}, so nobody knows how many good throws the search misses here.`:short(m)?`On ${cap(m)} the search found ${test(m)[1]} of the ${test(m)[2]} smokes that pros repeat, just short of the ${DS.pass}% goal.`:'';
+$('discdate').textContent=[`Tested once, on ${DS.date}.`,...Object.keys(M.maps).map(caution)].filter(Boolean).join(' ');
 $('disc').textContent=`The full search holds tens of millions of throws a map, so it would reach ${Math.round(Math.min(...DS.smokes.map(r=>r[3])))} to ${Math.round(Math.max(...DS.smokes.map(r=>r[3])))}% of other real landing places too. This page shows only the best for each place. In matches I had not studied, those lists hold about a third of the pros' repeated smokes (${DS.all.page}%). A good throw missing here does not mean it doesn't exist. Molotovs found: ${Math.round(Math.min(...DS.smokes.map(r=>r[4])))} to ${Math.round(Math.max(...DS.smokes.map(r=>r[4])))}%, flashes: ${Math.round(Math.min(...DS.smokes.map(r=>r[5])))} to ${Math.round(Math.max(...DS.smokes.map(r=>r[5])))}%, by map.`;
 $('examdate').textContent=`From matches that were kept sealed until ${M.exam.date}. Flashes: ${Math.min(...M.exam.landing.map(r=>r[3]))}% or more on every map, molotovs: ${Math.min(...M.exam.landing.map(r=>r[4]))}% or more.`;
 const RC=M.exam.recipe,rate=w=>RC[w<3?'stand':w===3?'crouch':w===4||w===10||w===11?'jump':w<8||w===12||w===13||w>14&&w<21?'run':'runjump'];
 $('recipe').textContent=`A player only has a place, an aim and a way of throwing. From those alone, real smokes in the sealed matches came to rest within 40 units this often: standing ${RC.stand[0]}%, crouching ${RC.crouch[0]}%, jump throw ${RC.jump[0]}%, running ${RC.run[0]}%, run and jump ${RC.runjump[0]}%. So throws from a run come later in the list. An enemy, a fire or a door in the way can still change a throw.`;
 MAPS=M.maps;
 async function load(first){
- [X0,Y0,K]=MAPS[map];const split=MAPS[map][3];$('level').hidden=!split;if(!split)low=false;$('plan').src=map+(low?'-lower':'')+'.png';
+ [X0,Y0,K]=MAPS[map];const split=MAPS[map][3];$('level').hidden=!split;$('note').textContent=caution(map);$('note').hidden=!caution(map);if(!split)low=false;$('plan').src=map+(low?'-lower':'')+'.png';
  const want=map+'-'+kind;$('count').textContent='Loading the throws…';$('list').replaceChildren();$('one').hidden=true;D=null;shown=[];
  let d;try{const r=await fetch(want+'.json');if(!r.ok)throw 0;d=await r.json()}catch{if(want===map+'-'+kind)$('count').textContent="These throws couldn't be loaded. Reload the page to try again.";return}
  if(want!==map+'-'+kind)return;D=d;$('block').hidden=kind!=='smoke';

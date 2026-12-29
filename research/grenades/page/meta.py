@@ -2,15 +2,16 @@
 import math,json,os,random,sys,hashlib
 out=sys.argv[1]; maps=json.load(open(out+'/maps.json'))
 exam=json.load(open(os.path.dirname(os.path.abspath(__file__))+'/exam.json'))
-# Only maps that reach every goal of the sealed exam (EXAM.md)
+# The owner wants all maps on the page, also those short of a goal of the sealed exam or without a test (EXAM.md); it says so there.
+have={m:v for m,v in maps.items() if all(os.path.exists(f'{out}/{m}-{k}.json') for k in('smoke','flash','fire'))}
+# Those that reach every goal
 good={r[0].lower() for r in exam['discovery']['smokes'] if r[1]*100>=r[2]*exam['discovery']['pass']}&{r[0].lower() for r in exam['landing'] if r[1]>=95}
-have={m:v for m,v in maps.items() if m in good and all(os.path.exists(f'{out}/{m}-{k}.json') for k in('smoke','flash','fire'))}
-# The owner's throws in the game (EXAM.md): for ten places a map, drawn at random, the smoke the page puts first there.
+# The owner's throws in the game (EXAM.md): for ten places on each of those, drawn at random, the smoke the page puts first there.
 # Once chosen they stay: the owner may be about to throw them
 old=json.load(open(out+'/meta.json'))['tests'] if os.path.exists(out+'/meta.json') else []
 tests=[t for t in old if t['map'] in have]
 PEN=[0,6,6,8,6,45,45,55,70,70,8,8,45,55,70,60,60,60,60,60,60,75,75]   # as in index.html
-for m in have if not tests else []:
+for m in [m for m in have if m in good] if not tests else []:
     S=json.load(open(f'{out}/{m}-smoke.json'));T,Q,N=S['throws'],S['spots'],S['names'];rng=random.Random('50 throws '+m);mine=[]
     while len(mine)<10:
         at=rng.choice(T)[4:7]
