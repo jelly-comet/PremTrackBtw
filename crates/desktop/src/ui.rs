@@ -5,13 +5,14 @@ use cs2_analysis::rank::{Rank, Standing};
 use cs2_analysis::trends::{Better, Metric, Unit};
 use cs2_analysis::{Insight, MatchResult, Verdict};
 pub use cs2_view::format::*;
-use gpui_kit::base::A11yDisabledExt as _;
+use gpui_kit::base::{A11yDisabledExt as _, InteractiveElementExt as _};
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::{SelectItem, SelectState};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::TabBar;
+use gpui_kit::component::window_paddings;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName, IndexPath, WindowExt as _};
 
@@ -29,9 +30,15 @@ const GAP: Pixels = px(12.);
 /// Around a page's content.
 const PAGE_PADDING: Pixels = px(24.);
 
+/// How wide the window is, without the shadow some desktops have the app draw around it.
+pub fn window_width(window: &Window) -> Pixels {
+    let shadow = window_paddings(window);
+    window.viewport_size().width - shadow.left - shadow.right
+}
+
 /// How wide a page's content is, when it gets at most `max`.
 pub fn content_width(window: &Window, max: Pixels) -> Pixels {
-    let window = window.viewport_size().width;
+    let window = window_width(window);
     let sidebar = if window < NARROW { SIDEBAR_ICONS } else { SIDEBAR };
     (window - sidebar).min(max) - PAGE_PADDING * 2.
 }
@@ -48,17 +55,21 @@ pub fn tnum() -> FontFeatures {
 
 /// A page: scrolls, centred, at most `max` wide.
 pub fn page(id: &'static str, max: Pixels, content: impl IntoElement) -> AnyElement {
+    div().id(id).size_full().child(div().size_full().overflow_y_scrollbar().id(id).child(centred(max, content))).into_any_element()
+}
+
+/// [`page`], where the caller keeps how far it is scrolled.
+pub fn page_at(id: &'static str, max: Pixels, scroll: &ScrollHandle, content: impl IntoElement) -> AnyElement {
     div()
-        .id(id)
+        .relative()
         .size_full()
-        .child(
-            div()
-                .size_full()
-                .overflow_y_scrollbar()
-                .id(id)
-                .child(h_flex().w_full().justify_center().items_start().child(div().w_full().max_w(max).p(PAGE_PADDING).pb(px(48.)).child(content))),
-        )
+        .child(div().id(id).size_full().track_scroll(scroll).overflow_y_scroll().lock_scroll_axis().child(centred(max, content)))
+        .vertical_scrollbar(scroll)
         .into_any_element()
+}
+
+fn centred(max: Pixels, content: impl IntoElement) -> Div {
+    h_flex().w_full().justify_center().items_start().child(div().w_full().max_w(max).p(PAGE_PADDING).pb(px(48.)).child(content))
 }
 
 pub fn spinner_page() -> AnyElement {

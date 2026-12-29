@@ -278,7 +278,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let narrow = window.viewport_size().width < ui::NARROW;
+        let narrow = ui::window_width(window) < ui::NARROW;
         let page = match self.over.last() {
             Some(over) => over.view(),
             None => self.pages[self.tab.name].clone().into_any_element(),

@@ -43,7 +43,7 @@ const AT_DEGREES: f32 = 1.5;
 /// degrees (pitch, where up is negative, and yaw, where left is positive).
 /// These are the medians of the punch the game reports with every hit. All
 /// but a few hits agree to a hundredth of a degree.
-fn recoil(gun: &str) -> Option<[[f32; 2]; MAX_BULLETS]> {
+pub fn recoil(gun: &str) -> Option<[[f32; 2]; MAX_BULLETS]> {
     Some(match gun {
         "ak47" => [[0.00, 0.00], [-0.21, -0.11], [-1.30, 0.00], [-2.91, -0.15], [-4.67, -0.20], [-6.31, 0.46], [-7.79, 0.90], [-8.89, 1.61], [-9.74, 0.80], [-9.53, -1.51]],
         "m4a1" => [[0.00, 0.00], [-0.19, 0.04], [-0.76, 0.07], [-1.71, -0.20], [-2.92, 0.09], [-4.22, -0.31], [-5.48, -0.56], [-6.37, 0.27], [-7.14, 0.84], [-7.32, 2.05]],
@@ -95,6 +95,14 @@ impl Sums {
             sums += Self { sprays: 1, steps: s.bullets - 1, up: s.up, down: s.down };
         }
         sums
+    }
+
+    /// One spray, from how high each of its bullets lands, in degrees.
+    pub fn of_heights(heights: &[f32]) -> Self {
+        let rises = heights.windows(2).map(|h| h[1] - h[0]);
+        let up = rises.clone().map(|r| r.max(0.0)).sum();
+        let down = rises.clone().map(|r| (-r).max(0.0)).sum();
+        Self { sprays: 1, steps: rises.len() as u32, up, down }
     }
 
     /// How far each bullet lands above or below the one before, in degrees.
@@ -161,9 +169,8 @@ fn follow(player: &Player, frames: &[Frame], views: impl Fn(&[(i32, &str)], f64)
         if bullets < MIN_BULLETS {
             continue;
         }
-        let rises = path[..bullets].windows(2).map(|w| w[0].1[0] - w[1].1[0]);
-        let up = rises.clone().map(|r| r.max(0.0)).sum();
-        let down = rises.map(|r| (-r).max(0.0)).sum();
+        let heights: Vec<f32> = path[..bullets].iter().map(|b| -b.1[0]).collect();
+        let Sums { up, down, .. } = Sums::of_heights(&heights);
         let spray = Spray { tick: first, gun: gun.to_string(), bullets: bullets as u32, up, down };
         sprays.push((spray, path[..bullets].iter().map(|b| b.1).collect()));
     }

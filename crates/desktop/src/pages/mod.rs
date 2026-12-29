@@ -7,6 +7,7 @@ mod economy;
 mod finder;
 mod gear;
 mod hand;
+mod lesson;
 mod maps;
 pub mod match_detail;
 mod matches;

@@ -313,6 +313,26 @@ fn walk_tick(mut v: [f64; 2], mut held: u64, changes: impl Iterator<Item = (f64,
     (v, fell)
 }
 
+/// How fast a run with the AK-47 is at each millisecond up to `until`, as a
+/// share of its top speed, for showing what a stop is: the key goes up at
+/// `release` and the opposite one down at `press`, until the player stands.
+/// And the first millisecond that is slow enough to shoot straight.
+pub fn run_out(release: f64, press: f64, until: usize) -> (Vec<f32>, Option<usize>) {
+    let top = f64::from(weapons::max_speed("ak47"));
+    let mut v = [0.0, top];
+    let speeds = (0..=until).map(|ms| {
+        let share = v[1] / top;
+        let now = ms as f64;
+        let held = if now < release { button::LEFT } else { 0 } | if now >= press { button::RIGHT } else { 0 };
+        v = walk(v, 1.0 / MS, top, held, 0.0);
+        v[1] = v[1].max(0.0);
+        share as f32
+    });
+    let speeds: Vec<f32> = speeds.collect();
+    let slow = speeds.iter().position(|s| f64::from(*s) <= weapons::ACCURATE_SHARE);
+    (speeds, slow)
+}
+
 /// The game's walking for `dt` ticks: friction, then acceleration towards the held keys.
 fn walk([x, y]: [f64; 2], dt: f64, top: f64, held: u64, yaw: f64) -> [f64; 2] {
     let speed = x.hypot(y);

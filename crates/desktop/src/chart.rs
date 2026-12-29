@@ -111,6 +111,17 @@ pub fn line(window: &mut Window, points: &[gpui_kit::Point<Pixels>], width: f32,
     }
 }
 
+/// One line of text, laid out to paint.
+pub fn shaped(text: &str, size: f32, bold: bool, color: Hsla, window: &Window) -> ShapedLine {
+    let mut font = window.text_style().font();
+    font.features = ui::tnum();
+    if bold {
+        font.weight = FontWeight::BOLD;
+    }
+    let run = TextRun { len: text.len(), font, color, background_color: None, underline: None, strikethrough: None };
+    window.text_system().shape_line(text.to_string().into(), px(size), &[run], None)
+}
+
 impl Trend {
     pub fn new(metric: &'static Metric, points: Vec<Point>, reference: Option<(String, f64)>) -> Self {
         Trend { metric, points: Rc::new(points), reference, hover: None, bounds: Rc::default() }

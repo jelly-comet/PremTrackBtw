@@ -956,23 +956,12 @@ pub fn weapon_name(weapon: &str) -> String {
     }
 }
 
-/// One line of text, laid out to paint.
-fn shaped(text: &str, size: f32, bold: bool, color: Hsla, window: &Window) -> ShapedLine {
-    let mut font = window.text_style().font();
-    font.features = ui::tnum();
-    if bold {
-        font.weight = FontWeight::BOLD;
-    }
-    let run = TextRun { len: text.len(), font, color, background_color: None, underline: None, strikethrough: None };
-    window.text_system().shape_line(text.to_string().into(), px(size), &[run], None)
-}
-
 /// A name over a player, centred and with a shadow so it reads on any part of the map.
 fn text(s: &str, bottom: gpui_kit::Point<Pixels>, bold: bool, alpha: f32, window: &mut Window, cx: &mut App) {
     let height = px(15.);
     let size = if bold { 12.0 } else { 11.0 };
     for (shift, color) in [(px(1.), black().opacity(0.8 * alpha)), (px(0.), white().opacity(alpha))] {
-        let line = shaped(s, size, bold, color, window);
+        let line = chart::shaped(s, size, bold, color, window);
         let origin = point(bottom.x - line.width() / 2., bottom.y - height) + point(shift, shift);
         let _ = line.paint(origin, height, TextAlign::Left, None, window, cx);
     }
@@ -980,7 +969,7 @@ fn text(s: &str, bottom: gpui_kit::Point<Pixels>, bold: bool, alpha: f32, window
 
 /// Text on a dark rounded box, with `corner` its top left, or its top right.
 fn badge(s: &str, corner: gpui_kit::Point<Pixels>, right: bool, window: &mut Window, cx: &mut App) {
-    let line = shaped(s, 12.5, false, white(), window);
+    let line = chart::shaped(s, 12.5, false, white(), window);
     let (width, height) = (line.width() + px(16.), px(24.));
     let left = if right { corner.x - width } else { corner.x };
     let area = Bounds::new(point(left, corner.y), size(width, height));

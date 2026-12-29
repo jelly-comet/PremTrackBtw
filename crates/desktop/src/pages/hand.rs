@@ -3,6 +3,8 @@
 //! Premier points higher, and the moments behind each, which open in the
 //! replay.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use cs2_analysis::hand::coach::{self, NUMBERS, Number, Standing, Verdict};
@@ -11,7 +13,9 @@ use cs2_cli::cs2::LEAD_IN_SECONDS;
 use cs2_coach::Rewatch;
 use cs2_view::data::{self, HandMoment};
 use cs2_view::format::{date, fmt_to, map_name, plural};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 
+use super::lesson;
 use crate::assets::Lucide;
 use crate::prelude::*;
 use crate::state::{Load, State, Watch, follow_last, load};
@@ -19,14 +23,21 @@ use crate::{ai, ui};
 
 /// How many moments show at first, and how many more with each press.
 const MOMENTS: usize = 8;
+/// Up to this width there is less next to each other.
+const NARROW: Pixels = px(720.);
 
 pub struct HandPage {
     state: Entity<State>,
     data: Load<Arc<data::Hand>>,
-    /// The number whose moments show; else the habit's.
+    /// The number whose lesson and moments show; else the habit's.
     picked: Option<&'static str>,
     /// How many of them.
     shown: usize,
+    /// How often a number's lesson was started: each starts it anew.
+    plays: usize,
+    scroll: ScrollHandle,
+    /// How high the open lesson is.
+    lesson_height: Rc<Cell<Pixels>>,
     _load: Task<()>,
     _reload: Subscription,
 }
@@ -34,7 +45,17 @@ pub struct HandPage {
 impl HandPage {
     pub fn new(state: Entity<State>, cx: &mut Context<Self>) -> Self {
         let reload = follow_last(&state, cx, Self::load);
-        let mut page = HandPage { state, data: Load::Loading, picked: None, shown: MOMENTS, _load: Task::ready(()), _reload: reload };
+        let mut page = HandPage {
+            state,
+            data: Load::Loading,
+            picked: None,
+            shown: MOMENTS,
+            plays: 0,
+            scroll: ScrollHandle::new(),
+            lesson_height: Rc::default(),
+            _load: Task::ready(()),
+            _reload: reload,
+        };
         page.load(cx);
         page
     }
@@ -47,17 +68,37 @@ impl HandPage {
         self._load = load(cx, hand, |page, read, _| page.data = read);
     }
 
-    /// Every number next to those higher up. A click shows its moments below.
+    /// Every number next to those higher up. A click shows what it means, and
+    /// its moments below.
     fn numbers(&self, d: &data::Hand, picked: usize, width: Pixels, cx: &mut Context<Self>) -> Div {
         let rows = NUMBERS.iter().enumerate().map(|(i, n)| {
             let row = number_row(n, n.standing(&d.stats, d.rating), i == picked, width, cx);
-            let row = ui::clickable(("number", i), row, cx).tooltip(ui::tooltip("Show its moments below")).on_click(cx.listener(move |page, _, _, cx| {
+            let row = ui::clickable(("number", i), row, cx).when(i != picked, |d| d.tooltip(ui::tooltip("Show what it means, and its moments below")));
+            let row = row.on_click(cx.listener(move |page, _, _, cx| {
                 (page.picked, page.shown) = (Some(n.key), MOMENTS);
+                page.plays += 1;
+                if i > picked {
+                    // The lesson above it closes: the row stays where it was clicked.
+                    let at = page.scroll.offset();
+                    page.scroll.set_offset(point(at.x, (at.y + page.lesson_height.get()).min(px(0.))));
+                }
                 cx.notify();
             }));
-            ui::keyboard(row, cx)
+            v_flex().child(ui::keyboard(row, cx)).when(i == picked, |d| d.children(self.lesson(n, width, cx))).into_any_element()
         });
         ui::boxed(rows.collect::<Vec<_>>(), cx)
+    }
+
+    /// What `number` means, under its row.
+    fn lesson(&self, number: &Number, width: Pixels, cx: &mut Context<Self>) -> Option<Div> {
+        let again = Button::new("play-again").ghost().xsmall().icon(Lucide::RefreshCw).label("Play again").on_click(cx.listener(|page, _, _, cx| {
+            page.plays += 1;
+            cx.notify();
+        }));
+        let lesson = lesson::view(number.key, self.plays, width >= NARROW, again, cx)?;
+        let height = self.lesson_height.clone();
+        let measure = canvas(move |area, _, _| height.set(area.size.height), |_, _, _, _| ()).absolute().top_0().left_0().size_full();
+        Some(div().relative().child(measure).px_4().pt_2().pb_4().border_l_2().border_color(cx.theme().blue).child(lesson))
     }
 
     /// The moments that show `number`'s habit, newest first.
@@ -117,22 +158,22 @@ impl Render for HandPage {
         let players = d.rating.and_then(higher_players);
         let against = match (d.rating, &players) {
             (Some(rating), Some(players)) => format!(
-                "You are at {}. The orange line is what {players} do; the pale range is how far your number can be off by luck. Pick a number to see its moments.",
+                "You are at {}. The orange line is what {players} do; the pale range is how far your number can be off by luck.",
                 thousands(rating)
             ),
-            (Some(rating), None) => format!("You are at {}, higher than the players there are numbers from. Pick a number to see its moments.", thousands(rating)),
-            (None, _) => "You have no Premier rating this season yet, so there is nobody to compare you with. Pick a number to see its moments.".to_string(),
+            (Some(rating), None) => format!("You are at {}, higher than the players there are numbers from.", thousands(rating)),
+            (None, _) => "You have no Premier rating this season yet, so there is nobody to compare you with.".to_string(),
         };
         let content = content
             .child(habit_card(habit, nearest, d.rating, players.as_deref(), cx))
-            .child(v_flex().gap_1().child(ui::section_title(players.map_or("Your numbers".into(), |p| format!("Next to {p}")))).child(ui::dim(against, cx)))
+            .child(v_flex().gap_1().child(ui::section_title(players.map_or("Your numbers".into(), |p| format!("Next to {p}")))).child(ui::dim(format!("{against} Pick a number to see what it means and its moments."), cx)))
             .child(self.numbers(&d, picked, width, cx))
             .child(self.moments(&NUMBERS[picked], &d.moments[picked], cx))
             .child(ui::caption(
                 "What players higher up do comes from 109 other Premier matches. Each number here differs with rating in 57 more that were kept sealed until it was final.",
                 cx,
             ));
-        ui::page("hand", super::SKILL_WIDTH, content)
+        ui::page_at("hand", super::SKILL_WIDTH, &self.scroll, content)
     }
 }
 
@@ -187,7 +228,7 @@ fn habit_card(habit: Option<(&'static Number, Standing)>, nearest: Option<(&'sta
 
 fn number_row(n: &Number, s: Option<Standing>, picked: bool, width: Pixels, cx: &App) -> Div {
     let words = v_flex().flex_1().min_w_0().child(div().text_sm().font_medium().child(n.title)).child(ui::caption(n.about, cx));
-    let narrow = width < px(720.);
+    let narrow = width < NARROW;
     let end = v_flex().flex_none().w(px(170.));
     let end = match s {
         None => end.child(ui::caption(format!("No {} in these matches", n.over.1), cx)),
