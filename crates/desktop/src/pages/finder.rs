@@ -6,18 +6,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cs2_analysis::thrown::Kind;
-use cs2_cli::finder::{FIRE_RADIUS, LineUp, LineUps, MOST, Move, Query, SMOKE_RADIUS};
+use cs2_cli::finder::{LineUp, LineUps, MOST, Move, Query};
 use cs2_cli::maps::Radar;
-use gpui_kit::component::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::{Select, SelectEvent};
 
-use super::maps::segments;
 use crate::chart;
 use crate::prelude::*;
-use crate::radar::{self, Level};
-use crate::state::{State, toast};
+use crate::radar::{self, FIRE_RADIUS, Level, SMOKE_RADIUS};
+use crate::state::State;
 use crate::ui::{self, Choice, Choices, Picker};
 
 /// The map is at most this wide and high.
@@ -136,7 +134,7 @@ impl Finder {
 
     fn filters(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let kinds = [("Smokes", Kind::Smoke), ("Flashes", Kind::Flash), ("Molotovs", Kind::Fire)];
-        let kinds = segments("grenades", kinds, self.query.kind, |finder: &mut Finder, kind, cx| {
+        let kinds = ui::segments("grenades", kinds, self.query.kind, |finder: &mut Finder, kind, cx| {
             finder.query.kind = kind;
             finder.update(cx);
         }, cx);
@@ -148,18 +146,18 @@ impl Finder {
             ("Running", Some(Move::Run)),
             ("Running jump", Some(Move::RunJump)),
         ];
-        let ways = segments("ways", ways, self.query.how, |finder: &mut Finder, how, cx| {
+        let ways = ui::segments("ways", ways, self.query.how, |finder: &mut Finder, how, cx| {
             finder.query.how = how;
             finder.update(cx);
         }, cx);
         let clicks = [("Spot to hit", Click::Target), ("Where I stand", Click::Stand)];
-        let clicks = segments("clicks", clicks, self.click, |finder: &mut Finder, click, cx| {
+        let clicks = ui::segments("clicks", clicks, self.click, |finder: &mut Finder, click, cx| {
             finder.click = click;
             cx.notify();
         }, cx);
         let levels = [("Upper level", false), ("Lower level", true)];
         let levels = self.level.lower.is_some().then(|| {
-            segments("finder-levels", levels, self.lower, |finder: &mut Finder, lower, cx| {
+            ui::segments("finder-levels", levels, self.lower, |finder: &mut Finder, lower, cx| {
                 finder.lower = lower;
                 finder.update(cx);
             }, cx)
@@ -196,7 +194,7 @@ impl Finder {
             Kind::Fire => Some((FIRE_RADIUS, PICKED)),
             Kind::Flash => None,
         };
-        let reach = reach.map(|(radius, color)| (radius as f32 / self.radar.scale / size, color));
+        let reach = reach.map(|(radius, color)| (radius / self.radar.scale / size, color));
         let area = canvas(
             move |area, _, _| bounds.set(area),
             move |area, _, window, _| {
@@ -275,16 +273,8 @@ impl Finder {
             h_flex().items_start().gap_2().text_sm().child(ui::digits(format!("{}.", i + 1)).flex_none()).child(div().flex_1().min_w_0().child(step))
         });
         let notes = self.throws.notes(self.query.kind, t).into_iter().map(|note| ui::caption(note, cx));
-        let (state, command) = (self.state.clone(), self.throws.practice(t));
-        let copy = Button::new("copy-throw")
-            .small()
-            .icon(IconName::Copy)
-            .label("Copy practice commands")
-            .tooltip("The commands that put you there with this aim, for CS2's console in a practice match with cheats on")
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
-                toast(&state, "Copied: paste it into CS2's console (~) in a practice match with cheats on", cx);
-            });
+        let copy = Button::new("copy-throw").small().label("Copy practice commands");
+        let copy = ui::copies_practice(copy, &self.state, self.throws.practice(t));
         let title = div().font_semibold().child(self.throws.title(t));
         Some(ui::card(cx).child(v_flex().gap_2().child(title).children(steps).children(notes).child(h_flex().pt_1().child(copy))))
     }

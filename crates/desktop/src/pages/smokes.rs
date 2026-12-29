@@ -3,15 +3,14 @@
 
 use std::sync::Arc;
 
-use cs2_cli::smokes::Smokes;
+use cs2_cli::smokes::{Smokes, Tip};
 use cs2_coach::Rewatch;
 use cs2_view::data;
-use gpui_kit::component::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 
 use crate::assets::Lucide;
 use crate::prelude::*;
-use crate::state::{Event, Load, State, Watch, background, load, toast};
+use crate::state::{Event, Load, State, Watch, background, load};
 use crate::ui;
 
 pub struct MatchSmokes {
@@ -24,16 +23,6 @@ pub struct MatchSmokes {
     _load: Task<()>,
 }
 
-/// One tip, whatever it is about.
-struct Tip {
-    text: String,
-    about: String,
-    round: i32,
-    /// Seconds into the round.
-    seconds: f32,
-    practice: Option<String>,
-}
-
 impl MatchSmokes {
     pub fn new(state: Entity<State>, match_id: i64, steamid: u64, has_demo: bool, cx: &mut Context<Self>) -> Self {
         let db = state.read(cx).db.clone();
@@ -43,19 +32,7 @@ impl MatchSmokes {
     }
 
     fn tip(&self, i: usize, tip: Tip, cx: &App) -> AnyElement {
-        let copy = tip.practice.map(|command| {
-            let state = self.state.clone();
-            Button::new(("practice", i))
-                .ghost()
-                .xsmall()
-                .icon(IconName::Copy)
-                .tooltip("Copy the commands that put you there with this aim, for CS2's console in a practice match with cheats on")
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
-                    toast(&state, "Copied: paste it into CS2's console (~) in a practice match with cheats on", cx);
-                })
-        });
+        let copy = tip.practice.map(|commands| ui::copies_practice(Button::new(("practice", i)).ghost().xsmall(), &self.state, commands));
         let end = h_flex().gap_2().children(copy).when(self.has_demo, |d| d.child(ui::chevron(cx)));
         let why = format!("{}.", tip.text.trim_end_matches('.'));
         let row = ui::with_icon(Lucide::Cloud, cx.theme().blue, ui::row(tip.text, Some(tip.about.into()), end, cx));
@@ -80,21 +57,7 @@ impl Render for MatchSmokes {
                 if let Some(why) = s.why_not {
                     return ui::caption(why, cx);
                 }
-                let missed = s.missed.iter().map(|m| Tip {
-                    text: m.text(),
-                    about: m.about(),
-                    round: m.round,
-                    seconds: m.seconds,
-                    practice: m.practice.clone(),
-                });
-                let covers = s.covers.iter().map(|c| Tip {
-                    text: c.text(),
-                    about: c.about(),
-                    round: c.round,
-                    seconds: c.seconds,
-                    practice: Some(c.practice.clone()),
-                });
-                let rows: Vec<_> = missed.chain(covers).enumerate().map(|(i, tip)| self.tip(i, tip, cx)).collect();
+                let rows: Vec<_> = s.tips().into_iter().enumerate().map(|(i, tip)| self.tip(i, tip, cx)).collect();
                 if rows.is_empty() { vec![ui::nothing("No smoke tips for this match.", cx)] } else { rows }
             }
         };

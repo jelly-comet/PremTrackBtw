@@ -13,14 +13,14 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use awpy::geometry::VisibilityMesh;
-use awpy::{Entity, GameEvent, Parser, Serializer, cell_to_world};
+use awpy::{CELL_SIZE, Entity, GameEvent, Parser, Serializer, WORLD_HALF, cell_to_world};
 use serde::{Deserialize, Serialize};
 
 use crate::rank;
 
 pub(crate) const PAWN: &str = "CCSPlayerPawn";
 pub(crate) const CONTROLLER: &str = "CCSPlayerController";
-const ORIGIN: &str = "CBodyComponent.m_skeletonInstance.m_vecOrigin";
+pub(crate) const ORIGIN: &str = "CBodyComponent.m_skeletonInstance.m_vecOrigin";
 /// Eye height above the origin, standing and crouched.
 const EYE_STANDING: f32 = 64.0;
 const EYE_CROUCHED: f32 = 46.0;
@@ -95,6 +95,11 @@ pub fn load_mesh(maps_dir: &Path, map: &str) -> Result<Option<VisibilityMesh>> {
         .with_context(|| format!("loading map mesh {}", path.display()))
 }
 
+/// A coordinate from its cell and the place in it, without the rounding of an `f32`.
+fn world(cell: i64, offset: f32) -> f64 {
+    cell as f64 * f64::from(CELL_SIZE) - f64::from(WORLD_HALF) + f64::from(offset)
+}
+
 /// Where the fields with an entity's position are.
 #[derive(Default)]
 pub(crate) struct Origin {
@@ -124,6 +129,12 @@ impl Origin {
             Some(cell_to_world(cell, e.get_f32(self.offset[i])))
         };
         Some([axis(0)?, axis(1)?, axis(2)?])
+    }
+
+    /// The same without the rounding of an `f32`.
+    pub(crate) fn exact(&self, e: &Entity) -> Option<[f64; 3]> {
+        e.field_value(self.offset[0])?;
+        Some([0, 1, 2].map(|i| world(e.get_i64(self.cell[i]), e.get_f32(self.offset[i]))))
     }
 }
 
@@ -713,5 +724,13 @@ mod tests {
         assert!(!segment_hits_sphere([-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 7.0, 0.0], 6.0));
         // Sphere beyond the segment's end doesn't count.
         assert!(!segment_hits_sphere([-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [20.0, 0.0, 0.0], 6.0));
+    }
+
+    #[test]
+    fn a_coordinate_keeps_what_an_f32_would_lose() {
+        // Cell 38 starts at 3072, where neighbouring f32 are 1/4096 apart.
+        let offset = 1.0 + f32::EPSILON;
+        assert_eq!(world(38, offset), 3073.0 + f64::from(f32::EPSILON));
+        assert_eq!(world(32, 0.0), 0.0);
     }
 }

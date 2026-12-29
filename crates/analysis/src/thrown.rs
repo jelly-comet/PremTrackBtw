@@ -17,8 +17,8 @@ use cs2_throws::release::{self, NOTE_KEPT, NOTED, Thrower};
 use serde::{Deserialize, Serialize};
 
 use crate::engagements::{CONTROLLER, Origin, PAWN, event_value};
+use crate::grenades::{self, CONTROLLERS, STEAMID, THROWERS};
 use crate::inputs::{Seat, button};
-use crate::throws::exact;
 use crate::timeline;
 
 /// Everything about a match's throws that is stored with it.
@@ -146,8 +146,6 @@ const PROJECTILES: [(&str, Kind); 3] =
     [("CSmokeGrenadeProjectile", Kind::Smoke), ("CFlashbangProjectile", Kind::Flash), ("CMolotovProjectile", Kind::Fire)];
 const IN_HAND: [&str; 4] = ["CSmokeGrenade", "CFlashbang", "CMolotovGrenade", "CIncendiaryGrenade"];
 
-const THROWERS: [&str; 2] = ["m_hThrower", "m_hOwnerEntity"];
-const CONTROLLERS: [&str; 2] = ["m_hController", "m_hOriginalController"];
 const MADE: &str = "m_flCreateTime";
 const RELEASED: [&str; 2] = ["m_vInitialPosition", "m_vInitialVelocity"];
 const WEAPON: &str = "m_pWeaponServices.m_hActiveWeapon";
@@ -206,7 +204,6 @@ struct Flying {
 
 #[derive(Default)]
 struct Part {
-    first: Option<i32>,
     last: i32,
     rows: Vec<Row>,
     flying: Vec<Flying>,
@@ -223,7 +220,7 @@ fn key(fields: Option<&Serializer>, name: &str) -> Option<u64> {
 }
 
 struct PawnKeys {
-    origin: [Option<u64>; 6],
+    origin: Origin,
     numbers: [Option<u64>; 6],
     angles: Option<u64>,
     life: Option<u64>,
@@ -236,26 +233,26 @@ impl PawnKeys {
     fn resolve(ctx: &Context) -> Self {
         let pawn = ctx.serializers().get(PAWN);
         Self {
-            origin: Origin::fields().map(|name| key(pawn, &name)),
+            origin: pawn.map(Origin::resolve).unwrap_or_default(),
             numbers: NUMBERS.map(|name| key(pawn, name)),
             angles: key(pawn, ANGLES),
             life: key(pawn, LIFE),
             weapon: key(pawn, WEAPON),
             controllers: CONTROLLERS.map(|name| key(pawn, name)),
-            steamid: key(ctx.serializers().get(CONTROLLER), "m_steamID"),
+            steamid: key(ctx.serializers().get(CONTROLLER), STEAMID),
         }
     }
 
     /// The slot and the account of a pawn's player.
     fn owner(&self, ctx: &Context, pawn: &Entity) -> Option<(i32, u64)> {
-        let controller = self.controllers.iter().find_map(|k| ctx.entities().get_by_handle(pawn.get_handle(*k)?))?;
-        Some((controller.index - 1, controller.get_u64(self.steamid).filter(|id| *id != 0)?))
+        let (slot, account) = grenades::owner(ctx, pawn, &self.controllers, self.steamid)?;
+        Some((slot, account?))
     }
 }
 
 struct FlyingKeys {
     kind: Kind,
-    origin: [Option<u64>; 6],
+    origin: Origin,
     throwers: [Option<u64>; 2],
     made: Option<u64>,
     released: [Option<u64>; 2],
@@ -279,6 +276,7 @@ fn vector(e: &Entity, key: Option<u64>) -> Option<[f64; 3]> {
 fn part(parser: &Parser, segment: Option<(&PropertyFilter, (Option<usize>, i32))>) -> awpy::Result<Part> {
     let classes: HashSet<&str> = PROJECTILES.iter().map(|p| p.0).chain(IN_HAND).chain([PAWN, CONTROLLER]).collect();
     let mut out = Part::default();
+    let mut first = None;
     let mut pawns: Option<PawnKeys> = None;
     let mut hands: HashMap<i32, Option<[Option<u64>; 3]>> = HashMap::new();
     let mut projectiles: HashMap<i32, Option<FlyingKeys>> = HashMap::new();
@@ -287,7 +285,7 @@ fn part(parser: &Parser, segment: Option<(&PropertyFilter, (Option<usize>, i32))
     let mut held: HashMap<i32, i32> = HashMap::new();
     let on_tick = |ctx: &Context| {
         let tick = ctx.tick();
-        let first = *out.first.get_or_insert(tick);
+        let first = *first.get_or_insert(tick);
         out.last = tick;
         let pawns = pawns.get_or_insert_with(|| PawnKeys::resolve(ctx));
         for (_, e) in ctx.entities().iter().filter(|(_, e)| e.active) {
@@ -311,7 +309,7 @@ fn part(parser: &Parser, segment: Option<(&PropertyFilter, (Option<usize>, i32))
                 if tick > held.get(&e.index).copied().unwrap_or(first) + AFTER {
                     continue;
                 }
-                let (Some(feet), Some((slot, steamid))) = (exact(e, &pawns.origin), pawns.owner(ctx, e)) else { continue };
+                let (Some(feet), Some((slot, steamid))) = (pawns.origin.exact(e), pawns.owner(ctx, e)) else { continue };
                 let [vx, vy, vz, eye, duck, noted] = pawns.numbers.map(|k| f64::from(e.get_f32(k)));
                 let [pitch, yaw, _] = e.get_qangle(pawns.angles).map(f64::from);
                 let at = Thrower { feet, eye, speed: [vx, vy, vz], pitch, yaw };
@@ -323,16 +321,16 @@ fn part(parser: &Parser, segment: Option<(&PropertyFilter, (Option<usize>, i32))
                 let fields = ctx.serializers().get(&e.class_name);
                 Some(FlyingKeys {
                     kind: *kind,
-                    origin: Origin::fields().map(|name| key(fields, &name)),
+                    origin: fields.map(Origin::resolve).unwrap_or_default(),
                     throwers: THROWERS.map(|name| key(fields, name)),
                     made: key(fields, MADE),
                     released: RELEASED.map(|name| key(fields, name)),
                 })
             });
             let (Some(keys), entity) = (keys, (e.index, e.serial)) else { continue };
-            let Some(at) = exact(e, &keys.origin) else { continue };
+            let Some(at) = keys.origin.exact(e) else { continue };
             let i = *known.entry(entity).or_insert_with(|| {
-                let thrower = keys.throwers.iter().filter_map(|k| ctx.entities().get_by_handle(e.get_handle(*k)?)).find(|p| p.class_name.as_ref() == PAWN);
+                let thrower = grenades::thrower(ctx, e, &keys.throwers);
                 let released = vector(e, keys.released[0]).zip(vector(e, keys.released[1])).map(|(at, speed)| State { at, speed });
                 out.flying.push(Flying {
                     entity,
@@ -354,7 +352,7 @@ fn part(parser: &Parser, segment: Option<(&PropertyFilter, (Option<usize>, i32))
             if f.kind == Kind::Smoke && !f.struck && f.went[0] > ROLLS && STRUCK.contains(&(goes / f.went[0])) {
                 f.struck = ctx.entities().iter().any(|(_, p)| {
                     let alive = p.active && p.class_name.as_ref() == PAWN && p.get_i64(pawns.life) == 0;
-                    alive && exact(p, &pawns.origin).is_some_and(|feet| touches(feet, f.last))
+                    alive && pawns.origin.exact(p).is_some_and(|feet| touches(feet, f.last))
                 });
             }
             (f.end, f.last, f.went) = (tick, at, [f.went[1], goes]);
@@ -372,7 +370,7 @@ fn part(parser: &Parser, segment: Option<(&PropertyFilter, (Option<usize>, i32))
 pub(crate) fn read(parser: &Parser) -> Result<Raw> {
     let owned = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
     let pawn = [Origin::fields().to_vec(), owned(&NUMBERS), owned(&CONTROLLERS), owned(&[ANGLES, LIFE, WEAPON])].concat();
-    let mut fields = vec![(PAWN, pawn), (CONTROLLER, owned(&["m_steamID"]))];
+    let mut fields = vec![(PAWN, pawn), (CONTROLLER, owned(&[STEAMID]))];
     fields.extend(PROJECTILES.iter().map(|(class, _)| (*class, [Origin::fields().to_vec(), owned(&THROWERS), owned(&[MADE]), owned(&RELEASED)].concat())));
     fields.extend(IN_HAND.iter().map(|class| (*class, owned(&GRENADE))));
     let fields = parser.tick_property_filter(fields)?;
@@ -627,7 +625,7 @@ mod tests {
             went: [0.0; 2],
             struck,
         };
-        let part = |first, last, f| Part { first: Some(first), last, rows: vec![row(first, [0.0; 3], 0.0, 0.0), row(last, [0.0; 3], 0.0, 0.0)], flying: vec![f] };
+        let part = |first, last, f| Part { last, rows: vec![row(first, [0.0; 3], 0.0, 0.0), row(last, [0.0; 3], 0.0, 0.0)], flying: vec![f] };
         let raw = join(vec![part(0, 50, flying(40, 50, true)), part(50, 90, flying(50, 60, false))]);
         assert_eq!(raw.flying.len(), 1);
         let f = raw.flying[0];

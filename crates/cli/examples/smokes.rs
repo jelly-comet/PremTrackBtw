@@ -9,8 +9,8 @@ use cs2_analysis::thrown::{Open, Thrown};
 use cs2_cli::smokes::{self, Covering, Fix};
 use cs2_store::Store;
 use cs2_throws::solid::Tree;
-use cs2_throws::world::{Shapes, there};
-use cs2_throws::{flight, smoke};
+use cs2_throws::world::{Shapes, stays, there};
+use cs2_throws::{away, flight, smoke};
 
 /// The map again, with its doors and windows, and for a view.
 struct Trees {
@@ -37,7 +37,7 @@ fn check(map: &str, trees: &mut Option<Trees>, c: &Covering, o: &Open) -> Result
         *trees = Some(Trees {
             map: map.into(),
             fresh: shapes.tree(flight::HALF, |p| there(p) && flight::stops(p)),
-            smoke: shapes.tree(smoke::HALF, |p| there(p) && !p.breaks && p.class != "prop_door_rotating" && smoke::stops(p)),
+            smoke: shapes.tree(smoke::HALF, |p| stays(p) && smoke::stops(p)),
             sight: shapes.tree([0.05; 3], |p| there(p) && p.acts_as.is_empty()),
         });
     }
@@ -61,11 +61,11 @@ fn check(map: &str, trees: &mut Option<Trees>, c: &Covering, o: &Open) -> Result
         // Spread evenly over the circle, from the middle out.
         let (far, way) = (0.25 * ((i as f64 + 0.5) / tries as f64).sqrt(), i as f64 * 2.399_963);
         let l = throw(c.throw.pitch + far * way.sin(), c.throw.yaw + far * way.cos() / c.throw.pitch.to_radians().cos());
-        good += usize::from(dist(l.at, c.throw.landing.at) < 40.0 && hides(l.at));
+        good += usize::from(away(l.at, c.throw.landing.at) < 40.0 && hides(l.at));
     }
     let by = std::array::from_fn(|i| victim[i] - killer[i]);
     Ok(Checked {
-        off: dist(own.at, c.throw.landing.at),
+        off: away(own.at, c.throw.landing.at),
         hides: hides(own.at),
         // Seven ticks from letting go until it is out.
         in_time: tick + 7 + own.ticks as i32 + smoke::FROM <= o.tick,
@@ -97,13 +97,13 @@ fn main() -> Result<()> {
                 let (a, b) = (&t.throw, &t.target);
                 println!("  MISS {}\n       {}", t.text(), t.about());
                 if let Fix::Aim(m) = t.fix {
-                    let (change, off) = (m.left.hypot(m.up), dist(m.landing.at, b.at));
+                    let (change, off) = (m.left.hypot(m.up), away(m.landing.at, b.at));
                     println!("       change {change:.2}, lands {off:.1} from it, loose {:.0}, ticks {} against {}", m.loose, m.landing.ticks, b.ticks);
                 }
                 let fast = |t: &Thrown| t.speed[0].hypot(t.speed[1]);
                 println!(
                     "       feet {:.0} apart, aims {:.1} {:.1} against {:.1} {:.1}, speed {:.0} against {:.0}; {:.0?} against {:.0?}; {}",
-                    dist(a.feet, b.feet),
+                    away(a.feet, b.feet),
                     a.yaw,
                     a.pitch,
                     b.yaw,
@@ -144,8 +144,4 @@ fn main() -> Result<()> {
     println!("with the aim up to a quarter of a degree off, {good} of {tries} land within 40 units and still hide the player");
     println!("{matches} players' matches, {missed} missed, {covers} covers");
     Ok(())
-}
-
-fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
 }

@@ -9,15 +9,14 @@ use std::io::Read;
 use std::ops::Range;
 
 use anyhow::{Context, Result, ensure};
-use cs2_analysis::engagements::spaced;
 use cs2_analysis::thrown::{How, Kind, Thrown};
 use cs2_store::Store;
 use cs2_throws::release::Technique;
-use cs2_throws::search::{MORE, WAYS, Way};
-use cs2_throws::world;
+use cs2_throws::search::{WAYS, Way, way};
+use cs2_throws::{away, world};
 
 use crate::local;
-use crate::smokes::{Known, practice};
+use crate::smokes::{Known, button, place_name, practice, way_name};
 
 /// A map's list, and how it did in the sealed test.
 struct Map {
@@ -66,6 +65,8 @@ const LANDED: f64 = 40.0;
 const AIMED: f64 = 5.0;
 /// In how many rounds players have to have thrown it.
 const ROUNDS: usize = 2;
+/// To leave out none.
+const NO_ROUND: (i64, i32) = (0, 0);
 /// How far from the picked spot throws may land or stand, in units. Flashes go
 /// off in the air, and work from further away.
 const REACH: f64 = 70.0;
@@ -75,9 +76,6 @@ const STAND_REACH: f64 = 120.0;
 const APART: f64 = 110.0;
 /// How many are shown.
 pub const MOST: usize = 30;
-/// How far smoke reaches around where it lands, and fire.
-pub const SMOKE_RADIUS: f64 = 144.0;
-pub const FIRE_RADIUS: f64 = 110.0;
 
 /// The ways of throwing, as the filter groups them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +99,7 @@ pub struct Spot {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LineUp {
     spot: u16,
-    /// Its place in [`WAYS`] and then [`MORE`].
+    /// The number of its [`way`].
     pub way: u8,
     pub pitch: f64,
     pub yaw: f64,
@@ -199,10 +197,6 @@ fn which(kind: Kind) -> usize {
     }
 }
 
-fn way(number: u8) -> Option<Way> {
-    WAYS.iter().chain(&MORE).nth(number.into()).copied()
-}
-
 /// How many units off a way of throwing counts as, for being harder to do the same again.
 fn harder(way: Way) -> f64 {
     let button = if way.strength == 1.0 { 0.0 } else { 6.0 };
@@ -214,6 +208,18 @@ fn harder(way: Way) -> f64 {
         Technique::RunTo(..) => 60.0,
         Technique::RunJump(_) => 70.0,
         Technique::RunJumpTo(..) => 75.0,
+    }
+}
+
+/// The share of real smokes that came to rest within 40 units of where their
+/// place, aim and way alone say, in the sealed test, in percent.
+fn lands(how: Move) -> u32 {
+    match how {
+        Move::Stand => 97,
+        Move::Crouch => 98,
+        Move::Jump => 97,
+        Move::Run => 88,
+        Move::RunJump => 84,
     }
 }
 
@@ -247,7 +253,7 @@ impl LineUps {
         for _ in 0..c.bytes(1)?[0] {
             let length = c.bytes(1)?[0];
             let name = str::from_utf8(c.bytes(length.into())?)?;
-            names.push(if name == "-" { String::new() } else { named(name) });
+            names.push(if name == "-" { String::new() } else { place_name(name) });
         }
         let n = c.word()? as usize;
         let [x, y, z] = [c.column(n, i32::from_le_bytes)?, c.column(n, i32::from_le_bytes)?, c.column(n, i32::from_le_bytes)?];
@@ -325,19 +331,26 @@ impl LineUps {
     fn mark(&mut self, throws: &[(i64, &Thrown)]) {
         for kind in [Kind::Smoke, Kind::Flash, Kind::Fire] {
             let known = Known(throws.iter().filter(|(_, t)| t.kind == kind).copied().collect());
+            let list = self.all(kind);
+            // Along x, to only look at those that land about there.
+            let mut along: Vec<usize> = (0..list.len()).collect();
+            along.sort_unstable_by(|a, b| list[*a].at[0].total_cmp(&list[*b].at[0]));
+            let upto = |x: f64| along.partition_point(|i| list[*i].at[0] < x);
+            let mut marked = Vec::new();
             for (_, t) in &known.0 {
-                if known.rounds(t, (0, 0)) < ROUNDS {
+                if known.rounds(t, NO_ROUND) < ROUNDS {
                     continue;
                 }
-                let near = self.kinds[which(kind)].0.iter().enumerate().filter_map(|(i, u)| Some((i, self.unlike(u, t)?)));
-                let Some((i, _)) = near.min_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
-                let u = &self.kinds[which(kind)].0[i];
-                let mut rounds: Vec<(i64, i32)> = known.0.iter().filter(|(_, t)| self.unlike(u, t).is_some()).map(|(m, t)| (*m, t.round)).collect();
-                rounds.sort_unstable();
-                rounds.dedup();
-                if rounds.len() >= ROUNDS {
-                    self.kinds[which(kind)].0[i].rounds = rounds.len();
+                let near = &along[upto(t.at[0] - LANDED)..upto(t.at[0] + LANDED)];
+                let near = near.iter().filter_map(|i| Some((self.unlike(&list[*i], t)?, *i)));
+                let Some((_, i)) = near.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))) else { continue };
+                let rounds = known.rounds_with(|t| self.unlike(&list[i], t).is_some(), NO_ROUND);
+                if rounds >= ROUNDS {
+                    marked.push((i, rounds));
                 }
+            }
+            for (i, rounds) in marked {
+                self.kinds[which(kind)].0[i].rounds = rounds;
             }
         }
     }
@@ -345,21 +358,25 @@ impl LineUps {
     /// How far a player's throw is from one of the list, if it can pass for it.
     fn unlike(&self, u: &LineUp, t: &Thrown) -> Option<f64> {
         let landed = away(u.at, t.at);
+        if landed >= LANDED {
+            return None;
+        }
+        let how = match t.how {
+            How::Stand => Move::Stand,
+            How::Crouch => Move::Crouch,
+            How::Jump => Move::Jump,
+            How::Run | How::Walk => Move::Run,
+            How::RunJump => Move::RunJump,
+            How::Air => return None,
+        };
         let way = self.way(u);
         let turned = (u.yaw - t.yaw + 180.0).rem_euclid(360.0) - 180.0;
         let aimed = (turned * t.pitch.to_radians().cos()).hypot(u.pitch - t.pitch);
-        if landed >= LANDED || aimed >= AIMED || (way.strength - t.strength).abs() >= 0.1 {
+        if how != self.moves(u) || aimed >= AIMED || (way.strength - t.strength).abs() >= 0.1 {
             return None;
         }
-        let how = match way.technique {
-            Technique::Stand => t.how == How::Stand,
-            Technique::Crouch => t.how == How::Crouch,
-            Technique::Jump => t.how == How::Jump,
-            Technique::Run(_) | Technique::RunTo(..) | Technique::Walk(_) => matches!(t.how, How::Run | How::Walk),
-            Technique::RunJump(_) | Technique::RunJumpTo(..) => t.how == How::RunJump,
-        };
         let stood = away(way.technique.thrower(self.spot(u).feet, 0.0, u.pitch, u.yaw).feet, t.feet);
-        (how && stood < STOOD).then_some(landed + stood + u.loose)
+        (stood < STOOD).then_some(landed + stood + u.loose)
     }
 
     /// The best throws for what is asked, best first, by their place in the kind's list.
@@ -445,20 +462,8 @@ impl LineUps {
 
     /// "Jump throw with both buttons · in a corner · thrown in 4 rounds of your matches".
     pub fn about(&self, t: &LineUp) -> String {
-        let way = self.way(t);
-        let how = match way.technique {
-            Technique::Stand => "Standing throw",
-            Technique::Crouch => "Crouched throw",
-            Technique::Jump => "Jump throw",
-            Technique::Run(0) => "Throw from a short run",
-            Technique::Run(_) | Technique::Walk(_) => "Throw while running",
-            Technique::RunTo(_, side) if side > 0 => "Throw while running left",
-            Technique::RunTo(..) => "Throw while running right",
-            Technique::RunJump(_) | Technique::RunJumpTo(..) => "Running jump throw",
-        };
-        let button = if way.strength == 1.0 { String::new() } else { format!(" with {}", button(way)) };
         let rounds = if t.rounds > 0 { format!(" · thrown in {} rounds of your matches", t.rounds) } else { String::new() };
-        format!("{how}{button} · {}{rounds}", self.holds(t))
+        format!("{} · {}{rounds}", way_name(self.way(t)), self.holds(t))
     }
 
     fn holds(&self, t: &LineUp) -> &'static str {
@@ -508,14 +513,7 @@ impl LineUps {
     pub fn notes(&self, kind: Kind, t: &LineUp) -> Vec<String> {
         let ends = if kind == Kind::Smoke { "lies still" } else { "goes off" };
         let bounces = if t.bounces == 1 { "1 bounce".into() } else { format!("{} bounces", t.bounces) };
-        // From the place, aim and way alone, in the sealed test.
-        let lands = match self.moves(t) {
-            Move::Stand => 97,
-            Move::Crouch => 98,
-            Move::Jump => 97,
-            Move::Run => 88,
-            Move::RunJump => 84,
-        };
+        let lands = lands(self.moves(t));
         let mut notes = vec![
             format!("It {ends} after {:.1} seconds with {bounces}. With the aim a quarter of a degree off, it lands up to {:.0} units away.", self.seconds(t), t.loose),
             format!("Of real smokes thrown this way, {lands}% came to rest within 40 units."),
@@ -543,27 +541,6 @@ impl LineUps {
     pub fn practice(&self, t: &LineUp) -> String {
         practice(self.spot(t).feet, t.pitch, t.yaw)
     }
-}
-
-/// "T Spawn" for the game's `TSpawn`, which [`spaced`] leaves together.
-fn named(place: &str) -> String {
-    let place = spaced(place);
-    match place.strip_prefix("CT").map(|rest| ("CT", rest)).or_else(|| place.split_at_checked(1)) {
-        Some((side, rest)) if rest.starts_with(char::is_uppercase) && rest[1..].starts_with(char::is_lowercase) => format!("{side} {rest}"),
-        _ => place,
-    }
-}
-
-fn button(way: Way) -> &'static str {
-    match way.strength {
-        1.0 => "the left button",
-        0.0 => "the right button",
-        _ => "both buttons",
-    }
-}
-
-fn away(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
 }
 
 #[cfg(test)]
@@ -598,9 +575,19 @@ mod tests {
     }
 
     #[test]
-    fn names_places_as_players_do() {
-        let named = |name| super::named(name);
-        assert_eq!([named("TSpawn"), named("CTSpawn"), named("BDoors"), named("BombsiteA"), named("Catwalk"), named("TopofMid")], ["T Spawn", "CT Spawn", "B Doors", "Bombsite A", "Catwalk", "Top of Mid"]);
+    fn the_numbers_are_those_of_the_sealed_test() {
+        let exam = concat!(env!("CARGO_MANIFEST_DIR"), "/../../research/grenades/page/exam.json");
+        let exam: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(exam).unwrap()).unwrap();
+        let row = |rows: &serde_json::Value, map: &Map| rows.as_array().unwrap().iter().find(|r| format!("de_{}", r[0].as_str().unwrap().to_lowercase()) == map.name).cloned();
+        for m in &MAPS {
+            assert_eq!(row(&exam["landing"], m).unwrap()[1], m.lands, "{}", m.name);
+            let found = row(&exam["discovery"]["smokes"], m).map(|r| (r[1].as_u64().unwrap() as u32, r[2].as_u64().unwrap() as u32));
+            assert_eq!(found, m.found, "{}", m.name);
+        }
+        assert_eq!(exam["discovery"]["pass"], GOAL);
+        for (name, how) in [("stand", Move::Stand), ("crouch", Move::Crouch), ("jump", Move::Jump), ("run", Move::Run), ("runjump", Move::RunJump)] {
+            assert_eq!(exam["recipe"][name][0].as_f64().unwrap().round(), f64::from(lands(how)), "{name}");
+        }
     }
 
     #[test]

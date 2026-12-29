@@ -157,3 +157,29 @@ def holds(F,ix,G):
         j=i if ix is None else ix[i]
         out.append(bool((np.isin(F.way[j],TECH.get(g['k'],()))&(np.linalg.norm(F.hand[j]-g['c'][:3],axis=1)<=64)&(np.linalg.norm(F.end[j]-g['c'][3:],axis=1)<40)).any()))
     return np.array(out,bool)
+
+def choose(F,m,kind,most,weights):
+    """The throws of a found list to show, by their place in it in order, and the score of all: for each landing place those
+    that look most like ones players use (learn.py's `weights` file), each from another standing area."""
+    see=F.sees(m);b=np.array(json.load(open(f'{os.path.dirname(os.path.abspath(__file__))}/{weights}')))
+    score=np.concatenate([feats(F,see,np.arange(i,min(i+10**6,len(F.way))))@b for i in range(0,len(F.way),10**6)])
+    if kind!='flash':   # settles or bursts on ground that players walk on
+        G=F.places[:,:3];ground=cKDTree(G[:,:2])
+        for i in range(0,len(F.way),BLOCK):
+            e=F.end[i:i+BLOCK];nb=ground.query(e[:,:2],k=8,distance_upper_bound=70,workers=8)[1]
+            score[i:i+BLOCK][~(np.abs(e[:,2][:,None]-np.append(G[:,2],1e9)[nb]-8)<32).any(1)]=-1e9
+    # A flash goes off anywhere in the air, so its places are bigger: else there are too many for a page.
+    # Two thirds from a standstill: those are the ones a player can repeat (EXAM.md, from the recipe alone)
+    cells,high=(128,128) if kind=='flash' else (64,64);still=F.group<3
+    k=np.concatenate([best(F,score,n,cells,part=np.where(part&(score>-1e8))[0],high=high) for part,n in((still,most-most//3),(~still,most//3))])
+    return np.unique(k),score
+
+def tool(m,name,rows,*a):
+    """What one of the examples of cs2-throws says about each of these rows."""
+    return subprocess.run([D+'bin/'+name,D+'csgo','de_'+m,*a],input='\n'.join(','.join('%.2f'%v for v in r) for r in rows),capture_output=True,text=True,check=True).stdout.split('\n')[:len(rows)]
+
+def does(m,kind,ends,feet):
+    """What throws that land there do: the views a smoke closes or the places a flash is seen from, and whether it blinds who throws it."""
+    if kind=='smoke': return [c.split()[1:] for c in tool(m,'covers',ends,'8')],[0]*len(ends)
+    if kind=='flash': R=[c.split() for c in tool(m,'covers',np.c_[ends,feet],'8','flash')];return [c[1:] for c in R],[int(c[0]) for c in R]
+    return [[] for _ in ends],[0]*len(ends)

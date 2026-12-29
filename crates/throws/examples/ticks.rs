@@ -61,7 +61,7 @@ fn main() -> Result<()> {
                 let mut s = from;
                 let (mut count, mut first) = (0, None);
                 let (tick, mut then) = ((c[0][i + 1] - c[0][0]) as u32 + 1, met);
-                flight::advance(tree, &around, kind, tick, &mut s, &mut then, |h, b, _| {
+                flight::advance(tree, &around, kind, tick, &mut s, &mut then, |h, b| {
                     count += 1;
                     first = first.or(Some((*h, b.at)));
                 });
@@ -75,7 +75,7 @@ fn main() -> Result<()> {
                     }
                     let mut s = State { at: std::array::from_fn(|k| from.at[k] + f64::from(nudge / 5i32.pow(k as u32) % 5 - 2) / 64.0), ..from };
                     let mut nudged = met;
-                    flight::advance(tree, &around, kind, tick, &mut s, &mut nudged, |_, _, _| {});
+                    flight::advance(tree, &around, kind, tick, &mut s, &mut nudged, |_, _| {});
                     if error(&s) < best {
                         (best, then) = (error(&s), nudged);
                     }

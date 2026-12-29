@@ -57,7 +57,7 @@ const FAR: u8 = u8::MAX;
 /// matter whom the shape lets through; fences, clip brushes and the sky don't
 /// hold it. Doors and other things on the map are up to the caller.
 pub fn stops(part: &Part) -> bool {
-    part.acts_as.is_empty() || part.acts_as.split(',').any(|w| ["solid", "window"].iter().any(|s| w.eq_ignore_ascii_case(s)))
+    part.acts_as_any(&["solid", "window"])
 }
 
 /// Whether a voxel round `middle` has something in it. The tree has to be
@@ -194,7 +194,7 @@ impl Cloud {
         for s in frames.iter().flat_map(|f| &f.sources).filter(|s| s.strength > 0) {
             filler.core.push(index(s.cell.map(usize::from)) as u16);
         }
-        filler.spread(at, &|_| true, fine(REAL_HIDES), fine(REAL_TOUCHES))
+        filler.spread(at, &|_| false, fine(REAL_HIDES), fine(REAL_TOUCHES))
     }
 
     /// How many units³ it takes.
@@ -330,15 +330,15 @@ impl Filler {
             self.core.push(i as u16);
             self.around(at, i, cost, UP, DOWN, f32::INFINITY, &solid);
         }
-        self.spread(at, &|p| !solid(p), fine(HIDES), fine(TOUCHES))
+        self.spread(at, &solid, fine(HIDES), fine(TOUCHES))
     }
 
     /// The cloud round the core.
-    fn spread(&mut self, at: Vec3, open: &impl Fn(Vec3) -> bool, hides: u8, touches: u8) -> Cloud {
+    fn spread(&mut self, at: Vec3, solid: &impl Fn(Vec3) -> bool, hides: u8, touches: u8) -> Cloud {
         self.cost.fill(f32::INFINITY);
         self.heap.clear();
         for i in std::mem::take(&mut self.core) {
-            if self.open(at, i.into(), &|p| !open(p)) {
+            if self.open(at, i.into(), solid) {
                 self.reached(i.into(), 0.0);
             }
         }
@@ -351,7 +351,7 @@ impl Filler {
                 let c = cell(i);
                 bounds = [std::array::from_fn(|k| bounds[0][k].min(c[k])), std::array::from_fn(|k| bounds[1][k].max(c[k]))];
             }
-            self.around(at, i, cost, 1.0, 1.0, most, &|p| !open(p));
+            self.around(at, i, cost, 1.0, 1.0, most, solid);
         }
         Cloud { at, reach, hides, touches, bounds }
     }

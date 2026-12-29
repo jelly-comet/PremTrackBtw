@@ -3,13 +3,13 @@
 use std::io::{Read, Write};
 
 use anyhow::Result;
-use cs2_throws::world::{Shapes, there};
+use cs2_throws::world::{Shapes, stays};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let threads: usize = args[2].parse()?;
     let shapes = Shapes::load(args[0].as_ref(), &args[1])?;
-    let tree = shapes.tree([0.05; 3], |p| there(p) && !p.breaks && p.class != "prop_door_rotating" && p.acts_as.is_empty());
+    let tree = shapes.tree([0.05; 3], |p| stays(p) && p.acts_as.is_empty());
     let mut bytes = Vec::new();
     std::io::stdin().read_to_end(&mut bytes)?;
     let mut out = vec![0u8; bytes.len() / 24];

@@ -7,15 +7,14 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::flight::{self, Around, HALF, Kind, Met, Player, State};
+use crate::smoke::BURNS;
 use crate::solid::Tree;
-use crate::world::{Door, Shapes, there};
+use crate::world::{Door, Shapes, is_door, there};
 use crate::{Vec3, sub};
 
 /// A window stays for the flight that breaks it, even if that comes to it a
 /// little late.
 const LATE: i64 = 2;
-/// How long a fire burns at most, in ticks.
-const BURNS: i64 = 448;
 
 pub fn vector(v: &Value) -> Option<Vec3> {
     let a = v.as_array()?;
@@ -51,7 +50,7 @@ impl<'a> Things<'a> {
         let mut done = Vec::new();
         for (tag, part) in (0u16..).zip(&shapes.parts) {
             let Some(entity) = part.entity else { continue };
-            let door = part.class == "prop_door_rotating";
+            let door = is_door(part);
             if !there(part) {
                 continue;
             }
@@ -126,7 +125,7 @@ impl Fire {
     fn new(fire: &Value) -> Option<Self> {
         let from = fire["start"].as_i64()?;
         let out = fire["events"].as_array().into_iter().flatten().filter(|e| e["name"] != "inferno_startburn").filter_map(|e| e["tick"].as_i64()).min();
-        let to = out.or(fire["end"].as_i64())?.min(from + BURNS);
+        let to = out.or(fire["end"].as_i64())?.min(from + i64::from(BURNS));
         let lit = |f: &Value| {
             let burning = f["burning"].as_array()?.iter().zip(f["positions"].as_array()?);
             Some((f["tick"].as_i64()?, burning.filter(|(b, _)| **b == Value::Bool(true)).filter_map(|(_, p)| vector(p)).collect()))
@@ -237,7 +236,7 @@ pub fn burst(tree: &Tree, around: &Moment, c: &[Vec<f64>], n: usize) -> Option<V
     let (mut met, mut at) = (Met::default(), None);
     for tick in 1..=2 {
         let tick = (c[0][i] - c[0][0]) as u32 + 1 + tick;
-        flight::advance(tree, around, Kind::Fire, tick, &mut s, &mut met, |hit, before, _| {
+        flight::advance(tree, around, Kind::Fire, tick, &mut s, &mut met, |hit, before| {
             if hit.normal[2] >= flight::FIRE_GROUND {
                 at = at.or(Some(before.at));
             }

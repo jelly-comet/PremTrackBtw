@@ -8,10 +8,9 @@ use anyhow::{Context, Result};
 use cs2_analysis::thrown::Kind;
 use cs2_cli::{finder, local};
 use cs2_store::Store;
-use cs2_throws::flight;
-use cs2_throws::search::{self, Field};
-use cs2_throws::spots::Body;
-use cs2_throws::world::{Shapes, there};
+use cs2_throws::away;
+use cs2_throws::search::{self, Ready};
+use cs2_throws::world::Shapes;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -23,20 +22,15 @@ fn main() -> Result<()> {
         let start = Instant::now();
         let list = finder::line_ups(&store, steamid, map)?.context("no list")?;
         println!("{map}: read in {} ms, map changed: {}", start.elapsed().as_millis(), list.changed);
-        // As in `cs2-throws`'s `find`.
-        let shapes = Shapes::load(&csgo, map)?;
-        let stays = |p: &_| there(p) && !p.breaks && p.class != "prop_door_rotating";
-        let fresh = shapes.tree(flight::HALF, |p| there(p) && flight::stops(p));
-        let tree = shapes.tree(flight::HALF, |p| stays(p) && flight::stops(p));
-        let body = Body::new(&shapes, stays);
-        let field = Field { tree: &tree, fresh: &fresh, body: &body };
+        let ready = Ready::new(&Shapes::load(&csgo, map)?);
+        let field = ready.field();
         for (k, kind) in [Kind::Smoke, Kind::Flash, Kind::Fire].into_iter().enumerate() {
             let all = list.all(kind);
             let (mut tried, mut lands, mut near) = (0, 0, 0);
             let mut missed: BTreeMap<u8, u32> = BTreeMap::new();
             for t in all.iter().step_by(every) {
-                let found = search::check(&field, k, t.way, &body.spot(list.spot(t).feet), t.yaw, t.pitch);
-                let off = found.map_or(f64::INFINITY, |f| (0..3).map(|i| (f64::from(f.at[i]) - t.at[i]).powi(2)).sum::<f64>().sqrt());
+                let found = search::check(&field, k, t.way, &field.body.spot(list.spot(t).feet), t.yaw, t.pitch);
+                let off = found.map_or(f64::INFINITY, |f| away(f.at.map(f64::from), t.at));
                 tried += 1;
                 lands += u32::from(off < 2.0);
                 near += u32::from(off < 20.0);

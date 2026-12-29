@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use awpy::Parser;
-use cs2_throws::Vec3;
+use cs2_throws::{Vec3, dot, sub};
 use cs2_throws::flight;
 use cs2_throws::smoke::{self, Cloud, Filler, Frame, Views};
 use cs2_throws::solid::Tree;
@@ -67,15 +67,7 @@ impl Map {
 }
 
 fn clear(tree: &Tree, a: Vec3, b: Vec3) -> bool {
-    tree.sweep(a, minus(b, a), |_| true).is_none()
-}
-
-fn minus(a: Vec3, b: Vec3) -> Vec3 {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    tree.sweep(a, sub(b, a), |_| true).is_none()
 }
 
 fn up(a: Vec3, by: f64) -> Vec3 {
@@ -84,7 +76,7 @@ fn up(a: Vec3, by: f64) -> Vec3 {
 
 /// How close the line from `a` to `b` gets to `p`.
 fn miss(a: Vec3, b: Vec3, p: Vec3) -> f64 {
-    let (way, to) = (minus(b, a), minus(p, a));
+    let (way, to) = (sub(b, a), sub(p, a));
     let along = (dot(way, to) / dot(way, way).max(1e-9)).clamp(0.0, 1.0);
     let d: Vec3 = std::array::from_fn(|i| to[i] - way[i] * along);
     dot(d, d).sqrt()
@@ -265,7 +257,7 @@ impl Player {
 
     /// Whether `p` is well within the screen.
     fn faces(&self, p: Vec3) -> bool {
-        let to = minus(p, self.eye);
+        let to = sub(p, self.eye);
         let yaw = to[1].atan2(to[0]).to_degrees() - self.yaw;
         let pitch = -to[2].atan2(to[0].hypot(to[1])).to_degrees() - self.pitch;
         (yaw + 540.0).rem_euclid(360.0) - 180.0 < 35.0 && (yaw + 540.0).rem_euclid(360.0) - 180.0 > -35.0 && pitch.abs() < 25.0
@@ -444,7 +436,7 @@ fn check(map: &Map, name: &str, dump: &Path, demo: &Path) -> Result<Sums> {
     for (tick, slot) in looked {
         let Some((states, b)) = players.get(&tick).and_then(|s| Some((s, s.get(&slot)?))) else { continue };
         for (viewer, a) in states.iter().filter(|(_, a)| a.side + b.side == 5) {
-            let way = minus(b.eye, a.eye);
+            let way = sub(b.eye, a.eye);
             let far = dot(way, way).sqrt();
             if a.flashed || !(50.0..4000.0).contains(&far) || !a.faces(b.eye) || !clear(&map.sight, a.eye, b.eye) || !clear(&map.sight, a.eye, up(b.eye, -20.0)) {
                 continue;

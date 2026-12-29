@@ -11,7 +11,6 @@ use cs2_cli::briefing::{self, Briefing};
 use cs2_cli::{habits, maps::Radar};
 use cs2_view::data::{self, EventKind, MapEvent, MapStats, Maps as Data, Side, Summary};
 use cs2_view::format::{date, fmt, map_name};
-use gpui_kit::component::tab::TabBar;
 use image::{Rgba, RgbaImage};
 
 use crate::ai::{self, MatchNames, Panel, Text};
@@ -438,17 +437,17 @@ impl Heat {
 
     fn filters(&self, cx: &mut Context<Self>) -> Div {
         let kinds = [("Kills and deaths", None), ("Kills", Some(EventKind::Kill)), ("Deaths", Some(EventKind::Death))];
-        let kinds = segments("kinds", kinds, self.show, |heat: &mut Heat, kind, cx| {
+        let kinds = ui::segments("kinds", kinds, self.show, |heat: &mut Heat, kind, cx| {
             heat.show = kind;
             heat.update(cx);
         }, cx);
         let sides = [("Both sides", None), ("CT", Some(Side::Ct)), ("T", Some(Side::T))];
-        let sides = segments("sides", sides, self.side, |heat: &mut Heat, side, cx| {
+        let sides = ui::segments("sides", sides, self.side, |heat: &mut Heat, side, cx| {
             heat.side = side;
             heat.update(cx);
         }, cx);
         let levels = [("Upper level", false), ("Lower level", true)];
-        let levels = self.level.lower.is_some().then(|| segments("levels", levels, self.lower, |heat: &mut Heat, lower, cx| {
+        let levels = self.level.lower.is_some().then(|| ui::segments("levels", levels, self.lower, |heat: &mut Heat, lower, cx| {
                 heat.lower = lower;
                 heat.update(cx);
             }, cx));
@@ -514,22 +513,6 @@ impl Heat {
                 }
             }))
     }
-}
-
-/// One of the filters: what there is to pick, and which is `picked`.
-pub(super) fn segments<V: 'static, T: Copy + PartialEq + 'static, const N: usize>(
-    id: &'static str,
-    choices: [(&'static str, T); N],
-    picked: T,
-    set: fn(&mut V, T, &mut Context<V>),
-    cx: &mut Context<V>,
-) -> TabBar {
-    TabBar::new(id)
-        .segmented()
-        .small()
-        .selected_index(choices.iter().position(|(_, value)| *value == picked).unwrap_or(0))
-        .children(choices.map(|(name, _)| name))
-        .on_click(cx.listener(move |view, i: &usize, _, cx| set(view, choices[*i].1, cx)))
 }
 
 impl Render for Heat {

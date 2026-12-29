@@ -28,7 +28,7 @@ use gpui_kit::component::{Disableable as _, Icon, IconName, IndexPath};
 use crate::ai::{Panel, Text};
 use crate::assets::Lucide;
 use crate::prelude::*;
-use crate::radar::{self, Level};
+use crate::radar::{self, FIRE_RADIUS, Level, SMOKE_RADIUS};
 use crate::state::{Load, State, Watch, background, toast};
 use crate::chart;
 use crate::ui::{self, Choice, Choices, Picker};
@@ -36,9 +36,6 @@ use crate::ui::{self, Choice, Choices, Picker};
 const T_COLOR: u32 = 0xebb54a;
 const CT_COLOR: u32 = 0x5ea8ed;
 const SPEEDS: [(&str, f64); 5] = [("0.25×", 0.25), ("0.5×", 0.5), ("1×", 1.0), ("2×", 2.0), ("4×", 4.0)];
-/// Radii in game units: a smoke cloud, a fire.
-const SMOKE_RADIUS: f32 = 144.0;
-const FIRE_RADIUS: f32 = 110.0;
 /// How long a shot's tracer and a kill's line stay on screen, in seconds.
 const TRACER_SECONDS: f64 = 0.12;
 const KILL_LINE_SECONDS: f64 = 1.5;

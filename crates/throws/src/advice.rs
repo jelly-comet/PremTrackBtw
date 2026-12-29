@@ -8,7 +8,7 @@ use crate::ground::Ground;
 use crate::release::{DELAY, Technique, Thrower};
 use crate::search::Way;
 use crate::smoke::{FROM, Filler};
-use crate::{Vec3, dot, length, sub};
+use crate::{Vec3, away, dot, length, sub, wrap};
 
 /// The largest change of aim looked for, in degrees.
 pub const TURN: f64 = 4.0;
@@ -45,10 +45,6 @@ fn turned(thrower: &Thrower, left: f64, up: f64) -> Thrower {
     let (sin, cos) = turn.to_radians().sin_cos();
     let [x, y, z] = thrower.speed;
     Thrower { speed: [x * cos - y * sin, x * sin + y * cos, z], pitch: thrower.pitch - up, yaw: thrower.yaw + turn, ..*thrower }
-}
-
-fn away(a: Vec3, b: Vec3) -> f64 {
-    length(sub(a, b))
 }
 
 /// How far off a throw that lands at `at` lands at worst with the aim
@@ -203,12 +199,15 @@ pub fn cover(ground: &Ground, filler: &mut Filler, victim: Vec3, killer: Vec3, b
         let (middle, wide) = if ends.iter().any(|e| e.1 < 200.0) {
             (ends[2].0, 90.0)
         } else {
-            let turn = |a: f64| (a - ends[2].0 + 540.0).rem_euclid(360.0) - 180.0;
-            let turns = || ends.iter().map(|e| turn(e.0));
+            let turns = || ends.iter().map(|e| wrap(e.0 - ends[2].0));
             let (lo, hi) = (turns().fold(0.0, f64::min), turns().fold(0.0, f64::max));
             (ends[2].0 + (lo + hi) / 2.0, (hi - lo) / 2.0 + BESIDE)
         };
         for way in WAYS {
+            // Without a jump is better, and with one button.
+            let jumps = if way.technique == Technique::Stand { 0.0 } else { 6.0 };
+            let both = if way.strength == 1.0 { 0.0 } else { 3.0 };
+            let there = |ticks: u32| AIMING + (DELAY * 64.0).ceil() as i32 + ticks as i32 + FROM;
             let mut pitch = PITCHES.0;
             while pitch <= PITCHES.1 {
                 let apart = COVER_APART / pitch.to_radians().cos().max(0.2);
@@ -216,9 +215,11 @@ pub fn cover(ground: &Ground, filler: &mut Filler, victim: Vec3, killer: Vec3, b
                 for i in -n..=n {
                     let yaw = middle + f64::from(i) * apart;
                     let thrower = way.technique.thrower(b.feet, dip, pitch, yaw);
-                    let Some(landing) = ground.throw(&thrower, way.strength, Kind::Smoke) else { continue };
-                    let there = AIMING + (DELAY * 64.0).ceil() as i32 + landing.ticks as i32 + FROM;
-                    if there > b.before {
+                    // Not on to the end if it comes too late, or can't be the best any more.
+                    let most = best.as_ref().map_or(f64::INFINITY, |b| b.0 + 1e-6);
+                    let worth = |ticks: u32, bounces: u32| there(ticks) <= b.before && f64::from(ticks) / 64.0 * 3.0 + f64::from(bounces) * 2.0 + jumps + both < most;
+                    let Some(landing) = ground.throw_while(&thrower, way.strength, Kind::Smoke, worth) else { continue };
+                    if there(landing.ticks) > b.before {
                         continue;
                     }
                     let Some(t) = along(landing.at) else { continue };
@@ -226,8 +227,8 @@ pub fn cover(ground: &Ground, filler: &mut Filler, victim: Vec3, killer: Vec3, b
                     let cost = 60.0 * (0.6 - t).max(0.0)
                         + 60.0 * (t - 0.85).max(0.0)
                         + f64::from(landing.ticks) / 64.0 * 3.0
-                        + if way.technique == Technique::Stand { 0.0 } else { 6.0 }
-                        + if way.strength == 1.0 { 0.0 } else { 3.0 }
+                        + jumps
+                        + both
                         + f64::from(landing.bounces) * 2.0;
                     if best.as_ref().is_some_and(|b| b.0 <= cost) {
                         continue;
@@ -247,7 +248,7 @@ pub fn cover(ground: &Ground, filler: &mut Filler, victim: Vec3, killer: Vec3, b
                     if best.as_ref().is_some_and(|b| b.0 <= cost) || !landings.into_iter().all(&mut hides) || ground.may_be_shut(&thrower, way.strength, Kind::Smoke) {
                         continue;
                     }
-                    best = Some((cost, Cover { from, way, pitch, yaw: (yaw + 540.0).rem_euclid(360.0) - 180.0, landing, loose, along: t }));
+                    best = Some((cost, Cover { from, way, pitch, yaw: wrap(yaw), landing, loose, along: t }));
                 }
                 pitch += COVER_APART;
             }

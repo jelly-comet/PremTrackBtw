@@ -5,11 +5,12 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::Vec3;
-use crate::flight::{self, FIRE_FUSE, FUSE, GRAVITY, Kind, Landing, State, TICK};
+use crate::{Vec3, away};
+use crate::flight::{self, FIRE_FUSE, FUSE, GRAVITY, Kind, LONGEST, Landing, State, TICK};
 use crate::solid::Tree;
 use crate::release::Technique;
 use crate::spots::{Body, Hold, Spot};
+use crate::world::{Shapes, stays, there};
 
 /// Lets `ticks` go by with nothing in the way.
 fn pass(s: &mut State, ticks: f64) {
@@ -18,41 +19,59 @@ fn pass(s: &mut State, ticks: f64) {
     s.speed[2] -= GRAVITY * t;
 }
 
+/// Goes on in one leap with nothing in the way, not past the tick `until`, or
+/// else by one tick. Says where a bottle would have burst on the ground.
+#[inline]
+fn leap(tree: &Tree, s: &mut State, tick: &mut u32, bounces: &mut u32, until: u32) -> Option<Vec3> {
+    // Within a tick the game moves along straight lines, up to 0.0024
+    // beside the curve.
+    let clear = tree.clear(s.at, s.speed, GRAVITY, 0.01, f64::from((until - *tick).min(32)) * TICK);
+    let n = (clear / TICK).floor();
+    if n >= 1.0 {
+        pass(s, n);
+        *tick += n as u32;
+        return None;
+    }
+    let mut burst = None;
+    flight::step(tree, s, |_| true, |hit, before| {
+        *bounces += 1;
+        if hit.normal[2] >= flight::FIRE_GROUND {
+            burst = burst.or(Some(before.at));
+        }
+    });
+    *tick += 1;
+    burst
+}
+
+/// Below this, a grenade has left the map.
+fn bottom(tree: &Tree) -> f64 {
+    tree.bounds().map_or(f64::INFINITY, |(min, _)| f64::from(min[2]) - 100.0)
+}
+
 /// [`flight::fly`] past everything the tree holds, several times faster.
 pub fn fly(tree: &Tree, kind: Kind, start: State) -> Landing {
+    fly_while(tree, kind, start, |_, _| true)
+}
+
+/// [`fly`], given up in the air once `worth` says no to its ticks and bounces.
+pub fn fly_while(tree: &Tree, kind: Kind, start: State, worth: impl Fn(u32, u32) -> bool) -> Landing {
     let mut s = start;
     let (mut tick, mut bounces) = (0, 0);
     let end = match kind {
-        Kind::Smoke => 64 * 20,
+        Kind::Smoke => LONGEST,
         Kind::Timed => FUSE,
         Kind::Fire => FIRE_FUSE,
     };
-    let bottom = tree.bounds().map_or(f64::INFINITY, |(min, _)| f64::from(min[2]) - 100.0);
+    let bottom = bottom(tree);
     while tick < end {
-        // Within a tick the game moves along straight lines, up to 0.0024
-        // beside the curve.
-        let clear = tree.clear(s.at, s.speed, GRAVITY, 0.01, f64::from((end - tick).min(32)) * TICK);
-        let n = (clear / TICK).floor();
-        if n >= 1.0 {
-            pass(&mut s, n);
-            tick += n as u32;
-        } else {
-            let mut burst = None;
-            flight::step(tree, &mut s, |_| true, |hit, before, _| {
-                bounces += 1;
-                if hit.normal[2] >= flight::FIRE_GROUND {
-                    burst = burst.or(Some(before.at));
-                }
-            });
-            tick += 1;
-            if let Some(at) = burst.filter(|_| kind == Kind::Fire) {
-                return Landing { at, ticks: tick, bounces, settled: true };
-            }
-            if s.speed == [0.0; 3] && kind == Kind::Smoke {
-                return Landing { at: s.at, ticks: tick, bounces, settled: true };
-            }
+        let burst = leap(tree, &mut s, &mut tick, &mut bounces, end);
+        if let Some(at) = burst.filter(|_| kind == Kind::Fire) {
+            return Landing { at, ticks: tick, bounces, settled: true };
         }
-        if s.at[2] < bottom {
+        if s.speed == [0.0; 3] && kind == Kind::Smoke {
+            return Landing { at: s.at, ticks: tick, bounces, settled: true };
+        }
+        if s.at[2] < bottom || !worth(tick, bounces) {
             return Landing { at: s.at, ticks: tick, bounces, settled: false };
         }
     }
@@ -68,25 +87,11 @@ pub fn fly_all(tree: &Tree, start: State) -> [Option<Landing>; 3] {
     let mut s = start;
     let (mut tick, mut bounces) = (0, 0);
     let (mut timed, mut fire) = (None, None);
-    let bottom = tree.bounds().map_or(f64::INFINITY, |(min, _)| f64::from(min[2]) - 100.0);
-    while tick < 64 * 20 {
+    let bottom = bottom(tree);
+    while tick < LONGEST {
         // Not past a moment in which one goes off.
-        let next = [FUSE, FIRE_FUSE, 64 * 20].into_iter().find(|t| *t > tick).unwrap_or(tick + 1);
-        let clear = tree.clear(s.at, s.speed, GRAVITY, 0.01, f64::from((next - tick).min(32)) * TICK);
-        let n = (clear / TICK).floor();
-        let mut burst = None;
-        if n >= 1.0 {
-            pass(&mut s, n);
-            tick += n as u32;
-        } else {
-            flight::step(tree, &mut s, |_| true, |hit, before, _| {
-                bounces += 1;
-                if hit.normal[2] >= flight::FIRE_GROUND {
-                    burst = burst.or(Some(before.at));
-                }
-            });
-            tick += 1;
-        }
+        let next = [FUSE, FIRE_FUSE, LONGEST].into_iter().find(|t| *t > tick).unwrap_or(tick + 1);
+        let burst = leap(tree, &mut s, &mut tick, &mut bounces, next);
         let here = Landing { at: s.at, ticks: tick, bounces, settled: true };
         if fire.is_none() && (burst.is_some() || tick >= FIRE_FUSE) {
             fire = Some(Landing { at: burst.unwrap_or(s.at), ..here });
@@ -145,6 +150,31 @@ pub const MORE: [Way; 13] = [
     Way { technique: Technique::RunJumpTo(40, 45), strength: 0.0 },
     Way { technique: Technique::RunJumpTo(40, -45), strength: 0.0 },
 ];
+
+/// The way with that number: its place in [`WAYS`] and then [`MORE`]. Lists of
+/// throws are kept with these, so none may ever get another one.
+pub fn way(number: u8) -> Option<Way> {
+    WAYS.iter().chain(&MORE).nth(number.into()).copied()
+}
+
+/// What a [`Field`] looks at, made from a map.
+pub struct Ready {
+    tree: Tree,
+    fresh: Tree,
+    body: Body,
+}
+
+impl Ready {
+    pub fn new(shapes: &Shapes) -> Self {
+        let fresh = shapes.tree(flight::HALF, |p| there(p) && flight::stops(p));
+        let tree = shapes.tree(flight::HALF, |p| stays(p) && flight::stops(p));
+        Self { tree, fresh, body: Body::new(shapes, stays) }
+    }
+
+    pub fn field(&self) -> Field<'_> {
+        Field { tree: &self.tree, fresh: &self.fresh, body: &self.body }
+    }
+}
 
 /// A map to search.
 pub struct Field<'a> {
@@ -222,10 +252,6 @@ fn rows() -> Vec<(f64, usize)> {
             (pitch, ((360.0 / APART * pitch.to_radians().cos()).ceil() as usize).max(8))
         })
         .collect()
-}
-
-fn away(a: Vec3, b: Vec3) -> f64 {
-    crate::length(crate::sub(a, b))
 }
 
 /// How good a throw is to have, lower is better: one that forgives, from a
@@ -320,14 +346,14 @@ pub fn find(
 }
 
 /// One given throw, judged as [`find`] judges those it finds. `kind` is its place
-/// in [`KINDS`], `way` that in [`WAYS`] and then [`MORE`]. `None` if there is no such way, it
+/// in [`KINDS`], `number` that of the [`way`]. `None` if there is no such way, it
 /// can't be thrown there or doesn't come to rest.
-pub fn check(field: &Field, kind: usize, way: u8, spot: &Spot, yaw: f64, pitch: f64) -> Option<Found> {
-    let technique = *WAYS.iter().chain(&MORE).nth(usize::from(way))?;
+pub fn check(field: &Field, kind: usize, number: u8, spot: &Spot, yaw: f64, pitch: f64) -> Option<Found> {
+    let technique = way(number)?;
     let l = fly(field.tree, KINDS[kind], field.release(spot, technique, yaw, pitch)?);
     let f = Found {
         spot: 0,
-        way,
+        way: number,
         yaw: yaw as f32,
         pitch: pitch as f32,
         at: l.at.map(|x| x as f32),

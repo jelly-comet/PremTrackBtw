@@ -22,11 +22,7 @@ pub const GROUND: f64 = 0.7;
 /// meets (`m_nInteractsWith`) and by the shape's own exceptions. Doors and
 /// other things on the map are up to the caller.
 pub fn stops(part: &Part) -> bool {
-    let has = |words: &str, word: &str| words.split(',').any(|w| w.eq_ignore_ascii_case(word));
-    if has(&part.excludes, "csgo_thrown_grenade") {
-        return false;
-    }
-    part.acts_as.is_empty() || ["solid", "window", "passbullets", "csgo_grenadeclip"].iter().any(|w| has(&part.acts_as, w))
+    !part.lets_through("csgo_thrown_grenade") && part.acts_as_any(&["solid", "window", "passbullets", "csgo_grenadeclip"])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -142,15 +138,15 @@ impl Met {
 }
 
 /// Moves a grenade by one tick past what the tree holds: see [`advance`].
-pub fn step(tree: &Tree, s: &mut State, wanted: impl Fn(u16) -> bool + Copy, hits: impl FnMut(&Hit, &State, Vec3)) {
+pub fn step(tree: &Tree, s: &mut State, wanted: impl Fn(u16) -> bool + Copy, hits: impl FnMut(&Hit, &State)) {
     advance(tree, &Only(wanted), Kind::Timed, 0, s, &mut Met::default(), hits);
 }
 
 /// Moves a grenade by one tick, which the game does in two halves with at most
 /// one bounce each: after it, a grenade that meets another surface waits there
 /// for the next half. `hits` is told of every bounce: what was hit, where the
-/// grenade was and how fast, and its speed afterwards.
-pub fn advance<A: Around>(tree: &Tree, around: &A, kind: Kind, tick: u32, s: &mut State, met: &mut Met, mut hits: impl FnMut(&Hit, &State, Vec3)) {
+/// grenade was and how fast.
+pub fn advance<A: Around>(tree: &Tree, around: &A, kind: Kind, tick: u32, s: &mut State, met: &mut Met, mut hits: impl FnMut(&Hit, &State)) {
     if !met.player && let Some(p) = around.enemies(tick).iter().find(|p| touches(p, s.at)) {
         met.player = true;
         s.speed = deflect(s.at, s.speed, p);
@@ -177,7 +173,7 @@ pub fn advance<A: Around>(tree: &Tree, around: &A, kind: Kind, tick: u32, s: &mu
         }
         let before = *s;
         s.speed = bounce(s.speed, hit.normal);
-        hits(&hit, &before, s.speed);
+        hits(&hit, &before);
         if s.speed == [0.0; 3] {
             return;
         }
@@ -258,7 +254,7 @@ pub const FIRE_FUSE: u32 = 129;
 /// A molotov bursts on ground less steep than 30 degrees.
 pub const FIRE_GROUND: f64 = 0.866_025_403_784_438_6;
 /// Longest flight looked at, in ticks.
-const LONGEST: u32 = 64 * 20;
+pub(crate) const LONGEST: u32 = 64 * 20;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Landing {
@@ -283,7 +279,7 @@ pub fn fly_among<A: Around>(tree: &Tree, around: &A, kind: Kind, start: State, m
     let mut bounces = 0;
     for tick in 1..=LONGEST {
         let mut burst = None;
-        advance(tree, around, kind, tick, &mut s, &mut met, |hit, before, _| {
+        advance(tree, around, kind, tick, &mut s, &mut met, |hit, before| {
             bounces += 1;
             if hit.normal[2] >= FIRE_GROUND {
                 burst = burst.or(Some(before.at));
@@ -367,7 +363,7 @@ mod tests {
     fn a_pane_breaks_and_slows_what_hits_it() {
         let tree = room(true);
         let (mut s, mut met, mut bounces) = (State { at: [45.0, 0.0, 500.0], speed: [640.0, 0.0, 2.5] }, Met::default(), 0);
-        advance(&tree, &(), Kind::Smoke, 1, &mut s, &mut met, |_, _, _| bounces += 1);
+        advance(&tree, &(), Kind::Smoke, 1, &mut s, &mut met, |_, _| bounces += 1);
         // 3 units to the pane, where it waits for the second half: 2 more at 0.4.
         assert_eq!(bounces, 0);
         assert!((s.speed[0] - 256.0).abs() < 1e-9, "{s:?}");
@@ -384,7 +380,7 @@ mod tests {
         let tree = room(false);
         let mut s = State { at: [97.0, 0.0, 2.5], speed: [900.0, 0.0, -900.0] };
         let mut hit = Vec::new();
-        step(&tree, &mut s, |_| true, |h, _, _| hit.push(h.tag));
+        step(&tree, &mut s, |_| true, |h, _| hit.push(h.tag));
         assert_eq!(hit, [FLOOR, WALL]);
         // Off a wall into another one. Early in what is left of its way that is
         // mirrored, but not its speed, so the second half takes it there again.
@@ -396,7 +392,7 @@ mod tests {
         for (from, to) in [(97.4, 97.77), (96.0, 96.96)] {
             let mut s = State { at: [97.5, from, 500.0], speed: [1280.0, 640.0, 0.0] };
             let mut hit = Vec::new();
-            step(&tree, &mut s, |_| true, |h, _, _| hit.push(h.tag));
+            step(&tree, &mut s, |_| true, |h, _| hit.push(h.tag));
             assert_eq!(hit, [WALL, PANE]);
             assert!((s.at[1] - to).abs() < 0.02, "{s:?}");
         }
@@ -412,11 +408,11 @@ mod tests {
         let tree = room(false);
         let scene = Scene { enemies: vec![player], ..Scene::default() };
         let (mut s, mut met, mut bounces) = (State { at: [-18.0, 0.0, 36.0], speed: [500.0, 0.0, 0.0] }, Met::default(), 0);
-        advance(&tree, &scene, Kind::Timed, 1, &mut s, &mut met, |_, _, _| bounces += 1);
+        advance(&tree, &scene, Kind::Timed, 1, &mut s, &mut met, |_, _| bounces += 1);
         assert!(near(s.speed, [-150.0, 0.0, -5.0], 1e-9), "{s:?}");
         assert_eq!(bounces, 0);
         s = State { at: [-18.0, 0.0, 36.0], speed: [500.0, 0.0, 0.0] };
-        advance(&tree, &scene, Kind::Timed, 2, &mut s, &mut met, |_, _, _| {});
+        advance(&tree, &scene, Kind::Timed, 2, &mut s, &mut met, |_, _| {});
         assert_eq!(s.speed[0], 500.0);
     }
 

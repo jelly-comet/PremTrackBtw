@@ -11,7 +11,7 @@ use awpy::nav::Nav;
 use crate::Vec3;
 use crate::solid::Tree;
 use crate::vpk::Vpk;
-use crate::world::{Part, Shapes};
+use crate::world::{self, Part, Shapes};
 
 /// Half the size of the box a standing player collides as.
 pub const BODY: Vec3 = [16.0, 16.0, 36.0];
@@ -52,18 +52,24 @@ pub struct Spot {
 
 /// Whether a surface stops players.
 pub fn stops(part: &Part) -> bool {
-    let has = |words: &str, word: &str| words.split(',').any(|w| w.eq_ignore_ascii_case(word));
-    if has(&part.excludes, "player") {
-        return false;
-    }
-    part.acts_as.is_empty() || ["solid", "window", "passbullets", "playerclip"].iter().any(|w| has(&part.acts_as, w))
+    !part.lets_through("player") && part.acts_as_any(&["solid", "window", "passbullets", "playerclip"])
 }
 
 /// The map's walkable areas, from the player's own copy of the game.
 pub fn nav(csgo: &Path, map: &str) -> Result<Nav> {
-    let file = Vpk::open(&csgo.join(format!("maps/{map}.vpk")))?.read(&format!("maps/{map}.nav"))?;
+    let file = Vpk::open(&world::file(csgo, map))?.read(&format!("maps/{map}.nav"))?;
     Nav::from_bytes(&file).with_context(|| format!("reading {map}'s walkable areas"))
 }
+
+/// How far below a player's feet the ground is, going by a tree for boxes
+/// `half` as high as this.
+pub(crate) fn dip(tree: &Tree, half: f64, feet: Vec3) -> f64 {
+    let from = [feet[0], feet[1], feet[2] + 4.0];
+    tree.sweep(from, [0.0, 0.0, -40.0], |_| true).map_or(36.0, |hit| 40.0 * hit.at + half - 4.0)
+}
+
+/// Half the size of the box that looks for the ground under the feet's middle.
+const THIN: f64 = 0.5;
 
 /// A player's body among the map's shapes.
 pub struct Body {
@@ -75,7 +81,7 @@ pub struct Body {
 impl Body {
     pub fn new(shapes: &Shapes, there: impl Fn(&Part) -> bool) -> Self {
         let tree = |half| shapes.tree(half, |p| there(p) && stops(p));
-        Self { tree: tree(BODY), thin: tree([0.5; 3]) }
+        Self { tree: tree(BODY), thin: tree([THIN; 3]) }
     }
 
     /// The feet of a player who is let down at `at`, from a step higher.
@@ -87,8 +93,7 @@ impl Body {
     }
 
     fn dip(&self, at: Vec3) -> f64 {
-        let from = [at[0], at[1], at[2] + 4.0];
-        self.thin.sweep(from, [0.0, 0.0, -40.0], |_| true).map_or(36.0, |hit| 40.0 * hit.at + 0.5 - 4.0)
+        dip(&self.thin, THIN, at)
     }
 
     /// What a place somebody stood at has to find it again by.

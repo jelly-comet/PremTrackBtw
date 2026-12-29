@@ -59,7 +59,6 @@ pub struct Hit {
     pub normal: Vec3,
     /// What was hit: the tag the solid was added with.
     pub tag: u16,
-    pub solid: u32,
     /// Whether it breaks instead of stopping what hits it.
     pub breaks: bool,
 }
@@ -162,6 +161,9 @@ impl Builder {
     }
 }
 
+/// Fewer solids than this aren't worth a thread.
+const ALONE: usize = 1 << 15;
+
 /// Puts the solids of `order`, which starts at `offset`, into nodes.
 fn split(bounds: &[Bounds], order: &mut [u32], offset: usize, nodes: &mut Vec<Node>) {
     const BINS: usize = 16;
@@ -186,16 +188,20 @@ fn split(bounds: &[Bounds], order: &mut [u32], offset: usize, nodes: &mut Vec<No
             b.0.add(&bounds[*i as usize]);
             b.1 += 1;
         }
+        // The size and number of all up to a bin, from the one end and the other.
+        let upto = |bins: &mut dyn Iterator<Item = &(Bounds, u32)>| {
+            let (mut b, mut n) = (Bounds::NONE, 0);
+            let mut out = [(0.0, 0); BINS];
+            for ((x, k), out) in bins.zip(&mut out) {
+                b.add(x);
+                n += k;
+                *out = (b.area(), n);
+            }
+            out
+        };
+        let (left, right) = (upto(&mut bins.iter()), upto(&mut bins.iter().rev()));
         for cut in 1..BINS {
-            let side = |bins: &[(Bounds, u32)]| {
-                let (mut b, mut n) = (Bounds::NONE, 0);
-                for (x, k) in bins {
-                    b.add(x);
-                    n += k;
-                }
-                (b.area(), n)
-            };
-            let ((a, n), (b, m)) = (side(&bins[..cut]), side(&bins[cut..]));
+            let ((a, n), (b, m)) = (left[cut - 1], right[BINS - 1 - cut]);
             let cost = a * n as f32 + b * m as f32 + all.area() * 1.0;
             if n > 0 && m > 0 && cost < best.0 {
                 best = (cost, axis + 1, lo + (hi - lo) * cut as f32 / BINS as f32);
@@ -219,9 +225,25 @@ fn split(bounds: &[Bounds], order: &mut [u32], offset: usize, nodes: &mut Vec<No
         middle = order.len() / 2;
     }
     let (left, right) = order.split_at_mut(middle);
-    split(bounds, left, offset, nodes);
-    let second = nodes.len() as u32;
-    split(bounds, right, offset + middle, nodes);
+    let second;
+    if left.len().min(right.len()) < ALONE {
+        split(bounds, left, offset, nodes);
+        second = nodes.len() as u32;
+        split(bounds, right, offset + middle, nodes);
+    } else {
+        // Both at once, and then the nodes of the second behind the first's.
+        let others = std::thread::scope(|scope| {
+            let right = scope.spawn(move || {
+                let mut nodes = Vec::new();
+                split(bounds, right, offset + middle, &mut nodes);
+                nodes
+            });
+            split(bounds, left, offset, nodes);
+            right.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        second = nodes.len() as u32;
+        nodes.extend(others.into_iter().map(|n| if n.count == 0 { Node { first: n.first + second, ..n } } else { n }));
+    }
     nodes[at].first = second;
     nodes[at].count = 0;
 }
@@ -272,7 +294,7 @@ impl Tree {
                         if let Some((t, normal)) = self.meet(solid, from, by)
                             && hit.is_none_or(|h| t < h.at)
                         {
-                            hit = Some(Hit { at: t, normal, tag: solid.tag, solid: i, breaks: false });
+                            hit = Some(Hit { at: t, normal, tag: solid.tag, breaks: false });
                             limit = t as f32 + 1e-6;
                         }
                     }

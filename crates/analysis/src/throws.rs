@@ -12,11 +12,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
-use awpy::{Context, Entity, FieldValue, GameEvent, Parser, Serializer, WORLD_HALF};
+use awpy::{Context, Entity, FieldValue, GameEvent, Parser, Serializer};
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Serialize, Serializer as Output};
 
-use crate::engagements::{CONTROLLER, PAWN, event_value};
+use crate::engagements::{CONTROLLER, ORIGIN, Origin, PAWN, event_value};
+use crate::grenades::{self, CONTROLLERS, STEAMID, THROWERS};
 use crate::inputs::{self, Seat};
 
 /// How long before and after a grenade appears its thrower is kept, in ticks.
@@ -54,7 +55,6 @@ const WORLD: [&str; 12] = [
     "FuncShatterglass",
 ];
 
-const ORIGIN: &str = "CBodyComponent.m_skeletonInstance.m_vecOrigin";
 const ROTATION: &str = "CBodyComponent.m_skeletonInstance.m_angRotation";
 const PARENT_MODEL: &str = "CBodyComponent.m_skeletonInstance.m_modelState.m_hModel";
 const SCALE: &str = "CBodyComponent.m_skeletonInstance.m_flScale";
@@ -597,43 +597,18 @@ impl Keys {
     }
 }
 
-/// Where a class's position is.
-struct Place([Option<u64>; 6]);
-
-impl Place {
-    fn resolve(fields: Option<&Serializer>) -> Place {
-        let names = ["m_cellX", "m_cellY", "m_cellZ", "m_vecX", "m_vecY", "m_vecZ"];
-        Place(names.map(|name| fields?.resolve_field_key(&format!("{ORIGIN}.{name}"))))
-    }
-
-    fn of(&self, e: &Entity) -> Option<[f64; 3]> {
-        exact(e, &self.0)
-    }
-}
-
-/// Where `e` is, by the keys of the fields that [`crate::engagements::Origin::fields`] names.
-pub(crate) fn exact(e: &Entity, keys: &[Option<u64>; 6]) -> Option<[f64; 3]> {
-    e.field_value(keys[3])?;
-    Some([0, 1, 2].map(|i| world(e.get_i64(keys[i]), e.get_f32(keys[i + 3]))))
-}
-
-/// A coordinate from its cell and the place in it, without the rounding of an `f32`.
-fn world(cell: i64, offset: f32) -> f64 {
-    cell as f64 * f64::from(awpy::CELL_SIZE) - f64::from(WORLD_HALF) + f64::from(offset)
-}
-
 /// What a class of entities is to this reader, and where its fields are.
 enum Role {
-    Projectile { kind: &'static str, place: Place, flight: Keys, thrower: [Option<u64>; 2], incendiary: Option<u64> },
-    Fire { place: Place, owner: Option<u64>, flames: Box<[[Option<u64>; 3]; FLAMES]>, count: Option<u64> },
+    Projectile { kind: &'static str, place: Origin, flight: Keys, thrower: [Option<u64>; 2], incendiary: Option<u64> },
+    Fire { place: Origin, owner: Option<u64>, flames: Box<[[Option<u64>; 3]; FLAMES]>, count: Option<u64> },
     Pawn(PawnKeys),
-    Chicken(Place),
-    Thing { place: Place, keys: Vec<(Option<u64>, &'static str)> },
+    Chicken(Origin),
+    Thing { place: Origin, keys: Vec<(Option<u64>, &'static str)> },
     Other,
 }
 
 struct PawnKeys {
-    place: Place,
+    place: Origin,
     state: Keys,
     team: Option<u64>,
     life: Option<u64>,
@@ -645,12 +620,10 @@ struct PawnKeys {
 }
 
 impl PawnKeys {
-    /// The slot of the player with this pawn, and their account.
+    /// The slot of the player with this pawn, and their account, or the slot again for a bot.
     fn owner(&self, ctx: &Context, pawn: &Entity) -> Option<(i32, u64)> {
-        let controller = self.controllers.iter().find_map(|k| ctx.entities().get_by_handle(pawn.get_handle(*k)?))?;
-        let slot = controller.index - 1;
-        // A bot has no account.
-        Some((slot, controller.get_u64(self.steamid).filter(|id| *id != 0).unwrap_or(slot as u64)))
+        let (slot, account) = grenades::owner(ctx, pawn, &self.controllers, self.steamid)?;
+        Some((slot, account.unwrap_or(slot as u64)))
     }
 
     fn side(&self, pawn: &Entity) -> Option<&'static str> {
@@ -666,9 +639,9 @@ impl Role {
     fn resolve(ctx: &Context, class: &str) -> Role {
         let fields = ctx.serializers().get(class);
         let key = |name: &str| fields.and_then(|f| f.resolve_field_key(name));
-        let place = Place::resolve(fields);
+        let place = fields.map(Origin::resolve).unwrap_or_default();
         if let Some((_, kind)) = PROJECTILES.iter().find(|(name, _)| *name == class) {
-            let thrower = [key("m_hThrower"), key("m_hOwnerEntity")];
+            let thrower = THROWERS.map(key);
             return Role::Projectile { kind, place, flight: Keys::resolve(fields, &FLIGHT), thrower, incendiary: key("m_bIsIncGrenade") };
         }
         match class {
@@ -685,8 +658,8 @@ impl Role {
                 health: key("m_iHealth"),
                 duck: key("m_pMovementServices.m_flDuckAmount"),
                 weapon: key("m_pWeaponServices.m_hActiveWeapon"),
-                controllers: [key("m_hController"), key("m_hOriginalController")],
-                steamid: ctx.serializers().get(CONTROLLER).and_then(|f| f.resolve_field_key("m_steamID")),
+                controllers: CONTROLLERS.map(key),
+                steamid: ctx.serializers().get(CONTROLLER).and_then(|f| f.resolve_field_key(STEAMID)),
             }),
             _ if WORLD.iter().any(|part| class.contains(part)) => Role::Thing { place, keys: THING.iter().map(|(field, name)| (key(field), *name)).collect() },
             _ => Role::Other,
@@ -712,6 +685,7 @@ struct Names {
 }
 
 /// Reads the demo tick by tick.
+#[derive(Default)]
 struct Watch {
     roles: HashMap<i32, Role>,
     weapons: HashMap<i32, Keys>,
@@ -740,31 +714,14 @@ struct Columns {
     players: Arc<[&'static str]>,
 }
 
-impl Default for Watch {
+impl Default for Columns {
     fn default() -> Self {
         let place = ["tick", "x", "y", "z"];
         let of = |columns: &[Column]| columns.iter().flat_map(|c| c.1).copied().collect::<Vec<_>>();
-        let columns = Columns {
+        Columns {
             path: [&place[..], &of(&FLIGHT)].concat().into(),
             state: [&place[..], &of(&THROWER), &["weapon"], &of(&WEAPON)].concat().into(),
             players: PLAYERS.into(),
-        };
-        Watch {
-            roles: HashMap::new(),
-            weapons: HashMap::new(),
-            columns,
-            first: None,
-            last: 0,
-            players: Vec::new(),
-            history: HashMap::new(),
-            throws: Vec::new(),
-            fires: Vec::new(),
-            things: Vec::new(),
-            flying: HashMap::new(),
-            burning: HashMap::new(),
-            standing: HashMap::new(),
-            names: HashMap::new(),
-            voxels: Vec::new(),
         }
     }
 }
@@ -789,7 +746,7 @@ impl Watch {
         for (_, e) in ctx.entities().iter().filter(|(_, e)| e.active) {
             match &self.roles[&e.class_id] {
                 Role::Pawn(_) => living.extend(self.pawn(ctx, e, tick)),
-                Role::Chicken(place) => chickens.extend(place.of(e).map(|at| (e.index, at))),
+                Role::Chicken(place) => chickens.extend(place.exact(e).map(|at| (e.index, at))),
                 _ => {}
             }
         }
@@ -812,7 +769,7 @@ impl Watch {
             return None;
         }
         let side = Some(keys.side(e)?);
-        let at = keys.place.of(e)?;
+        let at = keys.place.exact(e)?;
         let (slot, id) = keys.owner(ctx, e)?;
         let player = self.players.iter().position(|p| *p == id).unwrap_or_else(|| {
             self.players.push(id);
@@ -863,13 +820,13 @@ impl Watch {
 
     fn projectile(&mut self, ctx: &Context, e: &Entity, tick: i32, changed: bool, living: &[Living], chickens: &[(i32, [f64; 3])]) {
         let Role::Projectile { kind, place, flight, thrower, incendiary } = &self.roles[&e.class_id] else { return };
-        let Some(at) = place.of(e) else { return };
+        let Some(at) = place.exact(e) else { return };
         let mut row = starting(tick, at);
         flight.read(Some(e), &mut row);
 
         let known = self.flying.get(&(e.index, e.serial)).copied();
         let i = known.unwrap_or_else(|| {
-            let pawn = thrower.iter().filter_map(|k| ctx.entities().get_by_handle(e.get_handle(*k)?)).find(|p| p.class_name.as_ref() == PAWN);
+            let pawn = grenades::thrower(ctx, e, thrower);
             let who = pawn.and_then(|p| living.iter().find(|l| l.entity == p.index));
             let dead = || dead(ctx, &self.roles, &self.players, pawn?);
             let (slot, player, side) = who.map(|l| (l.slot, l.player, l.side)).or_else(dead).map_or((None, None, None), |w| (Some(w.0), w.1, w.2));
@@ -960,7 +917,7 @@ impl Watch {
 
     fn fire(&mut self, ctx: &Context, e: &Entity, tick: i32, changed: bool) {
         let Role::Fire { place, owner, flames, count } = &self.roles[&e.class_id] else { return };
-        let Some(at) = place.of(e) else { return };
+        let Some(at) = place.exact(e) else { return };
         let known = self.burning.get(&(e.index, e.serial)).copied();
         let flames_now = || {
             let count = usize::try_from(e.get_i64(*count)).unwrap_or(0).min(FLAMES);
@@ -1024,7 +981,7 @@ impl Watch {
             let Some(e) = e else { continue };
             let Some(Role::Thing { place, keys }) = self.roles.get(&e.class_id) else { continue };
             let mut state: BTreeMap<&'static str, Value> = keys.iter().map(|(key, name)| (*name, Value::of(e.field_value(*key)))).collect();
-            state.insert("at", place.of(e).map_or(Value::Missing, |at| Value::Numbers(at.map(|v| v as f32).to_vec())));
+            state.insert("at", place.exact(e).map_or(Value::Missing, |at| Value::Numbers(at.map(|v| v as f32).to_vec())));
             state.retain(|_, v| *v != Value::Missing);
             match self.standing.get(&index) {
                 Some(&i) => {
@@ -1226,14 +1183,6 @@ mod tests {
         assert_eq!(table.get(1, "x"), Some(&Value::Place(0.5)));
         let empty = Table { columns, rows: Vec::new() };
         assert_eq!(serde_json::to_string(&empty).unwrap(), r#"{"tick":[],"x":[],"duck":[]}"#);
-    }
-
-    #[test]
-    fn a_coordinate_keeps_what_an_f32_would_lose() {
-        // Cell 38 starts at 3072, where neighbouring f32 are 1/4096 apart.
-        let offset = 1.0 + f32::EPSILON;
-        assert_eq!(world(38, offset), 3073.0 + f64::from(f32::EPSILON));
-        assert_eq!(world(32, 0.0), 0.0);
     }
 
     #[test]

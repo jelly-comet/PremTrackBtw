@@ -12,26 +12,23 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
 use cs2_throws::Vec3;
-use cs2_throws::flight::{self, Kind};
-use cs2_throws::search::{self, Field, Found, MORE, WAYS, Way};
-use cs2_throws::spots::{self, Body, Hold};
-use cs2_throws::world::{Shapes, there};
+use cs2_throws::flight::Kind;
+use cs2_throws::search::{self, Found, Ready, WAYS, Way};
+use cs2_throws::spots::{self, Hold};
+use cs2_throws::world::Shapes;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [csgo, map, threads, out, which @ ..] = &args[..] else { bail!("find CSGO_FOLDER MAP THREADS OUT [WAY,WAY...]") };
-    let known: Vec<Way> = WAYS.into_iter().chain(MORE).collect();
     let which: Vec<u8> = match which.first() {
         Some(list) => list.split(',').map(str::parse).collect::<Result<_, _>>()?,
         None => (0..WAYS.len() as u8).collect(),
     };
-    let ways: Vec<Way> = which.iter().map(|w| known.get(usize::from(*w)).copied().context("no such way")).collect::<Result<_>>()?;
+    let ways: Vec<Way> = which.iter().map(|w| search::way(*w).context("no such way")).collect::<Result<_>>()?;
     let start = std::time::Instant::now();
-    let shapes = Shapes::load(csgo.as_ref(), map)?;
-    let fresh = shapes.tree(flight::HALF, |p| there(p) && flight::stops(p));
-    let tree = shapes.tree(flight::HALF, |p| there(p) && !p.breaks && p.class != "prop_door_rotating" && flight::stops(p));
-    let body = Body::new(&shapes, |p| there(p) && !p.breaks && p.class != "prop_door_rotating");
-    let all = spots::find(&spots::nav(csgo.as_ref(), map)?, &body);
+    let ready = Ready::new(&Shapes::load(csgo.as_ref(), map)?);
+    let field = ready.field();
+    let all = spots::find(&spots::nav(csgo.as_ref(), map)?, field.body);
     let spots = spots::thin(&all, 28.0);
     println!("{map}: {} places to stand, {} looked at, {:?}", all.len(), spots.len(), start.elapsed());
 
@@ -89,7 +86,7 @@ fn main() -> Result<()> {
         file.0.write_all(&bytes).expect("writing what was found");
         file.1 += list.len();
     };
-    search::find(&Field { tree: &tree, fresh: &fresh, body: &body }, &spots, &ways, wanted, threads.parse()?, found, told);
+    search::find(&field, &spots, &ways, wanted, threads.parse()?, found, told);
     for (kind, file) in ["smokes", "flashes", "fires"].iter().zip(files) {
         println!("{} {kind}", file.into_inner().unwrap().1);
     }

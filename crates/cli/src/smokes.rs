@@ -23,7 +23,8 @@ use cs2_throws::flight;
 use cs2_throws::ground::Ground;
 use cs2_throws::release::{Technique, Thrower};
 use cs2_throws::search::Way;
-use cs2_throws::smoke::Filler;
+use cs2_throws::smoke::{BURNS, Filler};
+use cs2_throws::{away, world, wrap};
 
 use crate::local;
 
@@ -41,8 +42,6 @@ const AGREES: f64 = 20.0;
 const SAME_MAP: f64 = 0.8;
 /// A smoke that ends this close to where a fire burns may have landed in it.
 const IN_FIRE: f64 = 200.0;
-/// How long a fire burns, in ticks.
-const BURNS: i32 = 448;
 /// A mended throw flies about as long as the line-up: else it gets there by
 /// another way than was meant. In ticks, or as a share if that is more.
 const LONGER: (f64, f64) = (24.0, 0.2);
@@ -72,7 +71,6 @@ pub enum Fix {
 /// A smoke that missed a line-up.
 #[derive(Debug, Clone)]
 pub struct Missed {
-    pub round: i32,
     /// What the game's clock showed when it left the hand.
     pub clock: Option<Clock>,
     /// Seconds into the round.
@@ -80,9 +78,6 @@ pub struct Missed {
     /// Where the line-up lands, and where it is thrown from.
     pub place: Option<String>,
     pub from: Option<String>,
-    pub how: How,
-    /// How far off it landed, in units.
-    pub off: f64,
     pub fix: Fix,
     /// In how many rounds of the player's matches the line-up was thrown.
     pub rounds: usize,
@@ -121,6 +116,26 @@ pub struct Smokes {
     pub why_not: Option<&'static str>,
 }
 
+/// One of them, whatever it is about.
+#[derive(Debug, Clone)]
+pub struct Tip {
+    pub text: String,
+    pub about: String,
+    pub round: i32,
+    /// Seconds into the round.
+    pub seconds: f32,
+    /// The console commands to try it in a practice match.
+    pub practice: Option<String>,
+}
+
+impl Smokes {
+    pub fn tips(&self) -> Vec<Tip> {
+        let missed = self.missed.iter().map(|m| Tip { text: m.text(), about: m.about(), round: m.throw.round, seconds: m.seconds, practice: m.practice.clone() });
+        let covers = self.covers.iter().map(|c| Tip { text: c.text(), about: c.about(), round: c.round, seconds: c.seconds, practice: Some(c.practice.clone()) });
+        missed.chain(covers).collect()
+    }
+}
+
 /// The last map used, by name and when the game's file was changed. A big one
 /// is more than a gigabyte, so it is let go of again after a while.
 struct Kept {
@@ -135,7 +150,7 @@ const KEPT_FOR: Duration = Duration::from_secs(60);
 
 /// A map from the game's folder, read the first time.
 pub fn ground(csgo: &Path, map: &str) -> Result<Arc<Ground>> {
-    let changed = csgo.join(format!("maps/{map}.vpk")).metadata()?.modified()?;
+    let changed = world::file(csgo, map).metadata()?.modified()?;
     // Whoever needs the same map meanwhile waits for it.
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(k) = kept.as_mut().filter(|k| k.map == map && k.changed == changed) {
@@ -161,10 +176,6 @@ pub fn ground(csgo: &Path, map: &str) -> Result<Arc<Ground>> {
     Ok(ground)
 }
 
-fn away(a: [f64; 3], b: [f64; 3]) -> f64 {
-    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
-}
-
 /// Thrown the same way from about the same place.
 fn alike(a: &Thrown, b: &Thrown) -> bool {
     a.how == b.how && (a.strength - b.strength).abs() < 0.1 && away(a.feet, b.feet) < SAME
@@ -181,8 +192,12 @@ pub struct Known<'a>(pub Vec<(i64, &'a Thrown)>);
 impl<'a> Known<'a> {
     /// In how many rounds the line-up of `like` was thrown, leaving out one round.
     pub fn rounds(&self, like: &Thrown, without: (i64, i32)) -> usize {
-        let same = self.0.iter().filter(|(_, t)| same(t, like));
-        let mut rounds: Vec<(i64, i32)> = same.map(|(m, t)| (*m, t.round)).filter(|r| *r != without).collect();
+        self.rounds_with(|t| same(t, like), without)
+    }
+
+    /// In how many rounds somebody threw something `like` that, leaving out one round.
+    pub(crate) fn rounds_with(&self, like: impl Fn(&Thrown) -> bool, without: (i64, i32)) -> usize {
+        let mut rounds: Vec<(i64, i32)> = self.0.iter().filter(|(_, t)| like(t)).map(|(m, t)| (*m, t.round)).filter(|r| *r != without).collect();
         rounds.sort_unstable();
         rounds.dedup();
         rounds.len()
@@ -240,12 +255,22 @@ fn risen() -> f64 {
 /// The console commands to stand somewhere and look somewhere, for a practice match.
 pub(crate) fn practice(feet: [f64; 3], pitch: f64, yaw: f64) -> String {
     let [x, y, z] = feet;
-    let yaw = (yaw + 540.0).rem_euclid(360.0) - 180.0;
+    let yaw = wrap(yaw);
     format!("setpos_exact {x:.2} {y:.2} {z:.2}; setang_exact {pitch:.2} {yaw:.2} 0")
 }
 
+/// The map's name for a place as players write it: "T Spawn" for the game's
+/// `TSpawn`, which [`spaced`] leaves together.
+pub(crate) fn place_name(place: &str) -> String {
+    let place = spaced(place);
+    match place.strip_prefix("CT").map(|rest| ("CT", rest)).or_else(|| place.split_at_checked(1)) {
+        Some((side, rest)) if rest.starts_with(char::is_uppercase) && rest[1..].starts_with(char::is_lowercase) => format!("{side} {rest}"),
+        _ => place,
+    }
+}
+
 fn named(ground: &Ground, at: [f64; 3]) -> Option<String> {
-    ground.callout(at).map(spaced)
+    ground.callout(at).map(place_name)
 }
 
 /// What `steamid` could have done better with their smokes in a match. Takes a
@@ -265,7 +290,7 @@ pub fn smokes_among(store: &Store, steamid: u64, player: u64, match_id: i64) -> 
     if !throws.thrown.iter().any(|t| t.kind == Kind::Smoke) {
         return nothing("No smoke tips: this match's demo doesn't say how its smokes were thrown.");
     }
-    let Some(csgo) = local::cs2_game_dir().filter(|dir| dir.join(format!("maps/{}.vpk", this.map)).is_file()) else {
+    let Some(csgo) = local::cs2_game_dir().filter(|dir| world::file(dir, &this.map).is_file()) else {
         return nothing("Smoke tips need CS2 on this computer, for the walls of its maps.");
     };
     let ground = ground(&csgo, &this.map)?;
@@ -273,26 +298,25 @@ pub fn smokes_among(store: &Store, steamid: u64, player: u64, match_id: i64) -> 
     for m in mine.iter().filter(|m| m.map == this.map && m.match_id != match_id) {
         others.extend(store.throws(m.match_id)?.map(|t| (m.match_id, t)));
     }
-    let mut smokes = work_out(&ground, player, match_id, &throws, &timeline, this.tickrate, &others);
-    if smokes.why_not.is_none() {
-        smokes.covers = covers(&ground, player, &throws, &timeline, this.tickrate);
-    }
-    Ok(smokes)
+    let Some(missed) = missed(&ground, player, match_id, &throws, &timeline, this.tickrate, &others) else {
+        return nothing("No smoke tips: the map has changed since this match.");
+    };
+    Ok(Smokes { missed, covers: covers(&ground, player, &throws, &timeline, this.tickrate), why_not: None })
 }
 
-/// The smokes that missed. `others` are the player's other matches on the map.
-fn work_out(ground: &Ground, steamid: u64, match_id: i64, throws: &Throws, timeline: &Timeline, tickrate: f32, others: &[(i64, Throws)]) -> Smokes {
+/// The smokes that missed, unless the map has changed. `others` are the player's
+/// other matches on it.
+fn missed(ground: &Ground, steamid: u64, match_id: i64, throws: &Throws, timeline: &Timeline, tickrate: f32, others: &[(i64, Throws)]) -> Option<Vec<Missed>> {
     let smokes: Vec<&Thrown> = throws.thrown.iter().filter(|t| t.kind == Kind::Smoke).collect();
     // Only the map stopped these.
     let alone: Vec<&&Thrown> = smokes.iter().filter(|t| !t.struck && !in_fire(t, throws)).collect();
     let agree = alone.iter().filter(|t| agrees(ground, t)).count();
     if (agree as f64) < SAME_MAP * alone.len() as f64 {
-        return Smokes { why_not: Some("No smoke tips: the map has changed since this match."), ..Default::default() };
+        return None;
     }
     let all = others.iter().map(|(id, t)| (*id, t)).chain([(match_id, throws)]);
     let known = Known(all.flat_map(|(id, t)| t.thrown.iter().map(move |t| (id, t))).filter(|(_, t)| t.kind == Kind::Smoke).collect());
-    let missed = smokes.iter().filter(|t| t.steamid == steamid).filter_map(|t| known.missed(ground, match_id, t, throws, timeline, tickrate)).collect();
-    Smokes { missed, ..Default::default() }
+    Some(smokes.iter().filter(|t| t.steamid == steamid).filter_map(|t| known.missed(ground, match_id, t, throws, timeline, tickrate)).collect())
 }
 
 /// What would have landed `t` at the line-up, if that can be told. `other` is
@@ -346,13 +370,10 @@ impl Known<'_> {
             _ => None,
         };
         Some(Missed {
-            round: t.round,
             clock: timeline.clock(t.round, seconds),
             seconds,
             place: named(ground, target.at),
             from: named(ground, t.feet),
-            how: t.how,
-            off: away(t.at, target.at),
             rounds,
             practice: spot.map(|spot| match fix {
                 Fix::Aim(mend) => practice(spot, mend.pitch, mend.yaw),
@@ -420,18 +441,27 @@ pub fn turn(mend: &Mend) -> String {
     parts.join(" and ")
 }
 
-fn button(strength: f64) -> &'static str {
-    match strength {
-        s if s > 0.75 => "left button",
-        s if s < 0.25 => "right button",
+pub(crate) fn button(way: Way) -> &'static str {
+    match way.strength {
+        1.0 => "the left button",
+        0.0 => "the right button",
         _ => "both buttons",
     }
 }
 
-/// "Standing throw", with the button if it isn't the left one.
-pub fn way(way: Way) -> String {
-    let how = if way.technique == Technique::Jump { "Jump throw" } else { "Standing throw" };
-    if way.strength > 0.75 { how.into() } else { format!("{how} with {}", button(way.strength)) }
+/// "Jump throw with both buttons": the left one alone isn't said.
+pub(crate) fn way_name(way: Way) -> String {
+    let how = match way.technique {
+        Technique::Stand => "Standing throw",
+        Technique::Crouch => "Crouched throw",
+        Technique::Jump => "Jump throw",
+        Technique::Run(0) => "Throw from a short run",
+        Technique::Run(_) | Technique::Walk(_) => "Throw while running",
+        Technique::RunTo(_, side) if side > 0 => "Throw while running left",
+        Technique::RunTo(..) => "Throw while running right",
+        Technique::RunJump(_) | Technique::RunJumpTo(..) => "Running jump throw",
+    };
+    if way.strength == 1.0 { how.into() } else { format!("{how} with {}", button(way)) }
 }
 
 fn how(how: How) -> &'static str {
@@ -447,10 +477,15 @@ fn how(how: How) -> &'static str {
 }
 
 impl Missed {
+    /// How far off it landed, in units.
+    pub fn off(&self) -> f64 {
+        away(self.throw.at, self.target.at)
+    }
+
     /// "If this smoke was meant for the usual place at Top of Mid, it missed by
     /// 41 units: aim 1.2° left and 0.4° higher."
     pub fn text(&self) -> String {
-        let (place, off) = (self.place.as_deref(), self.off);
+        let (place, off) = (self.place.as_deref(), self.off());
         let why = match self.fix {
             Fix::Aim(mend) => {
                 let place = place.map(|p| format!(" at {p}")).unwrap_or_default();
@@ -467,7 +502,7 @@ impl Missed {
     pub fn about(&self) -> String {
         let from = self.from.as_deref().map(|p| format!(" from {p}")).unwrap_or_default();
         let clock = self.clock.map(|c| format!(", {c}")).unwrap_or_default();
-        format!("Round {}{clock} · {}{from} · landed there in {} rounds of your matches", self.round, how(self.how), self.rounds)
+        format!("Round {}{clock} · {}{from} · landed there in {} rounds of your matches", self.throw.round, how(self.throw.how), self.rounds)
     }
 }
 
@@ -482,7 +517,7 @@ impl Covering {
         let from = self.from.as_deref().map(|p| format!(" from {p}")).unwrap_or_default();
         let had = if self.kept { "your smoke stayed unused" } else { "you still had a smoke then, but not when you died" };
         let clock = self.clock.map(|c| format!(", {c}")).unwrap_or_default();
-        format!("Round {}{clock} · {}{from}, where you were {:.0} seconds before you died · {had}", self.round, way(self.throw.way), self.before)
+        format!("Round {}{clock} · {}{from}, where you were {:.0} seconds before you died · {had}", self.round, way_name(self.throw.way), self.before)
     }
 }
 
@@ -491,13 +526,12 @@ pub fn print(s: &Smokes) {
         println!("\n{why}");
         return;
     }
-    let tips = s.missed.iter().map(|m| (m.text(), m.about(), m.practice.as_deref()));
-    let tips: Vec<_> = tips.chain(s.covers.iter().map(|c| (c.text(), c.about(), Some(c.practice.as_str())))).collect();
+    let tips = s.tips();
     if tips.is_empty() {
         return;
     }
     println!("\nSmokes. With the commands you stand there in a practice match with cheats on, with that aim.");
-    for (text, about, practice) in tips {
+    for Tip { text, about, practice, .. } in tips {
         println!("  {text}\n    {about}");
         if let Some(practice) = practice {
             println!("    {practice}");
@@ -562,6 +596,12 @@ mod tests {
     }
 
     #[test]
+    fn names_places_as_players_do() {
+        let named = place_name;
+        assert_eq!([named("TSpawn"), named("CTSpawn"), named("BDoors"), named("BombsiteA"), named("Catwalk"), named("TopofMid")], ["T Spawn", "CT Spawn", "B Doors", "Bombsite A", "Catwalk", "Top of Mid"]);
+    }
+
+    #[test]
     fn turns_read_as_a_player_makes_them() {
         assert_eq!(turn(&mend(1.21, 0.38)), "1.2° left and 0.4° higher");
         assert_eq!(turn(&mend(-0.72, -0.04)), "0.7° right");
@@ -571,13 +611,10 @@ mod tests {
     #[test]
     fn only_says_what_was_meant_when_the_aim_shows_it() {
         let missed = |fix| Missed {
-            round: 3,
             clock: None,
             seconds: 20.0,
             place: Some("Top of Mid".into()),
             from: None,
-            how: How::Stand,
-            off: 41.2,
             fix,
             rounds: 4,
             practice: None,

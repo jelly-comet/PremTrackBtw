@@ -3,7 +3,7 @@
 //! windows and props placed on it. Read only; nothing of it is stored.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 
@@ -52,10 +52,43 @@ pub fn there(part: &Part) -> bool {
     }
 }
 
+pub(crate) fn is_door(part: &Part) -> bool {
+    part.class == "prop_door_rotating"
+}
+
+/// Whether it can be out of the way: doors may be open, and windows broken.
+pub fn shuts(part: &Part) -> bool {
+    part.breaks || is_door(part)
+}
+
+/// Whether it is [`there`] all round.
+pub fn stays(part: &Part) -> bool {
+    there(part) && !shuts(part)
+}
+
+impl Part {
+    /// Whether it counts as one of these, or as nothing in particular.
+    pub(crate) fn acts_as_any(&self, of: &[&str]) -> bool {
+        self.acts_as.is_empty() || of.iter().any(|w| has(&self.acts_as, w))
+    }
+
+    /// Whether it makes an exception for `who`.
+    pub(crate) fn lets_through(&self, who: &str) -> bool {
+        has(&self.excludes, who)
+    }
+}
+
+/// Whether a word is among some joined by commas.
+fn has(words: &str, word: &str) -> bool {
+    words.split(',').any(|w| w.eq_ignore_ascii_case(word))
+}
+
 /// A map's shapes, to build a [`Tree`] of some of them.
 #[derive(Default)]
 pub struct Shapes {
     pub parts: Vec<Part>,
+    /// Kept apart from the rest: nothing hits them.
+    pub callouts: Callouts,
     hulls: Vec<(u16, Hull)>,
     triangles: Vec<(u16, [Vec3; 3])>,
     /// For each door by its entity: its part, and its shapes as if it stood at
@@ -77,6 +110,23 @@ struct Hull {
     corners: Vec<Vec3>,
     normals: Vec<Vec3>,
     edges: Vec<(usize, usize)>,
+}
+
+/// The map's own names for its places, and the volumes they are for.
+#[derive(Default)]
+pub struct Callouts(Vec<(String, Hull)>);
+
+impl Callouts {
+    /// The name of a place, such as `TSpawn`: of the nearest volume that has
+    /// one, at most `reach` away.
+    pub fn name(&self, at: Vec3, reach: f64) -> Option<&str> {
+        let away = |h: &Hull| {
+            let beyond = |n: &Vec3| crate::dot(*n, at) - h.corners.iter().map(|c| crate::dot(*n, *c)).fold(f64::NEG_INFINITY, f64::max);
+            h.normals.iter().map(beyond).fold(0.0, f64::max)
+        };
+        let (name, far) = self.0.iter().map(|(name, h)| (name, away(h))).min_by(|a, b| a.1.total_cmp(&b.1))?;
+        (far <= reach).then_some(name.as_str())
+    }
 }
 
 /// Where an entity is: its turn as a matrix's rows, its size and its place.
@@ -145,10 +195,15 @@ impl Model {
     }
 }
 
+/// A map's file in the game's `csgo` folder.
+pub fn file(csgo: &Path, map: &str) -> PathBuf {
+    csgo.join(format!("maps/{map}.vpk"))
+}
+
 /// The checksum of a map's walls and ground in the game's `csgo` folder:
 /// another one means that they have changed.
 pub fn version(csgo: &Path, map: &str) -> Result<u32> {
-    Vpk::open(&csgo.join(format!("maps/{map}.vpk")))?.checksum(&walls(map)).context("the map has no collision shapes")
+    Vpk::open(&file(csgo, map))?.checksum(&walls(map)).context("the map has no collision shapes")
 }
 
 /// The file with them.
@@ -159,9 +214,9 @@ fn walls(map: &str) -> String {
 impl Shapes {
     /// The shapes of `map` (`de_mirage`) in the game's `csgo` folder.
     pub fn load(csgo: &Path, map: &str) -> Result<Self> {
-        let own = Vpk::open(&csgo.join(format!("maps/{map}.vpk")))?;
+        let own = Vpk::open(&file(csgo, map))?;
         let game = Vpk::open(&csgo.join("pak01_dir.vpk"))?;
-        let mut out = Self { parts: Vec::new(), hulls: Vec::new(), triangles: Vec::new(), doors: HashMap::new() };
+        let mut out = Self::default();
         let world = block(&own.read(&walls(map))?, "PHYS")?.context("the map has no collision shapes")?;
         out.add(&world, &Place::MAP, &Part::default())?;
         let find = |model: &str| -> Result<Option<Model>> {
@@ -174,10 +229,8 @@ impl Shapes {
         lumps.sort_unstable();
         let mut number = 0;
         for lump in lumps {
-            let file = own.read(lump)?;
-            let Some((_, data)) = blocks(&file)?.into_iter().find(|(n, _)| n == "DATA") else { continue };
-            let lump = kv3::parse(data)?;
-            for e in lump.get("m_entityKeyValues").map_or(&[][..], Value::list) {
+            let Some(lump) = block(&own.read(lump)?, "DATA")? else { continue };
+            for e in lump.items("m_entityKeyValues") {
                 number += 1;
                 let Some(v) = e.at("keyValues3Data/values") else { continue };
                 let text = |key: &str| v.get(key).and_then(Value::text).unwrap_or_default().to_string();
@@ -206,8 +259,13 @@ impl Shapes {
                     ..Part::default()
                 };
                 let place = Place::new(part.angles, vector("scales", 1.0), part.at);
+                if part.class == CALLOUT {
+                    let named = hulls(&known.shape, &place).with_context(|| format!("placing {model}"))?;
+                    out.callouts.0.extend(named.into_iter().map(|h| (part.name.clone(), h)));
+                    continue;
+                }
                 out.add(&known.shape, &place, &part).with_context(|| format!("placing {model}"))?;
-                if part.class == "prop_door_rotating" {
+                if is_door(&part) {
                     let still = Place::new([0.0; 3], vector("scales", 1.0), [0.0; 3]);
                     let tag = u16::try_from(out.parts.len() - 1)?;
                     let mut shapes = vec![hulls(&known.shape, &still)?];
@@ -223,8 +281,8 @@ impl Shapes {
     }
 
     fn add(&mut self, physics: &Value, place: &Place, entity: &Part) -> Result<()> {
-        let attributes = physics.get("m_collisionAttributes").map_or(&[][..], Value::list);
-        let surfaces = physics.get("m_surfacePropertyHashes").map_or(&[][..], Value::list);
+        let attributes = physics.items("m_collisionAttributes");
+        let surfaces = physics.items("m_surfacePropertyHashes");
         let mut known: HashMap<(usize, usize), u16> = HashMap::new();
         let parts = &mut self.parts;
         let mut part = |shape: &Value, surface: Option<usize>| -> Result<u16> {
@@ -235,8 +293,7 @@ impl Shapes {
             }
             let a = attributes.get(key.0);
             let words = |name: &str| {
-                let list = a.and_then(|a| a.get(name)).map_or(&[][..], Value::list);
-                list.iter().filter_map(Value::text).collect::<Vec<_>>().join(",")
+                a.map_or(&[][..], |a| a.items(name)).iter().filter_map(Value::text).collect::<Vec<_>>().join(",")
             };
             let i = u16::try_from(parts.len()).context("too many kinds of surface")?;
             parts.push(Part {
@@ -249,16 +306,16 @@ impl Shapes {
             known.insert(key, i);
             Ok(i)
         };
-        for shape in physics.get("m_parts").map_or(&[][..], Value::list) {
-            for h in shape.at("m_rnShape/m_hulls").map_or(&[][..], Value::list) {
+        for shape in physics.items("m_parts") {
+            for h in shape.items("m_rnShape/m_hulls") {
                 let tag = part(h, None)?;
                 self.hulls.push((tag, hull(h, place)?));
             }
-            for m in shape.at("m_rnShape/m_meshes").map_or(&[][..], Value::list) {
+            for m in shape.items("m_rnShape/m_meshes") {
                 let mesh = m.get("m_Mesh").context("a mesh has no shape")?;
                 let corners: Vec<Vec3> =
                     points(mesh.get("m_Vertices").and_then(Value::blob).context("a mesh has no corners")?).into_iter().map(|p| place.point(p)).collect();
-                let materials = mesh.get("m_Materials").map_or(&[][..], Value::list);
+                let materials = mesh.items("m_Materials");
                 let triangles = mesh.get("m_Triangles").and_then(Value::blob).context("a mesh has no triangles")?;
                 for (i, t) in triangles.as_chunks::<12>().0.iter().enumerate() {
                     let corner = |k: usize| corners.get(u32::from_le_bytes([t[k], t[k + 1], t[k + 2], t[k + 3]]) as usize).copied();
@@ -307,18 +364,6 @@ impl Shapes {
         b.build()
     }
 
-    /// The map's own name for a place, such as `TSpawn`: of the nearest volume
-    /// that has one, at most `reach` away.
-    pub fn callout(&self, at: Vec3, reach: f64) -> Option<&str> {
-        let away = |h: &Hull| {
-            let beyond = |n: &Vec3| crate::dot(*n, at) - h.corners.iter().map(|c| crate::dot(*n, *c)).fold(f64::NEG_INFINITY, f64::max);
-            h.normals.iter().map(beyond).fold(0.0, f64::max)
-        };
-        let named = self.hulls.iter().filter(|(t, _)| self.parts[usize::from(*t)].class == CALLOUT);
-        let (tag, far) = named.map(|(t, h)| (*t, away(h))).min_by(|a, b| a.1.total_cmp(&b.1))?;
-        (far <= reach).then(|| self.parts[usize::from(tag)].name.as_str())
-    }
-
     /// How many hulls and triangles each part has.
     pub fn counts(&self) -> Vec<(usize, usize)> {
         let mut out = vec![(0, 0); self.parts.len()];
@@ -330,8 +375,8 @@ impl Shapes {
 
 /// Every hull of a model's physics block.
 fn hulls(physics: &Value, place: &Place) -> Result<Vec<Hull>> {
-    let shapes = physics.get("m_parts").map_or(&[][..], Value::list).iter();
-    shapes.flat_map(|s| s.at("m_rnShape/m_hulls").map_or(&[][..], Value::list)).map(|h| hull(h, place)).collect()
+    let shapes = physics.items("m_parts").iter();
+    shapes.flat_map(|s| s.items("m_rnShape/m_hulls")).map(|h| hull(h, place)).collect()
 }
 
 /// A hull as the game stores it: half-edges of next, twin, origin and face.
@@ -403,7 +448,7 @@ mod tests {
             vec![Hull { corners: (0..8).map(corner).collect(), normals, edges }]
         };
         let doors = HashMap::from([(7, (0, vec![slab(60.0), slab(20.0)]))]);
-        let shapes = Shapes { parts: vec![Part::default()], hulls: Vec::new(), triangles: Vec::new(), doors };
+        let shapes = Shapes { parts: vec![Part::default()], doors, ..Shapes::default() };
         let hits = |angle: f64, damage: usize, from: Vec3, by: Vec3| {
             let door = Door { entity: 7, at: [100.0, 0.0, 0.0], angles: [0.0, angle, 0.0], damage };
             shapes.moved([2.0; 3], &[door]).sweep(from, by, |_| true).is_some()

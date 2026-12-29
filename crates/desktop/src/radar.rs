@@ -9,6 +9,10 @@ use image::{Frame, RgbaImage};
 
 use crate::prelude::*;
 
+/// How far smoke reaches around where it lands, and fire, in the game's units.
+pub const SMOKE_RADIUS: f32 = 144.0;
+pub const FIRE_RADIUS: f32 = 110.0;
+
 /// A map's radar images: one, or two for maps with two levels (Nuke,
 /// Train, Vertigo).
 #[derive(Clone)]

@@ -11,20 +11,19 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use anyhow::Result;
 use cs2_throws::smoke::{self, Filler, Views};
 use cs2_throws::spots::{self, Body, Hold};
-use cs2_throws::world::{Shapes, there};
+use cs2_throws::world::{Shapes, stays};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let threads: usize = args[2].parse()?;
     let shapes = Shapes::load(args[0].as_ref(), &args[1])?;
-    let steady = |p: &cs2_throws::world::Part| there(p) && !p.breaks && p.class != "prop_door_rotating";
-    let walls = shapes.tree([smoke::VOXEL / 2.0; 3], |p| steady(p) && smoke::stops(p));
-    let sight = shapes.tree([0.05; 3], |p| steady(p) && p.acts_as.is_empty());
-    let body = Body::new(&shapes, steady);
+    let walls = shapes.tree([smoke::VOXEL / 2.0; 3], |p| stays(p) && smoke::stops(p));
+    let sight = shapes.tree([0.05; 3], |p| stays(p) && p.acts_as.is_empty());
+    let body = Body::new(&shapes, stays);
     let mut open = spots::find(&spots::nav(args[0].as_ref(), &args[1])?, &body);
     open.retain(|s| s.hold == Hold::Open);
     let places: Vec<_> = spots::thin(&open, 96.0).iter().map(|s| s.at).collect();
-    let names: Vec<&str> = places.iter().map(|p| shapes.callout([p[0], p[1], p[2] + 36.0], 200.0).unwrap_or("-")).collect();
+    let names: Vec<&str> = places.iter().map(|p| shapes.callouts.name([p[0], p[1], p[2] + 36.0], 200.0).unwrap_or("-")).collect();
     let clear = |a: [f64; 3], b: [f64; 3]| sight.sweep(a, std::array::from_fn(|i| b[i] - a[i]), |_| true).is_none();
     if args.get(3).is_some_and(|a| a == "flash") {
         return flashes(&places, &names, clear, threads);

@@ -38,6 +38,11 @@ impl Value {
         if let Value::List(l) = self { l } else { &[] }
     }
 
+    /// The list at a path, or an empty one.
+    pub fn items(&self, path: &str) -> &[Value] {
+        self.at(path).map_or(&[], Value::list)
+    }
+
     pub fn text(&self) -> Option<&str> {
         if let Value::Text(t) = self { Some(t) } else { None }
     }
