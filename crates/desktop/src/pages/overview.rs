@@ -221,8 +221,8 @@ impl Render for Overview {
             .child(super::heading("Overview", saved, super::last_picker(&self.state, cx), cx))
             .child(self.tiles(&s, last, width, cx))
             .children(self.focus(width, cx))
-            .children(duels)
             .child(ui::masonry(ui::fitting(width, px(340.), 2), flagged).pt_4())
+            .children(duels)
             .child(h_flex().justify_between().items_end().child(ui::section_title("Recent matches")).child(all))
             .child(ui::boxed(recent, cx));
         ui::page("overview", super::WIDTH, content)
