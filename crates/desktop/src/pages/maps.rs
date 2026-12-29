@@ -124,26 +124,22 @@ impl Maps {
         cx.notify();
     }
 
-    /// The finder, or why there is none; nothing for maps nobody would look for one.
+    /// The finder; nothing for maps without a list.
     fn throws(&self, m: &MapStats, cx: &App) -> Option<Div> {
-        let content = if let Some(why) = cs2_cli::finder::left_out(&m.map) {
-            ui::dim(why, cx).into_any_element()
-        } else {
-            if !cs2_cli::finder::has(&m.map) {
-                return None;
-            }
-            match &self.finder {
-                Load::Loading => ui::boxed([ui::working("Getting the throws ready", None, cx)], cx).into_any_element(),
-                Load::Ready(Some(finder)) => finder.clone().into_any_element(),
-                Load::Ready(None) => ui::dim("There is no radar image to pick a spot on.", cx).into_any_element(),
-                Load::Failed(why) => ui::dim(format!("Couldn't get the throws ready: {why}"), cx).into_any_element(),
-            }
+        if !cs2_cli::finder::has(&m.map) {
+            return None;
+        }
+        let content = match &self.finder {
+            Load::Loading => ui::boxed([ui::working("Getting the throws ready", None, cx)], cx).into_any_element(),
+            Load::Ready(Some(finder)) => finder.clone().into_any_element(),
+            Load::Ready(None) => ui::dim("There is no radar image to pick a spot on.", cx).into_any_element(),
+            Load::Failed(why) => ui::dim(format!("Couldn't get the throws ready: {why}"), cx).into_any_element(),
         };
         let about = "Click a spot on the map to see how to smoke it, flash it or burn it";
         Some(ui::group("Find a throw", Some(about.into()), content, cx))
     }
 
-    /// The picked map: its numbers, a briefing, the finder, then the heatmap.
+    /// The picked map: its numbers, a briefing, the heatmap, then the finder.
     fn detail(&self, m: &MapStats, radar_error: Option<&str>, width: Pixels, cx: &App) -> Div {
         let p = &m.played;
         let number = |key: &str| {
@@ -182,9 +178,9 @@ impl Maps {
             .child(ui::section_title(map_name(&m.map)))
             .child(ui::grid(ui::fitting(width, px(150.), 5), tiles))
             .children(self.briefing.clone().map(|panel| ui::group("Briefing", Some(about.into()), panel, cx)))
-            .children(self.throws(m, cx))
             .child(ui::section_title("Kills and deaths"))
             .child(heat)
+            .children(self.throws(m, cx))
     }
 }
 

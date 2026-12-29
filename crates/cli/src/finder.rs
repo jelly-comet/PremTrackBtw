@@ -1,6 +1,6 @@
 //! Finds throws for a spot on a map: smokes, flashes and fires from a search
-//! of every standing place, which the app brings along for the maps whose
-//! search did well enough in a sealed test (`research/grenades/EXAM.md`).
+//! of every standing place, which the app brings along. How each map's search
+//! did in a sealed test is in `research/grenades/EXAM.md`; the app says it too.
 //!
 //! The lists are made by `research/grenades/page/app.py`. How often players of
 //! your own matches threw one comes from the match database.
@@ -27,21 +27,36 @@ struct Map {
     /// worked out to, in percent.
     lands: f64,
     /// The smokes pros throw again and again: how many the whole search has, of how many.
-    found: (u32, u32),
+    /// `None` without pro matches to test it with.
+    found: Option<(u32, u32)>,
 }
 
-const MAPS: [Map; 5] = [
-    Map { name: "de_ancient", list: include_bytes!("../line-ups/de_ancient.zst"), lands: 98.8, found: (93, 99) },
-    Map { name: "de_anubis", list: include_bytes!("../line-ups/de_anubis.zst"), lands: 99.4, found: (21, 23) },
-    Map { name: "de_dust2", list: include_bytes!("../line-ups/de_dust2.zst"), lands: 99.4, found: (80, 83) },
-    Map { name: "de_inferno", list: include_bytes!("../line-ups/de_inferno.zst"), lands: 99.4, found: (96, 106) },
-    Map { name: "de_nuke", list: include_bytes!("../line-ups/de_nuke.zst"), lands: 99.4, found: (78, 80) },
-];
+/// The share of the pros' smokes that a search should have, in percent.
+const GOAL: u32 = 90;
 
-/// Why a map with a search has no list.
-const LEFT_OUT: [(&str, &str); 2] = [
-    ("de_mirage", "Not for Mirage yet: in a sealed test the search found 101 of the 114 smokes pros throw again and again, just short of the 90% it has to reach."),
-    ("de_cache", "Not for Cache yet: there were no pro matches on it to test the search with."),
+impl Map {
+    /// How it did, for people to read.
+    fn tested(&self) -> String {
+        let lands = format!("In sealed tests here, {:.1}% of real smokes landed within 20 units of where they were worked out to", self.lands);
+        let missing = "This list is only the best of the search: a good throw can be missing.";
+        match self.found {
+            Some((found, known)) => {
+                let short = if found * 100 < known * GOAL { format!(", just short of the goal of {GOAL}%") } else { String::new() };
+                format!("{lands}, and the search had {found} of the {known} smokes pros throw again and again{short}. {missing}")
+            }
+            None => format!("{lands}. There were no pro matches here to test which throws the search misses. {missing}"),
+        }
+    }
+}
+
+const MAPS: [Map; 7] = [
+    Map { name: "de_ancient", list: include_bytes!("../line-ups/de_ancient.zst"), lands: 98.8, found: Some((93, 99)) },
+    Map { name: "de_anubis", list: include_bytes!("../line-ups/de_anubis.zst"), lands: 99.4, found: Some((21, 23)) },
+    Map { name: "de_cache", list: include_bytes!("../line-ups/de_cache.zst"), lands: 99.2, found: None },
+    Map { name: "de_dust2", list: include_bytes!("../line-ups/de_dust2.zst"), lands: 99.4, found: Some((80, 83)) },
+    Map { name: "de_inferno", list: include_bytes!("../line-ups/de_inferno.zst"), lands: 99.4, found: Some((96, 106)) },
+    Map { name: "de_mirage", list: include_bytes!("../line-ups/de_mirage.zst"), lands: 99.2, found: Some((101, 114)) },
+    Map { name: "de_nuke", list: include_bytes!("../line-ups/de_nuke.zst"), lands: 99.4, found: Some((78, 80)) },
 ];
 
 /// A player's throw is one of the list's if they stood, landed and aimed this
@@ -155,12 +170,6 @@ impl Query {
     }
 }
 
-/// Why there is nothing for a map that people may look for. `None` for maps
-/// that have a list and for those that were never searched.
-pub fn left_out(map: &str) -> Option<&'static str> {
-    LEFT_OUT.iter().find(|(name, _)| *name == map).map(|(_, why)| *why)
-}
-
 /// Whether there is a list for a map.
 pub fn has(map: &str) -> bool {
     MAPS.iter().any(|m| m.name == map)
@@ -171,8 +180,7 @@ pub fn has(map: &str) -> bool {
 pub fn line_ups(store: &Store, steamid: u64, map: &str) -> Result<Option<LineUps>> {
     let Some(m) = MAPS.iter().find(|m| m.name == map) else { return Ok(None) };
     let mut list = LineUps::read(m.list).with_context(|| format!("reading the throws for {map}"))?;
-    let (found, known) = m.found;
-    list.tested = format!("In sealed tests here, {:.1}% of real smokes landed within 20 units of where they were worked out to, and the search had {found} of the {known} smokes pros throw again and again. This list is only the best of the search: a good throw can be missing.", m.lands);
+    list.tested = m.tested();
     // Without the game there is nothing to compare with.
     list.changed = local::cs2_game_dir().and_then(|csgo| world::version(&csgo, map).ok()).is_some_and(|now| now != list.version);
     let mut throws = Vec::new();
@@ -575,10 +583,18 @@ mod tests {
             assert!(list.kinds.iter().all(|(throws, _)| throws.len() > 10_000), "{}", m.name);
             println!("{}: {} views", m.name, list.closed().len());
             assert!(list.closed().len() > 5, "{}", m.name);
-            assert!(has(m.name) && left_out(m.name).is_none());
+            assert!(has(m.name));
         }
         assert!(LineUps::read(b"nothing").is_err());
-        assert!(!has("de_mirage") && left_out("de_mirage").is_some());
+        assert!(!has("de_train"));
+    }
+
+    #[test]
+    fn says_how_each_map_did() {
+        let short: Vec<_> = MAPS.iter().filter(|m| m.tested().contains("just short of the goal")).map(|m| m.name).collect();
+        assert_eq!(short, ["de_mirage"]);
+        let untested: Vec<_> = MAPS.iter().filter(|m| m.tested().contains("no pro matches")).map(|m| m.name).collect();
+        assert_eq!(untested, ["de_cache"]);
     }
 
     #[test]

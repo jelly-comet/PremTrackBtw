@@ -19,7 +19,7 @@ fn main() -> Result<()> {
     let steamid = args.get(1).context("a SteamID64")?.parse()?;
     let every = args.get(2).map_or(Ok(50), |n| n.parse())?;
     let csgo = local::cs2_game_dir().context("CS2 isn't installed")?;
-    for map in ["de_ancient", "de_anubis", "de_dust2", "de_inferno", "de_nuke"] {
+    for map in ["de_ancient", "de_anubis", "de_cache", "de_dust2", "de_inferno", "de_mirage", "de_nuke"] {
         let start = Instant::now();
         let list = finder::line_ups(&store, steamid, map)?.context("no list")?;
         println!("{map}: read in {} ms, map changed: {}", start.elapsed().as_millis(), list.changed);
