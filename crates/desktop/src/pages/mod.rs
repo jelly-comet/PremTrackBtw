@@ -4,6 +4,7 @@ mod coach;
 mod compare;
 mod crosshair;
 mod economy;
+mod finder;
 mod gear;
 mod hand;
 mod maps;
@@ -15,6 +16,7 @@ pub mod replay;
 mod review;
 mod sensitivity;
 mod skills;
+mod smokes;
 mod swing;
 mod weapons;
 

@@ -23,6 +23,7 @@ use crate::ui::{self, Badge};
 use crate::assets;
 use super::gear::MatchGear;
 use super::review::Review;
+use super::smokes::MatchSmokes;
 
 /// How wide the scoreboards get.
 const WIDTH: Pixels = px(1300.);
@@ -93,6 +94,8 @@ pub struct MatchPage {
     gear: Entity<MatchGear>,
     /// The picked player's review.
     review: Option<(u64, Entity<Review>)>,
+    /// Your own smokes.
+    smokes: Option<Entity<MatchSmokes>>,
     _load: Task<()>,
     _reload: Subscription,
 }
@@ -101,7 +104,7 @@ impl MatchPage {
     pub fn new(state: Entity<State>, id: i64, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let reload = follow(&state, cx, Self::load);
         let gear = cx.new(|cx| MatchGear::new(state.clone(), id, window, cx));
-        let mut page = MatchPage { state, id, data: Load::Loading, picked: None, gear, review: None, _load: Task::ready(()), _reload: reload };
+        let mut page = MatchPage { state, id, data: Load::Loading, picked: None, gear, review: None, smokes: None, _load: Task::ready(()), _reload: reload };
         page.load(cx);
         page
     }
@@ -113,7 +116,15 @@ impl MatchPage {
             let summary = summary.await.ok();
             caught(|| Data::read(&db, id, summary))
         });
-        self._load = load(cx, read, |page, data, _| {
+        self._load = load(cx, read, |page, data, cx| {
+            // Worked out again: other matches may have come with their line-ups.
+            page.smokes = match &data {
+                Load::Ready(data) => data.summary.as_ref().map(|s| s.steamid).filter(|me| data.m.players.iter().any(|p| p.steamid == *me)).map(|me| {
+                    let (state, id, has_demo) = (page.state.clone(), page.id, data.has_demo);
+                    cx.new(|cx| MatchSmokes::new(state, id, me, has_demo, cx))
+                }),
+                _ => None,
+            };
             if let (Load::Ready(data), None) = (&data, page.picked) {
                 let me = data.summary.as_ref().map(|s| s.steamid);
                 page.picked = data.m.players.iter().find(|p| Some(p.steamid) == me).or(data.m.players.first()).map(|p| p.steamid);
@@ -265,19 +276,29 @@ impl Render for MatchPage {
                 .child(ui::premier_badge(average, Badge::Row))
         });
         let picked = data.m.players.iter().find(|p| Some(p.steamid) == self.picked);
+        let parts = Parts { gear: self.gear.clone(), smokes: self.smokes.clone(), review };
         let content = v_flex()
             .gap_4()
             .child(h_flex().justify_between().child(div().children(average)).child(self.watch_button(data)))
             .child(self.boards(data, width, cx))
             .child(ui::caption("Pick a player to see their breakdown.", cx))
-            .children(picked.map(|r| breakdown(r, data, &self.gear, review.clone(), &page, width, cx)));
+            .children(picked.map(|r| breakdown(r, data, parts, &page, width, cx)));
         ui::page("match", WIDTH, content)
     }
 }
 
+/// The parts of a breakdown that load on their own. The gear and the smokes
+/// are your own, and only show in yours.
+struct Parts {
+    gear: Entity<MatchGear>,
+    smokes: Option<Entity<MatchSmokes>>,
+    review: Option<Entity<Review>>,
+}
+
 /// `r` is one of the match's players.
-fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, review: Option<Entity<Review>>, page: &WeakEntity<MatchPage>, width: Pixels, cx: &App) -> impl IntoElement + use<> {
-    let mine = data.summary.as_ref().filter(|s| s.steamid == r.steamid && s.matches.len() > 1);
+fn breakdown(r: &PlayerReport, data: &Data, Parts { gear, smokes, review }: Parts, page: &WeakEntity<MatchPage>, width: Pixels, cx: &App) -> impl IntoElement + use<> {
+    let me = data.summary.as_ref().filter(|s| s.steamid == r.steamid);
+    let mine = me.filter(|s| s.matches.len() > 1);
     let Numbers { values, sensitivity, .. } = &data.numbers[&r.steamid];
     let premier = r.rank.and_then(|rank| Some((rank, rank.standing_before()?))).map(|(rank, standing)| {
         let about = ui::standing_note(standing)
@@ -336,8 +357,9 @@ fn breakdown(r: &PlayerReport, data: &Data, gear: &Entity<MatchGear>, review: Op
         .child(h_flex().flex_wrap().gap_3().child(div().text_xl().font_semibold().child(r.name.clone())).children(premier).children(sensitivity))
         .children(review)
         .children(parts)
-        .children(data.summary.as_ref().filter(|s| s.steamid == r.steamid).map(|_| gear.clone()))
+        .children(me.map(|_| gear))
         .child(ui::group("Insights", None, ui::insights(&r.insights, "No insights.", cx), cx))
+        .children(me.and(smokes))
         .children(match data.timeline.as_ref().and_then(|t| cs2_analysis::economy::rounds(t, r.steamid)) {
             Some(rounds) => Some(super::economy::match_section(&rounds, cx)),
             None => data.m.can_reanalyze.then(|| {

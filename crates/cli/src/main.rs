@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use cs2_analysis::ANALYSIS_VERSION;
 use cs2_store::{Saved, Store};
-use cs2_cli::{ai, ask, briefing, coach, compare, deaths, explain, goals, habits, history, local, maps, models, report, review, skills, sync, texts};
+use cs2_cli::{ai, ask, briefing, coach, compare, deaths, explain, goals, habits, history, local, maps, models, report, review, skills, smokes, sync, texts};
 
 #[derive(Parser)]
 #[command(name = "prem-track-btw", about = "CS2 demo analyzer", version)]
@@ -458,6 +458,10 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&m.timeline)?);
             } else {
                 deaths::print(&m);
+                match smokes::smokes(&store, steamid, m.played.match_id) {
+                    Ok(s) => smokes::print(&s),
+                    Err(e) => println!("\nSmoke tips can't be worked out: {e:#}"),
+                }
             }
         }
         Command::Review { nth, player, last, model, fresh, facts, json } => {

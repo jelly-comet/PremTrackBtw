@@ -30,6 +30,7 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 dirs = "7.0.0"
 dunce = "1.0.5"
 cs2-store = { version = "0.4.5", path = "../store" }
+cs2-throws = { path = "../throws" }
 ureq = { version = "3.6.0", features = ["json"] }
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 serde = { workspace = true, features = ["derive"] }
@@ -39,6 +40,7 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 sha2 = "0.11.3"
 crc32fast = "1.5"
+ruzstd = "0.9"
 toml = "1.2"
 
 # Finding Steam, a running CS2 and the graphics card (src/local.rs).

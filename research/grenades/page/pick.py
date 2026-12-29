@@ -1,0 +1,44 @@
+"""The throws the page shows: pick.py MAP KIND OUTDIR [throws a place]
+
+Takes what `examples/find.rs` found, drops what a small slip of the aim spoils or
+a door or window is in the way of, and keeps for each landing place the throws
+that look most like ones players use (learn.py), each from another standing area.
+Also writes the same list as OUTDIR/../shown/MAP-KIND.bin in the found files' format,
+for the discovery exam."""
+import sys,os,json,numpy as np
+from common import *
+m,kind,out=sys.argv[1:4]; most=int(sys.argv[4]) if len(sys.argv)>4 else 20
+F=Found(m,kind);k,score=choose(F,m,kind,most,f'weights-{kind}.json')
+os.makedirs(out+'/../shown',exist_ok=True);F.raw[k].tofile(f'{out}/../shown/{m}-{kind}.bin')
+# What players throw in at least two rounds of the development demos: marked, and added where the choice above left it out
+seen=np.zeros(len(F.way),np.uint16);missing=[];G=known(real(m,kind))
+for g,j in zip(G,near(F.end,np.array([g['c'][3:] for g in G]),40)):
+    if len(j): j=j[np.isin(F.way[j],TECH.get(g['k'],()))&(np.linalg.norm(F.hand[j]-g['c'][:3],axis=1)<64)&(score[j]>-1e8)]
+    if len(j): j=j[aim_off(g,F.raw['yaw'][j],F.raw['pitch'][j]/10)<5]   # another aim is another throw, even from the same place to the same place
+    if not len(j): missing.append(g);continue
+    c=np.linalg.norm(F.hand[j]-g['c'][:3],axis=1)+np.linalg.norm(F.end[j]-g['c'][3:],axis=1)+F.spot(j)[:,3]*8+F.raw['loose'][j]/10
+    x=j[np.argmin(c)];seen[x]=max(seen[x],len(g['r']))
+k=np.union1d(k,np.where(seen)[0]);print(int((seen>0).sum()),'thrown by players')
+# Those the search doesn't have as good: the players' own place and aim, if that works as a recipe
+own_=[(g,r) for g,r in zip(missing,recipes(m,kind,missing)) if r]
+print(len(missing),'known throws missing,',len(own_),'added as players throw them')
+if own_:
+    A=np.zeros(len(own_),T);n=len(F.places)
+    for i,(g,r) in enumerate(own_): A[i]=(n+i,r['yaw'],*np.round(r['end']),r['ticks'],round(r['pitch']*10),round(r['loose']*10),r['way'],r['bounces'])
+    P=np.array([[*r['at'],r['hold']] for _,r in own_],np.float32)
+    k=np.r_[k,len(F.way)+np.arange(len(own_))]
+    F.places=np.r_[F.places,P];F.raw=np.r_[F.raw,A];F.way=np.r_[F.way,A['way']];F.end=np.r_[F.end,np.array([r['end'] for _,r in own_],np.float32)]
+    seen=np.r_[seen,[len(g['r']) for g,_ in own_]];score=np.r_[score,np.zeros(len(own_))]
+score-=np.median(score[k])   # only differences count; players' own throws are put in the middle
+score[len(F.way)-len(own_):]=0
+aim={len(F.way)-len(own_)+i:r['pitch'] for i,(_,r) in enumerate(own_)}
+# As the page has it, with its own places
+F.raw[k].tofile(f'{out}/../shown/{m}-{kind}-page.bin');F.places.astype('<f4').tofile(f'{out}/../shown/{m}-{kind}-page.spots')
+P=F.spot(k)[:,:3].round(2);U,inv=np.unique(P,axis=0,return_inverse=True);inv=inv.ravel();hold=np.zeros(len(U),int);hold[inv]=F.spot(k)[:,3];E=F.end[k]
+sn,ln=tool(m,'names',U),tool(m,'names',E);C,own=does(m,kind,E,P)
+N=sorted(set(sn)|set(ln)|{p for c in C for t in c for p in t.split(':')[1:]});at={a:i for i,a in enumerate(N)}
+extra=[[v for t in c for v in (int(t.split(':')[0]),*(at[p] for p in t.split(':')[1:]))] for c in C]; A=F.raw[k]
+data={'names':N,'found':F.count,'spots':[[*(round(float(v),2) for v in u),int(h),at[a]] for u,h,a in zip(U,hold,sn)],
+ 'throws':[[int(inv[j]),int(a['way']),round(float(a['yaw']),2),round(aim.get(k[j],int(a['pitch'])/10),2),int(a['x']),int(a['y']),int(a['z']),int(a['ticks']),int(a['bounces']),int(a['loose'])/10,at[ln[j]],extra[j],own[j],round(float(score[k[j]]),1),int(seen[k[j]]),int(k[j] in aim)] for j,a in enumerate(A)]}
+f=f'{out}/{m}-{kind}.json';json.dump(data,open(f,'w'),separators=(',',':'))
+print(m,kind,F.count,'found,',len(k),'kept,',len(U),'spots,',os.path.getsize(f)//1024,'KB',flush=True)

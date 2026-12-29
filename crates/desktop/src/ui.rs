@@ -11,6 +11,7 @@ use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::{SelectItem, SelectState};
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName, IndexPath, WindowExt as _};
 
@@ -578,6 +579,36 @@ pub fn insights<'a>(list: impl IntoIterator<Item = &'a Insight>, empty: &'static
         rows.push(nothing(empty, cx));
     }
     boxed(rows, cx)
+}
+
+/// One of the filters: what there is to pick, and which is `picked`.
+pub fn segments<V: 'static, T: Copy + PartialEq + 'static, const N: usize>(
+    id: &'static str,
+    choices: [(&'static str, T); N],
+    picked: T,
+    set: fn(&mut V, T, &mut Context<V>),
+    cx: &mut Context<V>,
+) -> TabBar {
+    TabBar::new(id)
+        .segmented()
+        .small()
+        .selected_index(choices.iter().position(|(_, value)| *value == picked).unwrap_or(0))
+        .children(choices.map(|(name, _)| name))
+        .on_click(cx.listener(move |view, i: &usize, _, cx| set(view, choices[*i].1, cx)))
+}
+
+/// Has `button` copy console commands that put a player somewhere with an aim.
+pub fn copies_practice(button: Button, state: &Entity<State>, commands: String) -> Button {
+    let state = state.clone();
+    button
+        .icon(IconName::Copy)
+        .tooltip("The commands that put you there with this aim, for CS2's console in a practice match with cheats on")
+        .on_click(move |_, _, cx| {
+            // It may be on a row that does something else.
+            cx.stop_propagation();
+            cx.write_to_clipboard(ClipboardItem::new_string(commands.clone()));
+            toast(&state, "Copied: paste it into CS2's console (~) in a practice match with cheats on", cx);
+        })
 }
 
 #[cfg(test)]

@@ -32,10 +32,21 @@ const CLASSES: [(&str, Kind); 6] = [
 
 const TEAM: &str = "m_iTeamNum";
 /// Handles of a player's controller. A dead player can lose the first.
-const CONTROLLERS: [&str; 2] = ["m_hController", "m_hOriginalController"];
-const STEAMID: &str = "m_steamID";
+pub(crate) const CONTROLLERS: [&str; 2] = ["m_hController", "m_hOriginalController"];
+pub(crate) const STEAMID: &str = "m_steamID";
 /// Handles of the player who threw a grenade or fire.
-const THROWERS: [&str; 2] = ["m_hThrower", "m_hOwnerEntity"];
+pub(crate) const THROWERS: [&str; 2] = ["m_hThrower", "m_hOwnerEntity"];
+
+/// The slot of the player with this pawn, and their account: bots have none.
+pub(crate) fn owner(ctx: &Context, pawn: &Entity, controllers: &[Option<u64>; 2], steamid: Option<u64>) -> Option<(i32, Option<u64>)> {
+    let controller = controllers.iter().find_map(|k| ctx.entities().get_by_handle(pawn.get_handle(*k)?))?;
+    Some((controller.index - 1, controller.get_u64(steamid).filter(|id| *id != 0)))
+}
+
+/// The pawn of who threw something, by the first of its handles that leads to one.
+pub(crate) fn thrower<'a>(ctx: &'a Context, thrown: &Entity, handles: &[Option<u64>; 2]) -> Option<&'a Entity> {
+    handles.iter().filter_map(|k| ctx.entities().get_by_handle(thrown.get_handle(*k)?)).find(|p| p.class_name.as_ref() == PAWN)
+}
 
 /// Who threw something, and for which side.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

@@ -183,6 +183,14 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   places you die and kill in most. Matches saved before positions were
   recorded get them at the next sync. A **briefing** for your next match on
   the map is written on request.
+  On Ancient, Anubis, Cache, Dust2, Inferno, Mirage and Nuke, "Find a throw"
+  gives you smokes, flashes and molotovs for a spot you click, with how to throw
+  each and the console commands to practice it. The throws come from a search of
+  every standing place on the map ([how well it does](research/grenades/EXAM.md):
+  Mirage is just short of the goal, and Cache's search couldn't be tested); the
+  order they are kept in was learned from the CAC 2026 demos in
+  [cs2povarchive/cs2-demos](https://huggingface.co/datasets/cs2povarchive/cs2-demos)
+  (Apache 2.0).
 - **Weapons:** every gun you used, over all your matches: kills, headshot
   kills, accuracy, damage, and where your hits landed (head, chest, stomach,
   arms, legs). Under it, **recoil control**: for the automatic guns you pick,

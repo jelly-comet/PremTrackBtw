@@ -31,7 +31,8 @@ pub fn steam_dir() -> Option<PathBuf> {
     .find(|d| d.is_dir())
 }
 
-fn cs2_game_dir() -> Option<PathBuf> {
+/// The `csgo` folder of the CS2 installed through Steam, or where it would be.
+pub fn cs2_game_dir() -> Option<PathBuf> {
     Some(cs2_game_dir_in(&steam_dir()?))
 }
 

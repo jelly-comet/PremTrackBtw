@@ -181,6 +181,11 @@ const MIGRATIONS: &[&str] = &[r#"
     -- after a run, flicks and sprays. NULL when analyzed before they were
     -- kept (version 20).
     ALTER TABLE matches ADD COLUMN hands TEXT;
+"#, r#"
+    -- How every smoke, flash and fire of the match was thrown, and the deaths
+    -- a smoke could have prevented (JSON). NULL when analyzed before they
+    -- were kept (version 23).
+    ALTER TABLE matches ADD COLUMN throws TEXT;
 "#];
 
 pub struct Store {
@@ -421,6 +426,7 @@ impl Store {
             serde_json::to_string(&report.swing)?,
             serde_json::to_string(&report.recoil)?,
             report.hands.as_ref().map(serde_json::to_string).transpose()?,
+            report.throws.as_ref().map(serde_json::to_string).transpose()?,
         ];
         let match_id = match existing {
             Some(id) => {
@@ -428,7 +434,7 @@ impl Store {
                     "UPDATE matches SET demo_path = ?2, valve_match_id = ?3, map = ?4, rounds = ?5,
                          tickrate = ?6, duration_s = ?7, played_at = ?8, analyzed_at = unixepoch(),
                          analysis_version = ?9, timeline = ?10, failed_version = NULL, rank_kind = ?11,
-                         swing = ?12, recoil = ?13, hands = ?14
+                         swing = ?12, recoil = ?13, hands = ?14, throws = ?15
                      WHERE demo_hash = ?1",
                     values,
                 )?;
@@ -438,8 +444,8 @@ impl Store {
             None => {
                 tx.execute(
                     "INSERT INTO matches (demo_hash, demo_path, valve_match_id, map, rounds, tickrate,
-                         duration_s, played_at, analyzed_at, analysis_version, timeline, rank_kind, swing, recoil, hands)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9, ?10, ?11, ?12, ?13, ?14)",
+                         duration_s, played_at, analyzed_at, analysis_version, timeline, rank_kind, swing, recoil, hands, throws)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, unixepoch(), ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                     values,
                 )?;
                 tx.last_insert_rowid()
@@ -694,6 +700,12 @@ impl Store {
         Ok(read_extra(match_id, "hands", self.match_json("SELECT hands FROM matches WHERE id = ?1", match_id)?))
     }
 
+    /// How a match's smokes, flashes and fires were thrown: `None` if it was
+    /// analyzed before that was kept, or it can't be read.
+    pub fn throws(&self, match_id: i64) -> Result<Option<cs2_analysis::thrown::Throws>> {
+        Ok(read_extra(match_id, "throws", self.match_json("SELECT throws FROM matches WHERE id = ?1", match_id)?))
+    }
+
     /// One of a match's JSON columns, which `sql` picks by the match's ID.
     fn match_json(&self, sql: &str, match_id: i64) -> Result<Option<String>> {
         Ok(self.conn.query_row(sql, [match_id], |r| r.get(0)).optional()?.flatten())
@@ -943,6 +955,7 @@ mod tests {
             swing: Vec::new(),
             recoil: Vec::new(),
             hands: Some(Vec::new()),
+            throws: None,
         }
     }
 
@@ -957,6 +970,20 @@ mod tests {
         assert_eq!(store.hands(without)?, Some(vec![]), "no input data in the demo");
         store.save("a", Path::new("a.dem"), &MatchReport { hands: None, ..r })?;
         assert_eq!(store.hands(id)?, None, "couldn't be read");
+        Ok(())
+    }
+
+    #[test]
+    fn how_grenades_were_thrown_comes_back() -> Result<()> {
+        use cs2_analysis::thrown::{Open, Throws};
+        let mut store = Store::open_in_memory()?;
+        let open = Open { death: 3, tick: 900, victim: 1, eye: [1.5; 3], killer_eye: [2.0; 3], been: vec![(700, [0.25; 3])], kept: true };
+        let throws = Throws { thrown: Vec::new(), open: vec![open] };
+        let r = MatchReport { throws: Some(throws.clone()), ..report(1, vec![player(1, "p", 0)]) };
+        let Saved::Inserted(id) = store.save("a", Path::new("a.dem"), &r)? else { panic!("expected an insert") };
+        assert_eq!(store.throws(id)?, Some(throws));
+        store.save("a", Path::new("a.dem"), &MatchReport { throws: None, ..r })?;
+        assert_eq!(store.throws(id)?, None);
         Ok(())
     }
 
