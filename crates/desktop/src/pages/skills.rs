@@ -205,16 +205,19 @@ fn trend_card(t: &TrendCard, cx: &App) -> AnyElement {
     };
     ui::card(cx)
         .child(
+            // Takes what a taller card beside it leaves, so that their charts line up.
             v_flex()
-                .child(h_flex().gap_2().child(div().flex_1().font_semibold().child(t.metric.label)).child(ui::metric_value(t.metric, t.headline).font_semibold()))
+                .flex_1()
+                .child(title_row(t.metric.label, Some(ui::metric_value(t.metric, t.headline).flex_none().font_semibold())))
                 .child(ui::caption(better, cx)),
         )
         .child(chart)
         .into_any_element()
 }
 
-fn title_row(title: &'static str, word: Option<&'static str>, cx: &App) -> Div {
-    h_flex().gap_2().items_start().child(div().flex_1().min_w_0().font_semibold().child(title)).children(word.map(|w| ui::verdict(w, cx)))
+/// A card's title, which wraps when it is too long to fit before `end`.
+fn title_row(title: &'static str, end: Option<Div>) -> Div {
+    h_flex().gap_2().items_start().child(div().flex_1().min_w_0().font_semibold().child(title)).children(end)
 }
 
 fn skill_card(s: &Score, baseline: Option<Baseline>, cx: &App) -> AnyElement {
@@ -235,7 +238,7 @@ fn skill_card(s: &Score, baseline: Option<Baseline>, cx: &App) -> AnyElement {
         }
     });
     ui::card(cx)
-        .child(title_row(s.metric.label, s.percentile.map(verdict), cx))
+        .child(title_row(s.metric.label, s.percentile.map(|p| ui::verdict(verdict(p), cx))))
         .child(
             h_flex()
                 .justify_between()
@@ -255,7 +258,7 @@ pub fn focus_card(f: &FamilyScore, baseline: Option<Baseline>, cx: &App) -> Div 
     }
     what.push('.');
     ui::card(cx)
-        .child(title_row(f.family.title, Some(verdict(f.percentile)), cx))
+        .child(title_row(f.family.title, Some(ui::verdict(verdict(f.percentile), cx))))
         .child(ui::dim(what, cx))
         .child(ui::percentile_bar(f.family.key, Some(f.percentile), cx))
         .child(v_flex().pt_1().gap_2().text_sm().children(f.family.advice.iter().map(|advice| {
