@@ -41,6 +41,7 @@ Repeated throws of the development demos that the full lists hold:
 | Anubis | 52 of 53 | 28 of 29 | 33 of 36 |
 | Dust2 | 255 of 258 | 206 of 211 | 262 of 281 |
 | Inferno | 129 of 136 | 137 of 140 | 75 of 82 |
+| Mirage | 209 of 215 | 124 of 128 | 111 of 133 |
 | Nuke | 71 of 72 | 44 of 45 | 35 of 39 |
 
 **Ancient's flashes** were also searched with the 13 ways of `search::MORE` (`find CSGO MAP THREADS OUT 10,11,...,22`), at the owner's wish: jump throws and forward runs with other buttons, then full runs with only the left or right key, and running jump throws half to a side. `found/v2/ancient-flash.bin` holds all; the list with the usual ways alone is `found/more/ancient-flash-usual.bin`. Of the 11 repeated flashes that needed another button, it finds 10, 7 with an aim within 2 degrees of a player's and 3 within 4. The last one is thrown from a slower run to the side (203 to 214 units a second instead of 245). Also missing: 2 crouched, 1 on the move and 1 jump throw with the left button.

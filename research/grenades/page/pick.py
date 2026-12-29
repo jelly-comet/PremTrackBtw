@@ -16,9 +16,10 @@ if kind!='flash':   # settles or bursts on ground that players walk on
     for i in range(0,len(F.way),BLOCK):
         e=F.end[i:i+BLOCK];nb=ground.query(e[:,:2],k=8,distance_upper_bound=70,workers=8)[1]
         score[i:i+BLOCK][~(np.abs(e[:,2][:,None]-np.append(G[:,2],1e9)[nb]-8)<32).any(1)]=-1e9
+# A flash goes off anywhere in the air, so its places are bigger: else there are too many for a page.
 # Two thirds from a standstill: those are the ones a player can repeat (EXAM.md, from the recipe alone)
-cells=96 if kind=='flash' else 64;still=F.group<3
-k=np.concatenate([best(F,score,n,cells,part=np.where(part&(score>-1e8))[0]) for part,n in((still,most-most//3),(~still,most//3))]);k=np.unique(k)
+cells,high=(128,128) if kind=='flash' else (64,64);still=F.group<3
+k=np.concatenate([best(F,score,n,cells,part=np.where(part&(score>-1e8))[0],high=high) for part,n in((still,most-most//3),(~still,most//3))]);k=np.unique(k)
 os.makedirs(out+'/../shown',exist_ok=True);F.raw[k].tofile(f'{out}/../shown/{m}-{kind}.bin')
 # What players throw in at least two rounds of the development demos: marked, and added where the choice above left it out
 seen=np.zeros(len(F.way),np.uint16);missing=[];G=known(real(m,kind))

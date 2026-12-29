@@ -127,14 +127,14 @@ def recipes(m,kind,G):
 cell=lambda a,w:np.floor(a/w).astype(np.int64)
 key=lambda P,w,h:(cell(P[:,0],w)+4096)*8192*8192+(cell(P[:,1],w)+4096)*8192+cell(P[:,2],h)+4096
 
-def best(F,score,most,land=64,stand=160,part=None):
+def best(F,score,most,land=64,stand=160,part=None,high=64):
     """For each landing place the best throws, one for each standing area and way. Of a part of the throws, if given."""
     ix=np.arange(len(F.way)) if part is None else part; out=[np.zeros(0,int)]
     x=cell(F.end[ix,0],land)
     for lo in range(int(x.min()),int(x.max())+1,8) if len(ix) else ():   # a strip of landing places at a time
         i=ix[(x>=lo)&(x<lo+8)]
         if not len(i): continue
-        v=score[i];L=key(F.end[i],land,64);S=key(F.hand[i],stand,96)*5+np.minimum(F.group[i],3)
+        v=score[i];L=key(F.end[i],land,high);S=key(F.hand[i],stand,96)*5+np.minimum(F.group[i],3)
         o=np.lexsort((-v,S,L));a,b=L[o],S[o];j=o[np.r_[True,(a[1:]!=a[:-1])|(b[1:]!=b[:-1])]]
         o=np.lexsort((-v[j],L[j]));a=L[j][o];n=np.arange(len(a));begin=np.maximum.accumulate(np.where(np.r_[True,a[1:]!=a[:-1]],n,0))
         out.append(i[j[o[n-begin<most]]])
