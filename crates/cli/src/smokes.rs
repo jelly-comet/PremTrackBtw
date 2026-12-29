@@ -51,6 +51,9 @@ const LONGER: (f64, f64) = (24.0, 0.2);
 const MOVES: f64 = 5.0;
 /// How many deaths get a throw, at most.
 const COVERS: usize = 3;
+/// Maps without such throws: the search found too few of the pros' smokes on
+/// Mirage, and on Cache there were none to test it with (research/grenades/EXAM.md).
+const NO_COVERS: [&str; 2] = ["de_mirage", "de_cache"];
 
 /// Why a smoke missed, and what to do about it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -268,10 +271,14 @@ pub fn smokes_among(store: &Store, steamid: u64, player: u64, match_id: i64) -> 
     for m in mine.iter().filter(|m| m.map == this.map && m.match_id != match_id) {
         others.extend(store.throws(m.match_id)?.map(|t| (m.match_id, t)));
     }
-    Ok(work_out(&ground, player, match_id, &throws, &timeline, this.tickrate, &others))
+    let mut smokes = work_out(&ground, player, match_id, &throws, &timeline, this.tickrate, &others);
+    if smokes.why_not.is_none() && !NO_COVERS.contains(&this.map.as_str()) {
+        smokes.covers = covers(&ground, player, &throws, &timeline, this.tickrate);
+    }
+    Ok(smokes)
 }
 
-/// `others` are the player's other matches on the map.
+/// The smokes that missed. `others` are the player's other matches on the map.
 fn work_out(ground: &Ground, steamid: u64, match_id: i64, throws: &Throws, timeline: &Timeline, tickrate: f32, others: &[(i64, Throws)]) -> Smokes {
     let smokes: Vec<&Thrown> = throws.thrown.iter().filter(|t| t.kind == Kind::Smoke).collect();
     // Only the map stopped these.
@@ -283,7 +290,7 @@ fn work_out(ground: &Ground, steamid: u64, match_id: i64, throws: &Throws, timel
     let all = others.iter().map(|(id, t)| (*id, t)).chain([(match_id, throws)]);
     let known = Known(all.flat_map(|(id, t)| t.thrown.iter().map(move |t| (id, t))).filter(|(_, t)| t.kind == Kind::Smoke).collect());
     let missed = smokes.iter().filter(|t| t.steamid == steamid).filter_map(|t| known.missed(ground, match_id, t, throws, timeline, tickrate)).collect();
-    Smokes { missed, covers: covers(ground, steamid, throws, timeline, tickrate), why_not: None }
+    Smokes { missed, ..Default::default() }
 }
 
 /// What would have landed `t` at the line-up, if that can be told. `other` is
