@@ -6019,6 +6019,7 @@ dependencies = [
  "dirs 7.0.0",
  "dunce",
  "rpassword",
+ "ruzstd",
  "serde",
  "serde_json",
  "sha2",

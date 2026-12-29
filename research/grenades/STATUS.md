@@ -17,6 +17,8 @@
 - **Search** (`search.rs`, `spots.rs`, `examples/find.rs`): ten ways of throwing from every standing place, all kinds at once, about half an hour a map on 22 threads.
 - **Smoke shape** (`smoke.rs`), views it closes (`examples/covers.rs`), line of sight (`examples/sight.rs`).
 - **App** (merged from `grenade-app`): `ANALYSIS_VERSION` 23, a Smokes section on the match page and in `prem-track-btw deaths`. Aim tips say "if this smoke was meant for": demos don't show what a player meant.
+- **The app's finder** ("Find a throw" on the Maps page, `crates/cli/src/finder.rs`, `crates/desktop/src/pages/finder.rs`): the five maps that pass, from `crates/cli/line-ups/de_*.zst` (17 MB, 1.5 million throws). `page/app.py MAP OUTDIR` makes them. They hold no player's throws, and their ranking (`page/weights-app-*.json`, `learn.py --app KIND MAP...`) is learned from the CAC 2026 demos alone. Of the development demos' repeated throws they hold about as many as the private page's lists without players' throws (smokes on Ancient 17 and 17 of 67, Nuke 13 and 14 of 72, Dust2 12 and 12 of 258, Inferno 16 and 20 of 136, Anubis 3 and 2 of 53). Marks come from the user's own matches. After CS2 changes a map the app says so; the example `finder DB STEAMID` tries the lists again on the installed maps: on 29 December 2026 99.8% or more of a sample landed within 20 units.
+- **"Would have hidden you" tips** are off on Mirage and Cache (`NO_COVERS` in `crates/cli/src/smokes.rs`).
 - **Page:** a private artifact, "Grenade finder" (https://claude.ai/artifact/CY4y4AJ9iEt6SyZVnoo3dP). The owner's marks are in its database, collection `tests`.
 
 ## Making the page
@@ -58,5 +60,5 @@ Only the owner's 50 throws are left (page, "What I need from you"; 45 have to la
 ## Things to know
 - **Data** is in `~/.cache/prem-track-grenades/`: `dumps1/` throws of the development demos, `exam/` (examiner only), `csgo` (link to the game's folder), `bin/`, `found/`, `dev-list.tsv` (private).
 - **Map versions** (from the checksums in awpy-data's releases since July 2026): Dust2, Nuke, Anubis unchanged. Ancient and Mirage changed on 23 September, Mirage, Inferno and Cache on 17 December, Inferno also on 24 November, Cache also on 4 August, 10 and 23 September.
-- **Licences:** the CAC 2026 pro demos (cs2povarchive) are Apache 2.0. The Valve demos (dkmgaming) say "other" without terms, and awpy-fixtures has no licence. So nothing made from those two may ship: that concerns the marks "thrown in real rounds" and `page/weights-*.json`. The app contains neither; it only uses the player's own matches and their own copy of CS2.
+- **Licences:** the CAC 2026 pro demos (cs2povarchive) are Apache 2.0. The Valve demos (dkmgaming) say "other" without terms, and awpy-fixtures has no licence. So nothing made from those two may ship: that concerns the marks "thrown in real rounds" and `page/weights-smoke.json`, `-flash` and `-fire`. The app contains neither; besides the finder's lists it only uses the player's own matches and their own copy of CS2.
 - KEDevO/CounterQuant-CS2-Demos can't be reached (HTTP 401, not listed): not used.

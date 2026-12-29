@@ -931,6 +931,12 @@ pub fn smokes(db: &Path, steamid: u64, match_id: i64) -> Result<cs2_cli::smokes:
     cs2_cli::smokes::smokes(&open(db)?, steamid, match_id)
 }
 
+/// The throws the finder has for a map, marked with how often they are thrown
+/// in `steamid`'s matches. `None` for a map without any.
+pub fn line_ups(db: &Path, steamid: u64, map: &str) -> Result<Option<cs2_cli::finder::LineUps>> {
+    cs2_cli::finder::line_ups(&open(db)?, steamid, map)
+}
+
 /// Whether no match is saved. Asking doesn't create the database.
 pub fn is_empty(db: &Path) -> Result<bool> {
     Ok(!db.exists() || Store::open(db)?.match_count()? == 0)

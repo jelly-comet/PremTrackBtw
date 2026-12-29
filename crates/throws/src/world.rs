@@ -145,13 +145,24 @@ impl Model {
     }
 }
 
+/// The checksum of a map's walls and ground in the game's `csgo` folder:
+/// another one means that they have changed.
+pub fn version(csgo: &Path, map: &str) -> Result<u32> {
+    Vpk::open(&csgo.join(format!("maps/{map}.vpk")))?.checksum(&walls(map)).context("the map has no collision shapes")
+}
+
+/// The file with them.
+fn walls(map: &str) -> String {
+    format!("maps/{map}/world_physics.vmdl_c")
+}
+
 impl Shapes {
     /// The shapes of `map` (`de_mirage`) in the game's `csgo` folder.
     pub fn load(csgo: &Path, map: &str) -> Result<Self> {
         let own = Vpk::open(&csgo.join(format!("maps/{map}.vpk")))?;
         let game = Vpk::open(&csgo.join("pak01_dir.vpk"))?;
         let mut out = Self { parts: Vec::new(), hulls: Vec::new(), triangles: Vec::new(), doors: HashMap::new() };
-        let world = block(&own.read(&format!("maps/{map}/world_physics.vmdl_c"))?, "PHYS")?.context("the map has no collision shapes")?;
+        let world = block(&own.read(&walls(map))?, "PHYS")?.context("the map has no collision shapes")?;
         out.add(&world, &Place::MAP, &Part::default())?;
         let find = |model: &str| -> Result<Option<Model>> {
             let name = format!("{model}_c");

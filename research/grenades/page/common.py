@@ -66,10 +66,15 @@ def feats(F,see,ix):
     A=F.raw[ix];d=F.dist[ix]/1000;p=A['pitch']/10;h=F.spot(ix)[:,3].astype(int);w=LIKE[F.way[ix]];v=see[ix]==1
     return np.stack([np.ones(len(ix)),d,d*d,-p/30,(p/30)**2,A['ticks']/192,A['loose']/100,A['bounces']/5,h==0,h==1,*(w==k for k in range(1,10)),v,v*d],-1).astype(np.float32)
 
-def real(m,kind):
-    """Real throws of the development demos: way, place of the feet on the ground, landing, (demo, round), aim."""
+def cac():
+    """The development demos of the CAC 2026 (cs2povarchive, Apache 2.0): the only ones that anything shipped may be made from."""
+    return {r[1] for r in (l.rstrip('\n').split('\t') for l in open(D+'dev-list.tsv')) if 'cac' in r[2].lower()}
+
+def real(m,kind,only=None):
+    """Real throws of the development demos, or of those in `only`: way, place of the feet on the ground, landing, (demo, round), aim."""
     out=[]
     for demo,f in enumerate(sorted(glob.glob(f'{D}dumps1/de_{m}-*.jsonl'))):
+        if only is not None and os.path.basename(f)[:-6].split('-',1)[1] not in only: continue
         for i,l in enumerate(open(f)):
             t=json.loads(l)
             if i==0: offset=t.get('server_tick_offset');continue

@@ -173,13 +173,18 @@ fn alike(a: &Thrown, b: &Thrown) -> bool {
     a.how == b.how && (a.strength - b.strength).abs() < 0.1 && away(a.feet, b.feet) < SAME
 }
 
+/// The same line-up.
+fn same(a: &Thrown, b: &Thrown) -> bool {
+    alike(a, b) && away(a.at, b.at) < SAME
+}
+
 /// The smokes of a player's matches on a map, with the match each is from.
 pub struct Known<'a>(pub Vec<(i64, &'a Thrown)>);
 
 impl<'a> Known<'a> {
     /// In how many rounds the line-up of `like` was thrown, leaving out one round.
     pub fn rounds(&self, like: &Thrown, without: (i64, i32)) -> usize {
-        let same = self.0.iter().filter(|(_, t)| alike(t, like) && away(t.at, like.at) < SAME);
+        let same = self.0.iter().filter(|(_, t)| same(t, like));
         let mut rounds: Vec<(i64, i32)> = same.map(|(m, t)| (*m, t.round)).filter(|r| *r != without).collect();
         rounds.sort_unstable();
         rounds.dedup();
@@ -236,7 +241,7 @@ fn risen() -> f64 {
 }
 
 /// The console commands to stand somewhere and look somewhere, for a practice match.
-fn practice(feet: [f64; 3], pitch: f64, yaw: f64) -> String {
+pub(crate) fn practice(feet: [f64; 3], pitch: f64, yaw: f64) -> String {
     let [x, y, z] = feet;
     let yaw = (yaw + 540.0).rem_euclid(360.0) - 180.0;
     format!("setpos_exact {x:.2} {y:.2} {z:.2}; setang_exact {pitch:.2} {yaw:.2} 0")

@@ -8,6 +8,7 @@ pub mod compare;
 pub mod cs2;
 pub mod deaths;
 pub mod explain;
+pub mod finder;
 pub mod goals;
 pub mod habits;
 pub mod history;

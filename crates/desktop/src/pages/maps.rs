@@ -20,6 +20,7 @@ use crate::radar::{self, Level};
 use crate::state::{Load, State, background, follow, load};
 use crate::ui::{self, Number};
 use crate::chart;
+use super::finder::Finder;
 
 /// Kills and deaths keep these colours wherever they show; told apart by
 /// shape too (a dot and a cross).
@@ -47,7 +48,9 @@ pub struct Maps {
     briefing: Option<Entity<Panel<Briefing>>>,
     /// `None` without a radar image for the map.
     heat: Load<Option<Entity<Heat>>>,
-    _load: [Task<()>; 2],
+    /// `None` for maps without a list of throws, or without a radar image.
+    finder: Load<Option<Entity<Finder>>>,
+    _load: [Task<()>; 3],
     _reload: Subscription,
 }
 
@@ -60,7 +63,8 @@ impl Maps {
             picked: 0,
             briefing: None,
             heat: Load::Loading,
-            _load: [Task::ready(()), Task::ready(())],
+            finder: Load::Loading,
+            _load: [Task::ready(()), Task::ready(()), Task::ready(())],
             _reload: reload,
         };
         page.load(cx);
@@ -88,7 +92,23 @@ impl Maps {
         self.briefing = Some(cx.new(|cx| Panel::new(self.state.clone(), text, false, cx)));
         // The radar images take a moment to decode.
         let (radar, maps, map) = (m.radar.clone(), maps.clone(), m.map.clone());
+        let (db, steamid, drawn) = (self.state.read(cx).db.clone(), summary.steamid, radar.clone());
         let level = background(cx, move || radar.map(|radar| Ok::<_, anyhow::Error>((Level::load(&radar)?, radar))).transpose());
+        let throws = background(cx, {
+            let map = map.clone();
+            move || {
+                let Some(radar) = drawn.filter(|_| cs2_cli::finder::has(&map)) else { return Ok(None) };
+                let Some(throws) = data::line_ups(&db, steamid, &map)? else { return Ok(None) };
+                Ok(Some((Arc::new(throws), Level::load(&radar)?, radar)))
+            }
+        });
+        self.finder = Load::Loading;
+        self._load[2] = load(cx, throws, |page, throws, cx| {
+            page.finder = throws.map(|throws| {
+                let (throws, level, radar) = throws.as_ref().as_ref()?;
+                Some(cx.new(|cx| Finder::new(page.state.clone(), throws.clone(), radar.clone(), level.clone(), cx)))
+            });
+        });
         self.heat = Load::Loading;
         self._load[1] = load(cx, level, move |page, level, cx| {
             page.heat = level.map(|level| {
@@ -104,7 +124,26 @@ impl Maps {
         cx.notify();
     }
 
-    /// The picked map: its numbers, a briefing, then the heatmap.
+    /// The finder, or why there is none; nothing for maps nobody would look for one.
+    fn throws(&self, m: &MapStats, cx: &App) -> Option<Div> {
+        let content = if let Some(why) = cs2_cli::finder::left_out(&m.map) {
+            ui::dim(why, cx).into_any_element()
+        } else {
+            if !cs2_cli::finder::has(&m.map) {
+                return None;
+            }
+            match &self.finder {
+                Load::Loading => ui::boxed([ui::working("Getting the throws ready", None, cx)], cx).into_any_element(),
+                Load::Ready(Some(finder)) => finder.clone().into_any_element(),
+                Load::Ready(None) => ui::dim("There is no radar image to pick a spot on.", cx).into_any_element(),
+                Load::Failed(why) => ui::dim(format!("Couldn't get the throws ready: {why}"), cx).into_any_element(),
+            }
+        };
+        let about = "Click a spot on the map to see how to smoke it, flash it or burn it";
+        Some(ui::group("Find a throw", Some(about.into()), content, cx))
+    }
+
+    /// The picked map: its numbers, a briefing, the finder, then the heatmap.
     fn detail(&self, m: &MapStats, radar_error: Option<&str>, width: Pixels, cx: &App) -> Div {
         let p = &m.played;
         let number = |key: &str| {
@@ -143,6 +182,7 @@ impl Maps {
             .child(ui::section_title(map_name(&m.map)))
             .child(ui::grid(ui::fitting(width, px(150.), 5), tiles))
             .children(self.briefing.clone().map(|panel| ui::group("Briefing", Some(about.into()), panel, cx)))
+            .children(self.throws(m, cx))
             .child(ui::section_title("Kills and deaths"))
             .child(heat)
     }
@@ -402,11 +442,20 @@ impl Heat {
 
     fn filters(&self, cx: &mut Context<Self>) -> Div {
         let kinds = [("Kills and deaths", None), ("Kills", Some(EventKind::Kill)), ("Deaths", Some(EventKind::Death))];
-        let kinds = segments("kinds", kinds, self.show, |heat, kind| heat.show = kind, cx);
+        let kinds = segments("kinds", kinds, self.show, |heat: &mut Heat, kind, cx| {
+            heat.show = kind;
+            heat.update(cx);
+        }, cx);
         let sides = [("Both sides", None), ("CT", Some(Side::Ct)), ("T", Some(Side::T))];
-        let sides = segments("sides", sides, self.side, |heat, side| heat.side = side, cx);
+        let sides = segments("sides", sides, self.side, |heat: &mut Heat, side, cx| {
+            heat.side = side;
+            heat.update(cx);
+        }, cx);
         let levels = [("Upper level", false), ("Lower level", true)];
-        let levels = self.level.lower.is_some().then(|| segments("levels", levels, self.lower, |heat, lower| heat.lower = lower, cx));
+        let levels = self.level.lower.is_some().then(|| segments("levels", levels, self.lower, |heat: &mut Heat, lower, cx| {
+                heat.lower = lower;
+                heat.update(cx);
+            }, cx));
         h_flex().flex_wrap().gap_3().child(kinds).child(sides).children(levels)
     }
 
@@ -472,22 +521,19 @@ impl Heat {
 }
 
 /// One of the filters: what there is to pick, and which is `picked`.
-fn segments<T: Copy + PartialEq + 'static, const N: usize>(
+pub(super) fn segments<V: 'static, T: Copy + PartialEq + 'static, const N: usize>(
     id: &'static str,
     choices: [(&'static str, T); N],
     picked: T,
-    set: fn(&mut Heat, T),
-    cx: &mut Context<Heat>,
+    set: fn(&mut V, T, &mut Context<V>),
+    cx: &mut Context<V>,
 ) -> TabBar {
     TabBar::new(id)
         .segmented()
         .small()
         .selected_index(choices.iter().position(|(_, value)| *value == picked).unwrap_or(0))
         .children(choices.map(|(name, _)| name))
-        .on_click(cx.listener(move |heat, i: &usize, _, cx| {
-            set(heat, choices[*i].1);
-            heat.update(cx);
-        }))
+        .on_click(cx.listener(move |view, i: &usize, _, cx| set(view, choices[*i].1, cx)))
 }
 
 impl Render for Heat {

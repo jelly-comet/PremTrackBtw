@@ -12,6 +12,7 @@ const SIGNATURE: u32 = 0x55aa_1234;
 const HERE: u16 = 0x7fff;
 
 struct Entry {
+    checksum: u32,
     archive: u16,
     offset: u32,
     length: u32,
@@ -53,6 +54,11 @@ impl Vpk {
 
     pub fn contains(&self, name: &str) -> bool {
         self.files.contains_key(name)
+    }
+
+    /// The archive's own checksum of a file.
+    pub fn checksum(&self, name: &str) -> Option<u32> {
+        self.files.get(name).map(|e| e.checksum)
     }
 
     pub fn read(&self, name: &str) -> Result<Vec<u8>> {
@@ -104,7 +110,7 @@ fn entries(index: &[u8]) -> Result<HashMap<String, Entry>> {
                 let preload = index.get(at..at + usize::from(half(4))).context("cut short")?.to_vec();
                 at += preload.len();
                 let full = if folder == " " { format!("{name}.{extension}") } else { format!("{folder}/{name}.{extension}") };
-                files.insert(full, Entry { archive: half(6), offset: word(8), length: word(12), preload });
+                files.insert(full, Entry { checksum: word(0), archive: half(6), offset: word(8), length: word(12), preload });
             }
         }
     }

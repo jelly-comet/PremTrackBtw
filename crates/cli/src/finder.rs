@@ -1,0 +1,655 @@
+//! Finds throws for a spot on a map: smokes, flashes and fires from a search
+//! of every standing place, which the app brings along for the maps whose
+//! search did well enough in a sealed test (`research/grenades/EXAM.md`).
+//!
+//! The lists are made by `research/grenades/page/app.py`. How often players of
+//! your own matches threw one comes from the match database.
+
+use std::io::Read;
+use std::ops::Range;
+
+use anyhow::{Context, Result, ensure};
+use cs2_analysis::engagements::spaced;
+use cs2_analysis::thrown::{How, Kind, Thrown};
+use cs2_store::Store;
+use cs2_throws::release::Technique;
+use cs2_throws::search::{MORE, WAYS, Way};
+use cs2_throws::world;
+
+use crate::local;
+use crate::smokes::{Known, practice};
+
+/// A map's list, and how it did in the sealed test.
+struct Map {
+    name: &'static str,
+    list: &'static [u8],
+    /// The share of real smokes that landed within 20 units of where they were
+    /// worked out to, in percent.
+    lands: f64,
+    /// The smokes pros throw again and again: how many the whole search has, of how many.
+    found: (u32, u32),
+}
+
+const MAPS: [Map; 5] = [
+    Map { name: "de_ancient", list: include_bytes!("../line-ups/de_ancient.zst"), lands: 98.8, found: (93, 99) },
+    Map { name: "de_anubis", list: include_bytes!("../line-ups/de_anubis.zst"), lands: 99.4, found: (21, 23) },
+    Map { name: "de_dust2", list: include_bytes!("../line-ups/de_dust2.zst"), lands: 99.4, found: (80, 83) },
+    Map { name: "de_inferno", list: include_bytes!("../line-ups/de_inferno.zst"), lands: 99.4, found: (96, 106) },
+    Map { name: "de_nuke", list: include_bytes!("../line-ups/de_nuke.zst"), lands: 99.4, found: (78, 80) },
+];
+
+/// Why a map with a search has no list.
+const LEFT_OUT: [(&str, &str); 2] = [
+    ("de_mirage", "Not for Mirage yet: in a sealed test the search found 101 of the 114 smokes pros throw again and again, just short of the 90% it has to reach."),
+    ("de_cache", "Not for Cache yet: there were no pro matches on it to test the search with."),
+];
+
+/// A player's throw is one of the list's if they stood, landed and aimed this
+/// close to it: in units and degrees.
+const STOOD: f64 = 64.0;
+const LANDED: f64 = 40.0;
+const AIMED: f64 = 5.0;
+/// In how many rounds players have to have thrown it.
+const ROUNDS: usize = 2;
+/// How far from the picked spot throws may land or stand, in units. Flashes go
+/// off in the air, and work from further away.
+const REACH: f64 = 70.0;
+const FLASH_REACH: f64 = 110.0;
+const STAND_REACH: f64 = 120.0;
+/// Throws from places this close together, thrown the same way, are shown once.
+const APART: f64 = 110.0;
+/// How many are shown.
+pub const MOST: usize = 30;
+/// How far smoke reaches around where it lands, and fire.
+pub const SMOKE_RADIUS: f64 = 144.0;
+pub const FIRE_RADIUS: f64 = 110.0;
+
+/// The ways of throwing, as the filter groups them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Move {
+    Stand,
+    Crouch,
+    Jump,
+    Run,
+    RunJump,
+}
+
+/// A place to stand.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spot {
+    pub feet: [f64; 3],
+    /// 0 in a corner, 1 against a wall, 2 in the open.
+    hold: u8,
+    place: u8,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineUp {
+    spot: u16,
+    /// Its place in [`WAYS`] and then [`MORE`].
+    pub way: u8,
+    pub pitch: f64,
+    pub yaw: f64,
+    pub at: [f64; 3],
+    ticks: u16,
+    bounces: u8,
+    /// How far off it lands with the aim a quarter of a degree off, in units.
+    loose: f64,
+    place: u8,
+    /// Whether a flash blinds who throws it, if they don't turn away.
+    own: bool,
+    /// How much it is like the throws that players use, around 0.
+    score: f64,
+    /// Which of the list's views it closes, or a flash is seen from.
+    views: Range<u32>,
+    /// In how many rounds of your matches somebody threw it, if in two or more.
+    pub rounds: usize,
+}
+
+/// What a smoke closes, or where a flash is seen from: the share in percent and
+/// one or two places.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct View {
+    share: u8,
+    places: [u8; 2],
+}
+
+/// Everything the finder has for a map.
+pub struct LineUps {
+    /// The places' names, "" for none.
+    names: Vec<String>,
+    spots: Vec<Spot>,
+    /// Of smokes, flashes and fires.
+    kinds: [(Vec<LineUp>, Vec<View>); 3],
+    /// The checksum of the map's walls when it was searched.
+    version: u32,
+    /// Whether the installed map has other walls by now.
+    pub changed: bool,
+    /// How the map did in the sealed test, in a sentence.
+    pub tested: String,
+}
+
+/// What to look for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Query {
+    pub kind: Kind,
+    /// Where it should land, and where to stand.
+    pub to: Option<[f64; 2]>,
+    pub from: Option<[f64; 2]>,
+    /// Two places a smoke should close the view between.
+    pub between: [Option<u8>; 2],
+    pub how: Option<Move>,
+    /// Only what lands on this side of a height: whether below it.
+    pub level: Option<(f64, bool)>,
+}
+
+impl Query {
+    /// The pair of places, if both are picked.
+    pub fn view(&self) -> Option<[u8; 2]> {
+        match (self.kind, self.between) {
+            (Kind::Smoke, [Some(a), Some(b)]) => Some([a, b]),
+            _ => None,
+        }
+    }
+
+    /// Whether anything is asked for.
+    pub fn asks(&self) -> bool {
+        self.to.is_some() || self.from.is_some() || self.view().is_some()
+    }
+}
+
+/// Why there is nothing for a map that people may look for. `None` for maps
+/// that have a list and for those that were never searched.
+pub fn left_out(map: &str) -> Option<&'static str> {
+    LEFT_OUT.iter().find(|(name, _)| *name == map).map(|(_, why)| *why)
+}
+
+/// Whether there is a list for a map.
+pub fn has(map: &str) -> bool {
+    MAPS.iter().any(|m| m.name == map)
+}
+
+/// A map's throws, with the marks from `steamid`'s matches. `None` if the map
+/// has no list. Takes a moment: not for a window's thread.
+pub fn line_ups(store: &Store, steamid: u64, map: &str) -> Result<Option<LineUps>> {
+    let Some(m) = MAPS.iter().find(|m| m.name == map) else { return Ok(None) };
+    let mut list = LineUps::read(m.list).with_context(|| format!("reading the throws for {map}"))?;
+    let (found, known) = m.found;
+    list.tested = format!("In sealed tests here, {:.1}% of real smokes landed within 20 units of where they were worked out to, and the search had {found} of the {known} smokes pros throw again and again. This list is only the best of the search: a good throw can be missing.", m.lands);
+    // Without the game there is nothing to compare with.
+    list.changed = local::cs2_game_dir().and_then(|csgo| world::version(&csgo, map).ok()).is_some_and(|now| now != list.version);
+    let mut throws = Vec::new();
+    for m in store.player_matches(steamid, None)?.iter().filter(|m| m.map == map) {
+        throws.extend(store.throws(m.match_id)?.map(|t| (m.match_id, t)));
+    }
+    list.mark(&throws.iter().flat_map(|(id, t)| t.thrown.iter().map(|t| (*id, t))).collect::<Vec<_>>());
+    Ok(Some(list))
+}
+
+fn which(kind: Kind) -> usize {
+    match kind {
+        Kind::Smoke => 0,
+        Kind::Flash => 1,
+        Kind::Fire => 2,
+    }
+}
+
+fn way(number: u8) -> Option<Way> {
+    WAYS.iter().chain(&MORE).nth(number.into()).copied()
+}
+
+/// How many units off a way of throwing counts as, for being harder to do the same again.
+fn harder(way: Way) -> f64 {
+    let button = if way.strength == 1.0 { 0.0 } else { 6.0 };
+    match way.technique {
+        Technique::Stand => button,
+        Technique::Crouch => 8.0,
+        Technique::Jump => 6.0 + button / 3.0,
+        Technique::Run(_) | Technique::Walk(_) => 45.0 + 1.5 * button,
+        Technique::RunTo(..) => 60.0,
+        Technique::RunJump(_) => 70.0,
+        Technique::RunJumpTo(..) => 75.0,
+    }
+}
+
+/// Reads a list a column at a time.
+struct Columns<'a>(&'a [u8]);
+
+impl<'a> Columns<'a> {
+    fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
+        let (column, rest) = self.0.split_at_checked(n).context("the list is cut short")?;
+        self.0 = rest;
+        Ok(column)
+    }
+
+    fn word(&mut self) -> Result<u32> {
+        Ok(self.column(1, u32::from_le_bytes)?[0])
+    }
+
+    fn column<const N: usize, T>(&mut self, n: usize, read: fn([u8; N]) -> T) -> Result<Vec<T>> {
+        Ok(self.bytes(n * N)?.as_chunks::<N>().0.iter().map(|b| read(*b)).collect())
+    }
+}
+
+impl LineUps {
+    fn read(packed: &[u8]) -> Result<Self> {
+        let mut data = Vec::new();
+        ruzstd::decoding::StreamingDecoder::new(packed).map_err(|e| anyhow::anyhow!("zstd: {e}"))?.read_to_end(&mut data)?;
+        let mut c = Columns(&data);
+        ensure!(c.bytes(4)? == b"LUP1", "it is no list of throws");
+        let version = c.word()?;
+        let mut names = Vec::new();
+        for _ in 0..c.bytes(1)?[0] {
+            let length = c.bytes(1)?[0];
+            let name = str::from_utf8(c.bytes(length.into())?)?;
+            names.push(if name == "-" { String::new() } else { named(name) });
+        }
+        let n = c.word()? as usize;
+        let [x, y, z] = [c.column(n, i32::from_le_bytes)?, c.column(n, i32::from_le_bytes)?, c.column(n, i32::from_le_bytes)?];
+        let (holds, places) = (c.bytes(n)?, c.bytes(n)?);
+        let named = |places: &[u8]| places.iter().all(|p| usize::from(*p) < names.len());
+        ensure!(named(places), "a place has no name");
+        let feet = |i: usize| [x[i], y[i], z[i]].map(|v| f64::from(v) / 100.0);
+        let spots: Vec<Spot> = (0..n).map(|i| Spot { feet: feet(i), hold: holds[i], place: places[i] }).collect();
+        let mut kinds: [(Vec<LineUp>, Vec<View>); 3] = Default::default();
+        for (k, (throws, views)) in kinds.iter_mut().enumerate() {
+            let n = c.word()? as usize;
+            let spot = c.column(n, u16::from_le_bytes)?;
+            let ways = c.bytes(n)?;
+            let (yaw, pitch) = (c.column(n, u16::from_le_bytes)?, c.column(n, i16::from_le_bytes)?);
+            let [x, y, z] = [c.column(n, i16::from_le_bytes)?, c.column(n, i16::from_le_bytes)?, c.column(n, i16::from_le_bytes)?];
+            let ticks = c.column(n, u16::from_le_bytes)?;
+            let (bounces, loose, places, own) = (c.bytes(n)?, c.bytes(n)?, c.bytes(n)?, c.bytes(n)?);
+            let score = c.column(n, i8::from_le_bytes)?;
+            let seen = c.bytes(n)?;
+            ensure!(spot.iter().all(|s| usize::from(*s) < spots.len()) && ways.iter().all(|w| way(*w).is_some()) && named(places), "a throw doesn't fit");
+            let mut first = 0;
+            for i in 0..n {
+                let views = first..first + u32::from(seen[i]);
+                first = views.end;
+                throws.push(LineUp {
+                    spot: spot[i],
+                    way: ways[i],
+                    pitch: f64::from(pitch[i]) / 10.0,
+                    yaw: f64::from(yaw[i]) / 100.0,
+                    at: [x[i], y[i], z[i]].map(f64::from),
+                    ticks: ticks[i],
+                    bounces: bounces[i],
+                    loose: f64::from(loose[i]) / 10.0,
+                    place: places[i],
+                    own: own[i] != 0,
+                    score: f64::from(score[i]) / 10.0,
+                    views,
+                    rounds: 0,
+                });
+            }
+            let n = c.word()? as usize;
+            ensure!(n == first as usize, "the views don't fit");
+            if n > 0 {
+                let (share, a) = (c.bytes(n)?, c.bytes(n)?);
+                // A flash is seen from one place, a view is between two.
+                let b = if k == 0 { c.bytes(n)? } else { a };
+                ensure!(named(a) && named(b), "a view has no name");
+                views.extend((0..n).map(|i| View { share: share[i], places: [a[i], b[i]] }));
+            }
+        }
+        ensure!(c.0.is_empty(), "the list is too long");
+        Ok(Self { names, spots, kinds, version, changed: false, tested: String::new() })
+    }
+
+    pub fn get(&self, kind: Kind, index: usize) -> &LineUp {
+        &self.kinds[which(kind)].0[index]
+    }
+
+    pub fn spot(&self, t: &LineUp) -> &Spot {
+        &self.spots[usize::from(t.spot)]
+    }
+
+    fn way(&self, t: &LineUp) -> Way {
+        way(t.way).unwrap_or(WAYS[0])
+    }
+
+    /// All throws of a kind.
+    pub fn all(&self, kind: Kind) -> &[LineUp] {
+        &self.kinds[which(kind)].0
+    }
+
+    /// Marks what players of these matches throw in two rounds or more: for
+    /// each such throw the one of the list that is most like it, with the
+    /// rounds in which somebody stood, aimed and landed as it says.
+    fn mark(&mut self, throws: &[(i64, &Thrown)]) {
+        for kind in [Kind::Smoke, Kind::Flash, Kind::Fire] {
+            let known = Known(throws.iter().filter(|(_, t)| t.kind == kind).copied().collect());
+            for (_, t) in &known.0 {
+                if known.rounds(t, (0, 0)) < ROUNDS {
+                    continue;
+                }
+                let near = self.kinds[which(kind)].0.iter().enumerate().filter_map(|(i, u)| Some((i, self.unlike(u, t)?)));
+                let Some((i, _)) = near.min_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
+                let u = &self.kinds[which(kind)].0[i];
+                let mut rounds: Vec<(i64, i32)> = known.0.iter().filter(|(_, t)| self.unlike(u, t).is_some()).map(|(m, t)| (*m, t.round)).collect();
+                rounds.sort_unstable();
+                rounds.dedup();
+                if rounds.len() >= ROUNDS {
+                    self.kinds[which(kind)].0[i].rounds = rounds.len();
+                }
+            }
+        }
+    }
+
+    /// How far a player's throw is from one of the list, if it can pass for it.
+    fn unlike(&self, u: &LineUp, t: &Thrown) -> Option<f64> {
+        let landed = away(u.at, t.at);
+        let way = self.way(u);
+        let turned = (u.yaw - t.yaw + 180.0).rem_euclid(360.0) - 180.0;
+        let aimed = (turned * t.pitch.to_radians().cos()).hypot(u.pitch - t.pitch);
+        if landed >= LANDED || aimed >= AIMED || (way.strength - t.strength).abs() >= 0.1 {
+            return None;
+        }
+        let how = match way.technique {
+            Technique::Stand => t.how == How::Stand,
+            Technique::Crouch => t.how == How::Crouch,
+            Technique::Jump => t.how == How::Jump,
+            Technique::Run(_) | Technique::RunTo(..) | Technique::Walk(_) => matches!(t.how, How::Run | How::Walk),
+            Technique::RunJump(_) | Technique::RunJumpTo(..) => t.how == How::RunJump,
+        };
+        let stood = away(way.technique.thrower(self.spot(u).feet, 0.0, u.pitch, u.yaw).feet, t.feet);
+        (how && stood < STOOD).then_some(landed + stood + u.loose)
+    }
+
+    /// The best throws for what is asked, best first, by their place in the kind's list.
+    pub fn search(&self, q: &Query) -> Vec<usize> {
+        if !q.asks() {
+            return Vec::new();
+        }
+        let (throws, views) = &self.kinds[which(q.kind)];
+        let reach = if q.kind == Kind::Flash { FLASH_REACH } else { REACH };
+        let flat = |a: &[f64; 3], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+        let mut found: Vec<(f64, usize)> = Vec::new();
+        for (i, t) in throws.iter().enumerate() {
+            let spot = self.spot(t);
+            let to = q.to.map_or(0.0, |to| flat(&t.at, to));
+            let from = q.from.map_or(0.0, |from| flat(&spot.feet, from));
+            if to > reach || from > STAND_REACH || q.level.is_some_and(|(split, lower)| (t.at[2] < split) != lower) || q.how.is_some_and(|how| how != self.moves(t)) {
+                continue;
+            }
+            let mut worse = 0.0;
+            if let Some([a, b]) = q.view() {
+                let closed = views[t.views.start as usize..t.views.end as usize].iter().find(|v| v.places == [a, b] || v.places == [b, a]);
+                let Some(v) = closed else { continue };
+                worse += (100.0 - f64::from(v.share)) * 1.2;
+            }
+            worse += if t.own { 60.0 } else { 0.0 } + to * 0.6 + from * 0.2 + [0.0, 8.0, 15.0][usize::from(spot.hold.min(2))];
+            worse += t.loose + harder(self.way(t)) - 15.0 * t.score;
+            if t.rounds > 0 {
+                worse -= 70.0 + 2.0 * t.rounds.min(30) as f64;
+            }
+            found.push((worse, i));
+        }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let cell = |v: f64| (v / APART).round() as i32;
+        let mut seen = std::collections::HashSet::new();
+        // With only a place to stand, where it lands makes the difference.
+        let only_from = q.to.is_none() && q.from.is_some();
+        let new = |(_, i): &(f64, usize)| {
+            let t = &throws[*i];
+            let feet = self.spot(t).feet;
+            seen.insert((cell(feet[0]), cell(feet[1]), t.way, if only_from { (cell(t.at[0]), cell(t.at[1])) } else { (0, 0) }))
+        };
+        found.into_iter().filter(new).take(MOST).map(|(_, i)| i).collect()
+    }
+
+    /// The places that a smoke of this map closes a view of, by name.
+    pub fn places(&self) -> Vec<(&str, u8)> {
+        let mut used: Vec<u8> = self.kinds[0].1.iter().flat_map(|v| v.places).collect();
+        used.sort_unstable();
+        used.dedup();
+        let mut out: Vec<(&str, u8)> = used.into_iter().map(|p| (self.names[usize::from(p)].as_str(), p)).filter(|(name, _)| !name.is_empty()).collect();
+        out.sort_unstable();
+        out
+    }
+
+    fn moves(&self, t: &LineUp) -> Move {
+        match self.way(t).technique {
+            Technique::Stand => Move::Stand,
+            Technique::Crouch => Move::Crouch,
+            Technique::Jump => Move::Jump,
+            Technique::Run(_) | Technique::RunTo(..) | Technique::Walk(_) => Move::Run,
+            Technique::RunJump(_) | Technique::RunJumpTo(..) => Move::RunJump,
+        }
+    }
+
+    fn name(&self, place: u8) -> &str {
+        match self.names[usize::from(place)].as_str() {
+            "" => "the map",
+            name => name,
+        }
+    }
+
+    /// "From Long Doors to Bombsite A".
+    pub fn title(&self, t: &LineUp) -> String {
+        let from = self.name(self.spot(t).place);
+        // A flash can go off high over everything that has a name.
+        if self.names[usize::from(t.place)].is_empty() { format!("From {from}") } else { format!("From {from} to {}", self.name(t.place)) }
+    }
+
+    /// "Jump throw with both buttons · in a corner · thrown in 4 rounds of your matches".
+    pub fn about(&self, t: &LineUp) -> String {
+        let way = self.way(t);
+        let how = match way.technique {
+            Technique::Stand => "Standing throw",
+            Technique::Crouch => "Crouched throw",
+            Technique::Jump => "Jump throw",
+            Technique::Run(0) => "Throw from a short run",
+            Technique::Run(_) | Technique::Walk(_) => "Throw while running",
+            Technique::RunTo(_, side) if side > 0 => "Throw while running left",
+            Technique::RunTo(..) => "Throw while running right",
+            Technique::RunJump(_) | Technique::RunJumpTo(..) => "Running jump throw",
+        };
+        let button = if way.strength == 1.0 { String::new() } else { format!(" with {}", button(way)) };
+        let rounds = if t.rounds > 0 { format!(" · thrown in {} rounds of your matches", t.rounds) } else { String::new() };
+        format!("{how}{button} · {}{rounds}", self.holds(t))
+    }
+
+    fn holds(&self, t: &LineUp) -> &'static str {
+        ["in a corner", "against a wall", "in the open"][usize::from(self.spot(t).hold.min(2))]
+    }
+
+    /// Seconds until it lies still or goes off.
+    pub fn seconds(&self, t: &LineUp) -> f64 {
+        f64::from(t.ticks) / 64.0
+    }
+
+    /// What to do, a step at a time.
+    pub fn steps(&self, t: &LineUp) -> Vec<String> {
+        let way = self.way(t);
+        let hold = format!("Hold {}", button(way));
+        let mut steps = vec![format!("Stand {} at the marked place.", self.holds(t))];
+        let keep = format!("{hold}, aim, let go, and keep the aim for a moment.");
+        let aim = format!("{hold} and aim.");
+        let keys = |side: i16| match side {
+            90 => "A",
+            -90 => "D",
+            s if s > 0 => "W and A together",
+            _ => "W and D together",
+        };
+        match way.technique {
+            Technique::Stand => steps.extend(["Stand still.".into(), keep]),
+            Technique::Crouch => steps.extend(["Crouch all the way down.".into(), keep]),
+            Technique::Jump => steps.extend([
+                "Stand still and touch no movement key.".into(),
+                format!("{hold}, aim, jump and let go at about the same time. Keep the aim until it is out of your hand."),
+            ]),
+            Technique::Run(0) => steps.extend([aim, "Press W and let go of the button at the same moment. Keep W held.".into()]),
+            Technique::Run(_) | Technique::Walk(_) => steps.extend([aim, "Hold W for 0.6 seconds, then let go of the button and keep running.".into()]),
+            Technique::RunTo(_, side) => {
+                steps.extend([aim, format!("Hold {} alone for 0.6 seconds, then let go of the button and keep running. Don't move the mouse while you run.", keys(side))]);
+            }
+            Technique::RunJump(0) => steps.extend([aim, "Press W and jump together, and let go of the button.".into()]),
+            Technique::RunJump(_) => steps.extend([aim, "Hold W for 0.6 seconds, jump with W still held, and let go of the button.".into()]),
+            Technique::RunJumpTo(_, side) => {
+                steps.extend([aim, format!("Hold {} for 0.6 seconds, jump with both still held, and let go of the button. Don't move the mouse.", keys(side))]);
+            }
+        }
+        steps
+    }
+
+    /// Where it ends, how exact it has to be, and what it does.
+    pub fn notes(&self, kind: Kind, t: &LineUp) -> Vec<String> {
+        let ends = if kind == Kind::Smoke { "lies still" } else { "goes off" };
+        let bounces = if t.bounces == 1 { "1 bounce".into() } else { format!("{} bounces", t.bounces) };
+        // From the place, aim and way alone, in the sealed test.
+        let lands = match self.moves(t) {
+            Move::Stand => 97,
+            Move::Crouch => 98,
+            Move::Jump => 97,
+            Move::Run => 88,
+            Move::RunJump => 84,
+        };
+        let mut notes = vec![
+            format!("It {ends} after {:.1} seconds with {bounces}. With the aim a quarter of a degree off, it lands up to {:.0} units away.", self.seconds(t), t.loose),
+            format!("Of real smokes thrown this way, {lands}% came to rest within 40 units."),
+        ];
+        let views = &self.kinds[which(kind)].1[t.views.start as usize..t.views.end as usize];
+        let name = |p: u8| self.name(p);
+        match kind {
+            Kind::Smoke if !views.is_empty() => {
+                let closed: Vec<String> = views.iter().map(|v| format!("{} and {} ({}%)", name(v.places[0]), name(v.places[1]), v.share)).collect();
+                notes.push(format!("Closes the view between {}.", closed.join(", ")));
+            }
+            Kind::Flash => {
+                if !views.is_empty() {
+                    let seen: Vec<String> = views.iter().map(|v| format!("{} ({}%)", name(v.places[0]), v.share)).collect();
+                    notes.push(format!("Seen from {}.", seen.join(", ")));
+                }
+                notes.push(if t.own { "You would see it yourself: turn away." } else { "You are out of its sight." }.into());
+            }
+            _ => {}
+        }
+        notes
+    }
+
+    /// The console commands to stand there with that aim in a practice match.
+    pub fn practice(&self, t: &LineUp) -> String {
+        practice(self.spot(t).feet, t.pitch, t.yaw)
+    }
+}
+
+/// "T Spawn" for the game's `TSpawn`, which [`spaced`] leaves together.
+fn named(place: &str) -> String {
+    let place = spaced(place);
+    match place.strip_prefix("CT").map(|rest| ("CT", rest)).or_else(|| place.split_at_checked(1)) {
+        Some((side, rest)) if rest.starts_with(char::is_uppercase) && rest[1..].starts_with(char::is_lowercase) => format!("{side} {rest}"),
+        _ => place,
+    }
+}
+
+fn button(way: Way) -> &'static str {
+    match way.strength {
+        1.0 => "the left button",
+        0.0 => "the right button",
+        _ => "both buttons",
+    }
+}
+
+fn away(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dust2() -> LineUps {
+        LineUps::read(MAPS.iter().find(|m| m.name == "de_dust2").expect("listed").list).expect("a list")
+    }
+
+    const ASKED: Query = Query { kind: Kind::Smoke, to: None, from: None, between: [None, None], how: None, level: None };
+
+    #[test]
+    fn every_list_can_be_read() {
+        for m in &MAPS {
+            let list = LineUps::read(m.list).unwrap_or_else(|e| panic!("{}: {e:#}", m.name));
+            assert!(list.kinds.iter().all(|(throws, _)| throws.len() > 10_000), "{}", m.name);
+            assert!(list.places().len() > 5, "{}", m.name);
+            assert!(has(m.name) && left_out(m.name).is_none());
+        }
+        assert!(LineUps::read(b"nothing").is_err());
+        assert!(!has("de_mirage") && left_out("de_mirage").is_some());
+    }
+
+    #[test]
+    fn names_places_as_players_do() {
+        let named = |name| super::named(name);
+        assert_eq!([named("TSpawn"), named("CTSpawn"), named("BDoors"), named("BombsiteA"), named("Catwalk"), named("TopofMid")], ["T Spawn", "CT Spawn", "B Doors", "Bombsite A", "Catwalk", "Top of Mid"]);
+    }
+
+    #[test]
+    fn says_what_a_throw_forgives() {
+        // The lists only hold throws that a small slip moves by less than 20 units.
+        let list = dust2();
+        assert!(list.kinds.iter().flat_map(|(throws, _)| throws).all(|t| t.loose < 20.0));
+        let t = list.get(Kind::Smoke, 0);
+        assert!(list.notes(Kind::Smoke, t)[0].ends_with(&format!("lands up to {:.0} units away.", t.loose)));
+    }
+
+    #[test]
+    fn finds_what_lands_there() {
+        let list = dust2();
+        assert!(list.search(&ASKED).is_empty(), "nothing asked");
+        let to = [-311.0, 1453.0];
+        let found = list.search(&Query { to: Some(to), ..ASKED });
+        assert!(!found.is_empty() && found.len() <= MOST);
+        for i in &found {
+            let t = list.get(Kind::Smoke, *i);
+            assert!((t.at[0] - to[0]).hypot(t.at[1] - to[1]) <= REACH);
+        }
+        let from = list.spot(list.get(Kind::Smoke, found[0])).feet;
+        let both = list.search(&Query { to: Some(to), from: Some([from[0], from[1]]), ..ASKED });
+        assert!(both.contains(&found[0]));
+        let standing = list.search(&Query { to: Some(to), how: Some(Move::Stand), ..ASKED });
+        assert!(standing.iter().all(|i| list.moves(list.get(Kind::Smoke, *i)) == Move::Stand));
+    }
+
+    #[test]
+    fn finds_what_closes_a_view() {
+        let list = dust2();
+        let v = list.kinds[0].1.iter().find(|v| v.places[0] != v.places[1]).expect("a view");
+        let asked = |a, b| list.search(&Query { between: [Some(a), Some(b)], ..ASKED });
+        let found = asked(v.places[0], v.places[1]);
+        assert!(!found.is_empty());
+        assert_eq!(found, asked(v.places[1], v.places[0]), "either way round");
+        assert!(list.search(&Query { between: [Some(v.places[0]), None], ..ASKED }).is_empty(), "one place is no view");
+    }
+
+    #[test]
+    fn marks_what_players_throw_twice() {
+        let mut list = dust2();
+        let index = list.kinds[0].0.iter().position(|t| t.way == 4).expect("a jump throw");
+        let u = list.get(Kind::Smoke, index).clone();
+        let thrower = Technique::Jump.thrower(list.spot(&u).feet, 0.0, u.pitch, u.yaw);
+        let thrown = |round| Thrown {
+            steamid: 1,
+            kind: Kind::Smoke,
+            round,
+            tick: 0,
+            how: How::Jump,
+            feet: thrower.feet,
+            eye: thrower.eye,
+            speed: thrower.speed,
+            pitch: u.pitch,
+            yaw: u.yaw - 360.0,
+            strength: 1.0,
+            at: u.at,
+            ticks: 100,
+            struck: false,
+        };
+        let (a, b) = (thrown(1), thrown(2));
+        list.mark(&[(1, &a), (1, &a)]);
+        assert!(list.kinds[0].0.iter().all(|t| t.rounds == 0), "one round isn't enough");
+        let elsewhere = Thrown { yaw: a.yaw + 20.0, ..thrown(3) };
+        list.mark(&[(1, &a), (1, &b), (2, &b), (2, &elsewhere)]);
+        let marked: Vec<usize> = list.kinds[0].0.iter().map(|t| t.rounds).filter(|r| *r > 0).collect();
+        assert_eq!(marked, [3], "not the one with another aim");
+    }
+}

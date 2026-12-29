@@ -4,6 +4,7 @@ mod coach;
 mod compare;
 mod crosshair;
 mod economy;
+mod finder;
 mod gear;
 mod hand;
 mod maps;

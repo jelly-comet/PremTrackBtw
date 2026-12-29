@@ -249,6 +249,11 @@ impl Radar {
     pub fn to_image(&self, x: f32, y: f32) -> (f32, f32) {
         ((x - self.pos_x) / self.scale, (self.pos_y - y) / self.scale)
     }
+
+    /// The game position under a pixel of the radar image.
+    pub fn to_game(&self, x: f32, y: f32) -> (f32, f32) {
+        (self.pos_x + x * self.scale, self.pos_y - y * self.scale)
+    }
 }
 
 #[derive(Deserialize)]
