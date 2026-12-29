@@ -128,11 +128,14 @@ pub const WAYS: [Way; 10] = [
     Way { technique: Technique::RunJump(40), strength: 1.0 },
 ];
 
-/// Ways players use that the search leaves out, for [`check`] only. Their places
-/// go on after those of [`WAYS`].
-pub const MORE: [Way; 2] = [
+/// Ways players use less often. The usual search leaves them out; a map can be
+/// searched for them apart. Their places go on after those of [`WAYS`].
+pub const MORE: [Way; 5] = [
     Way { technique: Technique::Jump, strength: 0.0 },
     Way { technique: Technique::Jump, strength: 0.5 },
+    Way { technique: Technique::Run(0), strength: 0.5 },
+    Way { technique: Technique::Run(40), strength: 0.5 },
+    Way { technique: Technique::RunJump(40), strength: 0.0 },
 ];
 
 /// A map to search.

@@ -1,4 +1,6 @@
-//! Searches a map for throws: `find CSGO_FOLDER MAP THREADS OUT`. Writes
+//! Searches a map for throws: `find CSGO_FOLDER MAP THREADS OUT [WAY,WAY...]`,
+//! with the places of the ways in `search::WAYS` and then `search::MORE`: all of
+//! `WAYS` if none are given. Writes
 //! the standing spots as OUT.spots (x y z hold, as f32) and the throws as
 //! OUT-smoke.bin, OUT-flash.bin and OUT-fire.bin:
 //! spot u32, yaw f32, x y z i16, ticks u16, pitch i16 in tenths, loose u16 in
@@ -8,16 +10,22 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Mutex;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use cs2_throws::Vec3;
 use cs2_throws::flight::{self, Kind};
-use cs2_throws::search::{self, Field, Found, WAYS};
+use cs2_throws::search::{self, Field, Found, MORE, WAYS, Way};
 use cs2_throws::spots::{self, Body, Hold};
 use cs2_throws::world::{Shapes, there};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [csgo, map, threads, out] = &args[..] else { bail!("find CSGO_FOLDER MAP THREADS OUT") };
+    let [csgo, map, threads, out, which @ ..] = &args[..] else { bail!("find CSGO_FOLDER MAP THREADS OUT [WAY,WAY...]") };
+    let known: Vec<Way> = WAYS.into_iter().chain(MORE).collect();
+    let which: Vec<u8> = match which.first() {
+        Some(list) => list.split(',').map(str::parse).collect::<Result<_, _>>()?,
+        None => (0..WAYS.len() as u8).collect(),
+    };
+    let ways: Vec<Way> = which.iter().map(|w| known.get(usize::from(*w)).copied().context("no such way")).collect::<Result<_>>()?;
     let start = std::time::Instant::now();
     let shapes = Shapes::load(csgo.as_ref(), map)?;
     let fresh = shapes.tree(flight::HALF, |p| there(p) && flight::stops(p));
@@ -75,13 +83,13 @@ fn main() -> Result<()> {
             bytes.extend(f.ticks.to_le_bytes());
             bytes.extend(((f.pitch * 10.0).round() as i16).to_le_bytes());
             bytes.extend(((f.loose * 10.0).round() as u16).to_le_bytes());
-            bytes.extend([f.way | u8::from(!f.free) << 7, f.bounces]);
+            bytes.extend([which[usize::from(f.way)] | u8::from(!f.free) << 7, f.bounces]);
         }
         let mut file = files[kind].lock().unwrap();
         file.0.write_all(&bytes).expect("writing what was found");
         file.1 += list.len();
     };
-    search::find(&Field { tree: &tree, fresh: &fresh, body: &body }, &spots, &WAYS, wanted, threads.parse()?, found, told);
+    search::find(&Field { tree: &tree, fresh: &fresh, body: &body }, &spots, &ways, wanted, threads.parse()?, found, told);
     for (kind, file) in ["smokes", "flashes", "fires"].iter().zip(files) {
         println!("{} {kind}", file.into_inner().unwrap().1);
     }

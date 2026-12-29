@@ -59,21 +59,21 @@ code{display:block;font:14px/1.5 ui-monospace,Menlo,monospace;background:var(--m
 const $=i=>document.getElementById(i);let MAPS,X0,Y0,K;
 const px=(x,y)=>[(x-X0)/K,(Y0-y)/K];
 const HOLD=['in a corner','against a wall','in the open'];
-const WAYS=[['Stand','left'],['Stand','both'],['Stand','right'],['Crouch','left'],['Jump throw','left'],['Short run','left'],['Full run','left'],['Full run','right'],['Run + jump at once','left'],['Run + jump','left'],['Jump throw','right'],['Jump throw','both']];
-const GROUP=[['Standing',[0,1,2]],['Crouching',[3]],['Jump throw',[4,10,11]],['Running',[5,6,7]],['Run + jump',[8,9]]];
+const WAYS=[['Stand','left'],['Stand','both'],['Stand','right'],['Crouch','left'],['Jump throw','left'],['Short run','left'],['Full run','left'],['Full run','right'],['Run + jump at once','left'],['Run + jump','left'],['Jump throw','right'],['Jump throw','both'],['Short run','both'],['Full run','both'],['Run + jump','right']];
+const GROUP=[['Standing',[0,1,2]],['Crouching',[3]],['Jump throw',[4,10,11]],['Running',[5,6,7,12,13]],['Run + jump',[8,9,14]]];
 const HOW=w=>{const b={left:'the left button',both:'both buttons',right:'the right button'}[WAYS[w][1]];return[
  w<3&&['Stand still.',`Hold ${b}, aim, let go, and keep the aim for a moment.`],
  w==3&&['Crouch all the way down.',`Hold ${b}, aim, let go, and keep the aim for a moment.`],
- (w==4||w>9)&&['Stand still and touch no movement key.',`Hold ${b}, aim, jump and let go at about the same time. Keep the aim until it is out of your hand.`],
- w==5&&[`Hold ${b} and aim.`,'Press W and let go of the button at the same moment. Keep W held.'],
- (w==6||w==7)&&[`Hold ${b} and aim.`,'Hold W for 0.6 seconds, then let go of the button and keep running.'],
+ (w==4||w==10||w==11)&&['Stand still and touch no movement key.',`Hold ${b}, aim, jump and let go at about the same time. Keep the aim until it is out of your hand.`],
+ (w==5||w==12)&&[`Hold ${b} and aim.`,'Press W and let go of the button at the same moment. Keep W held.'],
+ (w==6||w==7||w==13)&&[`Hold ${b} and aim.`,'Hold W for 0.6 seconds, then let go of the button and keep running.'],
  w==8&&[`Hold ${b} and aim.`,'Press W and jump together, and let go of the button.'],
- w==9&&[`Hold ${b} and aim.`,'Hold W for 0.6 seconds, jump with W still held, and let go of the button.']].find(Boolean)};
+ (w==9||w==14)&&[`Hold ${b} and aim.`,'Hold W for 0.6 seconds, jump with W still held, and let go of the button.']].find(Boolean)};
 const nice=s=>s==='-'?'the map':s.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/([A-Z])([A-Z][a-z])/g,'$1 $2').replace('Bombsite','Site').replace('Topof','Top of');
 const el=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a)k in e?e[k]=a[k]:e.setAttribute(k,a[k]);e.append(...c);return e};
 const S=(t,a)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',t);for(const k in a)e.setAttribute(k,a[k]);return e};
 let D,map='mirage',kind='smoke',low=false,mode='to',to=null,from=null,off=new Set(),played=false,pick=null,shown=[];
-const PEN=[0,6,6,8,6,45,45,55,70,70,8,8];
+const PEN=[0,6,6,8,6,45,45,55,70,70,8,8,45,55,70];
 const cmd=t=>{const s=D.spots[t[0]];return `setpos_exact ${s[0]} ${s[1]} ${s[2]}; setang_exact ${t[3]} ${t[2]>180?+(t[2]-360).toFixed(2):t[2]} 0`};
 const title=t=>`From ${nice(D.names[D.spots[t[0]][4]])} to ${nice(D.names[t[10]])}`;
 const pairs=t=>{const o=[],s=kind==='smoke'?3:2;for(let i=0;i<t[11].length;i+=s)o.push(t[11].slice(i,i+s));return o};
@@ -100,7 +100,7 @@ function draw(){
 function one(box,t){box.hidden=!t;if(!t)return;
  box.replaceChildren(el('h3',{},title(t)),el('ol',{},el('li',{},`Stand ${HOLD[D.spots[t[0]][3]]} at the marked place.`),...HOW(t[1]).map(x=>el('li',{},x))),
  el('p',{},`Aim ${Math.abs(t[3]).toFixed(1)}° ${t[3]<0?'up':'down'}. It ${kind==='flash'?'goes off':'lands'} after ${(t[7]/64).toFixed(1)} seconds with ${t[8]} ${t[8]===1?'bounce':'bounces'}. ${t[9]>=80?'It needs an exact aim: a quarter of a degree off, and it can miss by '+(t[9]>=998?'a lot':Math.round(t[9])+' units or more')+'.':'If your aim is a quarter of a degree off, it lands up to '+Math.round(t[9])+' units away.'}${t[9]>=80?'':' Real smokes thrown this way came to rest within 40 units '+rate(t[1])[0]+'% of the time.'}`),
- ...(t[14]?[el('p',{},`Players threw this in ${t[14]} rounds of matches I studied.`+(t[15]?(t[1]>9?' The search does not try this way of throwing':' The search did not find it or left it out for needing too exact an aim')+', so this is a player\'s own place and aim.':''))]:[]),...effect(t),el('code',{},cmd(t)),copy(t))}
+ ...(t[14]?[el('p',{},`Players threw this in ${t[14]} rounds of matches I studied.`+(t[15]?(t[1]>9&&!(map==='ancient'&&kind==='flash')?' The search does not try this way of throwing':' The search did not find it or left it out for needing too exact an aim')+', so this is a player\'s own place and aim.':''))]:[]),...effect(t),el('code',{},cmd(t)),copy(t))}
 function effect(t){const p=pairs(t),n=i=>nice(D.names[i]);if(kind==='smoke'&&p.length)return[el('p',{},'Closes the view between '+p.map(x=>`${n(x[1])} and ${n(x[2])} (${x[0]}%)`).join(', ')+'.')];if(kind==='flash')return[el('p',{},(p.length?'Seen from '+p.map(x=>`${n(x[1])} (${x[0]}%)`).join(', ')+'. ':'')+(t[12]?'You would see it yourself: turn away.':'You are out of its sight.'))];return[]}
 const copy=t=>copyLine(cmd(t));
 function copyLine(line){return el('button',{async onclick(e){try{await navigator.clipboard.writeText(line);e.target.textContent='Copied'}catch{e.target.textContent='Select the line above to copy it'}}},'Copy practice line')}
@@ -113,7 +113,7 @@ const M=await (await fetch('meta.json')).json();
 $('rates').append(...M.exam.landing.map(([n,p,c])=>el('div',{className:'rate'},el('b',{},n),(()=>{const i=el('i'),u=el('u'),s=el('s');u.style.width=p+'%';s.style.left='95%';i.append(u,s);return i})(),el('span',{},`${p}% of ${c.toLocaleString('en')}`))));
 $('disc').textContent=M.disc;
 $('examdate').textContent=`From matches that were kept sealed until ${M.exam.date}. Flashes: ${Math.min(...M.exam.landing.map(r=>r[3]))}% or more on every map, molotovs: ${Math.min(...M.exam.landing.map(r=>r[4]))}% or more.`;
-const RC=M.exam.recipe,rate=w=>RC[w<3?'stand':w===3?'crouch':w===4||w>9?'jump':w<8?'run':'runjump'];
+const RC=M.exam.recipe,rate=w=>RC[w<3?'stand':w===3?'crouch':w===4||w===10||w===11?'jump':w<8||w===12||w===13?'run':'runjump'];
 $('recipe').textContent=`A player only has a place, an aim and a way of throwing. From those alone, real smokes in the sealed matches came to rest within 40 units this often: standing ${RC.stand[0]}%, crouching ${RC.crouch[0]}%, jump throw ${RC.jump[0]}%, running ${RC.run[0]}%, run and jump ${RC.runjump[0]}%. So throws from a run come later in the list. An enemy, a fire or a door in the way can still change a throw.`;
 MAPS=M.maps;
 async function load(first){

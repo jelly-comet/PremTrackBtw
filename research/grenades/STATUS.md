@@ -23,7 +23,7 @@
 In `page/`: `learn.py KIND MAP...` (what players tend to throw, from development demos), `pick.py MAP KIND OUTDIR`, `floor.py OUTDIR MAP...`, `meta.py OUTDIR`, `check.py`. The sealed rates are in `exam.json`. `pick.py` also writes the list without the throws seen in demos, for the exam.
 
 ## Known limits
-- **The shown list is not the full list.** The full one has tens of millions of throws a map. The page's 20 a landing place hold 45 of Mirage's 217 repeated smokes; the others are added from development demos and marked. Where the search has none, or only one that needs too exact an aim, the players' own place and aim is added if it lands there as a recipe (`examples/recipe.rs`), among them the most thrown smoke of all (63 rounds). Of Mirage's flashes 27 repeated ones stay out, all thrown on the run. From the recorded movement their throws land within 20 units, so the flight is right, but no recipe says how those players moved: 11 had a slower or shorter run-up, 8 ran sideways or diagonally, 3 a little off their aim, 4 straight at full speed, and 1 was a running jump throw with the right button. Jump throws with the right or both buttons are only added from players: the search doesn't try them (`search::MORE`).
+- **The shown list is not the full list.** The full one has tens of millions of throws a map. The page's 20 a landing place hold 45 of Mirage's 217 repeated smokes; the others are added from development demos and marked. Where the search has none, or only one that needs too exact an aim, the players' own place and aim is added if it lands there as a recipe (`examples/recipe.rs`), among them the most thrown smoke of all (63 rounds). Of Mirage's flashes 27 repeated ones stay out, all thrown on the run. From the recorded movement their throws land within 20 units, so the flight is right, but no recipe says how those players moved: 11 had a slower or shorter run-up, 8 ran sideways or diagonally, 3 a little off their aim, 4 straight at full speed, and 1 was a running jump throw with the right button. The ways in `search::MORE` are only added from players, except for Ancient's flashes, which the search tries them for.
 - **Running throws** keep their promise less often: 88% within 40 units against 97% from a standstill. They come later in the list.
 - **Standing places 28 to 32 units apart are too coarse for some throws.** Mirage's standing smoke from (1148, -1184) to (-451, -1607) (11 rounds in the development demos) only works from a 16 unit stretch of a wall, x 1140 to 1156. The search tried 1136 and 1168, where next to no aim gets there. From 1148 the aims it tries would have hit (`examples/aims.rs`). Closer places along walls would find it, for a longer search.
 - **Inferno's current version** is in one sealed match only: its rate rests on older ones.
@@ -36,11 +36,13 @@ Repeated throws of the development demos that the full lists hold:
 
 | Map | Smokes | Fires | Flashes |
 | --- | --- | --- | --- |
-| Ancient | 64 of 67 | 39 of 43 | 27 of 42 |
+| Ancient | 64 of 67 | 39 of 43 | 27 of 42, 36 with the added ways |
 | Anubis | 52 of 53 | 28 of 29 | 33 of 36 |
 | Dust2 | 255 of 258 | 206 of 211 | 262 of 281 |
 | Inferno | 129 of 136 | 137 of 140 | 75 of 82 |
 | Nuke | 71 of 72 | 44 of 45 | 35 of 39 |
+
+**Ancient's flashes** were also searched with the five ways of `search::MORE` (`find CSGO MAP THREADS OUT 10,11,12,13,14`), at the owner's wish. `found/v2/ancient-flash.bin` holds both; the list with the usual ways alone is `found/more/ancient-flash-usual.bin`. Of the 9 more it finds, 4 are the players' own throws (aim within 2 degrees). One is 6 degrees off, and 4 are others that do the same from the same place, 17 to 30 degrees off: players run sideways there (about 90 degrees off their aim), the search only forward. Still missing: 2 run sideways or half so, 2 crouched, 1 on the move and 1 jump throw with the left button.
 
 `pick.py` needs up to 6 GB for a smoke or fire list, `learn.py` 8 GB; flashes more.
 
