@@ -17,9 +17,12 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::sound::{music::Score, story::Story};
-use crate::plan::{Camera, FPS, HEIGHT, Line, Part, Plan, WIDTH};
+use crate::plan::{Camera, FPS, Line, Part, Plan};
 use crate::take::{Pose, Take};
 use crate::world::{V3, World, add, cross, dot, length, scale, sub, unit};
+
+/// TODO: the shape of the plan; every framing here is still meant for a tall picture.
+const TALL: f32 = 1080.0 / 1920.0;
 
 /// The camera keeps this far from walls, in game units; checked is less.
 const MARGIN: f32 = 11.0;
@@ -1109,7 +1112,7 @@ fn pair(eye: V3, a: V3, b: V3) -> Pair {
                 high[i] = high[i].max(dot(p, axis) / deep);
             }
         }
-        let wide = (high[0] - low[0]) / (2.0 * (1.0 - 2.0 * SIDE)) * HEIGHT as f32 / WIDTH as f32;
+        let wide = (high[0] - low[0]) / (2.0 * (1.0 - 2.0 * SIDE)) / TALL;
         let tall = (high[1] - low[1]) / (2.0 * (1.0 - COVERED_TOP - COVERED_BOTTOM));
         fov = 2.0 * wide.max(tall).atan().to_degrees();
         fov = fov.clamp(34.0, 82.0);
@@ -1150,7 +1153,7 @@ pub fn on_screen(camera: &Camera, point: V3) -> Option<[f32; 2]> {
         return None;
     }
     let half = (camera.fov / 2.0).to_radians().tan();
-    let (x, y) = (dot(to, right) / deep / half * HEIGHT as f32 / WIDTH as f32, dot(to, up) / deep / half);
+    let (x, y) = (dot(to, right) / deep / half / TALL, dot(to, up) / deep / half);
     Some([0.5 + x / 2.0, 0.5 - y / 2.0])
 }
 

@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use cs2_analysis::replay::{GrenadeKind, Side};
-use cs2_film::plan::{Camera, HEIGHT, Picture, WIDTH};
+use cs2_film::plan::{Camera, Picture, Shape};
 use cs2_film::render::*;
 use cs2_film::world::{V3, World, add, scale, sub};
 
@@ -135,7 +135,7 @@ fn main() -> anyhow::Result<()> {
     let places = if shots.iter().any(|s| s.contains(":auto")) { views(&world, &nav, 20_000) } else { Vec::new() };
     let demo = shots.iter().find(|s| s.ends_with(".dem")).map(|p| cs2_analysis::replay::Demo::open(Path::new(p))).transpose()?;
     let mut takes: Vec<(i32, cs2_film::take::Take, Stage)> = Vec::new();
-    let mut picture = Picture::new(WIDTH, HEIGHT);
+    let mut picture = Picture::new(Shape::Tall.size()[0], Shape::Tall.size()[1]);
     for shot in shots.iter().filter(|s| !s.ends_with(".dem")) {
         let (name, rest) = shot.split_once(':').unwrap_or(("shot", shot));
         let parts: Vec<&str> = rest.split(',').collect();

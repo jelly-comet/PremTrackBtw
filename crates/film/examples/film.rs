@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::Parser;
 use cs2_film::make::{Options, make, prepare};
+use cs2_film::plan::Shape;
 
 #[derive(Parser)]
 struct Args {
@@ -16,6 +17,9 @@ struct Args {
     /// Holds maps, the voice and what is downloaded once. Default: ~/film.
     #[arg(long)]
     data: Option<PathBuf>,
+    /// 9:16, for a phone.
+    #[arg(long)]
+    tall: bool,
     /// Half the detail in a quarter of the time.
     #[arg(long)]
     draft: bool,
@@ -37,6 +41,8 @@ fn main() -> Result<()> {
         voice_dir: data.join("voice"),
         cache_dir: data.join("openh264"),
         out: args.out.clone(),
+        shape: if args.tall { Shape::Tall } else { Shape::Wide },
+        drawer: None,
         draft: args.draft,
         progress: Box::new(move |what, share| {
             let now = format!("{:3.0}%  {what}", (share * 20.0).floor() * 5.0);
@@ -50,14 +56,14 @@ fn main() -> Result<()> {
     let start = std::time::Instant::now();
     if !args.stills.is_empty() {
         let made = prepare(&args.demo, hero, &options)?;
-        let (overlay, mut painter) = (made.overlay(), made.painter(&options));
+        let (overlay, mut painter) = (made.overlay(), made.painter(&options)?);
         println!("{:.1} s of film, ready after {:.1} s", made.plan.seconds, start.elapsed().as_secs_f32());
         for line in &made.plan.lines {
             println!("{:5.1}-{:4.1} {}", line.start, line.end, line.text);
         }
         for second in args.stills {
             let start = std::time::Instant::now();
-            let picture = made.picture(&mut painter, &overlay, (second * 30.0) as usize).context("past the end")?;
+            let picture = made.picture(&mut painter, &overlay, (second * 30.0) as usize)?;
             println!("{second} s: drawn in {:.0} ms", start.elapsed().as_secs_f32() * 1000.0);
             let rgb: Vec<u8> = picture.pixels.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
             let head = format!("P6 {} {} 255\n", picture.width, picture.height);

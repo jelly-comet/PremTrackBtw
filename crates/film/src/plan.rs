@@ -5,9 +5,33 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const WIDTH: usize = 1080;
-pub const HEIGHT: usize = 1920;
 pub const FPS: u32 = 30;
+
+/// The film's shape.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shape {
+    /// 16:9, for a desktop screen and YouTube.
+    #[default]
+    Wide,
+    /// 9:16, for TikTok, Reels and Shorts.
+    Tall,
+}
+
+impl Shape {
+    /// Width and height in pixels.
+    pub fn size(self) -> [usize; 2] {
+        match self {
+            Shape::Wide => [1920, 1080],
+            Shape::Tall => [1080, 1920],
+        }
+    }
+
+    /// Width over height.
+    pub fn aspect(self) -> f32 {
+        let [width, height] = self.size();
+        width as f32 / height as f32
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Part {
@@ -56,6 +80,9 @@ pub struct Plan {
     /// The film's player, by Steam ID.
     pub hero: u64,
     pub map: String,
+    /// Set by [`crate::make`] before the cameras are placed.
+    #[serde(default)]
+    pub shape: Shape,
     pub scenes: Vec<Scene>,
     pub lines: Vec<Line>,
     pub seconds: f32,

@@ -10,13 +10,13 @@ use serde::Serialize;
 
 use crate::encode::{self, Encoder};
 use crate::overlay::Overlay;
-use crate::plan::{Camera, FPS, HEIGHT, Line, Mono, Part, Picture, Plan, WIDTH};
+use crate::plan::{Camera, FPS, Line, Mono, Part, Picture, Plan, Shape};
 use crate::sound::Stereo;
 use crate::take::Take;
 use crate::world::World;
 use crate::pick::{self, Best, Moments};
 use crate::edit::{self, Stretch};
-use crate::render::{Renderer, Stage};
+use crate::render::{Moment, Renderer, Stage};
 use crate::{camera, rough, script, sound};
 
 /// Pictures drawn and waiting for their text, at 8 MB each.
@@ -31,10 +31,49 @@ pub struct Options {
     pub cache_dir: PathBuf,
     /// The film's file, an mp4.
     pub out: PathBuf,
+    pub shape: Shape,
+    /// Who draws, such as a graphics card. Without one, or when it can't, the processor does.
+    pub drawer: Option<Box<NewDrawer>>,
     /// Draws the pictures at half the size and blows them up: a quick look.
     pub draft: bool,
     /// Called with what is being done, and how much of the whole is, 0 to 1.
     pub progress: Box<dyn Fn(&str, f32) + Send + Sync>,
+}
+
+/// Draws the film's pictures without their text, in order. One that works on
+/// several at once takes a few before it gives the first.
+pub trait Drawer: Send {
+    fn ask(&mut self, moment: Moment, camera: &Camera) -> Result<()>;
+    /// The next picture of those asked for.
+    fn next(&mut self) -> Result<Picture>;
+    /// How many may be asked for before the first is taken.
+    fn ahead(&self) -> usize {
+        1
+    }
+}
+
+/// Gets a drawer ready for a map, given its name, for pictures of a size. The
+/// last is the folder for what is worked out once.
+pub type NewDrawer = dyn Fn(&World, &str, [usize; 2], &std::path::Path) -> Result<Box<dyn Drawer>> + Send + Sync;
+
+/// The processor, one picture after the other.
+struct Processor {
+    renderer: Renderer,
+    size: [usize; 2],
+    drawn: std::collections::VecDeque<Picture>,
+}
+
+impl Drawer for Processor {
+    fn ask(&mut self, moment: Moment, camera: &Camera) -> Result<()> {
+        let mut picture = Picture::new(self.size[0], self.size[1]);
+        self.renderer.draw(&moment, camera, &mut picture);
+        self.drawn.push_back(picture);
+        Ok(())
+    }
+
+    fn next(&mut self) -> Result<Picture> {
+        self.drawn.pop_front().context("no picture was asked for")
+    }
 }
 
 /// A finished film, and all that was decided for it.
@@ -88,7 +127,7 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     let stretches = stretches(&moments);
     let encore = moments.mistake.is_none();
     let takes = moments.takes;
-    let plan = edit::plan(hero, demo.map(), &takes, &stretches, lines);
+    let plan = Plan { shape: options.shape, ..edit::plan(hero, demo.map(), &takes, &stretches, lines) };
     let cameras = camera::cameras(&plan, &takes, &world);
     timer.done("edit and camera");
 
@@ -119,8 +158,9 @@ fn stretches(moments: &Moments) -> Vec<Stretch> {
 pub fn make(demo: &std::path::Path, hero: u64, options: &Options) -> Result<Made> {
     let mut made = prepare(demo, hero, options)?;
     let mut timer = Timer { last: Instant::now(), timings: std::mem::take(&mut made.timings) };
+    let [width, height] = options.shape.size();
     let codec = encode::codec(&options.cache_dir)?;
-    let mut encoder = Encoder::create(&options.out, &codec, WIDTH, HEIGHT, FPS)?;
+    let mut encoder = Encoder::create(&options.out, &codec, width, height, FPS)?;
     let overlay = made.overlay();
     let frames = made.plan.frames();
     // One draws, one writes on it, and one encodes, each a picture ahead of
@@ -129,13 +169,27 @@ pub fn make(demo: &std::path::Path, hero: u64, options: &Options) -> Result<Made
         let (send, drawn) = sync_channel(AHEAD);
         let made = &made;
         scope.spawn(move || {
-            let mut painter = made.painter(options);
-            // A closed channel means the other end failed, and says why itself.
-            (0..frames).map(|i| painter.draw(i)).take_while(|picture| picture.is_some()).try_for_each(|picture| send.send(picture))
+            let mut painter = match made.painter(options) {
+                Ok(painter) => painter,
+                Err(why) => return drop(send.send(Err(why))),
+            };
+            let mut asked = 0;
+            for i in 0..frames {
+                while asked < frames.min(i + painter.drawer.ahead().max(1)) {
+                    if let Err(why) = painter.ask(asked) {
+                        return drop(send.send(Err(why)));
+                    }
+                    asked += 1;
+                }
+                // A closed channel means the other end failed, and says why itself.
+                if send.send(painter.next()).is_err() {
+                    return;
+                }
+            }
         });
         for i in 0..frames {
             (options.progress)("Filming", 0.2 + 0.78 * i as f32 / frames as f32);
-            let mut picture = drawn.recv().ok().flatten().context("a picture is missing")?;
+            let mut picture = drawn.recv().context("a picture is missing")??;
             overlay.draw(&mut picture, i as f32 / FPS as f32, &made.cameras[i]);
             encoder.frame(&picture)?;
         }
@@ -154,25 +208,32 @@ pub fn make(demo: &std::path::Path, hero: u64, options: &Options) -> Result<Made
 /// Draws the film's pictures, still without text.
 pub struct Painter<'a> {
     film: &'a Made,
-    renderer: Renderer,
+    drawer: Box<dyn Drawer>,
     draft: bool,
     /// One for each take.
     stages: Vec<Stage>,
 }
 
 impl Painter<'_> {
-    /// `None` past the film's end.
-    pub fn draw(&mut self, frame: usize) -> Option<Picture> {
+    /// One picture, when none is waiting.
+    pub fn draw(&mut self, frame: usize) -> Result<Picture> {
+        self.ask(frame)?;
+        self.next()
+    }
+
+    fn ask(&mut self, frame: usize) -> Result<()> {
         let film = self.film;
         let second = frame as f32 / FPS as f32;
-        let (scene, tick) = film.plan.at(second)?;
+        let (scene, tick) = film.plan.at(second).context("the film is empty")?;
         let take = &film.takes[scene.take];
-        let hero = take.replay.player_index(film.plan.hero)?;
+        let hero = take.replay.player_index(film.plan.hero).context("the player is not in the round")?;
         let moment = self.stages[scene.take].moment(take, tick, hero, second);
-        let part = if self.draft { 2 } else { 1 };
-        let mut picture = Picture::new(WIDTH / part, HEIGHT / part);
-        self.renderer.draw(&moment, film.cameras.get(frame)?, &mut picture);
-        Some(if self.draft { twice(&picture) } else { picture })
+        self.drawer.ask(moment, film.cameras.get(frame).context("past the film's end")?)
+    }
+
+    fn next(&mut self) -> Result<Picture> {
+        let picture = self.drawer.next()?;
+        Ok(if self.draft { twice(&picture) } else { picture })
     }
 }
 
@@ -212,20 +273,32 @@ impl Made {
         Overlay::new(&self.plan, &self.takes, Some(&self.world), self.encore)
     }
 
-    pub fn painter(&self, options: &Options) -> Painter<'_> {
-        Painter {
+    pub fn painter(&self, options: &Options) -> Result<Painter<'_>> {
+        let size = self.plan.shape.size().map(|n| if options.draft { n / 2 } else { n });
+        let (world, map, cache) = (&self.world, &self.plan.map, &options.cache_dir);
+        let other = options.drawer.as_ref().map(|new| new(world, map, size, cache));
+        let drawer: Box<dyn Drawer> = match other {
+            Some(Ok(drawer)) => drawer,
+            other => {
+                if let Some(Err(why)) = other {
+                    eprintln!("The processor draws the film: {why:#}");
+                }
+                Box::new(Processor { renderer: Renderer::new(world, map, cache), size, drawn: Default::default() })
+            }
+        };
+        Ok(Painter {
             film: self,
-            renderer: Renderer::new(&self.world, &self.plan.map, &options.cache_dir),
+            drawer,
             draft: options.draft,
             stages: self.takes.iter().map(Stage::new).collect(),
-        }
+        })
     }
 
     /// One picture of the film, finished.
-    pub fn picture(&self, painter: &mut Painter, overlay: &Overlay, frame: usize) -> Option<Picture> {
+    pub fn picture(&self, painter: &mut Painter, overlay: &Overlay, frame: usize) -> Result<Picture> {
         let mut picture = painter.draw(frame)?;
-        overlay.draw(&mut picture, frame as f32 / FPS as f32, self.cameras.get(frame)?);
-        Some(picture)
+        overlay.draw(&mut picture, frame as f32 / FPS as f32, self.cameras.get(frame).context("past the film's end")?);
+        Ok(picture)
     }
 
     /// Everything a checker needs to hold the film against the demo. It has

@@ -77,6 +77,7 @@ pub fn plan() -> Plan {
     let scene = |part, take, time: &[(f32, f64)]| Scene { part, take, start: time[0].0, end: time[time.len() - 1].0, time: time.to_vec() };
     let line = |part, start: f32, end: f32| Line { part_of: Some(part), start, end, ..Line::default() };
     Plan {
+        shape: Default::default(),
         hero: HERO,
         map: "de_test".into(),
         scenes: vec![

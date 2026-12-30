@@ -120,7 +120,7 @@ struct Said {
 }
 
 fn fit(hero: u64, map: &str, takes: &[Take], stretches: &[Stretch], lines: &[Line], pace: Pace) -> Plan {
-    let plan = Plan { hero, map: map.into(), scenes: vec![], lines: vec![], seconds: 0.0 };
+    let plan = Plan { hero, map: map.into(), shape: Default::default(), scenes: vec![], lines: vec![], seconds: 0.0 };
     let mut cutter = Cutter { takes, pace, hero, plan, said: 0.0 };
     let of = |part: Part| lines.iter().filter(move |l| l.part_of == Some(part)).cloned().collect::<Vec<_>>();
     let best = stretches.iter().find(|s| s.part == Part::Best).or(stretches.first());
