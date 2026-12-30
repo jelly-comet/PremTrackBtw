@@ -100,10 +100,11 @@ pub fn film(plan: &Plan, takes: &[Take], world: &World) -> Filmed {
             shots[i].cut |= before.on != now.on || apart(before) || apart(now);
         }
         let joins = |a: &Shot, b: &Shot| !b.cut && a.on == b.on && [a, b].iter().all(|s| !matches!(s.view, View::Model | View::Portrait));
-        let n = 1 + shots[i..].windows(2).take_while(|w| joins(&w[0], &w[1])).count();
+        let mut n = 1 + shots[i..].windows(2).take_while(|w| joins(&w[0], &w[1])).count();
         if let Some(hold) = above[i] {
             cameras.extend(set.look_down(&shots[i], hold));
         } else {
+            let before = n;
             let run = &shots[i..i + n];
             // The last shot leads back to the film's first picture.
             let again = opening.filter(|_| set.part(&run[0]) == Part::Outro && run[0].on == shots[0].on);
@@ -116,12 +117,42 @@ pub fn film(plan: &Plan, takes: &[Take], world: &World) -> Filmed {
                     shots[i] = other;
                 }
             }
-            opening = opening.or(Some(holds[0]));
-            cameras.extend(set.run(&shots[i..i + n], &holds));
+            opening = opening.or(Some(holds[0].0));
+            // The cuts within: each stretch between them is filmed by itself.
+            let (start, end) = (shots[i].frames.start, shots[i + n - 1].frames.end);
+            let mut cuts: Vec<usize> = (0..holds.len()).filter(|&k| holds[k].1).collect();
+            let split: Vec<Shot> = shots[i..i + n].iter().flat_map(|s| split(s, &cuts.iter().map(|c| start + c * CHOICE).collect::<Vec<_>>())).collect();
+            n = split.len();
+            shots.splice(i..i + before, split);
+            cuts.push(holds.len());
+            let mut from = 0;
+            for to in cuts {
+                let until = if to == holds.len() { end } else { start + to * CHOICE };
+                let stretch: Vec<Shot> = shots[i..i + n].iter().filter(|s| s.frames.start >= start + from * CHOICE && s.frames.end <= until).cloned().collect();
+                let holds: Vec<Hold> = holds[from..to].iter().map(|h| h.0).collect();
+                cameras.extend(set.run(&stretch, &holds));
+                from = to;
+            }
         }
         i += n;
     }
     Filmed { cameras, shots }
+}
+
+/// A shot in pieces, each after the first starting with a cut.
+fn split(shot: &Shot, cuts: &[usize]) -> Vec<Shot> {
+    let mut out = vec![shot.clone()];
+    for &cut in cuts {
+        let last = out.last_mut().expect("starts with one");
+        if cut == last.frames.start {
+            last.cut = true;
+        } else if last.frames.contains(&cut) {
+            let rest = Shot { frames: cut..last.frames.end, cut: true, ..last.clone() };
+            last.frames.end = cut;
+            out.push(rest);
+        }
+    }
+    out
 }
 
 /// Where everyone is on each frame. The dead stay where they fell.
@@ -262,7 +293,10 @@ fn scene_shots(plan: &Plan, takes: &[Take], world: &World, stage: &Stage, index:
                 }
                 if died {
                     // The hero is down: over to who did it.
-                    paint(duel..frames.end, (View::Duel, hero, Some(beat.other)));
+                    // Seen a second time, it is seen from the other side.
+                    let before = plan.scenes[..index].iter().any(|s| s.part == Part::Mistake && s.take == scene.take && s.time[s.time.len() - 1].1 > stage.ticks[beat.frame]);
+                    let view = if before { (View::Reveal, beat.other, Some(hero)) } else { (View::Duel, hero, Some(beat.other)) };
+                    paint(duel..frames.end, view);
                     paint(beat.frame + seconds(0.9)..frames.end, (View::Reveal, beat.other, Some(hero)));
                     break;
                 }
@@ -319,7 +353,12 @@ fn meet(world: &World, stage: &Stage, frame: usize, a: u8, b: u8) -> bool {
 }
 
 /// Frames between two choices of how to hold the arm.
-const CHOICE: usize = 10;
+const CHOICE: usize = 6;
+/// The steps between the ways to point the arm, in degrees around z.
+const AROUND: f32 = 15.0;
+const UPS: [f32; 5] = [4.0, 14.0, 26.0, 40.0, 56.0];
+/// What a cut to another angle of the same player costs, in good pictures.
+const CUT_COSTS: f32 = 3.0;
 
 /// How the arm is held: degrees around z and up, and its length.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -432,33 +471,46 @@ impl Set<'_> {
 
     /// How the arm is held through shots that run into each other, chosen
     /// every [`CHOICE`] frames, and how good the pictures are on average.
-    fn holds(&self, shots: &[Shot], again: Option<Hold>) -> (Vec<Hold>, f32) {
+    /// The arm moves step by step past the ways in between, so it doesn't
+    /// swing through a wall; if there is no good way round, it cuts.
+    fn holds(&self, shots: &[Shot], again: Option<Hold>) -> (Vec<(Hold, bool)>, f32) {
         let ways: Vec<Hold> = (0..24)
-            .flat_map(|i| [4.0, 14.0, 26.0, 40.0, 56.0].map(|up| Hold { turn: i as f32 * 15.0, up, arm: 160.0 }))
+            .flat_map(|i| UPS.map(|up| Hold { turn: i as f32 * AROUND, up, arm: 160.0 }))
             .collect();
         let (start, end) = (shots[0].frames.start, shots[shots.len() - 1].frames.end);
-        let at: Vec<usize> = (start..end).step_by(CHOICE).chain([end - 1]).collect();
+        let at: Vec<usize> = (start..end).step_by(CHOICE).collect();
         // The best sum of scores up to each choice, for each way, and the way before it.
         let mut sums: Vec<f32> = vec![0.0; ways.len()];
-        let mut back: Vec<Vec<usize>> = vec![];
+        let mut back: Vec<Vec<(usize, bool)>> = vec![];
+        let mut since = vec![0; ways.len()];
         for (n, &frame) in at.iter().enumerate() {
             let shot = shots.iter().find(|s| s.frames.contains(&frame)).unwrap_or(&shots[0]);
             let drift = self.drift(start, frame);
             let scores: Vec<f32> = ways.par_iter().map(|w| self.score(shot, Hold { turn: w.turn + drift, ..*w }, frame)).collect();
             let turning = |a: &Hold, b: &Hold| {
-                let (turn, up) = (wrap(a.turn - b.turn).abs(), (a.up - b.up).abs());
-                0.0015 * (turn + up) + 0.000_04 * (turn * turn + up * up)
+                let (turn, up) = (wrap(a.turn - b.turn).abs() / AROUND, (a.up - b.up).abs() / AROUND);
+                0.02 * (turn + up) + 0.03 * (turn * turn + up * up)
             };
+            let top = (0..ways.len()).max_by(|a, b| sums[*a].total_cmp(&sums[*b])).unwrap_or(0);
             let mut next = vec![0.0; ways.len()];
-            let mut from = vec![0; ways.len()];
+            let mut from = vec![(0, false); ways.len()];
+            let mut lasted = vec![0; ways.len()];
             for (b, way) in ways.iter().enumerate() {
                 let come = |a: &usize| sums[*a] - if n == 0 { 0.0 } else { turning(&ways[*a], way) };
-                let a = (0..ways.len()).max_by(|a, b| come(a).total_cmp(&come(b))).unwrap_or(0);
-                (next[b], from[b]) = (come(&a) + scores[b], a);
+                let near = (0..ways.len()).filter(|a| wrap(ways[*a].turn - way.turn).abs() < 2.5 * AROUND);
+                let a = near.max_by(|a, b| come(a).total_cmp(&come(b))).unwrap_or(b);
+                // A new angle has to be a different one, and nothing flashes by.
+                let long = since[top] * CHOICE > seconds(1.2) && at.len() - n > seconds(1.2) / CHOICE;
+                let other = wrap(ways[top].turn - way.turn).abs() >= 30.0;
+                let jumps = n > 0 && long && other && sums[top] - CUT_COSTS > come(&a);
+                (next[b], from[b]) = if jumps { (sums[top] - CUT_COSTS, (top, true)) } else { (come(&a), (a, false)) };
+                next[b] += scores[b];
+                lasted[b] = if jumps { 0 } else { since[from[b].0] + 1 };
                 if let Some(again) = again.filter(|_| n + 1 == at.len()) {
-                    next[b] -= 20.0 * turning(&Hold { turn: way.turn + drift, ..*way }, &again);
+                    next[b] -= 5.0 * turning(&Hold { turn: way.turn + drift, ..*way }, &again);
                 }
             }
+            since = lasted;
             sums = next;
             back.push(from);
         }
@@ -466,8 +518,9 @@ impl Set<'_> {
         let average = sums[way] / at.len() as f32;
         let mut holds = vec![];
         for (from, &frame) in back.iter().zip(&at).rev() {
-            holds.push(Hold { turn: ways[way].turn + self.drift(start, frame), ..ways[way] });
-            way = from[way];
+            let (before, cut) = from[way];
+            holds.push((Hold { turn: ways[way].turn + self.drift(start, frame), ..ways[way] }, cut));
+            way = before;
         }
         holds.reverse();
         (holds, average)
@@ -492,6 +545,9 @@ impl Set<'_> {
         score -= 0.5 * f32::from(u8::from(clouded));
         let Some(with) = shot.with.and_then(|w| self.stage.pose(frame, w)) else { return score + 0.5 };
         let seen = [head(with), chest(with), add(with.at, [0.0, 0.0, 6.0])].iter().filter(|p| self.world.sees(eye, **p)).count();
+        if seen == 0 {
+            return score + 0.1;
+        }
         let pair = pair(eye, from, head(with));
         score += 0.3 * seen as f32 / 3.0 + if pair.fits { 0.2 } else { 0.0 } - (pair.fov - 50.0).max(0.0) * 0.008;
         // One in front of the other hides them.
@@ -564,17 +620,20 @@ impl Set<'_> {
         let lengths = below(&free, 9);
         let eyes: Vec<V3> = (0..frames.len()).map(|i| self.clear(anchors[i], arms[i], lengths[i])).collect();
         let others: Vec<Option<V3>> = of.iter().zip(&frames).map(|(s, &f)| s.with.map(|w| self.head(f, w))).collect();
+        let seen = |i: usize| of[i].with.and_then(|w| self.stage.pose(frames[i], w)).is_some_and(|p| self.world.sees(eyes[i], head(p)) || self.world.sees(eyes[i], chest(p)));
+        let shares = smooth(&(0..frames.len()).map(|i| f32::from(u8::from(seen(i)))).collect::<Vec<_>>(), 9.0);
         let mut aims = vec![];
         let mut fovs = vec![];
         for (i, &eye) in eyes.iter().enumerate() {
             let shot = of[i];
-            let (aim, fov) = match others[i] {
-                Some(other) => {
-                    let pair = pair(eye, anchors[i], other);
-                    (pair.aim, pair.fov)
-                }
-                None => alone(eye, anchors[i], shot.view),
-            };
+            let (mut aim, mut fov) = alone(eye, anchors[i], shot.view);
+            // The other one comes into the picture as they come into sight.
+            if let Some(other) = others[i] {
+                let pair = pair(eye, anchors[i], other);
+                let share = shares[i] * shares[i] * (3.0 - 2.0 * shares[i]);
+                aim = add(scale(unit(aim), 1.0 - share), scale(pair.aim, share));
+                fov += (pair.fov - fov) * share;
+            }
             aims.push(aim);
             fovs.push(fov);
         }
@@ -829,6 +888,8 @@ pub struct Checks {
     /// The largest change of the camera's turning in one frame, in degrees.
     pub jolt: f32,
     pub nearest_body: f32,
+    /// Frames on which the player the camera hangs on fills the picture.
+    pub cramped: usize,
 }
 
 /// Looks at every frame of a film for mistakes.
@@ -870,6 +931,7 @@ pub fn check(plan: &Plan, takes: &[Take], world: &World, filmed: &Filmed) -> Che
                     out.nearest_body = out.nearest_body.min(length(sub(chest(pose), camera.eye)));
                 }
             }
+            out.cramped += usize::from(stage.pose(frame, shot.on).is_some_and(|p| length(sub(head(p), camera.eye)) < 65.0));
             let turned = |a: &Camera, b: &Camera| {
                 dot(unit(sub(a.target, a.eye)), unit(sub(b.target, b.eye))).clamp(-1.0, 1.0).acos().to_degrees()
             };
