@@ -62,7 +62,8 @@ pub fn plan(hero: u64, map: &str, takes: &[Take], stretches: &[Stretch], mut lin
         for roomy in [1.0, 0.75, 0.5, 0.25, 0.0] {
             let pace = Pace { breath: 0.18 + 0.3 * roomy, lead: 0.4 + 0.4 * roomy, tail: 0.4 + 0.4 * roomy };
             let plan = fit(hero, map, takes, stretches, &lines, pace);
-            if plan.seconds <= LONGEST - 0.5 {
+            let fits = plan.seconds <= LONGEST - 0.5;
+            if fits && (roomy == 0.0 || dead_air(&plan, takes) <= SILENCE - 0.1) {
                 return plan;
             }
             shortest = Some(plan);
