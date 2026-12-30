@@ -121,7 +121,7 @@ const KEYS: [(u64, u64, f64); 4] = [
 ];
 const MOVES: u64 = button::FORWARD | button::BACK | button::LEFT | button::RIGHT;
 /// The timing is the game's own, at 64 ticks a second.
-const RATE: f64 = 64.0;
+pub const RATE: f64 = 64.0;
 const MS: f64 = 1000.0 / RATE;
 /// Ticks without a shot before a first one.
 const BURST: i32 = 16;
@@ -297,20 +297,39 @@ fn event(ticks: &[Tick], tick: i32, top: f64) -> Option<Event> {
 
 /// Up to `until` of one tick of walking, cut where keys change: the velocity
 /// then, and when the player first got slow enough to shoot straight.
-fn walk_tick(mut v: [f64; 2], mut held: u64, changes: impl Iterator<Item = (f64, u64, bool)>, until: f64, top: f64, yaw: f64) -> ([f64; 2], Option<f64>) {
+fn walk_tick(v: [f64; 2], held: u64, changes: impl Iterator<Item = (f64, u64, bool)>, until: f64, top: f64, yaw: f64) -> ([f64; 2], Option<f64>) {
     let slow = weapons::ACCURATE_SHARE * top;
-    let (mut at, mut fell) = (0.0, None);
-    for (when, key, down) in changes.chain([(until, 0, false)]) {
-        let when = when.clamp(at, until);
-        let next = walk(v, when - at, top, held, yaw);
+    let mut fell = None;
+    let v = walk_through(v, held, changes, until, top, yaw, |at, when, v, next| {
         let (before, after) = (v[0].hypot(v[1]), next[0].hypot(next[1]));
         if fell.is_none() && before > slow && slow >= after {
             fell = Some(at + (when - at) * (before - slow) / (before - after));
         }
+    });
+    (v, fell)
+}
+
+/// Walk through one tick up to `until`: `part` is told when each part between
+/// two changes of the keys begins and ends, and the velocities there. The last
+/// one is returned.
+fn walk_through(
+    mut v: [f64; 2],
+    mut held: u64,
+    changes: impl Iterator<Item = (f64, u64, bool)>,
+    until: f64,
+    top: f64,
+    yaw: f64,
+    mut part: impl FnMut(f64, f64, [f64; 2], [f64; 2]),
+) -> [f64; 2] {
+    let mut at = 0.0;
+    for (when, key, down) in changes.chain([(until, 0, false)]) {
+        let when = when.clamp(at, until);
+        let next = walk(v, when - at, top, held, yaw);
+        part(at, when, v, next);
         (v, at) = (next, when);
         held = if down { held | key } else { held & !key };
     }
-    (v, fell)
+    v
 }
 
 /// How fast a run with the AK-47 is at each millisecond up to `until`, as a
@@ -348,6 +367,95 @@ fn walk([x, y]: [f64; 2], dt: f64, top: f64, held: u64, yaw: f64) -> [f64; 2] {
     let (wx, wy) = ((forward * cos - left * sin) / n, (forward * sin + left * cos) / n);
     let gain = (top - (x * wx + y * wy)).max(0.0).min(5.5 * dt / RATE * top);
     [x + gain * wx, y + gain * wy]
+}
+
+/// Someone who runs sideways with the AK-47 outside a match, by the game's own walking, so
+/// that their stops are read as those of a match are. Times are in ticks from
+/// the start.
+#[derive(Debug, Clone)]
+pub struct Walker {
+    top: f64,
+    /// Every tick up to the one under way, after [`STOOD`] in which nothing happened.
+    ticks: Vec<Walked>,
+}
+
+/// One tick of it: how it began, and what was pressed and let go in it.
+#[derive(Debug, Clone, Default)]
+struct Walked {
+    velocity: [f64; 2],
+    left: f64,
+    held: u64,
+    steps: Vec<Step>,
+}
+
+/// As many ticks as are looked at before a shot.
+const STOOD: usize = BEFORE as usize + 1;
+
+impl Walked {
+    /// The velocity and how far left the player is, `until` into the tick.
+    fn play(&self, until: f64, top: f64) -> ([f64; 2], f64) {
+        let mut left = self.left;
+        let changes = self.steps.iter().filter(|s| s.button & MOVES != 0).map(|s| (f64::from(s.when), s.button, s.pressed));
+        let v = walk_through(self.velocity, self.held, changes, until, top, 0.0, |at, when, v, next| {
+            left += (v[1] + next[1]) / 2.0 * (when - at) / RATE;
+        });
+        (v, left)
+    }
+
+    fn held_after(&self) -> u64 {
+        let moves = self.steps.iter().filter(|s| s.button & MOVES != 0);
+        moves.fold(self.held, |held, s| if s.pressed { held | s.button } else { held & !s.button })
+    }
+}
+
+impl Default for Walker {
+    fn default() -> Self {
+        Walker { top: weapons::max_speed("ak47").into(), ticks: vec![Walked::default(); STOOD + 1] }
+    }
+}
+
+impl Walker {
+    /// How long after a shot [`read`](Self::read) needs to know of, in ticks.
+    pub const SETTLED: f64 = AFTER as f64 + 2.0;
+
+    /// Walk on to `at`.
+    pub fn advance(&mut self, at: f64) {
+        while self.ticks.len() <= STOOD + at as usize {
+            let last = self.ticks.last().expect("it begins with some");
+            let (velocity, left) = last.play(1.0, self.top);
+            self.ticks.push(Walked { velocity, left, held: last.held_after(), steps: Vec::new() });
+        }
+    }
+
+    /// A key or the trigger ([`button`]) goes down or up, no earlier than what was before.
+    pub fn step(&mut self, at: f64, button: u64, pressed: bool) {
+        self.advance(at);
+        let last = self.ticks.last_mut().expect("it begins with some");
+        last.steps.push(Step { button, pressed, when: at.fract() as f32, ..Default::default() });
+    }
+
+    /// Whether this movement key is down.
+    pub fn holds(&self, key: u64) -> bool {
+        self.ticks.last().is_some_and(|t| t.held_after() & key != 0)
+    }
+
+    /// How far left of the start the player is at `at`, in game units, and how
+    /// fast, as a share of the gun's top speed. Not before the last tick.
+    pub fn at(&self, at: f64) -> (f64, f64) {
+        let last = self.ticks.last().expect("it begins with some");
+        let (v, left) = last.play((STOOD as f64 + at - (self.ticks.len() - 1) as f64).clamp(0.0, 1.0), self.top);
+        (left, v[0].hypot(v[1]) / self.top)
+    }
+
+    /// The shot of the trigger at `at`, once the player walked [`SETTLED`](Self::SETTLED)
+    /// further. `None` without a run before it.
+    pub fn read(&self, at: f64) -> Option<Event> {
+        let from = at as usize;
+        let motion = |t: &Walked| Motion { velocity: t.velocity.map(|v| v as f32), free: true, scoped: false };
+        let ticks = self.ticks.iter().enumerate().skip(from).take(STOOD + AFTER as usize + 1);
+        let ticks = ticks.map(|(i, t)| Tick { number: i as i32, held: t.held_after(), yaw: 0.0, steps: &t.steps, start: Some(motion(t)) });
+        event(&ticks.collect::<Vec<_>>(), from as i32, self.top)
+    }
 }
 
 #[cfg(test)]
@@ -415,6 +523,43 @@ mod tests {
         assert_eq!(stop.held, None);
         assert!(stop.wait.unwrap() < 0.0 && e.speed > 0.34);
         assert_eq!(Sums::of(&[e]), Sums { shots: 1, fast: 1, counters: 1, ..Default::default() });
+    }
+
+    #[test]
+    fn a_practised_stop_is_read_like_one_of_a_match() {
+        let mut walker = Walker::default();
+        walker.step(3.4, button::LEFT, true);
+        walker.advance(40.0);
+        let (left, speed) = walker.at(40.0);
+        assert!(speed > 0.9 && (60.0..120.0).contains(&left), "{left} {speed}");
+        walker.step(40.25, button::LEFT, false);
+        walker.step(40.75, button::RIGHT, true);
+        walker.step(47.5, button::RIGHT, false);
+        walker.step(48.5, button::ATTACK, true);
+        assert!(!walker.holds(button::LEFT) && !walker.holds(button::RIGHT));
+        walker.advance(48.5 + Walker::SETTLED);
+        let e = walker.read(48.5).unwrap();
+        let stop = e.stop.unwrap();
+        assert_eq!((e.when, stop.key), (0.5, button::LEFT));
+        close(stop.gap, 0.5 * 15.625);
+        close(stop.held, 6.75 * 15.625);
+        close(Some(stop.began), 8.25 * 15.625);
+        assert!(!e.fast() && stop.wait.unwrap() > 0.0);
+    }
+
+    #[test]
+    fn a_practised_shot_without_a_run_is_none() {
+        let mut walker = Walker::default();
+        walker.step(2.5, button::ATTACK, true);
+        walker.advance(30.0);
+        assert_eq!(walker.read(2.5), None);
+        // On the run it is one without a stop.
+        walker.step(30.0, button::RIGHT, true);
+        walker.step(60.0, button::ATTACK, true);
+        walker.advance(60.0 + Walker::SETTLED);
+        let e = walker.read(60.0).unwrap();
+        assert!(e.stop.is_none() && e.fast());
+        assert!(walker.at(60.0 + Walker::SETTLED).0 < -100.0, "right is right");
     }
 
     #[test]

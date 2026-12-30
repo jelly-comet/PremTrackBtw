@@ -25,9 +25,9 @@ use crate::weapons;
 /// Shorter sprays aren't followed: recoil has barely started.
 const MIN_BULLETS: usize = 5;
 /// The bullets followed. Few sprays are longer.
-const MAX_BULLETS: usize = 10;
+pub const MAX_BULLETS: usize = 10;
 /// The seconds without a shot after which the recoil is back at its start (48 ticks).
-const REST_SECONDS: f32 = 0.75;
+pub const REST_SECONDS: f32 = 0.75;
 /// The seconds between where the server has an enemy and where the shooter
 /// sees them (7 ticks): with this, hits line up best with the enemy.
 const LAG_SECONDS: f32 = 7.0 / 64.0;
@@ -54,8 +54,49 @@ pub fn recoil(gun: &str) -> Option<[[f32; 2]; MAX_BULLETS]> {
     })
 }
 
+/// The [`recoil`] of a whole magazine: 30 bullets for the AK-47 and the M4A4,
+/// 35 for the Galil AR, 25 for the FAMAS and 20 for the M4A1-S.
+///
+/// Too few hits come from the bullets after the tenth to measure them, so they
+/// are calculated the way the game does it: from the gun's recoil seed (223,
+/// 38965, 51191, 39623 and 38965 again), magnitude and angle variance, with
+/// the punch moved on in steps of 1/128 second. Calculated like that, the first
+/// ten are within 0.08 degrees of the measured ones for each gun. The rest of
+/// the AK-47, M4A4 and M4A1-S agrees with what others measured in the game
+/// (<https://imbaboost.com/tools/cs2-recoil-patterns>).
+pub fn magazine(gun: &str) -> Option<Vec<[f32; 2]>> {
+    let rest: &[[f32; 2]] = match gun {
+        "ak47" => &[
+            [-9.73, -2.71], [-10.26, -2.03], [-10.34, -2.87], [-9.99, -4.23], [-10.22, -4.43], [-10.44, -2.40], [-10.78, -1.27], [-11.10, -0.47],
+            [-11.12, 0.93], [-10.64, 2.79], [-10.68, 1.72], [-10.80, 2.00], [-11.08, 1.60], [-11.36, 1.16], [-11.18, 2.18], [-11.26, 2.49],
+            [-11.38, 1.41], [-11.21, -0.40], [-10.34, -2.76], [-10.29, -3.62],
+        ],
+        "m4a1" => &[
+            [-7.77, 1.77], [-8.16, 0.86], [-8.07, -0.73], [-7.91, -2.09], [-7.54, -3.39], [-7.81, -3.45], [-8.20, -3.04], [-8.11, -3.59],
+            [-7.87, -4.30], [-8.06, -4.21], [-8.19, -2.45], [-8.42, -1.80], [-8.46, -0.39], [-8.66, 0.11], [-8.81, 0.74], [-8.92, 0.17],
+            [-9.02, 0.46], [-9.15, 0.65], [-9.26, 0.82], [-9.33, 1.07],
+        ],
+        "m4a1_silencer" => &[
+            [-5.81, 1.25], [-6.08, 0.48], [-5.96, -0.76], [-5.85, -1.72], [-5.59, -2.64], [-5.83, -2.50], [-6.13, -2.09], [-6.03, -2.55],
+            [-5.85, -3.09], [-6.02, -2.93],
+        ],
+        "galilar" => &[
+            [-6.78, 0.64], [-6.64, -0.98], [-6.15, -2.55], [-6.40, -3.06], [-6.47, -3.64], [-6.54, -4.01], [-6.70, -4.11], [-7.01, -3.80],
+            [-7.28, -2.45], [-7.54, -1.72], [-7.49, -0.42], [-6.89, 1.34], [-6.98, 1.57], [-7.27, 0.97], [-7.28, 1.64], [-7.32, 2.23],
+            [-7.03, 3.11], [-7.17, 2.55], [-6.95, 0.85], [-6.91, -0.48], [-7.08, -1.28], [-7.41, -0.91], [-7.30, -1.67], [-6.67, -2.95],
+            [-6.48, -3.72],
+        ],
+        "famas" => &[
+            [-5.88, -1.17], [-6.03, -1.89], [-6.44, -1.68], [-6.54, -0.37], [-6.74, 0.19], [-6.67, 1.24], [-6.83, 1.59], [-6.71, 2.40],
+            [-6.90, 2.51], [-7.13, 2.31], [-7.16, 1.01], [-7.20, 0.83], [-7.08, 1.37], [-6.83, 2.19], [-6.37, 3.07],
+        ],
+        _ => return None,
+    };
+    Some([&recoil(gun)?, rest].concat())
+}
+
 /// The seconds between two bullets of held fire.
-fn cycle(gun: &str) -> f64 {
+pub fn cycle(gun: &str) -> f64 {
     match gun {
         "ak47" | "m4a1_silencer" => 0.1,
         _ => 0.09,
@@ -361,6 +402,17 @@ mod tests {
         let mut paused = shots.clone();
         paused[4].tick += 3;
         assert!(check(&paused, &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_magazine_goes_on_from_the_measured_bullets() {
+        for (gun, bullets) in [("ak47", 30), ("m4a1", 30), ("m4a1_silencer", 20), ("galilar", 35), ("famas", 25)] {
+            let all = magazine(gun).unwrap();
+            assert_eq!((all.len(), &all[..MAX_BULLETS]), (bullets, &recoil(gun).unwrap()[..]), "{gun}");
+            // No bullet is far from the one before.
+            assert!(all.windows(2).all(|b| (b[1][0] - b[0][0]).hypot(b[1][1] - b[0][1]) < 2.7), "{gun}");
+        }
+        assert!(magazine("awp").is_none());
     }
 
     #[test]

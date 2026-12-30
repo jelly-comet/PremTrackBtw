@@ -34,9 +34,9 @@ const WINDOW: usize = 64;
 /// interpolation. Hits on enemies running sideways fit this best.
 const LAG: i32 = 7;
 /// The lengths of flicks, in degrees.
-const SIZES: std::ops::Range<f64> = 2.0..20.0;
+pub const SIZES: std::ops::Range<f64> = 2.0..20.0;
 /// A target is this close to the crosshair at the shot, in degrees.
-const NEAR: f64 = 6.0;
+pub const NEAR: f64 = 6.0;
 /// A flick ends low when it ends this far below the head, in degrees.
 pub const LOW: f32 = 1.0;
 /// A shot counts as this far from the head at most, in degrees.
@@ -172,11 +172,10 @@ impl Path {
         }
         let flat = pitch.to_radians().cos();
         let views: Vec<(f64, [f64; 2])> = seen.iter().zip(&turned).map(|(m, t)| (m.0, [(t - turned[shot]) * flat, m.2 - pitch])).collect();
-        let raw: Vec<[f64; 2]> = (0..SHOT + 8).map(|i| between(&views, now + (i as f64 - SHOT as f64 - 3.0) / 2.0)).collect();
         // The last command with mouse counts, and the first moment after it.
         let counted = (seen[0].3..=at).rev().find(|&i| commands[i].mouse_dx != 0 || commands[i].mouse_dy != 0)?;
         let moved = seen[..=shot].iter().find(|m| m.3 > counted).map_or(f64::INFINITY, |m| SHOT as f64 + (m.0 - now) * 2.0);
-        Some(Path { yaw, pitch, points: smooth(&raw), moved })
+        Some(Path { yaw, pitch, points: sampled(&views, now), moved })
     }
 }
 
@@ -206,6 +205,30 @@ fn flick(player: &Player, frames: &[Frame], tick: i32, path: &Path) -> Option<Fl
         miss: shot.left.hypot(shot.below) as f32,
         after: ((SHOT - end) as f64 * 500.0 / f64::from(player.tickrate)) as f32,
     })
+}
+
+/// How the main movement of a flick outside a match ended.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Practised {
+    /// As [`Flick::size`] and [`Flick::below`].
+    pub size: f32,
+    pub below: f32,
+}
+
+/// A flick in the trainer, read as those of a match are: `views` are the
+/// view's yaw (without jumps) and pitch in degrees by time, in 64ths of a
+/// second, from half a second or more before the shot at `now` to two ticks
+/// after it, and `head` is the pitch the target's head is at. `None` for a
+/// movement too short or too long for a flick.
+pub fn practised(views: &[(f64, [f64; 2])], now: f64, head: f64) -> Option<Practised> {
+    let [yaw, pitch] = (!views.is_empty()).then(|| between(views, now))?;
+    let flat = pitch.to_radians().cos();
+    let views: Vec<_> = views.iter().map(|&(at, [y, p])| (at, [(y - yaw) * flat, p - pitch])).collect();
+    let points = sampled(&views, now);
+    let Movement { begin, end } = main_movement(&speeds(&points));
+    let (a, b) = (points[begin], points[end]);
+    let size = (b[0] - a[0]).hypot(b[1] - a[1]);
+    SIZES.contains(&size).then_some(Practised { size: size as f32, below: (pitch + b[1] - head) as f32 })
 }
 
 /// Where the crosshair is, seen from an enemy, in degrees.
@@ -255,6 +278,12 @@ fn speeds(points: &[[f64; 2]]) -> Vec<f64> {
     points.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) * 128.0).collect()
 }
 
+/// The view every half tick up to one after the shot at `now`, smoothed.
+fn sampled(views: &[(f64, [f64; 2])], now: f64) -> Vec<[f64; 2]> {
+    let raw: Vec<[f64; 2]> = (0..SHOT + 8).map(|i| between(views, now + (i as f64 - SHOT as f64 - 3.0) / 2.0)).collect();
+    smooth(&raw)
+}
+
 /// Smoothed over three samples to each side, which are cut off.
 fn smooth(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
     let weights = [-3.0f64, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0].map(|x| (-0.5 * x * x).exp());
@@ -263,8 +292,8 @@ fn smooth(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
     points.windows(7).map(|w| [mean(w, 0), mean(w, 1)]).collect()
 }
 
-/// The view at `time`, on the line between the moments around it.
-fn between(views: &[(f64, [f64; 2])], time: f64) -> [f64; 2] {
+/// The view at `time`, on the line between the moments around it, of which there has to be one.
+pub fn between(views: &[(f64, [f64; 2])], time: f64) -> [f64; 2] {
     let i = views.partition_point(|v| v.0 <= time);
     let (Some(a), Some(b)) = (i.checked_sub(1).map(|i| views[i]), views.get(i)) else {
         return views[i.min(views.len() - 1)].1;
@@ -358,6 +387,21 @@ mod tests {
         assert!(read(&still, &path(10.0, [0.0, 0.0], 6.5, 0.0)).is_none(), "no enemy near");
         assert!(read(&still, &Path { moved: 60.0, ..path(10.0, [0.0, 0.0], 0.0, 0.0) }).is_none(), "the mouse didn't do it");
         assert!(read(&[], &path(10.0, [0.0, 0.0], 0.0, 0.0)).is_none(), "no positions");
+    }
+
+    #[test]
+    fn a_practised_flick_reads_like_one_of_a_match() {
+        // At rest, 10 degrees left at 100 degrees a second, a rest 1.5 below the head, then up to it.
+        let view = |t: f64| {
+            let turned = ((t - 40.0) / 64.0 * 100.0).clamp(0.0, 10.0);
+            let up = ((t - 60.0) / 10.0).clamp(0.0, 1.0);
+            [170.0 + turned, 1.5 * (turned / 10.0 - up)]
+        };
+        let views: Vec<_> = (0..400).map(|i| (f64::from(i) / 5.0, view(f64::from(i) / 5.0))).collect();
+        let f = practised(&views, 72.0, 0.0).expect("a flick");
+        assert!((f.size - 10.1).abs() < 0.2 && (f.below - 1.5).abs() < 0.1, "{f:?}");
+        assert_eq!(practised(&views, 30.0, 0.0), None, "nothing moved yet");
+        assert_eq!(practised(&[], 30.0, 0.0), None);
     }
 
     #[test]

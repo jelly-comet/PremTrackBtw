@@ -1,0 +1,25 @@
+[package]
+name = "prem-track-trainer"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "The aim trainer the PremTrackBtw app opens, drawn with Bevy"
+
+[dependencies]
+cs2-analysis = { path = "../analysis" }
+cs2-drills = { path = "../drills" }
+cs2-store = { path = "../store" }
+serde_json.workspace = true
+# The sounds of hits. Straight to PulseAudio or PipeWire where one runs, else to ALSA.
+cpal = { version = "0.18.2", features = ["pulseaudio"] }
+# Only what draws a room and some text: no files, gamepads or editor.
+bevy = { version = "0.20", default-features = false, features = [
+    "std", "bevy_winit", "x11", "wayland",
+    "bevy_core_pipeline", "bevy_pbr", "bevy_ui", "bevy_ui_render", "bevy_text",
+    # Bevy doesn't build without one of its zstd readers.
+    "zstd_rust",
+] }
+
+[build-dependencies]
+# The icon of the Windows program.
+winresource = "0.1"

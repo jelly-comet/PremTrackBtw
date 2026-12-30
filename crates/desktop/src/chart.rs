@@ -1,11 +1,13 @@
-//! Charts painted on a canvas: a trend line per metric, and the dot strips on
-//! the Compare page.
+//! Charts painted on a canvas: a trend line per metric or number of the
+//! trainer, and the dot strips on the Compare page.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use cs2_analysis::MatchResult;
 use cs2_analysis::trends::{Metric, Unit};
+use cs2_view::format::{date, fmt_to, sensitivity};
+use cs2_view::progress::Progress;
 
 use crate::prelude::*;
 use crate::ui::{self, fmt, tick};
@@ -13,7 +15,8 @@ use crate::ui::{self, fmt, tick};
 pub struct Point {
     pub value: Option<f64>,
     pub average: Option<f64>,
-    pub result: MatchResult,
+    /// Of a match.
+    pub result: Option<MatchResult>,
     /// "12 Dec 2026 · Mirage"
     pub label: String,
 }
@@ -24,15 +27,29 @@ const RIGHT: f32 = 10.0;
 const TOP: f32 = 10.0;
 
 /// A line for the average of the last 5 matches at each point, with single
-/// matches as faint dots (win rate: a win/loss strip instead).
+/// matches as faint dots (win rate: a win/loss strip instead). The same over
+/// the trainer's runs.
 pub struct Trend {
-    metric: &'static Metric,
+    label: &'static str,
+    unit: Unit,
+    kind: Kind,
     points: Rc<Vec<Point>>,
     reference: Option<(String, f64)>,
     /// The point the pointer is nearest to.
     hover: Option<usize>,
     /// Where the chart was last painted.
     bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
+/// What the points of a [`Trend`] are.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Matches,
+    WinRate,
+    /// A rating: where each match left it.
+    Standing,
+    /// Runs of a drill.
+    Runs,
 }
 
 /// Where values and points are on a chart `width` wide.
@@ -59,8 +76,8 @@ impl Scale {
 }
 
 /// The value range to show for `values`, padded a little.
-fn range(metric: &Metric, values: impl Iterator<Item = f64>) -> (f64, f64) {
-    if metric.key == "win_rate" {
+fn range(kind: Kind, unit: Unit, values: impl Iterator<Item = f64>) -> (f64, f64) {
+    if kind == Kind::WinRate {
         return (0.0, 100.0);
     }
     let (mut lo, mut hi) = values.fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
@@ -71,7 +88,7 @@ fn range(metric: &Metric, values: impl Iterator<Item = f64>) -> (f64, f64) {
     }
     let pad = (hi - lo) * 0.08;
     lo = if lo >= 0.0 { (lo - pad).max(0.0) } else { lo - pad };
-    hi = if metric.unit == Unit::Percent { (hi + pad).min(100.0) } else { hi + pad };
+    hi = if unit == Unit::Percent { (hi + pad).min(100.0) } else { hi + pad };
     (lo, hi)
 }
 
@@ -124,22 +141,62 @@ pub fn shaped(text: &str, size: f32, bold: bool, color: Hsla, window: &Window) -
 
 impl Trend {
     pub fn new(metric: &'static Metric, points: Vec<Point>, reference: Option<(String, f64)>) -> Self {
-        Trend { metric, points: Rc::new(points), reference, hover: None, bounds: Rc::default() }
+        let kind = match metric {
+            m if m.key == "win_rate" => Kind::WinRate,
+            m if m.is_standing() => Kind::Standing,
+            _ => Kind::Matches,
+        };
+        Trend { label: metric.label, unit: metric.unit, kind, points: Rc::new(points), reference, hover: None, bounds: Rc::default() }
+    }
+
+    /// One number of a drill over its runs, with a dashed line at the best.
+    pub fn of_runs(p: &Progress) -> Self {
+        let points = p.runs.iter().map(|run| Point {
+            value: Some(run.value),
+            average: Some(run.average),
+            result: None,
+            label: format!("{} · sensitivity {}", date(run.at), sensitivity(run.sensitivity)),
+        });
+        let best = Some(("Best".to_string(), p.best.value));
+        Trend {
+            label: p.best.title,
+            unit: p.best.unit,
+            kind: Kind::Runs,
+            points: Rc::new(points.collect()),
+            reference: best,
+            hover: None,
+            bounds: Rc::default(),
+        }
     }
 
     fn win_rate(&self) -> bool {
-        self.metric.key == "win_rate"
+        self.kind == Kind::WinRate
+    }
+
+    /// What a value of this chart reads.
+    fn text(&self, value: Option<f64>) -> String {
+        match value.filter(|_| self.kind == Kind::Runs) {
+            // Heads are whole ones; only their average isn't.
+            Some(v) if self.unit == Unit::Number && v.fract() != 0.0 => fmt_to(self.unit, Some(v), 1),
+            Some(v) => cs2_drills::text(self.unit, v),
+            None => fmt(self.unit, value),
+        }
     }
 
     fn scale(&self) -> Scale {
         let values = self.points.iter().flat_map(|p| [p.average, p.value]).flatten().chain(self.reference.as_ref().map(|r| r.1));
-        let (lo, hi) = range(self.metric, values);
+        let (lo, hi) = range(self.kind, self.unit, values);
         Scale { lo, hi, bottom: if self.win_rate() { 24.0 } else { 14.0 }, points: self.points.len() }
+    }
+
+    /// What a line of the grid reads. Degrees in the trainer are small.
+    fn tick(&self, v: f64) -> String {
+        if self.kind == Kind::Runs && self.unit == Unit::Degrees { self.text(Some(v)) } else { tick(self.unit, v) }
     }
 
     fn tooltip(&self, i: usize, width: f32, cx: &App) -> impl IntoElement {
         let p = &self.points[i];
-        let single = if self.win_rate() { ui::result_word(p.result).to_string() } else { fmt(self.metric.unit, p.value) };
+        let single = if self.win_rate() { p.result.map(ui::result_word).unwrap_or_default().to_string() } else { self.text(p.value) };
         let x = self.scale().x(i, width);
         let line = |label: &str, value: String| {
             div().flex().gap_2().child(ui::caption(label.to_string(), cx).flex_1()).child(div().text_xs().font_semibold().child(value))
@@ -156,10 +213,11 @@ impl Trend {
             .bg(cx.theme().popover)
             .child(div().text_xs().whitespace_nowrap().child(p.label.clone()))
             .map(|d| {
-                if self.metric.is_standing() {
-                    d.child(line("After this match", single))
-                } else {
-                    d.child(line("This match", single)).child(line("5-match average", fmt(self.metric.unit, p.average)))
+                let average = self.text(p.average);
+                match self.kind {
+                    Kind::Standing => d.child(line("After this match", single)),
+                    Kind::Runs => d.child(line("This run", single)).child(line("5-run average", average)),
+                    Kind::Matches | Kind::WinRate => d.child(line("This match", single)).child(line("5-match average", average)),
                 }
             })
     }
@@ -189,9 +247,9 @@ impl Render for Trend {
                     if win_rate {
                         let mark = Bounds::new(at(x - 2.5, HEIGHT - 12.0), size(px(5.), px(8.)));
                         window.paint_quad(match p.result {
-                            MatchResult::Win => fill(mark, accent),
-                            MatchResult::Loss => outline(mark, fg.opacity(0.45), BorderStyle::Solid),
-                            MatchResult::Tie => outline(mark, fg.opacity(0.15), BorderStyle::Solid),
+                            Some(MatchResult::Win) => fill(mark, accent),
+                            Some(MatchResult::Loss) => outline(mark, fg.opacity(0.45), BorderStyle::Solid),
+                            Some(MatchResult::Tie) | None => outline(mark, fg.opacity(0.15), BorderStyle::Solid),
                         });
                     } else if let Some(v) = p.value {
                         dot(window, at(x, scale.y(v)), 2.5, accent.opacity(0.4), None);
@@ -217,16 +275,19 @@ impl Render for Trend {
             .w_full()
             .h(px(HEIGHT))
             .role(Role::Image)
-            .aria_label(format!("{}: 5-match average per match", self.metric.label))
+            .aria_label(match self.kind {
+                Kind::Runs => format!("{}: 5-run average per run", self.label),
+                _ => format!("{}: 5-match average per match", self.label),
+            })
             .child(area)
             .children(ticks.map(|t| {
-                label(scale.y(t)).left_0().w(px(LEFT - 6.0)).text_right().text_color(cx.theme().muted_foreground).child(tick(self.metric.unit, t))
+                label(scale.y(t)).left_0().w(px(LEFT - 6.0)).text_right().text_color(cx.theme().muted_foreground).child(self.tick(t))
             }))
             .children(self.reference.as_ref().map(|(name, v)| {
                 label(scale.y(*v) - 8.0)
                     .right(px(RIGHT))
                     .text_color(cx.theme().muted_foreground)
-                    .child(format!("{name} {}", fmt(self.metric.unit, Some(*v))))
+                    .child(format!("{name} {}", self.text(Some(*v))))
             }))
             .children(self.hover.map(|i| self.tooltip(i, width, cx)))
             .on_mouse_move(cx.listener(|trend, event: &MouseMoveEvent, _, cx| {
@@ -290,7 +351,10 @@ mod tests {
 
     #[test]
     fn the_range_fits_what_is_shown() {
-        let of = |key, values: &[f64]| range(metric(key).unwrap(), values.iter().copied());
+        let of = |key, values: &[f64]| {
+            let trend = Trend::new(metric(key).unwrap(), Vec::new(), None);
+            range(trend.kind, trend.unit, values.iter().copied())
+        };
         assert_eq!(of("win_rate", &[40.0]), (0.0, 100.0));
         let (lo, hi) = of("adr", &[50.0, 100.0]);
         assert!(lo < 50.0 && hi > 100.0);

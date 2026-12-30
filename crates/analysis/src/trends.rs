@@ -58,7 +58,14 @@ impl Metric {
 
     /// Whether going from `old` to `new` is an improvement.
     pub fn improved(&self, old: f64, new: f64) -> bool {
-        match self.better {
+        self.better.improved(old, new)
+    }
+}
+
+impl Better {
+    /// Whether going from `old` to `new` is an improvement.
+    pub fn improved(self, old: f64, new: f64) -> bool {
+        match self {
             Better::Higher => new > old,
             Better::Lower => new < old,
         }
