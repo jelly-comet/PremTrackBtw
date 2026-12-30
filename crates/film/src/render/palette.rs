@@ -53,8 +53,9 @@ pub struct Palette {
     /// The foot of outdoor walls.
     pub skirting: Coat,
     pub floor: Coat,
-    /// Floors that are far from the middle, or rough.
+    /// Rough slopes, and floors larger than `plain` square units.
     pub wild: Coat,
+    pub plain: f32,
     pub flat_roof: Coat,
     pub roof: Coat,
     pub ceiling: Coat,
@@ -97,6 +98,7 @@ pub fn of(map: &str) -> Palette {
         skirting: coat(Blocks, 0xb98f66, 0x8f6a48),
         floor: coat(Paving, 0xcfb594, 0x99805f),
         wild: coat(Earth, 0xcdaa7c, 0xb08a5e),
+        plain: f32::MAX,
         flat_roof: coat(Plaster, 0xe6cfa6, 0xb8935f),
         roof: coat(Tiles, 0xc8703f, 0x8c4526),
         ceiling: coat(Planks, 0x9a6d47, 0x5b3d28),
@@ -163,8 +165,8 @@ pub fn of(map: &str) -> Palette {
             skirting: coat(Blocks, 0xa79683, 0x75685a),
             floor: coat(Paving, 0xb3a595, 0x776a5e),
             wild: coat(Earth, 0x9fa36a, 0x7f8250),
-            flat_roof: coat(Tiles, 0xc9714a, 0x8a4329),
-            roof: coat(Tiles, 0xc9683f, 0x873f25),
+            flat_roof: coat(Tiles, 0xbd7252, 0x854935),
+            roof: coat(Tiles, 0xbd6a48, 0x83452f),
             ceiling: coat(Planks, 0x8a6244, 0x523927),
             props: [
                 coat(Planks, 0xa87044, 0x613d25),
@@ -183,15 +185,16 @@ pub fn of(map: &str) -> Palette {
             indoors: times(ink(0xdfe8ea), 0.42),
             haze: times(ink(0xbfd3df), 1.0),
             walls: [
-                coat(Concrete, 0xd7d9d4, 0x9a9f9c),
-                coat(Metal, 0x7fb0c4, 0x4f7d92),
-                coat(Concrete, 0xe6e2d6, 0xa9a698),
-                coat(Metal, 0xd8a24a, 0x9a6c2a),
+                coat(Concrete, 0xbfc2bd, 0x868b88),
+                coat(Metal, 0x6f9fb4, 0x47707f),
+                coat(Concrete, 0xd2cdbf, 0x98948a),
+                coat(Metal, 0xcf9440, 0x8f6326),
             ],
             skirting: coat(Concrete, 0xa7aca9, 0x767d7c),
-            floor: coat(Concrete, 0xb4b8b2, 0x838a86),
-            wild: coat(Earth, 0x93a565, 0x74864c),
-            flat_roof: coat(Concrete, 0xdedfd8, 0xa8aca6),
+            floor: coat(Concrete, 0x8d918e, 0x626866),
+            wild: coat(Earth, 0x7f9152, 0x647340),
+            plain: 5e6,
+            flat_roof: coat(Concrete, 0xb3b4ab, 0x85888a),
             roof: coat(Metal, 0xc7523c, 0x893425),
             ceiling: coat(Concrete, 0xbfc4c0, 0x8a918e),
             props: [

@@ -670,6 +670,9 @@ pub fn build(mesh: &mut Mesh, f: &Figure, b: &Bones, owner: u32) {
     );
     // Nose, so that one sees where they look.
     mesh.ball(Skin, &head.moved(0.0, 4.7, -1.0), 0.95, [0.75, 1.0, 1.3]);
+    for s in [-1.0, 1.0] {
+        mesh.ball(Gun, &head.moved(s * 1.55, 4.45, 0.35), 1.0, [0.62, 0.4, 0.75]);
+    }
     if ct {
         if f.helmet {
             mesh.stack(

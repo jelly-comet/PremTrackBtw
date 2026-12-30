@@ -91,8 +91,8 @@ impl Puff {
             let flat = (x * x + y * y).sqrt();
             // Tongues: high where the noise is high, nothing between them.
             let tongue = haze.at([d[0] * 0.035 + self.seed, d[1] * 0.035 + 7.0, self.clock * 0.9]);
-            let tall = (0.25 + 1.1 * tongue) * (1.15 - flat).max(0.0).sqrt();
-            return ((n - 0.36 - 0.55 * (z.max(0.0) / tall.max(0.05)).powf(0.8)) * 5.0).clamp(0.0, 1.0);
+            let tall = (0.15 + 1.5 * tongue * tongue) * (1.15 - flat).max(0.0).sqrt();
+            return ((n - 0.42 - 0.42 * (z.max(0.0) / tall.max(0.05)).powf(0.8)) * 6.0).clamp(0.0, 1.0);
         }
         let drift = self.clock;
         let q = [d[0] * 0.026 + self.seed, d[1] * 0.026 + 0.13 * drift, d[2] * 0.030 - 0.10 * drift];
@@ -135,6 +135,26 @@ pub fn puffs(light: &mut Light, view: &View, palette: &Palette, haze: &Haze, puf
             // steps; the smoothing afterwards evens it out.
             let shift = [0.0, 0.5, 0.75, 0.25][(x / COARSE % 2) + (y / COARSE % 2) * 2];
             (march(view, palette, haze, puffs, lamps, way, near, shift), near)
+        })
+        .collect();
+    // Four neighbours together hold all four steps: their mean is smooth.
+    let coarse: Vec<([f32; 4], f32)> = (0..wide * high)
+        .into_par_iter()
+        .map(|i| {
+            let (x, y) = (i % wide, i / wide);
+            let near = coarse[i].1;
+            let (mut sum, mut all) = ([0.0f32; 4], 0.0);
+            for (dx, dy, k) in [(0, 0, 4.0), (1, 0, 2.0), (-1, 0, 2.0), (0, 1, 2.0), (0, -1, 2.0), (1, 1, 1.0), (-1, 1, 1.0), (1, -1, 1.0), (-1, -1, 1.0)] {
+                let (x, y) = ((x as i32 + dx).clamp(0, wide as i32 - 1), (y as i32 + dy).clamp(0, high as i32 - 1));
+                let (c, other) = coarse[y as usize * wide + x as usize];
+                let off = (near - other).abs() / near.max(other).max(1e-5);
+                let k = k / (0.02 + off * off * 40.0);
+                for i in 0..4 {
+                    sum[i] += c[i] * k;
+                }
+                all += k;
+            }
+            (sum.map(|v| v / all), near)
         })
         .collect();
     let touched: Vec<bool> = coarse.iter().map(|(c, _)| c[3] < 0.999 || c[0] > 0.0).collect();
@@ -199,8 +219,8 @@ fn march(view: &View, palette: &Palette, haze: &Haze, puffs: &[Puff], lamps: &[s
                     // Hot and pale at the heart, red at the tips.
                     let up = ((at[2] - p.at[2]) / p.high).clamp(0.0, 1.0);
                     let heat = thick * (1.0 - 0.55 * up);
-                    let glow = [5.2 * heat, 1.9 * heat * heat.sqrt(), 0.38 * heat * heat];
-                    let k = (thick * far * 0.075).min(1.0);
+                    let glow = [4.6 * heat, 1.25 * heat * heat, 0.12 * heat * heat * heat];
+                    let k = (thick * far * 0.05).min(1.0);
                     sum = add(sum, scale(glow, k * through));
                     through *= 1.0 - k * 0.55;
                 } else {
@@ -211,7 +231,7 @@ fn march(view: &View, palette: &Palette, haze: &Haze, puffs: &[Puff], lamps: &[s
                     let sun = (-(toward * 1.5 + deep * 1.7)).exp();
                     let up = ((at[2] - p.at[2]) / p.high * 0.5 + 0.5).clamp(0.0, 1.0);
                     let sky = 0.30 + 0.45 * up;
-                    let mut l = [0, 1, 2].map(|i| palette.sun[i] * 0.36 * sun + (palette.zenith[i] * 0.6 + palette.horizon[i] * 0.5) * sky);
+                    let mut l = [0, 1, 2].map(|i| palette.sun[i] * 0.23 * sun + (palette.zenith[i] * 0.6 + palette.horizon[i] * 0.4) * sky * 0.75);
                     for lamp in lamps {
                         let d = length(sub(lamp.at, at));
                         if d < lamp.reach {
