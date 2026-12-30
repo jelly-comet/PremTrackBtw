@@ -7,7 +7,6 @@ use std::sync::Arc;
 use cs2_analysis::crosshair::Crosshair;
 use cs2_analysis::trends::Better;
 use cs2_analysis::weapons::display_name;
-use cs2_cli::skills::Report;
 use cs2_drills::finder::{self, Found, Verdict};
 use cs2_drills::{Drill, GUNS, Outcome, Playlist, Setup, Volume};
 use cs2_store::Training;
@@ -48,6 +47,8 @@ pub struct TrainerPage {
     data: Load<Arc<data::Trainer>>,
     /// The drills for what you are weak in, most important first.
     advice: Vec<Advice>,
+    /// What the runs of the sensitivity finder say.
+    found: Option<Found>,
     view: View,
     gun: Picker<String>,
     /// Made anew when the resolution CS2 is played at is read.
@@ -82,6 +83,7 @@ impl TrainerPage {
             state,
             data: Load::Loading,
             advice: Vec::new(),
+            found: None,
             view: View::Drills,
             gun,
             resolution: None,
@@ -104,8 +106,13 @@ impl TrainerPage {
         // The drills are there without the skills too.
         let read = async move { Ok((read.await?, skills.await.ok())) };
         self._load = load(cx, read, |page, read, cx| {
-            let advised = |d: &data::Trainer, skills: Option<&Report>| advice(&d.habits, skills.map_or(&[], |s| &s.families));
-            page.advice = if let Load::Ready((d, skills)) = &read { advised(d, skills.as_deref()) } else { Vec::new() };
+            (page.advice, page.found) = match &read {
+                Load::Ready((d, skills)) => (
+                    advice(&d.habits, skills.as_deref().map_or(&[], |s| &s.families)),
+                    finder::find(d.runs.iter().map(|run| (run.outcome.sensitivity, run.outcome.rounds.as_slice()))),
+                ),
+                _ => (Vec::new(), None),
+            };
             (page.data, page.resolution) = (read.map(|(d, _)| d), None);
             page.make_charts(cx);
         });
@@ -141,9 +148,9 @@ impl TrainerPage {
                 cx.notify();
             }))
         });
-        let what = match drill {
-            Drill::Spray => format!("{} with the {}", drill.title(), display_name(&self.state.read(cx).settings.trainer.gun)),
-            _ => drill.title().to_string(),
+        let what = match drill.sprays() {
+            true => format!("{} with the {}", drill.title(), display_name(&self.state.read(cx).settings.trainer.gun)),
+            false => drill.title().to_string(),
         };
         // A number can be missing from a run, such as one without a flick.
         let runs = self.charts.iter().map(|(p, _)| p.runs.len()).max().unwrap_or(0);
@@ -170,27 +177,36 @@ impl TrainerPage {
         cx.notify();
     }
 
-    /// What to start a drill with, but for the gun.
-    fn setup(&self, d: &data::Trainer, drill: Drill, cx: &App) -> Setup {
+    /// The sensitivity to train with.
+    fn sensitivity(&self, d: &data::Trainer, cx: &App) -> f64 {
+        self.state.read(cx).settings.trainer.sensitivity.unwrap_or(d.setup.sensitivity)
+    }
+
+    /// What to start a drill with.
+    fn setup(&self, d: &data::Trainer, drill: Drill, playlist: Vec<Drill>, cx: &App) -> Setup {
         let settings = &self.state.read(cx).settings.trainer;
-        let sensitivity = settings.sensitivity.unwrap_or(d.setup.sensitivity);
-        Setup { drill, gun: settings.gun.clone(), graphics: settings.graphics(d.game), volume: settings.volume, sensitivity, ..d.setup.clone() }
+        let (gun, graphics, sensitivity) = (settings.gun.clone(), settings.graphics(d.game), self.sensitivity(d, cx));
+        Setup { drill, playlist, gun, graphics, volume: settings.volume, sensitivity, ..d.setup.clone() }
     }
 
-    /// The button that opens the trainer.
-    fn start(&self, d: &data::Trainer, drill: Drill, cx: &mut Context<Self>) -> Button {
-        self.opens(("start", drill as usize), self.setup(d, drill, cx), cx)
+    /// The button that opens the trainer with one drill.
+    fn start(&self, id: impl Into<ElementId>, drill: Drill, cx: &mut Context<Self>) -> Button {
+        self.opens(id, drill, Vec::new(), cx)
     }
 
-    fn opens(&self, id: impl Into<ElementId>, setup: Setup, cx: &mut Context<Self>) -> Button {
+    fn opens(&self, id: impl Into<ElementId>, drill: Drill, playlist: Vec<Drill>, cx: &mut Context<Self>) -> Button {
         let start = Button::new(id).label("Start").icon(Lucide::Play).small().disabled(self.state.read(cx).training);
-        start.on_click(cx.listener(move |page, _, _, cx| page.state.update(cx, |state, cx| state.train(setup.clone(), cx))))
+        start.on_click(cx.listener(move |page, _, _, cx| {
+            let Load::Ready(d) = &page.data else { return };
+            let setup = page.setup(d, drill, playlist.clone(), cx);
+            page.state.update(cx, |state, cx| state.train(setup, cx));
+        }))
     }
 
     /// The drills for what you are weak in.
-    fn recommended(&self, d: &data::Trainer, cx: &mut Context<Self>) -> Option<Div> {
+    fn recommended(&self, cx: &mut Context<Self>) -> Option<Div> {
         let row = |(i, a): (usize, &Advice)| {
-            let start = self.opens(("advised", i), self.setup(d, a.drill, cx), cx);
+            let start = self.start(("advised", i), a.drill, cx);
             ui::row(a.drill.title(), Some(a.why.join(" · ").into()), if i == 0 { start.primary() } else { start }, cx)
         };
         let rows: Vec<_> = self.advice.iter().enumerate().map(row).collect();
@@ -199,7 +215,7 @@ impl TrainerPage {
     }
 
     /// Drills one after the other.
-    fn playlist(&self, d: &data::Trainer, list: Playlist, cx: &mut Context<Self>) -> AnyElement {
+    fn playlist(&self, list: Playlist, cx: &mut Context<Self>) -> AnyElement {
         let advised: Vec<Drill> = self.advice.iter().map(|a| a.drill).collect();
         let drills = list.drills(&advised);
         let about = match list {
@@ -207,21 +223,20 @@ impl TrainerPage {
             Playlist::Training if advised.is_empty() => "Every drill, most of them twice.",
             Playlist::Training => "Every drill, and more of those recommended for you.",
         };
-        let setup = Setup { playlist: drills.clone(), ..self.setup(d, drills[0], cx) };
+        let minutes: f64 = drills.iter().map(|drill| drill.minutes()).sum();
         ui::card(cx)
-            .child(div().font_semibold().child(format!("{}, about {} minutes", list.title(), drills.len())))
+            .child(div().font_semibold().child(format!("{}, about {minutes:.0} minutes", list.title())))
             .child(ui::dim(about, cx))
             .child(ui::caption(in_words(&drills), cx))
             .child(div().flex_1())
-            .child(h_flex().child(self.opens(("playlist", list as usize), setup, cx)))
+            .child(h_flex().child(self.opens(("playlist", list as usize), drills[0], drills, cx)))
             .into_any_element()
     }
 
     /// What the finder is, and what it found.
     fn finder(&self, d: &data::Trainer, cx: &mut Context<Self>) -> Div {
-        let used = self.setup(d, Drill::Finder, cx).sensitivity;
-        let found = finder::find(d.runs.iter().map(|run| (run.outcome.sensitivity, run.outcome.rounds.as_slice())));
-        let best = found.as_ref().and_then(|found| match found.verdict {
+        let used = self.sensitivity(d, cx);
+        let best = self.found.as_ref().and_then(|found| match found.verdict {
             Verdict::Try { best, .. } => Some((best * 100.0).round() / 100.0),
             _ => None,
         });
@@ -232,24 +247,24 @@ impl TrainerPage {
             }))
         });
         let about = format!(
-            "Heads near and far in {} short rounds, at five sensitivities from {} to {}. You aren't told which one a round has. It takes 6 minutes.",
+            "Heads near and far in {} short rounds, at five sensitivities from {} to {}. You aren't told which one a round has. It takes {:.0} minutes.",
             finder::ROUNDS,
             finder::short(used * finder::LEAST.exp2()),
             finder::short(used * finder::MOST.exp2()),
+            Drill::Finder.minutes(),
         );
         ui::card(cx)
             .child(div().font_semibold().child(Drill::Finder.title()))
             .child(ui::dim(about, cx))
-            .children(found.map(|found| found_box(&found, cx)))
-            .child(h_flex().gap_2().child(self.start(d, Drill::Finder, cx)).children(train))
+            .children(self.found.as_ref().map(|found| found_box(found, cx)))
+            .child(h_flex().gap_2().child(self.start("find", Drill::Finder, cx)).children(train))
     }
 
     /// One drill: what it trains, how your last run went, and its start.
     fn drill(&self, d: &data::Trainer, drill: Drill, cx: &mut Context<Self>) -> AnyElement {
-        let state = self.state.read(cx);
-        let gun = (drill == Drill::Spray).then(|| state.settings.trainer.gun.clone());
-        let start = self.start(d, drill, cx);
-        let last = d.runs.iter().find(|run| run.outcome.drill == drill && run.outcome.gun == gun);
+        let gun = &self.state.read(cx).settings.trainer.gun;
+        let last = d.runs.iter().find(|run| run.outcome.is_of(drill, gun));
+        let start = self.start(("start", drill as usize), drill, cx);
         let numbers = match last {
             None => vec![ui::caption("No run yet", cx)],
             Some(run) => [ui::caption(format!("Last run, {}", date(run.at)), cx)]
@@ -267,21 +282,16 @@ impl TrainerPage {
                 h_flex()
                     .gap_2()
                     .child(start)
-                    .when(gun.is_some(), |row| row.child(div().w(px(130.)).child(Select::new(&self.gun).small().accessibility_label("Gun")))),
+                    .when(drill.sprays(), |row| row.child(div().w(px(130.)).child(Select::new(&self.gun).small().accessibility_label("Gun")))),
             )
             .into_any_element()
     }
 
     fn drills(&self, d: &data::Trainer, width: Pixels, cx: &mut Context<Self>) -> Div {
-        let playlists = Playlist::ALL.map(|list| self.playlist(d, list, cx));
+        let playlists = Playlist::ALL.map(|list| self.playlist(list, cx));
         let cards = Drill::ALL.map(|drill| self.drill(d, drill, cx));
         let left = d.runs.len().saturating_sub(self.shown);
-        let more = (left > 0).then(|| {
-            ui::more("more-runs", format!("Show {} more", left.min(RUNS))).on_click(cx.listener(|page, _, _, cx| {
-                page.shown += RUNS;
-                cx.notify();
-            }))
-        });
+        let more = ui::show_more("more-runs", left, RUNS, |page: &mut Self| page.shown += RUNS, cx);
         let runs: Vec<_> = match d.runs.len() {
             0 => vec![ui::nothing("A run shows here once you finish it.", cx)],
             _ => d.runs.iter().take(self.shown).map(|run| run_row(run, width, cx)).collect(),
@@ -289,12 +299,12 @@ impl TrainerPage {
         v_flex()
             .gap_4()
             .child(played_with(d, self.state.read(cx).settings.trainer.sensitivity, cx))
-            .children(self.recommended(d, cx))
+            .children(self.recommended(cx))
             .child(v_flex().gap_2().child(ui::section_title("Playlists")).child(ui::grid(ui::fitting(width, px(280.), 2), playlists)))
             .child(v_flex().gap_2().child(ui::section_title("Drills")).child(ui::grid(columns(width, px(280.), cards.len()), cards)))
             .child(self.finder(d, cx))
             .child(self.progress(width, cx))
-            .child(v_flex().gap_2().child(ui::section_title("Your runs")).child(ui::boxed(runs, cx)).children(more.map(|more| h_flex().child(more))))
+            .child(v_flex().gap_2().child(ui::section_title("Your runs")).child(ui::boxed(runs, cx)).children(more))
             .child(ui::caption(
                 "The numbers are counted as on the Hand page. Runs aren't matches, so they don't count there: what matters is whether those numbers get better.",
                 cx,
@@ -319,8 +329,7 @@ impl TrainerPage {
     }
 
     fn make_sensitivity_input(&mut self, d: &data::Trainer, window: &mut Window, cx: &mut Context<Self>) {
-        let value = self.state.read(cx).settings.trainer.sensitivity.unwrap_or(d.setup.sensitivity);
-        let value = SENSITIVITY.read(&value.to_string()).unwrap_or(1.0);
+        let value = SENSITIVITY.read(&self.sensitivity(d, cx).to_string()).unwrap_or(1.0);
         let input = cx.new(|cx| gear::number_input(&SENSITIVITY, value, window, cx));
         let typed = cx.subscribe_in(&input, window, |page, input, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
@@ -356,12 +365,7 @@ impl TrainerPage {
 
     fn sound(&self, cx: &mut Context<Self>) -> Div {
         let volume = self.state.read(cx).settings.trainer.volume;
-        let volumes = TabBar::new("volume")
-            .segmented()
-            .small()
-            .selected_index(Volume::ALL.iter().position(|v| *v == volume).unwrap_or(0))
-            .children(Volume::ALL.map(Volume::title))
-            .on_click(cx.listener(|page, i: &usize, _, cx| page.change(|trainer| trainer.volume = Volume::ALL[*i], cx)));
+        let volumes = ui::segments("volume", Volume::ALL.map(|v| (v.title(), v)), volume, |page: &mut Self, v, cx| page.change(|t| t.volume = v, cx), cx);
         let about = "A soft tick for each bullet that hits, and a small chime for the last one at a head.";
         ui::group("Sound", None, ui::boxed([ui::row("Hits", Some(about.into()), volumes, cx)], cx), cx)
     }
@@ -369,12 +373,8 @@ impl TrainerPage {
     fn graphics(&self, game: Option<[u32; 2]>, cx: &mut Context<Self>) -> Div {
         let trainer = self.state.read(cx).settings.trainer.clone();
         let resolution = self.resolution.as_ref().map(|(picker, _)| div().w(px(280.)).child(Select::new(picker).small().accessibility_label("Resolution")));
-        let format = TabBar::new("format")
-            .segmented()
-            .small()
-            .selected_index(usize::from(trainer.black_bars))
-            .children(["Stretched", "Black bars"])
-            .on_click(cx.listener(|page, i: &usize, _, cx| page.change(|trainer| trainer.black_bars = *i == 1, cx)));
+        let formats = [("Stretched", false), ("Black bars", true)];
+        let format = ui::segments("format", formats, trainer.black_bars, |page: &mut Self, on, cx| page.change(|t| t.black_bars = on, cx), cx);
         let switch = |id: &'static str, label: &'static str, on: bool, set: fn(&mut settings::Trainer, bool)| {
             Switch::new(id).checked(on).accessibility_label(label).on_click(cx.listener(move |page, on: &bool, _, cx| page.change(|trainer| set(trainer, *on), cx)))
         };
@@ -413,15 +413,12 @@ impl Render for TrainerPage {
             self.make_sensitivity_input(&d, window, cx);
         }
         let width = ui::content_width(window, super::WIDTH);
-        let views = TabBar::new("views")
-            .segmented()
-            .small()
-            .selected_index(self.view as usize)
-            .children(["Drills", "Settings"])
-            .on_click(cx.listener(|page, i: &usize, _, cx| {
-                page.view = [View::Drills, View::Settings][*i];
-                cx.notify();
-            }));
+        let views = [("Drills", View::Drills), ("Settings", View::Settings)];
+        let set = |page: &mut Self, view, cx: &mut Context<Self>| {
+            page.view = view;
+            cx.notify();
+        };
+        let views = ui::segments("views", views, self.view, set, cx);
         let about = "Short drills for what the Hand page finds, in a window of their own with your own sensitivity and crosshair.";
         let content = v_flex().gap_4().child(super::heading("Trainer", about, views, cx));
         let content = match self.view {
@@ -490,7 +487,7 @@ fn found_box(found: &Found, cx: &App) -> Div {
     let fastest = found.tried.iter().map(|t| t.1).fold(f64::INFINITY, f64::min);
     let tried = found.tried.iter().map(|&(sensitivity, seconds)| {
         let color = if seconds == fastest { cx.theme().green } else { cx.theme().foreground };
-        let own = if (sensitivity / found.own - 1.0).abs() < 1e-3 { " (yours)" } else { "" };
+        let own = if finder::same(sensitivity, found.own) { " (yours)" } else { "" };
         v_flex()
             .child(ui::caption(format!("{}{own}", finder::short(sensitivity)), cx))
             .child(ui::digits(format!("{seconds:.2} s")).font_semibold().text_color(color))
@@ -510,12 +507,12 @@ fn progress_card(p: &Progress, chart: &Entity<Trend>, cx: &App) -> AnyElement {
         Some(first) if now.beats(&first) => (format!("Better: {} in your first 5 runs", first.text()), cx.theme().green),
         Some(first) => (format!("Worse: {} in your first 5 runs", first.text()), cx.theme().yellow),
         None => {
-            let better = if p.better == Better::Higher { "Higher is better" } else { "Lower is better" };
+            let better = if p.best.better == Better::Higher { "Higher is better" } else { "Lower is better" };
             (better.to_string(), cx.theme().muted_foreground)
         }
     };
     ui::card(cx)
-        .child(ui::caption(p.title, cx))
+        .child(ui::caption(p.best.title, cx))
         .child(
             h_flex()
                 .gap_2()
@@ -532,7 +529,7 @@ fn run_row(run: &Training, width: Pixels, cx: &App) -> AnyElement {
     let numbers = run.outcome.numbers();
     let last = numbers.len();
     // The last ones go first where there is little room.
-    let numbers = numbers.iter().enumerate().map(|(i, n)| ui::Number::new(short(n.title), n.text(), last - 1 - i)).collect();
+    let numbers = numbers.iter().enumerate().map(|(i, n)| ui::Number::new(n.short, n.text(), last - 1 - i)).collect();
     let about = format!("{} · sensitivity {}", date(run.at), format::sensitivity(run.outcome.sensitivity));
     ui::number_row(run_title(&run.outcome), about, numbers, width, cx)
 }
@@ -544,39 +541,11 @@ fn run_title(outcome: &Outcome) -> String {
     }
 }
 
-/// A number's name in a narrow column.
-fn short(title: &'static str) -> &'static str {
-    match title {
-        "Spray jumps per bullet" => "Jumps",
-        "Climb or sink per bullet" => "Climb",
-        "Distance from the head" => "Distance",
-        "Flicks that end low" => "End low",
-        "Shots that hit" => "Hits",
-        "Fired before slowing down" => "Too fast",
-        "Fired right after stopping" => "On stop",
-        "Wait from stop to shot" => "Wait",
-        "Opposite key came late" => "Late key",
-        "Bullets in the circle" => "In circle",
-        "Time to the hit" => "Hit after",
-        "Time on the head" => "On head",
-        other => other,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     // GPUI has a `test` of its own.
     use core::prelude::v1::test;
-
-    #[test]
-    fn every_number_fits_its_column() {
-        for drill in Drill::ALL {
-            let keys = cs2_analysis::hand::keys::Sums { shots: 1, waits: 1, counters: 1, ..Default::default() };
-            let outcome = Outcome { shots: 1, cleared: 1, peeks: 1, aimed: 1.0, firsts: 1, flicks: 1, keys, ..Outcome::new(drill, None, 1.0) };
-            assert!(outcome.numbers().iter().all(|n| short(n.title).len() <= 10), "{drill:?}");
-        }
-    }
 
     #[test]
     fn a_playlist_counts_what_repeats() {

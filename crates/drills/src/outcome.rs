@@ -1,6 +1,6 @@
 //! How a run went.
 
-use cs2_analysis::hand::{keys, sprays};
+use cs2_analysis::hand::{coach, keys, sprays};
 use cs2_analysis::trends::{Better, Unit};
 use serde::{Deserialize, Serialize};
 
@@ -8,7 +8,7 @@ use crate::Drill;
 use crate::finder::Round;
 
 /// One finished run, in sums, as it is saved.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Outcome {
     pub drill: Drill,
     /// The gun that was sprayed.
@@ -66,6 +66,8 @@ const IN_CIRCLE: &str = "Bullets in the circle";
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Number {
     pub title: &'static str,
+    /// What it is called in a narrow column.
+    pub short: &'static str,
     /// Shares are in percent.
     pub value: f64,
     pub unit: Unit,
@@ -74,26 +76,39 @@ pub struct Number {
 
 impl Number {
     pub fn text(&self) -> String {
-        match self.unit {
-            Unit::Percent => format!("{:.0}%", self.value),
-            Unit::Degrees => format!("{:.2}°", self.value),
-            Unit::Millis => format!("{:.0} ms", self.value),
-            _ => format!("{:.0}", self.value),
-        }
+        text(self.unit, self.value)
     }
 
     /// Whether this is a better value than `other`.
     pub fn beats(&self, other: &Number) -> bool {
-        match self.better {
-            Better::Higher => self.value > other.value,
-            Better::Lower => self.value < other.value,
-        }
+        self.better.improved(other.value, self.value)
     }
+}
+
+/// How a number of a run reads.
+pub fn text(unit: Unit, value: f64) -> String {
+    match unit {
+        Unit::Percent => format!("{value:.0}%"),
+        Unit::Degrees => format!("{value:.2}°"),
+        Unit::Millis => format!("{value:.0} ms"),
+        _ => format!("{value:.0}"),
+    }
+}
+
+/// A number with up to this many decimals, as players write a sensitivity: 0.5, 1.25.
+pub fn trimmed(value: f64, decimals: usize) -> String {
+    format!("{value:.decimals$}").trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 impl Outcome {
     pub fn new(drill: Drill, gun: Option<String>, sensitivity: f64) -> Self {
-        Outcome { drill, gun, sensitivity, shots: 0, hits: 0, cleared: 0, firsts: 0, miss: 0.0, flicks: 0, low: 0, sprays: Default::default(), keys: Default::default(), peeks: 0, hit_ms: 0.0, aimed: 0.0, on: 0.0, off: 0.0, rounds: Vec::new() }
+        Outcome { drill, gun, sensitivity, ..Default::default() }
+    }
+
+    /// Whether it is one of `drill`, and with `gun` if that drill is about a gun:
+    /// only those are held against each other.
+    pub fn is_of(&self, drill: Drill, gun: &str) -> bool {
+        self.drill == drill && self.gun.as_deref() == drill.sprays().then_some(gun)
     }
 
     /// Whether nothing was done in it.
@@ -105,24 +120,28 @@ impl Outcome {
     /// counted the same way and called the same.
     pub fn numbers(&self) -> Vec<Number> {
         let share = |part: u32, of: u32| (of > 0).then(|| 100.0 * f64::from(part) / f64::from(of));
-        let number = |title, value: Option<f64>, unit, better| value.map(|value| Number { title, value, unit, better });
+        let number = |title, short, value: Option<f64>, unit, better| value.map(|value| Number { title, short, value, unit, better });
+        let of_hand = |key, short, value| {
+            let n = coach::NUMBERS.iter().find(|n| n.key == key).expect("a number of the hand");
+            number(n.title, short, value, n.unit, if n.lower_is_better { Better::Lower } else { Better::Higher })
+        };
         let lower = Better::Lower;
-        let hit = number("Shots that hit", share(self.hits, self.shots), Unit::Percent, Better::Higher);
-        let miss = number("Distance from the head", (self.firsts > 0).then(|| self.miss / f64::from(self.firsts)), Unit::Degrees, lower);
-        let cleared = number("Heads", Some(self.cleared.into()), Unit::Number, Better::Higher);
+        let hit = number("Shots that hit", "Hits", share(self.hits, self.shots), Unit::Percent, Better::Higher);
+        let miss = of_hand("miss", "Distance", (self.firsts > 0).then(|| self.miss / f64::from(self.firsts)));
+        let cleared = number("Heads", "Heads", Some(self.cleared.into()), Unit::Number, Better::Higher);
         let all = match self.drill {
             Drill::Spray => vec![
-                number("Spray jumps per bullet", self.sprays.uneven().map(f64::from), Unit::Degrees, lower),
+                of_hand("uneven", "Jumps", self.sprays.uneven().map(f64::from)),
                 // Pulling too far is as bad as too little.
-                number("Climb or sink per bullet", self.sprays.climb().map(|c| f64::from(c).abs()), Unit::Degrees, lower),
+                number("Climb or sink per bullet", "Climb", self.sprays.climb().map(|c| f64::from(c).abs()), Unit::Degrees, lower),
                 // The first version had sprays of ten bullets and another target.
-                hit.filter(|_| self.shots > self.sprays.sprays * sprays::MAX_BULLETS as u32).map(|n| Number { title: IN_CIRCLE, ..n }),
+                hit.filter(|_| self.shots > self.sprays.sprays * sprays::MAX_BULLETS as u32).map(|n| Number { title: IN_CIRCLE, short: "In circle", ..n }),
             ],
             Drill::Fixes => vec![miss, cleared, hit],
-            Drill::Flicks => vec![miss, number("Flicks that end low", share(self.low, self.flicks), Unit::Percent, lower), cleared, hit],
+            Drill::Flicks => vec![miss, of_hand("low", "End low", share(self.low, self.flicks)), cleared, hit],
             Drill::Angles => vec![
-                number("Time to the hit", (self.cleared > 0).then(|| self.hit_ms / f64::from(self.cleared)), Unit::Millis, lower),
-                number("Peeks hit", share(self.cleared, self.peeks), Unit::Percent, Better::Higher),
+                number("Time to the hit", "Hit after", (self.cleared > 0).then(|| self.hit_ms / f64::from(self.cleared)), Unit::Millis, lower),
+                number("Peeks hit", "Peeks hit", share(self.cleared, self.peeks), Unit::Percent, Better::Higher),
                 hit,
             ],
             Drill::Moving => vec![cleared, miss, hit],
@@ -130,8 +149,8 @@ impl Outcome {
             Drill::Track => {
                 let aimed = |sum: f64| (self.aimed > 0.0).then(|| sum / self.aimed);
                 vec![
-                    number("Time on the head", aimed(100.0 * self.on), Unit::Percent, Better::Higher),
-                    number("Distance from the head", aimed(self.off), Unit::Degrees, lower),
+                    number("Time on the head", "On head", aimed(100.0 * self.on), Unit::Percent, Better::Higher),
+                    of_hand("miss", "Distance", aimed(self.off)),
                 ]
             }
             // What it is about is no number to get better at (see `finder::find`).
@@ -139,10 +158,10 @@ impl Outcome {
             Drill::Strafes => {
                 let k = &self.keys;
                 vec![
-                    number("Fired before slowing down", share(k.fast, k.shots), Unit::Percent, lower),
-                    number("Fired right after stopping", share(k.prompt, k.shots), Unit::Percent, Better::Higher),
-                    number("Wait from stop to shot", (k.waits > 0).then(|| k.wait_ms / f64::from(k.waits)), Unit::Millis, lower),
-                    number("Opposite key came late", share(k.late, k.counters), Unit::Percent, lower),
+                    of_hand("fast", "Too fast", share(k.fast, k.shots)),
+                    of_hand("prompt", "On stop", share(k.prompt, k.shots)),
+                    of_hand("wait", "Wait", (k.waits > 0).then(|| k.wait_ms / f64::from(k.waits))),
+                    of_hand("late", "Late key", share(k.late, k.counters)),
                     cleared,
                     hit,
                 ]
@@ -189,10 +208,19 @@ mod tests {
         let keys = keys::Sums { shots: 20, fast: 5, prompt: 10, waits: 16, wait_ms: 800.0, counters: 20, late: 4 };
         let numbers = Outcome { shots: 30, hits: 18, cleared: 18, keys, ..Outcome::new(Drill::Strafes, None, 1.0) }.numbers();
         assert_eq!(numbers.iter().map(Number::text).collect::<Vec<_>>(), ["25%", "50%", "50 ms", "20%", "18", "60%"]);
-        for (number, key) in numbers.iter().zip(["fast", "prompt", "wait", "late"]) {
-            let hand = cs2_analysis::hand::coach::NUMBERS.iter().find(|n| n.key == key).unwrap();
-            assert_eq!((number.title, number.better == Better::Lower), (hand.title, hand.lower_is_better));
-            assert_eq!(Drill::of_number(key), Some(Drill::Strafes));
+        let titles = ["Fired before slowing down", "Fired right after stopping", "Wait from stop to shot", "Opposite key came late", "Heads", "Shots that hit"];
+        assert_eq!(numbers.iter().map(|n| n.title).collect::<Vec<_>>(), titles);
+        assert!(numbers[0].better == Better::Lower && numbers[1].better == Better::Higher);
+    }
+
+    #[test]
+    fn every_number_has_a_name_for_a_narrow_column() {
+        for drill in Drill::ALL {
+            let keys = keys::Sums { shots: 1, waits: 1, counters: 1, ..Default::default() };
+            let sprays = sprays::Sums { sprays: 1, steps: 9, up: 1.0, down: 0.5 };
+            let run = Outcome { shots: 30, cleared: 1, peeks: 1, aimed: 1.0, firsts: 1, flicks: 1, keys, sprays, ..Outcome::new(drill, None, 1.0) };
+            let numbers = run.numbers();
+            assert!(numbers.len() > 1 && numbers.iter().all(|n| n.short.len() <= 10), "{drill:?}: {numbers:?}");
         }
     }
 

@@ -17,22 +17,47 @@ pub struct Advice {
     pub why: Vec<String>,
 }
 
+/// The drill that trains one of the hand's numbers
+/// ([`cs2_analysis::hand::coach::NUMBERS`]), by its key, if there is one.
+pub fn drill_for_number(key: &str) -> Option<Drill> {
+    match key {
+        "uneven" | "climb" => Some(Drill::Spray),
+        "miss" => Some(Drill::Fixes),
+        "low" => Some(Drill::Flicks),
+        "fast" | "prompt" | "wait" | "late" => Some(Drill::Strafes),
+        _ => None,
+    }
+}
+
+/// The drill that trains a skill area, by its key, if there is one. Most of
+/// what isn't aim can't be trained in an empty room.
+fn drill_for_skill(key: &str) -> Option<Drill> {
+    match key {
+        "holding" | "reaction" => Some(Drill::Angles),
+        "peeking" | "counter_strafing" => Some(Drill::Strafes),
+        "headshots" | "flicks" => Some(Drill::Flicks),
+        "first_bullet" => Some(Drill::Fixes),
+        "spray" => Some(Drill::Spray),
+        _ => None,
+    }
+}
+
 /// The drill for a skill area the player is weak in, if there is one.
 pub fn drill_for(f: &FamilyScore) -> Option<Drill> {
-    Drill::of_skill(f.family.key).filter(|_| f.percentile < WEAK)
+    drill_for_skill(f.family.key).filter(|_| f.percentile < WEAK)
 }
 
 /// The drill that trains the metric with this key, if there is one.
 pub fn drill_for_metric(key: &str) -> Option<Drill> {
-    let of_family = |f: &Family| Drill::of_skill(f.key).filter(|_| f.metrics.contains(&key));
+    let of_family = |f: &Family| drill_for_skill(f.key).filter(|_| f.metrics.contains(&key));
     // The hand's own numbers say more exactly what to train.
-    key.strip_prefix("hand_").and_then(Drill::of_number).or_else(|| FAMILIES.iter().find_map(of_family))
+    key.strip_prefix("hand_").and_then(drill_for_number).or_else(|| FAMILIES.iter().find_map(of_family))
 }
 
 /// The drills for the `habits` of the hand, which are held against better
 /// players, and then for the weak skill areas, both as they come.
 pub fn advice(habits: &[&Number], families: &[FamilyScore]) -> Vec<Advice> {
-    let habits = habits.iter().filter_map(|n| Some((Drill::of_number(n.key)?, n.habit.to_string())));
+    let habits = habits.iter().filter_map(|n| Some((drill_for_number(n.key)?, n.habit.to_string())));
     let weak = |f: &FamilyScore| Some((drill_for(f)?, format!("{}: better than {:.0}% of the {GROUP}", f.family.title, f.percentile)));
     let mut out: Vec<Advice> = Vec::new();
     for (drill, why) in habits.chain(families.iter().filter_map(weak)) {
@@ -79,5 +104,8 @@ mod tests {
         assert_eq!(drill_for_metric("hand_miss"), Some(Drill::Fixes));
         assert_eq!(drill_for_metric("ttd"), Some(Drill::Angles));
         assert_eq!(drill_for_metric("trade_kills"), None);
+        for key in ["uneven", "climb", "miss", "low", "fast", "prompt", "wait", "late"] {
+            assert!(drill_for_number(key).is_some() && NUMBERS.iter().any(|n| n.key == key), "{key}");
+        }
     }
 }

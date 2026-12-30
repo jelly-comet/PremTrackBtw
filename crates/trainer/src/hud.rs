@@ -1,10 +1,12 @@
 //! What is over the room: the player's crosshair, and the text.
 
+use std::mem::{Discriminant, discriminant};
+
 use bevy::prelude::*;
 use cs2_analysis::crosshair::{Crosshair, Drawing, Outline, Rect as Part, Shape};
 use cs2_analysis::hand::keys::{Event, LATE_MS};
 use cs2_analysis::weapons::ACCURATE_SHARE;
-use cs2_drills::{Drill, Number, SPRAYS, Session, Setup, finder};
+use cs2_drills::{Drill, Number, SPRAYS, Session, finder, trimmed};
 
 use crate::room::FOV;
 use crate::screen::{self, Eye};
@@ -61,7 +63,7 @@ pub fn build(eye: Res<Eye>, mut fonts: ResMut<Assets<Font>>, mut commands: Comma
     commands.spawn((Sight, whole(), UiTargetCamera(eye.0)));
     let middle = Node { justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..whole() };
     let dot = (Node { width: vh(0.4), height: vh(0.4), ..default() }, BackgroundColor(Color::WHITE));
-    commands.spawn((Middle, middle, Visibility::Hidden, UiTargetCamera(eye.0))).with_child(dot);
+    commands.spawn((Middle, middle.clone(), Visibility::Hidden, UiTargetCamera(eye.0))).with_child(dot);
     let top = Node { justify_content: JustifyContent::Center, padding: UiRect::top(vh(3)), ..whole() };
     commands.spawn(top).with_child((Top, Text::default(), size(2.2), TextLayout::justify(Justify::Center)));
     let bottom = Node { justify_content: JustifyContent::Center, align_items: AlignItems::End, padding: UiRect::bottom(vh(6)), ..whole() };
@@ -75,7 +77,6 @@ pub fn build(eye: Res<Eye>, mut fonts: ResMut<Assets<Font>>, mut commands: Comma
             bar.spawn((line, BackgroundColor(Color::WHITE)));
         });
     });
-    let middle = Node { justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..whole() };
     commands.spawn((Card, middle)).with_children(|middle| {
         let card = Node { flex_direction: FlexDirection::Column, row_gap: vh(2), padding: UiRect::all(vh(4)), max_width: vh(100), ..default() };
         middle.spawn((card, BackgroundColor(Color::srgba(0.05, 0.06, 0.08, 0.92)))).with_children(|card| {
@@ -97,15 +98,15 @@ pub fn crosshair(
     mut drawn: Local<Option<Vec2>>,
 ) {
     let (entity, mut node, mut visibility) = sight.into_inner();
-    let code = trainer.setup.crosshair.as_deref().and_then(Crosshair::decode).unwrap_or(PLAIN);
+    let code = trainer.crosshair.as_ref().unwrap_or(&PLAIN);
     let shows = if trainer.running() { Visibility::Inherited } else { Visibility::Hidden };
     visibility.set_if_neq(shows);
-    let leaves = code.follow_recoil && trainer.setup.drill == Drill::Spray;
+    let leaves = code.follow_recoil && trainer.setup.drill.sprays();
     middle.set_if_neq(if leaves { shows } else { Visibility::Hidden });
     let area = screen::size(&trainer.setup.graphics, &window);
     if drawn.replace(area) != Some(area) {
         commands.entity(entity).despawn_children().with_children(|sight| {
-            for (node, color) in parts(&code, area) {
+            for (node, color) in parts(code, area) {
                 // A ring has no inside; anything else is all inside.
                 if node.border == UiRect::DEFAULT {
                     sight.spawn((node, BackgroundColor(color)));
@@ -131,12 +132,12 @@ const FAST: Color = Color::srgb(0.95, 0.55, 0.25);
 
 /// Show how fast the player runs.
 pub fn speed(trainer: Res<Trainer>, mut bar: Single<&mut Visibility, With<Speed>>, filled: Single<(&mut Node, &mut BackgroundColor), With<Filled>>) {
-    let shows = trainer.running() && trainer.setup.drill == Drill::Strafes;
-    bar.set_if_neq(if shows { Visibility::Inherited } else { Visibility::Hidden });
+    let speed = trainer.session.speed().filter(|_| trainer.running());
+    bar.set_if_neq(if speed.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+    let Some(speed) = speed else { return };
     let (mut node, mut color) = filled.into_inner();
-    let speed = trainer.session.speed();
     let width = percent((100.0 * speed.min(1.0)) as f32);
-    if shows && node.width != width {
+    if node.width != width {
         node.width = width;
         color.set_if_neq(BackgroundColor(if speed > ACCURATE_SHARE { FAST } else { SLOW }));
     }
@@ -192,13 +193,20 @@ pub fn text(
     mut title: Single<&mut Text, (With<Title>, Without<Words>, Without<Top>)>,
     mut words: Single<&mut Text, (With<Words>, Without<Top>)>,
     mut top: Single<&mut Text, With<Top>>,
+    mut written: Local<Option<Discriminant<Stage>>>,
 ) {
     let shows = if trainer.running() { Visibility::Hidden } else { Visibility::Inherited };
     card.set_if_neq(shows);
     if trainer.running() {
+        *written = None;
         let playlist = &trainer.setup.playlist;
         let place = if playlist.is_empty() { String::new() } else { format!("Drill {} of {}    ", trainer.place + 1, playlist.len()) };
-        top.set_if_neq(Text(place + &progress(trainer.setup.drill, &trainer.session)));
+        top.set_if_neq(Text(place + &progress(&trainer.session)));
+        return;
+    }
+    // Between runs it stays as it is, and a result takes a while to put together.
+    let stage = discriminant(&trainer.stage);
+    if written.replace(stage) == Some(stage) {
         return;
     }
     let (heading, about) = match &trainer.stage {
@@ -217,8 +225,8 @@ fn next(trainer: &Trainer) -> String {
     match trainer.coming() {
         Some(drill) if drill == trainer.setup.drill => format!("Next, {place}: the same again.\n\nClick to start it.   Esc closes the trainer."),
         Some(drill) => {
-            let setup = Setup { drill, ..trainer.setup.clone() };
-            format!("Next, {place}: {}\n{}\n{}Click to start it.   Esc closes the trainer.", drill.title(), drill.task(), about(&setup))
+            let about = about(drill, trainer.crosshair.as_ref());
+            format!("Next, {place}: {}\n{}\n{about}Click to start it.   Esc closes the trainer.", drill.title(), drill.task())
         }
         None if !trainer.setup.playlist.is_empty() => "That was the last drill. Click to play them all again.   Esc closes the trainer.".into(),
         None => "Click to go again.   Esc closes the trainer.".into(),
@@ -227,24 +235,23 @@ fn next(trainer: &Trainer) -> String {
 
 fn ready(trainer: &Trainer) -> String {
     let setup = &trainer.setup;
-    let sensitivity = format!("{:.3}", setup.sensitivity);
-    let sensitivity = sensitivity.trim_end_matches('0').trim_end_matches('.');
+    let sensitivity = trimmed(setup.sensitivity, 3);
     let list = match setup.playlist.len() {
         0 => String::new(),
         drills => format!("The first of {drills} drills, one after the other. Each is saved as it ends, so you can stop after any of them.\n\n"),
     };
-    let (task, more) = (setup.drill.task(), about(setup));
+    let (task, more) = (setup.drill.task(), about(setup.drill, trainer.crosshair.as_ref()));
     format!("{list}{task}\n{more}Sensitivity {sensitivity}\n\nClick to start.   Ctrl shoots like the left button. Esc closes the trainer, F11 leaves full screen.")
 }
 
 /// What else there is to know before a drill.
-fn about(setup: &Setup) -> String {
+fn about(drill: Drill, crosshair: Option<&Crosshair>) -> String {
     // With "follow recoil" it shows where the bullets go, not where the mouse points.
-    let crosshair = match setup.crosshair.as_deref().and_then(Crosshair::decode) {
+    let crosshair = match crosshair {
         Some(code) if code.follow_recoil => "Your crosshair moves with the recoil, so follow the ring with the white dot. ",
         _ => "",
     };
-    match setup.drill {
+    match drill {
         Drill::Spray => format!(
             "{SPRAYS} sprays. The red dots show the way to pull: start in the middle of the circle, hold the trigger and stay in the white ring as it moves. {crosshair}Dark dots are bullets that hit the circle, yellow ones missed it.\n\n"
         ),
@@ -254,7 +261,7 @@ fn about(setup: &Setup) -> String {
              Misses cost time, so don't rush. Escape pauses.\n\n",
             finder::ROUNDS,
             finder::ROUND,
-            finder::ROUNDS as f64 * (finder::ROUND + finder::REST) / 60.0,
+            drill.minutes(),
         ),
         Drill::Strafes => "One minute. Run to the wall's bright edge: that is where the next player shows. The bar at the bottom is your speed: \
                            left of the white line the gun shoots straight, right of it a shot never hits.\n\n"
@@ -269,28 +276,34 @@ fn about(setup: &Setup) -> String {
 }
 
 /// The line at the top during a run.
-fn progress(drill: Drill, session: &Session) -> String {
-    let left = session.left().ceil();
-    if drill == Drill::Finder {
-        let round = format!("Round {} of {}", session.round() + 1, finder::ROUNDS);
-        let seconds = (session.left() % (finder::ROUND + finder::REST)).ceil();
-        return match session.resting() {
-            true => format!("{round}\nAnother sensitivity: move your mouse to get a feel for it"),
-            false => format!("{round}    {seconds:.0} s"),
-        };
+fn progress(session: &Session) -> String {
+    let run = session.outcome();
+    let done = match run.drill {
+        Drill::Spray => return sprays(session),
+        Drill::Finder => return round(session),
+        Drill::Track => String::new(),
+        Drill::Angles => format!("    {} of {} peeks hit", run.cleared, run.peeks),
+        Drill::Fixes | Drill::Flicks | Drill::Strafes | Drill::Moving | Drill::Many => format!("    {} heads", run.cleared),
+    };
+    let mut lines = vec![format!("{:.0} s{done}", session.left().ceil())];
+    lines.extend(session.last_hit().map(|ms| format!("Hit after {ms:.0} ms")));
+    lines.extend(session.note().map(String::from).or_else(|| session.last_stop().map(stop)));
+    lines.join("\n")
+}
+
+/// Which round of the finder it is.
+fn round(session: &Session) -> String {
+    let round = format!("Round {} of {}", session.round() + 1, finder::ROUNDS);
+    let seconds = (session.left() % (finder::ROUND + finder::REST)).ceil();
+    match session.resting() {
+        true => format!("{round}\nAnother sensitivity: move your mouse to get a feel for it"),
+        false => format!("{round}    {seconds:.0} s"),
     }
-    if drill == Drill::Track {
-        return format!("{left:.0} s");
-    }
-    if drill != Drill::Spray {
-        let run = session.outcome();
-        let heads = if drill == Drill::Angles { format!("{} of {} peeks hit", run.cleared, run.peeks) } else { format!("{} heads", run.cleared) };
-        let mut lines = vec![format!("{left:.0} s    {heads}")];
-        lines.extend(session.last_hit().map(|ms| format!("Hit after {ms:.0} ms")));
-        lines.extend(session.note().map(String::from).or_else(|| session.last_stop().map(stop)));
-        return lines.join("\n");
-    }
-    let mut lines = vec![format!("Spray {:.0} of {SPRAYS}", (f64::from(SPRAYS) - left + 1.0).min(SPRAYS.into()))];
+}
+
+/// Which spray it is, and how the last one was.
+fn sprays(session: &Session) -> String {
+    let mut lines = vec![format!("Spray {:.0} of {SPRAYS}", (f64::from(SPRAYS) - session.left() + 1.0).min(SPRAYS.into()))];
     if let Some(note) = session.note() {
         lines.push(note.into());
     } else if let Some(sums) = session.last_spray().filter(|_| !session.is_spraying()) {
@@ -334,8 +347,9 @@ fn way([left, below]: [f64; 2]) -> String {
 
 /// The numbers of a run, each next to those of the runs before.
 fn result(session: &Session, ended: &Ended) -> String {
+    let runs = ended.before.as_deref().unwrap_or_default();
     let line = |number: Number| {
-        let before = ended.before.iter().filter_map(|t| t.outcome.numbers().into_iter().find(|b| b.title == number.title));
+        let before = runs.iter().filter_map(|t| t.outcome.numbers().into_iter().find(|b| b.title == number.title));
         let before: Vec<Number> = before.collect();
         let best = before.iter().copied().reduce(|best, n| if n.beats(&best) { n } else { best });
         let compared = match (best, before.first()) {
@@ -346,7 +360,7 @@ fn result(session: &Session, ended: &Ended) -> String {
         format!("{}: {}{compared}", number.title, number.text())
     };
     let mut lines: Vec<String> = session.outcome().numbers().into_iter().map(line).collect();
-    let rounds = [session.outcome()].into_iter().chain(ended.before.iter().map(|t| &t.outcome)).map(|o| (o.sensitivity, o.rounds.as_slice()));
+    let rounds = [session.outcome()].into_iter().chain(runs.iter().map(|t| &t.outcome)).map(|o| (o.sensitivity, o.rounds.as_slice()));
     if let Some(found) = finder::find(rounds) {
         lines.push(String::new());
         lines.extend(found.tried.iter().map(|(sensitivity, seconds)| format!("{}: {seconds:.2} s per head", finder::short(*sensitivity))));
@@ -357,13 +371,14 @@ fn result(session: &Session, ended: &Ended) -> String {
         lines.push(format!("\nKeys are timed once a picture, here every {frame:.0} ms. V-Sync off or a lower resolution makes it finer."));
     }
     lines.push(String::new());
-    lines.extend(ended.unsaved.clone());
+    lines.extend(ended.before.as_ref().err().cloned());
     lines.join("\n")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cs2_drills::Setup;
     use cs2_store::Training;
 
     #[test]
@@ -402,15 +417,15 @@ mod tests {
     fn the_finder_says_what_it_found_and_not_before() {
         let setup = Setup { drill: Drill::Finder, sensitivity: 1.25, ..Default::default() };
         let mut session = Session::new(setup, 1);
-        assert_eq!(progress(Drill::Finder, &session), "Round 1 of 15\nAnother sensitivity: move your mouse to get a feel for it");
+        assert_eq!(progress(&session), "Round 1 of 15\nAnother sensitivity: move your mouse to get a feel for it");
         session.advance(3.0);
-        assert_eq!(progress(Drill::Finder, &session), "Round 1 of 15    20 s");
+        assert_eq!(progress(&session), "Round 1 of 15    20 s");
         session.advance(25.9);
-        assert!(progress(Drill::Finder, &session).starts_with("Round 2 of 15\n"));
+        assert!(progress(&session).starts_with("Round 2 of 15\n"));
         let mut outcome = session.outcome().clone();
         outcome.rounds = (0..15).map(|i| finder::Round { sensitivity: [1.0, 1.25, 1.5][i % 3], hits: 10, logs: 0.0 }).collect();
         let before = vec![Training { at: 1, outcome }];
-        let said = result(&session, &Ended { at: 0.0, before, unsaved: None });
+        let said = result(&session, &Ended { at: 0.0, before: Ok(before) });
         assert!(said.contains("1: 1.00 s per head\n1.25: 1.00 s per head\n1.5: 1.00 s per head\n\nNot clear yet after one run"), "{said}");
     }
 
@@ -430,12 +445,12 @@ mod tests {
     #[test]
     fn a_result_says_what_got_better() {
         let mut session = Session::new(Setup { drill: Drill::Fixes, ..default() }, 1);
-        let first = Ended { at: 0.0, before: vec![], unsaved: Some("Not saved: no disk".into()) };
+        let first = Ended { at: 0.0, before: Err("Not saved: no disk".into()) };
         assert_eq!(result(&session, &first).lines().take(3).collect::<Vec<_>>(), ["Heads: 0", "", "Not saved: no disk"]);
         // One shot beside the head.
         session.press(1.0);
         let run = |at, cleared, miss| Training { at, outcome: cs2_drills::Outcome { cleared, miss, ..session.outcome().clone() } };
-        let after = |before| result(&session, &Ended { at: 0.0, before, unsaved: None });
+        let after = |before| result(&session, &Ended { at: 0.0, before: Ok(before) });
         let text = after(vec![run(2, 12, 80.0), run(1, 20, 90.0)]);
         assert!(text.contains("Heads: 0   Last time 12, your best 20."), "{text}");
         assert!(text.contains("Your best yet! It was 80"), "{text}");

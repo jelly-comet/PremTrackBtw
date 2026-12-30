@@ -1,6 +1,5 @@
 //! How a drill of the trainer goes from run to run.
 
-use cs2_analysis::trends::{Better, Unit};
 use cs2_drills::{Drill, Number};
 use cs2_store::Training;
 
@@ -10,12 +9,9 @@ pub const ROLLING: usize = 5;
 /// One number of a drill over its runs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Progress {
-    pub title: &'static str,
-    pub unit: Unit,
-    pub better: Better,
     /// Oldest first.
     pub runs: Vec<Run>,
-    /// The best single run's.
+    /// The best single run's, which also says what number it is.
     pub best: Number,
 }
 
@@ -32,20 +28,18 @@ pub struct Run {
 /// Every number of `drill` over `trainings`, newest first, in the order a run
 /// shows them. A spray's are only of runs with `gun`.
 pub fn progress(trainings: &[Training], drill: Drill, gun: &str) -> Vec<Progress> {
-    let of_gun = |t: &&Training| t.outcome.gun.as_deref().is_none_or(|g| g == gun);
     let mut all: Vec<Progress> = Vec::new();
-    for t in trainings.iter().rev().filter(|t| t.outcome.drill == drill).filter(of_gun) {
+    for t in trainings.iter().rev().filter(|t| t.outcome.is_of(drill, gun)) {
         for number in t.outcome.numbers() {
-            let run = |average| Run { at: t.at, sensitivity: t.outcome.sensitivity, value: number.value, average };
-            let Some(known) = all.iter_mut().find(|p| p.title == number.title) else {
-                let Number { title, unit, better, value } = number;
-                all.push(Progress { title, unit, better, runs: vec![run(value)], best: number });
-                continue;
-            };
+            let known = all.iter().position(|p| p.best.title == number.title).unwrap_or_else(|| {
+                all.push(Progress { runs: Vec::new(), best: number });
+                all.len() - 1
+            });
+            let known = &mut all[known];
             let before = known.runs.iter().rev().take(ROLLING - 1).map(|r| r.value);
             let count = 1 + before.len();
             let average = (number.value + before.sum::<f64>()) / count as f64;
-            known.runs.push(run(average));
+            known.runs.push(Run { at: t.at, sensitivity: t.outcome.sensitivity, value: number.value, average });
             if number.beats(&known.best) {
                 known.best = number;
             }
@@ -88,7 +82,7 @@ mod tests {
     #[test]
     fn a_number_is_followed_from_the_first_run_on() {
         let all = progress(&runs(&[1.0, 0.8, 0.9, 0.5, 0.8, 0.6]), Drill::Fixes, "ak47");
-        assert_eq!(all.iter().map(|p| p.title).collect::<Vec<_>>(), ["Distance from the head", "Heads", "Shots that hit"]);
+        assert_eq!(all.iter().map(|p| p.best.title).collect::<Vec<_>>(), ["Distance from the head", "Heads", "Shots that hit"]);
         let miss = &all[0];
         assert_eq!(miss.runs.iter().map(|r| r.value).collect::<Vec<_>>(), [1.0, 0.8, 0.9, 0.5, 0.8, 0.6]);
         assert!((miss.runs[1].average - 0.9).abs() < 1e-9 && (miss.now().value - 0.72).abs() < 1e-9, "{miss:?}");

@@ -90,17 +90,22 @@ pub struct Found {
 pub fn find<'a>(runs: impl IntoIterator<Item = (f64, &'a [Round])>) -> Option<Found> {
     let mut runs = runs.into_iter().filter(|(_, rounds)| rounds.iter().any(|r| r.hits > 0)).peekable();
     let own = runs.peek()?.0;
-    let runs: Vec<&[Round]> = runs.filter(|(of, _)| (of / own - 1.0).abs() < 1e-3).map(|r| r.1).collect();
+    let runs: Vec<&[Round]> = runs.filter(|(of, _)| same(*of, own)).map(|r| r.1).collect();
     let mut tried: Vec<Round> = Vec::new();
     for round in runs.iter().flat_map(|r| r.iter()).filter(|r| r.hits > 0) {
-        match tried.iter_mut().find(|t| (t.sensitivity / round.sensitivity - 1.0).abs() < 1e-3) {
-            Some(same) => (same.hits, same.logs) = (same.hits + round.hits, same.logs + round.logs),
+        match tried.iter_mut().find(|t| same(t.sensitivity, round.sensitivity)) {
+            Some(known) => (known.hits, known.logs) = (known.hits + round.hits, known.logs + round.logs),
             None => tried.push(*round),
         }
     }
     tried.sort_by(|a, b| a.sensitivity.total_cmp(&b.sensitivity));
     let tried = tried.iter().map(|t| (t.sensitivity, (t.logs / f64::from(t.hits)).exp())).collect();
     Some(Found { own, runs: runs.len(), tried, verdict: verdict(own, &runs) })
+}
+
+/// Whether two sensitivities are the same, but for how they were rounded.
+pub fn same(a: f64, b: f64) -> bool {
+    (a / b - 1.0).abs() < 1e-3
 }
 
 fn verdict(own: f64, runs: &[&[Round]]) -> Verdict {
@@ -191,7 +196,7 @@ impl Found {
 
 /// A sensitivity with two decimals, as the game's menu shows it.
 pub fn short(sensitivity: f64) -> String {
-    format!("{sensitivity:.2}").trim_end_matches('0').trim_end_matches('.').to_string()
+    crate::trimmed(sensitivity, 2)
 }
 
 #[cfg(test)]

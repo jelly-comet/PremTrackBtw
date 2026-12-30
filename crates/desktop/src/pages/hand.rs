@@ -11,7 +11,7 @@ use cs2_analysis::hand::coach::{self, NUMBERS, Number, Standing, Verdict};
 use cs2_analysis::trends::Unit;
 use cs2_cli::cs2::LEAD_IN_SECONDS;
 use cs2_coach::Rewatch;
-use cs2_drills::Drill;
+use cs2_view::advice::drill_for_number;
 use cs2_view::data::{self, HandMoment};
 use cs2_view::format::{date, fmt_to, map_name, plural};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -111,17 +111,12 @@ impl HandPage {
         let me = self.state.read(cx).player;
         let rows: Vec<AnyElement> = me.iter().flat_map(|me| moments.iter().take(self.shown).enumerate().map(|(i, m)| self.moment(i, *me, m, cx))).collect();
         let left = moments.len().saturating_sub(self.shown);
-        let more = (left > 0).then(|| {
-            ui::more("more-moments", format!("Show {} more", left.min(MOMENTS))).on_click(cx.listener(|page, _, _, cx| {
-                page.shown += MOMENTS;
-                cx.notify();
-            }))
-        });
+        let more = ui::show_more("more-moments", left, MOMENTS, |page: &mut Self| page.shown += MOMENTS, cx);
         v_flex()
             .gap_3()
             .child(v_flex().gap_1().child(ui::section_title(format!("Moments: {}", moments_of(number)))).child(ui::dim(about, cx)))
             .when(!rows.is_empty(), |d| d.child(ui::boxed(rows, cx)))
-            .children(more.map(|more| h_flex().child(more)))
+            .children(more)
     }
 
     fn moment(&self, i: usize, steamid: u64, m: &HandMoment, cx: &App) -> AnyElement {
@@ -210,7 +205,7 @@ fn habit_card(habit: Option<(&'static Number, Standing)>, nearest: Option<(&'sta
             .child(headline(n.habit))
             .child(ui::dim(compared(n, s), cx))
             .child(advice(n))
-            .children(Drill::of_number(n.key).map(|drill| {
+            .children(drill_for_number(n.key).map(|drill| {
                 h_flex().child(super::skills::train_button("habit", drill, state))
             }));
     }

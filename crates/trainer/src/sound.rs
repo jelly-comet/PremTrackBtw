@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use bevy::prelude::*;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, FromSample, SampleFormat, SizedSample, SupportedBufferSize};
-use cs2_drills::{Drill, Volume};
+use cs2_drills::Volume;
 
 use crate::Trainer;
 
@@ -163,7 +163,7 @@ impl Heard {
         if trainer.clock < self.next - CYCLE {
             self.next = 0.0;
         }
-        let tracks = trainer.running() && trainer.setup.drill == Drill::Track && trainer.held.contains(&true);
+        let tracks = trainer.running() && trainer.held.contains(&true);
         if tracks && trainer.clock >= self.next && session.on_head() {
             self.next = trainer.clock + CYCLE;
             return Some(Tone::Tick);
@@ -177,7 +177,7 @@ mod tests {
     use super::*;
     use crate::MOUSE;
     use bevy::input::ButtonState::Pressed;
-    use cs2_drills::{EYE, Setup, View};
+    use cs2_drills::{Drill, EYE, Setup, View};
 
     const RATE: u32 = 48_000;
 

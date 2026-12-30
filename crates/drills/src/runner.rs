@@ -1,12 +1,10 @@
 //! Someone else who runs from side to side, by the game's own walking.
 
-use cs2_analysis::hand::keys::Walker;
+use cs2_analysis::hand::keys::{RATE, Walker};
 use cs2_analysis::inputs::button;
 
 use crate::session::Random;
 
-/// The game's ticks a second.
-const TICKS: f64 = 64.0;
 /// How long someone who dodges runs one way, in seconds, and how far from
 /// where they began they stay, about, in game units.
 const RUNS: std::ops::Range<f64> = 0.25..0.9;
@@ -33,7 +31,7 @@ fn key(side: f64) -> u64 {
 impl Runner {
     fn new(began: f64, from: f64, mut keys: Vec<(f64, u64, bool)>) -> Self {
         keys.reverse();
-        Runner { walker: Walker::new("ak47"), began, from, keys }
+        Runner { walker: Walker::default(), began, from, keys }
     }
 
     /// Runs left and right, and stands for a moment now and then.
@@ -66,10 +64,10 @@ impl Runner {
     pub fn at(&mut self, now: f64) -> f64 {
         let since = (now - self.began).max(0.0);
         while let Some((at, key, down)) = self.keys.pop_if(|k| k.0 <= since) {
-            self.walker.step(at * TICKS, key, down);
+            self.walker.step(at * RATE, key, down);
         }
-        self.walker.advance(since * TICKS);
-        self.from + self.walker.at(since * TICKS).0
+        self.walker.advance(since * RATE);
+        self.from + self.walker.at(since * RATE).0
     }
 }
 

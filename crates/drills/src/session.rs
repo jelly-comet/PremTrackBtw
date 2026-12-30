@@ -6,16 +6,15 @@
 //! from the start of the run.
 
 use cs2_analysis::hand::flicks::{self, FAR, LOW, NEAR};
-use cs2_analysis::hand::keys::{self, Event, Walker};
+use cs2_analysis::hand::keys::{self, Event, RATE, Walker};
 use cs2_analysis::hand::sprays::{self, MAX_BULLETS, REST_SECONDS};
-
 use cs2_analysis::inputs::button;
 use cs2_analysis::weapons::ACCURATE_SHARE;
 
+use crate::finder::{self, REST, ROUND, ROUNDS, Round};
 use crate::runner::Runner;
 use crate::view::{Point, View};
-use crate::finder::{self, REST, ROUND, ROUNDS, Round};
-use crate::{Drill, Outcome, Setup, peek};
+use crate::{Drill, Outcome, Setup, away, peek};
 
 /// The player's eyes: a standing one's, as high as the head of an enemy who stands.
 pub const EYE: Point = [0.0, 0.0, 64.0];
@@ -30,12 +29,11 @@ pub const TARGET: f64 = 1.6;
 /// how soon it settles after a spray, in seconds: to a third in this time.
 const CLIMB: f64 = 0.45;
 const SETTLES: f64 = 0.12;
-/// How many sprays a run has, and how long one with heads takes.
+/// How many sprays a run has.
 pub const SPRAYS: u32 = 10;
-const SECONDS: f64 = 60.0;
 /// How often a head of [`Drill::Fixes`] is hit.
 const HITS: u32 = 3;
-/// How far away the target of a spray is, and the heads of small fixes, in game units.
+/// How far away the target of a spray is, and heads without a body, in game units.
 const SPRAYED: f64 = 600.0;
 const FIXED: f64 = 600.0;
 /// The same for flicks, from the nearest to the farthest.
@@ -44,6 +42,8 @@ const FLICKED: std::ops::Range<f64> = 450.0..1200.0;
 const SIDE: f64 = 45.0;
 /// How far a small fix goes, in degrees, and how far from the middle.
 const FIX: std::ops::Range<f64> = 1.0..4.0;
+const FIX_SIDE: f64 = 10.0;
+const FIX_UP: f64 = 5.0;
 /// How many heads there are in [`Drill::Many`], how far to the sides and up,
 /// and how far apart at least, in degrees.
 const MANY: usize = 6;
@@ -61,18 +61,12 @@ const OUT: std::ops::Range<f64> = 0.3..0.7;
 /// How far behind the wall's edge they begin, in game units, and the seconds to there.
 const BEFORE: f64 = 60.0;
 const TO_EDGE: f64 = 0.42;
-const FIX_SIDE: f64 = 10.0;
-const FIX_UP: f64 = 5.0;
 /// The lengths of flicks without any of the player's own.
 const FLICK: std::ops::Range<f64> = 4.0..18.0;
-/// The game's ticks a second, which flicks are read by, and how many after
-/// the shot are needed.
-const TICKS: f64 = 64.0;
-/// The gun that is run with.
-const CARRIED: &str = "ak47";
+/// How many ticks after its shot are needed to read a flick.
+const AFTER: f64 = 2.5;
 /// How far away bullet holes are drawn, in game units: in front of any figure.
 const HOLES: f64 = 150.0;
-const AFTER: f64 = 2.5;
 /// How long views are kept, in seconds: more than a flick is read over.
 const KEPT: f64 = 2.0;
 /// A press comes just before the frame's end, so that the view it was made
@@ -135,7 +129,7 @@ pub struct Session {
     sighted: Option<f64>,
     /// The milliseconds to the last hit there.
     last_hit: Option<f64>,
-    /// The side of the wall the figure shows at in [`Drill::Strafes`]: 1 for left, -1 for right.
+    /// The side of the wall the figure shows at: 1 for left, -1 for right, and 0 without a wall.
     side: f64,
     /// Whether the figure was shot at.
     tried: bool,
@@ -170,12 +164,10 @@ impl Session {
     pub fn new(setup: Setup, seed: u64) -> Session {
         let gun = if sprays::magazine(&setup.gun).is_some() { setup.gun.clone() } else { crate::GUNS[0].into() };
         let recoil = sprays::magazine(&gun).expect("one of the guns with a known recoil");
-        let outcome = Outcome::new(setup.drill, (setup.drill == Drill::Spray).then_some(gun.clone()), setup.sensitivity);
-        let figure = Figure {
-            head: [SPRAYED, 0.0, EYE[2]],
-            kind: if setup.drill == Drill::Spray { Kind::Target } else { Kind::Head },
-            left: if setup.drill == Drill::Fixes { HITS } else { 1 },
-        };
+        let outcome = Outcome::new(setup.drill, setup.drill.sprays().then_some(gun.clone()), setup.sensitivity);
+        // The target of a spray. The other drills begin with the next one, which
+        // isn't where the player looks already.
+        let figure = Figure { head: [SPRAYED, 0.0, EYE[2]], kind: Kind::Target, left: 1 };
         let mut random = Random::new(seed);
         let factors = if setup.drill == Drill::Finder { finder::factors(&mut random) } else { Vec::new() };
         let mut session = Session {
@@ -202,7 +194,7 @@ impl Session {
             factors,
             came: 0.0,
             round_hits: 0,
-            walker: Walker::new(CARRIED),
+            walker: Walker::default(),
             stops: Vec::new(),
             last_stop: None,
             frames: 0,
@@ -210,13 +202,10 @@ impl Session {
             random,
             changes: 0,
         };
-        if session.setup.drill != Drill::Spray {
-            // Not where the player looks already.
+        session.next();
+        while session.setup.drill == Drill::Many && session.others.len() < MANY - 1 {
+            session.others.push(session.figure);
             session.next();
-            while session.setup.drill == Drill::Many && session.others.len() < MANY - 1 {
-                session.others.push(session.figure);
-                session.next();
-            }
         }
         session
     }
@@ -231,17 +220,18 @@ impl Session {
 
     /// The player's eyes. They only move in [`Drill::Strafes`].
     pub fn eye(&self) -> Point {
-        [EYE[0], self.walker.at(self.now * TICKS).0, EYE[2]]
+        [EYE[0], self.walker.at(self.now * RATE).0, EYE[2]]
     }
 
-    /// The side to run to: 1 for left, -1 for right, and 0 in the other drills.
+    /// The edge of the wall to look at, where the figure shows: 1 for left, -1
+    /// for right, and 0 without a wall.
     pub fn side(&self) -> f64 {
         self.side
     }
 
-    /// How fast the player runs, as a share of the gun's top speed.
-    pub fn speed(&self) -> f64 {
-        self.walker.at(self.now * TICKS).1
+    /// How fast the player runs, as a share of the gun's top speed, where they do.
+    pub fn speed(&self) -> Option<f64> {
+        self.setup.drill.runs().then(|| self.walker.at(self.now * RATE).1)
     }
 
     /// How the last first shot at someone went, a moment after it.
@@ -259,9 +249,9 @@ impl Session {
         self.landed
     }
 
-    /// Whether the crosshair is on the head to track.
+    /// Whether the crosshair is on the head to track, where there is one.
     pub fn on_head(&self) -> bool {
-        self.figure.is_hit(EYE, self.view)
+        self.setup.drill == Drill::Track && self.figure.is_hit(EYE, self.view)
     }
 
     /// The other figures there are.
@@ -285,19 +275,24 @@ impl Session {
     /// where the spray under way began, else from the middle of the target.
     /// Empty in the other drills, which have no recoil.
     pub fn guide(&self) -> Vec<View> {
-        if self.setup.drill != Drill::Spray {
+        if !self.setup.drill.sprays() {
             return Vec::new();
         }
+        let from = self.begun();
+        self.recoil.iter().map(|r| pulled(from, r.map(f64::from))).collect()
+    }
+
+    /// Where the spray under way began, else the middle of the target.
+    fn begun(&self) -> View {
         let begun = self.spray.as_ref().and_then(|s| s.views.first().copied());
-        let from = begun.unwrap_or(View::towards(EYE, self.figure.head));
-        self.recoil.iter().map(|r| pushed(from, r.map(|by| f64::from(by) * (CLIMB - 1.0)))).collect()
+        begun.unwrap_or(View::towards(EYE, self.figure.head))
     }
 
     /// Where on the [`guide`](Self::guide) the crosshair has to be right now.
     pub fn lead(&self) -> Option<View> {
-        let first = *self.guide().first()?;
+        let first = self.recoil.first().filter(|_| self.setup.drill.sprays())?;
         let push = if self.spray.is_some() { self.push() } else { [0.0; 2] };
-        Some(pushed(first, push.map(|by| by * (CLIMB - 1.0))))
+        Some(pulled(pulled(self.begun(), first.map(f64::from)), push))
     }
 
     /// Where the picture looks: the recoil moves it up, as in the game, though
@@ -332,7 +327,8 @@ impl Session {
         off.max_by(|(_, a), (_, b)| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1]))).map(|(i, off)| (i + 1, off))
     }
 
-    /// Goes up whenever there is something else to draw.
+    /// Goes up whenever there is something else to draw. In a spray that is only
+    /// its first bullet: from then on there are just more [`marks`](Self::marks).
     pub fn changes(&self) -> u32 {
         self.changes
     }
@@ -359,9 +355,9 @@ impl Session {
         }
     }
 
-    /// How long the run is, in seconds. Sprays have no time.
+    /// How long the run is, in seconds.
     fn length(&self) -> f64 {
-        if self.setup.drill == Drill::Finder { ROUNDS as f64 * (REST + ROUND) } else { SECONDS }
+        self.setup.drill.seconds().unwrap_or(f64::INFINITY)
     }
 
     /// The round of [`Drill::Finder`], from 0.
@@ -408,9 +404,9 @@ impl Session {
 
     /// A key to run left or right ([`button`]) went down or up in the frame that ends at `now`.
     pub fn key(&mut self, now: f64, key: u64, down: bool) {
-        if self.setup.drill == Drill::Strafes && self.walker.holds(key) != down {
+        if self.setup.drill.runs() && self.walker.holds(key) != down {
             let at = self.see(now - TINY);
-            self.walker.step(at * TICKS, key, down);
+            self.walker.step(at * RATE, key, down);
         }
     }
 
@@ -432,10 +428,10 @@ impl Session {
             (self.came, self.round_hits) = (self.now, 0);
         }
         self.fire_until(self.now);
-        self.walker.advance(self.now * TICKS);
+        self.walker.advance(self.now * RATE);
         self.run(self.now);
         self.track(self.now - last);
-        let done = self.stops.iter().take_while(|s| self.now * TICKS >= *s + Walker::SETTLED).count();
+        let done = self.stops.iter().take_while(|s| self.now * RATE >= *s + Walker::SETTLED).count();
         for shot in self.stops.drain(..done) {
             self.last_stop = self.walker.read(shot);
             match &self.last_stop {
@@ -443,10 +439,10 @@ impl Session {
                 None => self.note = Some("No stop to count: run out, stop and shoot in one go"),
             }
         }
-        let done = self.pending.iter().take_while(|p| self.now >= p.0 + AFTER / TICKS).count();
-        for (shot, head) in self.pending.drain(..done).collect::<Vec<_>>() {
-            let views: Vec<_> = self.views.iter().map(|v| (v.0 * TICKS, v.1)).collect();
-            if let Some(flick) = flicks::practised(&views, shot * TICKS, head) {
+        let done = self.pending.iter().take_while(|p| self.now >= p.0 + AFTER / RATE).count();
+        for (shot, head) in self.pending.drain(..done) {
+            let views: Vec<_> = self.views.iter().map(|v| (v.0 * RATE, v.1)).collect();
+            if let Some(flick) = flicks::practised(&views, shot * RATE, head) {
                 self.outcome.flicks += 1;
                 self.outcome.low += u32::from(flick.below > LOW);
             }
@@ -465,7 +461,7 @@ impl Session {
         }
         let hidden = peek::is_blocked(0.0, View::towards(EYE, self.figure.head));
         match self.sighted {
-            None if !hidden && at < SECONDS => {
+            None if !hidden && at < self.length() => {
                 self.sighted = Some(at);
                 self.outcome.peeks += 1;
             }
@@ -477,15 +473,14 @@ impl Session {
 
     /// Count how close the crosshair was over the last `seconds` of tracking.
     fn track(&mut self, seconds: f64) {
-        if self.setup.drill != Drill::Track || self.now >= SECONDS {
+        if self.setup.drill != Drill::Track || self.now >= self.length() {
             return;
         }
         if self.now >= self.came + EACH {
             self.next();
             self.came = self.now;
         } else if self.now >= self.came + FOUND {
-            let [left, below] = self.view.off(View::towards(EYE, self.figure.head));
-            let off = left.hypot(below);
+            let off = self.view.apart(View::towards(EYE, self.figure.head));
             self.outcome.aimed += seconds;
             self.outcome.off += off * seconds;
             self.outcome.on += if off <= self.figure.size(EYE) { seconds } else { 0.0 };
@@ -529,9 +524,10 @@ impl Session {
             let towards = View { yaw: yaw + left, pitch: pitch + up };
             let hit = self.figure.is_hit(EYE, towards);
             self.landed += u32::from(hit);
-            self.marks.push(Mark { towards, hit, at: along(EYE, towards, HOLES) });
+            self.marks.push(Mark { towards, hit, at: towards.along(EYE, HOLES) });
             self.rested = due + f64::from(REST_SECONDS);
-            self.changes += 1;
+            // The guide goes on from where the first one was fired.
+            self.changes += u32::from(bullet == 0);
         }
         self.end_spray();
     }
@@ -556,36 +552,34 @@ impl Session {
 
     /// One shot at a head. The gun has no recoil here: it is about the aim.
     fn shoot(&mut self, at: f64) {
-        let strafes = self.setup.drill == Drill::Strafes;
-        let walled = strafes || self.setup.drill == Drill::Angles;
+        let (runs, walled) = (self.setup.drill.runs(), self.setup.drill.walled());
         self.run(at);
         self.pick_nearest();
-        self.walker.advance(at * TICKS);
-        let (aside, speed) = self.walker.at(at * TICKS);
+        self.walker.advance(at * RATE);
+        let (aside, speed) = self.walker.at(at * RATE);
         let eye = [EYE[0], aside, EYE[2]];
         let head = View::towards(eye, self.figure.head);
-        let [left, below] = self.view.off(head);
-        let off = left.hypot(below);
+        let off = self.view.apart(head);
         let blocked = |towards| walled && peek::is_blocked(aside, towards);
         // On the run a bullet goes anywhere but where the crosshair is.
-        let hit = off <= self.figure.size(eye) && !blocked(self.view) && !(strafes && speed > ACCURATE_SHARE);
+        let hit = off <= self.figure.size(eye) && !blocked(self.view) && !(runs && speed > ACCURATE_SHARE);
         self.outcome.shots += 1;
         self.outcome.hits += u32::from(hit);
         self.landed += u32::from(hit);
-        let away = match self.setup.drill {
-            _ if blocked(self.view) => peek::AHEAD - 12.0,
-            Drill::Strafes | Drill::Angles => self.figure.head[0] - 15.0,
-            _ => HOLES,
+        let away = match walled {
+            true if blocked(self.view) => peek::AHEAD - 12.0,
+            true => self.figure.head[0] - 15.0,
+            false => HOLES,
         };
-        self.marks = vec![Mark { towards: self.view, hit, at: along(eye, self.view, away) }];
+        self.marks = vec![Mark { towards: self.view, hit, at: self.view.along(eye, away) }];
         self.changes += 1;
         // As in a match: a shot further away wasn't meant for them.
-        if strafes {
+        if runs {
             if !self.tried && !blocked(head) {
                 self.tried = true;
                 self.note = None;
-                self.walker.step(at * TICKS, button::ATTACK, true);
-                self.stops.push(at * TICKS);
+                self.walker.step(at * RATE, button::ATTACK, true);
+                self.stops.push(at * RATE);
             }
         } else if !self.tried && off < NEAR {
             self.tried = true;
@@ -612,10 +606,7 @@ impl Session {
 
     /// Of many heads, the shot is meant for the nearest.
     fn pick_nearest(&mut self) {
-        let off = |f: &Figure| {
-            let [left, below] = self.view.off(View::towards(EYE, f.head));
-            left.hypot(below)
-        };
+        let off = |f: &Figure| self.view.apart(View::towards(EYE, f.head));
         let nearest = (0..self.others.len()).min_by(|&a, &b| off(&self.others[a]).total_cmp(&off(&self.others[b])));
         if let Some(i) = nearest.filter(|&i| off(&self.others[i]) < off(&self.figure)) {
             std::mem::swap(&mut self.others[i], &mut self.figure);
@@ -662,7 +653,9 @@ impl Session {
                 self.runner = Some(Runner::dodging(self.now, side * distance, &mut self.random));
                 Figure { head: [distance, side * distance, EYE[2]], kind: Kind::Player, left: 1 }
             }
-            Drill::Spray | Drill::Flicks => {
+            // There is only the one target.
+            Drill::Spray => self.figure,
+            Drill::Flicks => {
                 let size = self.flick_size();
                 self.flick_from(from, size)
             }
@@ -684,8 +677,7 @@ impl Session {
                 break to;
             }
         };
-        let ahead = to.forward();
-        Figure { head: [0, 1, 2].map(|k| EYE[k] + ahead[k] * FIXED), kind: Kind::Head, left: HITS }
+        Figure { head: to.along(EYE, FIXED), kind: Kind::Head, left: HITS }
     }
 
     /// How long a flick to train is, in degrees.
@@ -729,12 +721,9 @@ impl Session {
     fn beside_others(&mut self) -> Figure {
         loop {
             let to = View { yaw: self.random.within(-MANY_SIDE..MANY_SIDE), pitch: self.random.within(-MANY_UP..MANY_UP) };
-            let apart = |f: &Figure| {
-                let [left, below] = to.off(View::towards(EYE, f.head));
-                left.hypot(below) >= APART
-            };
+            let apart = |f: &Figure| to.apart(View::towards(EYE, f.head)) >= APART;
             if self.others.iter().chain([&self.figure]).all(apart) {
-                return Figure { head: along(EYE, to, FIXED), kind: Kind::Head, left: 1 };
+                return Figure { head: to.along(EYE, FIXED), kind: Kind::Head, left: 1 };
             }
         }
     }
@@ -751,26 +740,23 @@ impl Figure {
         if self.kind == Kind::Target {
             return TARGET;
         }
-        let away = (0..3).map(|k| (self.head[k] - eye[k]).powi(2)).sum::<f64>().sqrt();
-        (HEAD_RADIUS / away).asin().to_degrees()
+        (HEAD_RADIUS / away(self.head, eye)).asin().to_degrees()
     }
 
     /// Whether a bullet that flies this way hits it.
     fn is_hit(&self, eye: Point, towards: View) -> bool {
-        let [left, below] = towards.off(View::towards(eye, self.head));
-        left.hypot(below) <= self.size(eye)
+        towards.apart(View::towards(eye, self.head)) <= self.size(eye)
     }
-}
-
-/// What is this far ahead of `eye`, seen this way.
-fn along(eye: Point, towards: View, away: f64) -> Point {
-    let ahead = towards.forward();
-    [0, 1, 2].map(|k| eye[k] + ahead[k] * away)
 }
 
 /// `view`, moved by the recoil this far up (negative) and left.
 fn pushed(view: View, [up, left]: [f64; 2]) -> View {
     View { yaw: view.yaw + left, pitch: view.pitch + up }
+}
+
+/// `view`, pulled against this much recoil, less what the picture climbs by itself.
+fn pulled(view: View, recoil: [f64; 2]) -> View {
+    pushed(view, recoil.map(|by| by * (CLIMB - 1.0)))
 }
 
 /// Numbers that look random, the same ones for the same seed (xorshift).
@@ -1047,7 +1033,7 @@ mod tests {
             assert_eq!(s.others().len(), MANY - 1);
             let all: Vec<_> = s.others().iter().copied().chain([s.figure()]).map(|f| View::towards(EYE, f.head)).collect();
             for (i, a) in all.iter().enumerate() {
-                let apart = |b: &View| a.off(*b)[0].hypot(a.off(*b)[1]) >= APART;
+                let apart = |b: &View| a.apart(*b) >= APART;
                 assert!(all[i + 1..].iter().all(apart));
             }
             look(&mut s, all[shot % MANY]);
@@ -1158,10 +1144,10 @@ mod tests {
         // Keys do nothing in the other drills, and a pause lets go of them.
         s.key(1.0, button::LEFT, true);
         s.advance(1.5);
-        assert!(s.speed() > 0.5);
+        assert!(s.speed().unwrap() > 0.5);
         s.let_go(1.5);
         s.advance(3.0);
-        assert!(s.speed() < 0.01);
+        assert!(s.speed().unwrap() < 0.01);
         let mut other = session(Drill::Flicks);
         other.key(0.1, button::LEFT, true);
         other.advance(1.0);
@@ -1214,5 +1200,25 @@ mod tests {
         assert!(s.over());
         s.press(60.1);
         assert_eq!(s.outcome().shots, 0);
+    }
+
+    #[test]
+    fn bullets_are_only_added_as_long_as_nothing_changes() {
+        for drill in Drill::ALL {
+            let mut s = session(drill);
+            let mut before = (s.changes(), s.marks().to_vec(), s.guide());
+            for i in 1..60 * 100 {
+                let now = f64::from(i) / 100.0;
+                match i % 400 {
+                    50 => s.press(now),
+                    390 => s.release(now),
+                    _ => s.turn(1.0, 0.0),
+                }
+                s.advance(now);
+                let after = (s.changes(), s.marks().to_vec(), s.guide());
+                assert!(after.0 != before.0 || after.1.starts_with(&before.1) && after.2 == before.2, "{drill:?} at {now}");
+                before = after;
+            }
+        }
     }
 }

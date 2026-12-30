@@ -2,7 +2,7 @@
 
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
-use cs2_drills::{Drill, EYE, Figure, HEAD_RADIUS, Kind, Point, TARGET, View, peek};
+use cs2_drills::{EYE, Figure, HEAD_RADIUS, Kind, Mark, Point, TARGET, View, away, peek};
 
 use crate::{Stage, Trainer};
 
@@ -164,14 +164,23 @@ pub fn look(trainer: Res<Trainer>, mut camera: Single<&mut Transform, With<Camer
 }
 
 /// Draw the figure and the bullet holes when they changed.
-pub fn show(trainer: Res<Trainer>, look: Res<Look>, shown: Query<Entity, With<Shown>>, mut commands: Commands, mut before: Local<Option<(Drill, u32, bool)>>) {
+pub fn show(trainer: Res<Trainer>, look: Res<Look>, shown: Query<Entity, With<Shown>>, mut commands: Commands, mut before: Local<Option<(u32, bool)>>, mut drawn: Local<usize>) {
     let session = &trainer.session;
     // Before a run and after it the text is what to look at.
     let visible = matches!(trainer.stage, Stage::Running | Stage::Paused);
+    let dot = |mark: &Mark| {
+        let material = if mark.hit { &look.hit } else { &look.missed };
+        (Shown, Mesh3d(look.ball.clone()), MeshMaterial3d(material.clone()), hole(mark.at))
+    };
+    let holes = drawn.min(session.marks().len());
+    *drawn = session.marks().len();
     // A new run starts at 0 changes again, and there is text between two.
-    let drill = trainer.setup.drill;
-    let state = (drill, session.changes(), visible);
+    let state = (session.changes(), visible);
     if before.replace(state) == Some(state) {
+        // All that a spray adds from bullet to bullet.
+        session.marks()[holes..].iter().for_each(|mark| {
+            commands.spawn(dot(mark));
+        });
         return;
     }
     shown.iter().for_each(|entity| commands.entity(entity).despawn());
@@ -182,11 +191,12 @@ pub fn show(trainer: Res<Trainer>, look: Res<Look>, shown: Query<Entity, With<Sh
     let mut wall = |(mesh, material): &(Handle<Mesh>, Handle<StandardMaterial>), high: f32, ahead: f64| {
         draw(mesh, material, Transform::from_translation(place([ahead, 0.0, f64::from(high) / 2.0])).with_scale(Vec3::splat(UNIT)));
     };
-    match drill {
-        Drill::Spray => wall(&look.behind, HIGH, BEHIND.into()),
+    let drill = trainer.setup.drill;
+    if drill.sprays() {
+        wall(&look.behind, HIGH, BEHIND.into());
+    } else if drill.walled() {
         // Its front is what hides them, and it is too thin to do so any longer.
-        Drill::Strafes | Drill::Angles => wall(&look.screen, SCREEN, peek::AHEAD + 1.0),
-        _ => {}
+        wall(&look.screen, SCREEN, peek::AHEAD + 1.0);
     }
     if !visible || session.resting() {
         return;
@@ -213,7 +223,7 @@ pub fn show(trainer: Res<Trainer>, look: Res<Look>, shown: Query<Entity, With<Sh
         draw(&look.ball, &look.guide, seen(view, DOT, NEAR));
     }
     for mark in session.marks() {
-        draw(&look.ball, if mark.hit { &look.hit } else { &look.missed }, hole(mark.at));
+        commands.spawn(dot(mark));
     }
     if figure.kind == Kind::Player {
         // Each part known, to be moved without drawing all anew.
@@ -267,15 +277,12 @@ fn body(figure: &Figure) -> [Transform; BODY.len()] {
 
 /// A bullet hole there, as large from the start wherever it is.
 fn hole(at: Point) -> Transform {
-    let away = (0..3).map(|k| (at[k] - EYE[k]).powi(2)).sum::<f64>().sqrt() as f32;
-    Transform::from_translation(place(at)).with_scale(Vec3::splat(HOLE.to_radians().tan() * away * UNIT))
+    Transform::from_translation(place(at)).with_scale(Vec3::splat(HOLE.to_radians().tan() * away(at, EYE) as f32 * UNIT))
 }
 
 /// Something round seen this way and this far away, reaching this many degrees from its middle.
 fn seen(towards: View, size: f32, away: f64) -> Transform {
-    let ahead = towards.forward();
-    let at = [0, 1, 2].map(|k| EYE[k] + ahead[k] * away);
-    Transform::from_translation(place(at)).with_scale(Vec3::splat(size.to_radians().tan() * away as f32 * UNIT))
+    Transform::from_translation(place(towards.along(EYE, away))).with_scale(Vec3::splat(size.to_radians().tan() * away as f32 * UNIT))
 }
 
 #[cfg(test)]

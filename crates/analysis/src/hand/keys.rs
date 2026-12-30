@@ -121,7 +121,7 @@ const KEYS: [(u64, u64, f64); 4] = [
 ];
 const MOVES: u64 = button::FORWARD | button::BACK | button::LEFT | button::RIGHT;
 /// The timing is the game's own, at 64 ticks a second.
-const RATE: f64 = 64.0;
+pub const RATE: f64 = 64.0;
 const MS: f64 = 1000.0 / RATE;
 /// Ticks without a shot before a first one.
 const BURST: i32 = 16;
@@ -297,20 +297,39 @@ fn event(ticks: &[Tick], tick: i32, top: f64) -> Option<Event> {
 
 /// Up to `until` of one tick of walking, cut where keys change: the velocity
 /// then, and when the player first got slow enough to shoot straight.
-fn walk_tick(mut v: [f64; 2], mut held: u64, changes: impl Iterator<Item = (f64, u64, bool)>, until: f64, top: f64, yaw: f64) -> ([f64; 2], Option<f64>) {
+fn walk_tick(v: [f64; 2], held: u64, changes: impl Iterator<Item = (f64, u64, bool)>, until: f64, top: f64, yaw: f64) -> ([f64; 2], Option<f64>) {
     let slow = weapons::ACCURATE_SHARE * top;
-    let (mut at, mut fell) = (0.0, None);
-    for (when, key, down) in changes.chain([(until, 0, false)]) {
-        let when = when.clamp(at, until);
-        let next = walk(v, when - at, top, held, yaw);
+    let mut fell = None;
+    let v = walk_through(v, held, changes, until, top, yaw, |at, when, v, next| {
         let (before, after) = (v[0].hypot(v[1]), next[0].hypot(next[1]));
         if fell.is_none() && before > slow && slow >= after {
             fell = Some(at + (when - at) * (before - slow) / (before - after));
         }
+    });
+    (v, fell)
+}
+
+/// Walk through one tick up to `until`: `part` is told when each part between
+/// two changes of the keys begins and ends, and the velocities there. The last
+/// one is returned.
+fn walk_through(
+    mut v: [f64; 2],
+    mut held: u64,
+    changes: impl Iterator<Item = (f64, u64, bool)>,
+    until: f64,
+    top: f64,
+    yaw: f64,
+    mut part: impl FnMut(f64, f64, [f64; 2], [f64; 2]),
+) -> [f64; 2] {
+    let mut at = 0.0;
+    for (when, key, down) in changes.chain([(until, 0, false)]) {
+        let when = when.clamp(at, until);
+        let next = walk(v, when - at, top, held, yaw);
+        part(at, when, v, next);
         (v, at) = (next, when);
         held = if down { held | key } else { held & !key };
     }
-    (v, fell)
+    v
 }
 
 /// How fast a run with the AK-47 is at each millisecond up to `until`, as a
@@ -350,7 +369,7 @@ fn walk([x, y]: [f64; 2], dt: f64, top: f64, held: u64, yaw: f64) -> [f64; 2] {
     [x + gain * wx, y + gain * wy]
 }
 
-/// Someone who runs sideways outside a match, by the game's own walking, so
+/// Someone who runs sideways with the AK-47 outside a match, by the game's own walking, so
 /// that their stops are read as those of a match are. Times are in ticks from
 /// the start.
 #[derive(Debug, Clone)]
@@ -375,15 +394,11 @@ const STOOD: usize = BEFORE as usize + 1;
 impl Walked {
     /// The velocity and how far left the player is, `until` into the tick.
     fn play(&self, until: f64, top: f64) -> ([f64; 2], f64) {
-        let (mut v, mut left, mut held, mut at) = (self.velocity, self.left, self.held, 0.0);
+        let mut left = self.left;
         let changes = self.steps.iter().filter(|s| s.button & MOVES != 0).map(|s| (f64::from(s.when), s.button, s.pressed));
-        for (when, key, down) in changes.chain([(until, 0, false)]) {
-            let when = when.clamp(at, until);
-            let next = walk(v, when - at, top, held, 0.0);
+        let v = walk_through(self.velocity, self.held, changes, until, top, 0.0, |at, when, v, next| {
             left += (v[1] + next[1]) / 2.0 * (when - at) / RATE;
-            (v, at) = (next, when);
-            held = if down { held | key } else { held & !key };
-        }
+        });
         (v, left)
     }
 
@@ -393,13 +408,15 @@ impl Walked {
     }
 }
 
+impl Default for Walker {
+    fn default() -> Self {
+        Walker { top: weapons::max_speed("ak47").into(), ticks: vec![Walked::default(); STOOD + 1] }
+    }
+}
+
 impl Walker {
     /// How long after a shot [`read`](Self::read) needs to know of, in ticks.
     pub const SETTLED: f64 = AFTER as f64 + 2.0;
-
-    pub fn new(weapon: &str) -> Self {
-        Walker { top: weapons::max_speed(weapon).into(), ticks: vec![Walked::default(); STOOD + 1] }
-    }
 
     /// Walk on to `at`.
     pub fn advance(&mut self, at: f64) {
@@ -510,7 +527,7 @@ mod tests {
 
     #[test]
     fn a_practised_stop_is_read_like_one_of_a_match() {
-        let mut walker = Walker::new("ak47");
+        let mut walker = Walker::default();
         walker.step(3.4, button::LEFT, true);
         walker.advance(40.0);
         let (left, speed) = walker.at(40.0);
@@ -532,7 +549,7 @@ mod tests {
 
     #[test]
     fn a_practised_shot_without_a_run_is_none() {
-        let mut walker = Walker::new("ak47");
+        let mut walker = Walker::default();
         walker.step(2.5, button::ATTACK, true);
         walker.advance(30.0);
         assert_eq!(walker.read(2.5), None);

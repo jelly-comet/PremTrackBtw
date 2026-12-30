@@ -112,7 +112,7 @@ impl Hand {
 }
 
 /// An angle from -180 to 180 degrees.
-fn wrap(degrees: f64) -> f64 {
+pub fn wrap(degrees: f64) -> f64 {
     (degrees + 180.0).rem_euclid(360.0) - 180.0
 }
 

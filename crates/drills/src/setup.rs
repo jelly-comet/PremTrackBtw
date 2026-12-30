@@ -5,9 +5,12 @@ use std::path::PathBuf;
 use cs2_analysis::hand::turn;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+use crate::finder;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Drill {
+    #[default]
     Spray,
     Fixes,
     Flicks,
@@ -53,29 +56,33 @@ impl Drill {
         }
     }
 
-    /// The drill that trains one of the hand's numbers
-    /// ([`cs2_analysis::hand::coach::NUMBERS`]), if there is one.
-    pub fn of_number(key: &str) -> Option<Drill> {
-        match key {
-            "uneven" | "climb" => Some(Drill::Spray),
-            "miss" => Some(Drill::Fixes),
-            "low" => Some(Drill::Flicks),
-            "fast" | "prompt" | "wait" | "late" => Some(Drill::Strafes),
-            _ => None,
+    /// Whether it is about a gun's recoil: magazines at a target, not shots at heads.
+    pub fn sprays(self) -> bool {
+        self == Drill::Spray
+    }
+
+    /// Whether players are behind the wall ([`crate::peek`]).
+    pub fn walled(self) -> bool {
+        matches!(self, Drill::Strafes | Drill::Angles)
+    }
+
+    /// Whether the player runs.
+    pub fn runs(self) -> bool {
+        self == Drill::Strafes
+    }
+
+    /// How long a run is. Sprays have no time.
+    pub fn seconds(self) -> Option<f64> {
+        match self {
+            Drill::Spray => None,
+            Drill::Finder => Some(finder::ROUNDS as f64 * (finder::REST + finder::ROUND)),
+            _ => Some(60.0),
         }
     }
 
-    /// The drill that trains a skill area, by its key, if there is one. Most
-    /// of what isn't aim can't be trained in an empty room.
-    pub fn of_skill(key: &str) -> Option<Drill> {
-        match key {
-            "holding" | "reaction" => Some(Drill::Angles),
-            "peeking" | "counter_strafing" => Some(Drill::Strafes),
-            "headshots" | "flicks" => Some(Drill::Flicks),
-            "first_bullet" => Some(Drill::Fixes),
-            "spray" => Some(Drill::Spray),
-            _ => None,
-        }
+    /// About how many minutes a run takes. Sprays take one as well.
+    pub fn minutes(self) -> f64 {
+        self.seconds().unwrap_or(60.0) / 60.0
     }
 }
 

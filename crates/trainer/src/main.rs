@@ -20,6 +20,7 @@ use bevy::input::mouse::MouseButtonInput;
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, WindowEvent, WindowMode, WindowResolution};
 use bevy::winit::{UpdateMode, WinitSettings};
+use cs2_analysis::crosshair::Crosshair;
 use cs2_analysis::inputs::button;
 use cs2_drills::{Drill, Session, Setup};
 use cs2_store::{Store, Training};
@@ -44,15 +45,15 @@ enum Stage {
 struct Ended {
     /// When, in seconds since the program started.
     at: f64,
-    /// The runs of the same drill before it, newest first.
-    before: Vec<Training>,
-    /// Why it isn't saved, if it isn't.
-    unsaved: Option<String>,
+    /// The runs of the same drill before it, newest first, or why it isn't saved.
+    before: Result<Vec<Training>, String>,
 }
 
 #[derive(Resource)]
 struct Trainer {
     setup: Setup,
+    /// The player's crosshair, if it is known.
+    crosshair: Option<Crosshair>,
     session: Session,
     /// Which drill of the playlist it is, from 0.
     place: usize,
@@ -71,7 +72,8 @@ const RIGHT_CTRL: usize = 2;
 impl Trainer {
     fn new(mut setup: Setup) -> Self {
         setup.drill = setup.playlist.first().copied().unwrap_or(setup.drill);
-        Trainer { session: Session::new(setup.clone(), seed()), setup, place: 0, stage: Stage::Ready, clock: 0.0, held: [false; 3] }
+        let (crosshair, session) = (setup.crosshair.as_deref().and_then(Crosshair::decode), Session::new(setup.clone(), seed()));
+        Trainer { setup, crosshair, session, place: 0, stage: Stage::Ready, clock: 0.0, held: [false; 3] }
     }
 
     /// The playlist's next drill, unless this was its last.
@@ -130,7 +132,7 @@ impl Trainer {
         if self.running() {
             self.session.advance(self.clock);
             if self.session.over() {
-                self.stage = Stage::Over(end(&self.setup, &self.session, now));
+                self.stage = Stage::Over(Ended { at: now, before: end(&self.setup, &self.session) });
             }
         }
     }
@@ -217,28 +219,23 @@ fn play(mut trainer: ResMut<Trainer>, mut events: MessageReader<WindowEvent>, mu
 }
 
 /// Save a finished run, and find those before it.
-fn end(setup: &Setup, session: &Session, at: f64) -> Ended {
-    let Some(db) = &setup.db else {
-        return Ended { at, before: Vec::new(), unsaved: Some("Not saved: open the trainer from the app to keep your runs.".into()) };
-    };
+fn end(setup: &Setup, session: &Session) -> Result<Vec<Training>, String> {
+    let db = setup.db.as_ref().ok_or("Not saved: open the trainer from the app to keep your runs.")?;
     let outcome = session.outcome();
     if outcome.is_empty() {
-        return Ended { at, before: Vec::new(), unsaved: Some("Not saved: there was no shot.".into()) };
+        return Err("Not saved: there was no shot.".into());
     }
     let saved = Store::open(db).and_then(|store| {
-        let same = |t: &Training| (t.outcome.drill, &t.outcome.gun) == (outcome.drill, &outcome.gun);
+        let same = |t: &Training| t.outcome.is_of(outcome.drill, outcome.gun.as_deref().unwrap_or_default());
         let before = store.trainings(setup.steamid)?.into_iter().filter(same).collect();
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
         store.save_training(setup.steamid, &Training { at, outcome: outcome.clone() })?;
         Ok(before)
     });
-    match saved {
-        Ok(before) => Ended { at, before, unsaved: None },
-        Err(e) => {
-            eprintln!("prem-track-trainer: {e:#}");
-            Ended { at, before: Vec::new(), unsaved: Some(format!("Not saved: {e:#}")) }
-        }
-    }
+    saved.map_err(|e| {
+        eprintln!("prem-track-trainer: {e:#}");
+        format!("Not saved: {e:#}")
+    })
 }
 
 /// Draw as often as the graphics card can during a run, and seldom otherwise.
@@ -262,7 +259,7 @@ mod tests {
     #[test]
     fn a_click_right_after_a_run_doesn_t_start_another() {
         let mut trainer = Trainer::new(Setup { drill: Drill::Fixes, ..default() });
-        trainer.stage = Stage::Over(Ended { at: 60.0, before: Vec::new(), unsaved: None });
+        trainer.stage = Stage::Over(Ended { at: 60.0, before: Ok(Vec::new()) });
         trainer.clock = 60.0;
         trainer.press(60.1);
         assert!(!trainer.running());
@@ -300,7 +297,7 @@ mod tests {
             trainer.press(0.0);
             assert!(trainer.running() && trainer.clock == 0.0 && trainer.session.outcome().drill == trainer.setup.drill);
             played.push((trainer.setup.drill, trainer.coming().is_some()));
-            trainer.stage = Stage::Over(Ended { at: -1.0, before: Vec::new(), unsaved: None });
+            trainer.stage = Stage::Over(Ended { at: -1.0, before: Ok(Vec::new()) });
             trainer.clock = 60.0;
         }
         // From the start again after the last one.
@@ -318,14 +315,12 @@ mod tests {
             session
         };
         let session = played(&setup);
-        let first = end(&setup, &session, 10.0);
-        assert_eq!((first.before, first.unsaved), (vec![], None));
-        let second = end(&setup, &session, 20.0);
-        assert_eq!(second.before.iter().map(|t| &t.outcome).collect::<Vec<_>>(), [session.outcome()]);
+        assert_eq!(end(&setup, &session), Ok(vec![]));
+        assert_eq!(end(&setup, &session).unwrap().iter().map(|t| &t.outcome).collect::<Vec<_>>(), [session.outcome()]);
         // Another gun's sprays are no comparison.
         let famas = Setup { gun: "famas".into(), ..setup };
-        assert_eq!(end(&famas, &played(&famas), 30.0).before, []);
-        assert!(end(&famas, &Session::new(famas.clone(), 1), 30.0).unsaved.is_some(), "nothing to save");
+        assert_eq!(end(&famas, &played(&famas)), Ok(vec![]));
+        assert!(end(&famas, &Session::new(famas.clone(), 1)).is_err(), "nothing to save");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

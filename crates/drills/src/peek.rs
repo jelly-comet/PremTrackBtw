@@ -1,5 +1,6 @@
-//! Where the players of [`crate::Drill::Strafes`] stand: behind a wall, so
-//! that there is a run before each shot.
+//! The wall of [`crate::Drill::Strafes`] and [`crate::Drill::Angles`], and
+//! where the players of the first stand: behind it, so that there is a run
+//! before each shot. In the other one they come out from it by themselves.
 //!
 //! The player runs along a line, and the wall hides what is behind it until
 //! they are far enough to one side. Sideways is positive to the left.

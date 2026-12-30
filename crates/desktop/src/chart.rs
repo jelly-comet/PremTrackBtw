@@ -159,8 +159,8 @@ impl Trend {
         });
         let best = Some(("Best".to_string(), p.best.value));
         Trend {
-            label: p.title,
-            unit: p.unit,
+            label: p.best.title,
+            unit: p.best.unit,
             kind: Kind::Runs,
             points: Rc::new(points.collect()),
             reference: best,
@@ -177,9 +177,8 @@ impl Trend {
     fn text(&self, value: Option<f64>) -> String {
         match value.filter(|_| self.kind == Kind::Runs) {
             // Heads are whole ones; only their average isn't.
-            Some(v) if self.unit == Unit::Number => fmt_to(self.unit, Some(v), if v.fract() == 0.0 { 0 } else { 1 }),
-            Some(v) if self.unit == Unit::Degrees => fmt_to(self.unit, Some(v), 2),
-            Some(v) => fmt_to(self.unit, Some(v), 0),
+            Some(v) if self.unit == Unit::Number && v.fract() != 0.0 => fmt_to(self.unit, Some(v), 1),
+            Some(v) => cs2_drills::text(self.unit, v),
             None => fmt(self.unit, value),
         }
     }

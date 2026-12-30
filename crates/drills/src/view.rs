@@ -1,6 +1,6 @@
 //! Where the player looks, and where things are from there.
 
-use cs2_analysis::hand::turn;
+use cs2_analysis::hand::{turn, wrap};
 
 /// A place in game units: ahead, left and up.
 pub type Point = [f64; 3];
@@ -36,8 +36,19 @@ impl View {
 
     /// How far left of and below `at` this is, in degrees as they look from here.
     pub fn off(self, at: View) -> [f64; 2] {
-        let left = (self.yaw - at.yaw + 180.0).rem_euclid(360.0) - 180.0;
-        [left * self.pitch.to_radians().cos(), self.pitch - at.pitch]
+        [wrap(self.yaw - at.yaw) * self.pitch.to_radians().cos(), self.pitch - at.pitch]
+    }
+
+    /// How far from `at` this is, in degrees as they look from here.
+    pub fn apart(self, at: View) -> f64 {
+        let [left, below] = self.off(at);
+        left.hypot(below)
+    }
+
+    /// What is this far `away` from `eye`, seen this way.
+    pub fn along(self, eye: Point, away: f64) -> Point {
+        let ahead = self.forward();
+        [0, 1, 2].map(|k| eye[k] + ahead[k] * away)
     }
 }
 

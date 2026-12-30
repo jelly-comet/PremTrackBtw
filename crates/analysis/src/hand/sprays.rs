@@ -23,7 +23,7 @@ use crate::inputs::Moment;
 use crate::weapons;
 
 /// Shorter sprays aren't followed: recoil has barely started.
-pub const MIN_BULLETS: usize = 5;
+const MIN_BULLETS: usize = 5;
 /// The bullets followed. Few sprays are longer.
 pub const MAX_BULLETS: usize = 10;
 /// The seconds without a shot after which the recoil is back at its start (48 ticks).

@@ -3098,6 +3098,7 @@ name = "cs2-drills"
 version = "0.5.1"
 dependencies = [
  "cs2-analysis",
+ "cs2-throws",
  "serde",
  "serde_json",
 ]

@@ -13,7 +13,8 @@ mod session;
 mod setup;
 mod view;
 
-pub use outcome::{Number, Outcome};
+pub use cs2_throws::away;
+pub use outcome::{Number, Outcome, text, trimmed};
 pub use session::{EYE, Figure, HEAD_RADIUS, Kind, Mark, SPRAYS, Session, TARGET};
 pub use setup::{Drill, GUNS, Graphics, Playlist, Setup, Volume};
 pub use view::{Point, View};

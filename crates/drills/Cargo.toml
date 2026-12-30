@@ -7,6 +7,7 @@ description = "The trainer's drills without an engine: what to aim at, how the v
 
 [dependencies]
 cs2-analysis = { path = "../analysis" }
+cs2-throws = { path = "../throws" }
 serde.workspace = true
 
 [dev-dependencies]
