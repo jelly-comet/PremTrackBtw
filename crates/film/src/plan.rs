@@ -31,6 +31,16 @@ impl Shape {
         let [width, height] = self.size();
         width as f32 / height as f32
     }
+
+    /// The shares of the height, at the top and at the bottom, that the score
+    /// and the captions lie over: who matters belongs between them. On a phone
+    /// it is what TikTok covers.
+    pub fn covered(self) -> [f32; 2] {
+        match self {
+            Shape::Wide => [0.115, 0.17],
+            Shape::Tall => [0.15, 0.22],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

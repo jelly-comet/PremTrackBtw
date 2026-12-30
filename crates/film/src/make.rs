@@ -80,6 +80,8 @@ impl Drawer for Processor {
 pub struct Made {
     pub plan: Plan,
     pub takes: Vec<Take>,
+    /// Rounds won before each take's, by the player's team and by the other.
+    pub scores: Vec<(usize, usize)>,
     pub cameras: Vec<Camera>,
     pub world: World,
     /// There was no mistake to show, but a second good round.
@@ -126,7 +128,7 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
 
     let stretches = stretches(&moments);
     let encore = moments.mistake.is_none();
-    let takes = moments.takes;
+    let (takes, scores) = (moments.takes, moments.scores);
     let plan = Plan { shape: options.shape, ..edit::plan(hero, demo.map(), &takes, &stretches, lines) };
     let cameras = camera::cameras(&plan, &takes, &world);
     timer.done("edit and camera");
@@ -136,7 +138,7 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     let sound = sound::mix(&plan, &takes, &cameras, &speeches);
     timer.done("sound");
 
-    Ok(Made { plan, takes, cameras, world, encore, sound, timings: timer.timings })
+    Ok(Made { plan, takes, scores, cameras, world, encore, sound, timings: timer.timings })
 }
 
 /// What of each round may be shown.
@@ -270,7 +272,7 @@ struct Shot {
 
 impl Made {
     pub fn overlay(&self) -> Overlay<'_> {
-        Overlay::new(&self.plan, &self.takes, Some(&self.world), self.encore)
+        Overlay::new(&self.plan, &self.takes, &self.scores, Some(&self.world), self.encore)
     }
 
     pub fn painter(&self, options: &Options) -> Result<Painter<'_>> {
@@ -301,6 +303,19 @@ impl Made {
         Ok(picture)
     }
 
+    /// What is written on the pictures: each change, and the frame it comes at.
+    fn written(&self) -> Result<Vec<(usize, serde_json::Value)>> {
+        let overlay = self.overlay();
+        let mut all: Vec<(usize, serde_json::Value)> = Vec::new();
+        for frame in 0..self.plan.frames() {
+            let page = serde_json::to_value(overlay.page(frame as f32 / FPS as f32))?;
+            if all.last().is_none_or(|last| last.1 != page) {
+                all.push((frame, page));
+            }
+        }
+        Ok(all)
+    }
+
     /// Everything a checker needs to hold the film against the demo. It has
     /// the players' Steam IDs, so it isn't for sharing.
     pub fn record(&self) -> Result<serde_json::Value> {
@@ -314,6 +329,6 @@ impl Made {
             Some(Shot { round: take.replay.round, tick, camera: *camera, players: take.poses_at(tick).into_iter().map(drawn).collect() })
         };
         let shots: Vec<Shot> = self.cameras.iter().enumerate().filter_map(shot).collect();
-        Ok(serde_json::json!({ "fps": FPS, "plan": self.plan, "frames": shots, "timings": self.timings }))
+        Ok(serde_json::json!({ "fps": FPS, "plan": self.plan, "frames": shots, "written": self.written()?, "timings": self.timings }))
     }
 }
