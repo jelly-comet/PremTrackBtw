@@ -34,7 +34,7 @@ Written on 28 December 2026, before any sealed throw was simulated. Only the exa
 - **Real rounds:** of the moments in which a player died, the share of lines the model calls blocked. It has to be far below the share of all lines near the smoke.
 
 ## In the game
-The owner throws 50 suggested line-ups; 45 have to land within 40 units of the promised place, judged in the game. Drawn on 29 December 2026 before any was thrown: for ten random landing places on each of the five maps that pass, the smoke the page puts first there (`page/meta.py`). 41 are thrown standing, 7 are jump throws, 2 are full runs. Smokes only: where a flash or a bottle goes off is hard to judge by eye.
+The owner throws 50 suggested line-ups; 45 have to land within 40 units of the promised place, judged in the game. Drawn on 29 December 2026 before any was thrown: for ten random landing places on each of the five maps that pass, the smoke the page puts first there (`page/meta.py`, in commit 3ea72c8). 41 are thrown standing, 7 are jump throws, 2 are full runs. Smokes only: where a flash or a bottle goes off is hard to judge by eye.
 
 ## Openings
 The commits 540be30 and 9759800 were edd8517 and e1567f2 when the set was opened. Before the branch was made public, three files learned from demos without a clear licence were taken out of its history, which changed nothing else.
