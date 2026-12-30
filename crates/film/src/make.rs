@@ -17,7 +17,8 @@ use crate::world::World;
 use crate::pick::{self, Best, Moments};
 use crate::edit::{self, Stretch};
 use crate::render::{Moment, Renderer, Stage};
-use crate::{camera, rough, script, sound};
+use crate::voice::{self, Speech, Voice};
+use crate::{camera, script, sound};
 
 /// Pictures drawn and waiting for their text, at 8 MB each.
 const AHEAD: usize = 3;
@@ -25,7 +26,7 @@ const AHEAD: usize = 3;
 pub struct Options {
     /// Holds the map meshes, `de_mirage.mesh`.
     pub maps_dir: PathBuf,
-    /// Holds the voice.
+    /// Holds the voice, downloaded there when it is missing.
     pub voice_dir: PathBuf,
     /// For what is downloaded once, such as the video codec.
     pub cache_dir: PathBuf,
@@ -119,10 +120,11 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
 
     progress("Finding the words", 0.12);
     let mut lines = script::write(&moments);
-    let voices: Vec<_> = lines.iter_mut().map(rough::speak).collect();
+    timer.done("write");
+    let voices = speak(&mut lines, options)?;
     // The edit sorts and drops lines: the words are how a voice finds its line.
-    let voices: Vec<_> = lines.iter().map(|l| l.spoken.clone()).zip(voices).collect();
-    timer.done("write and speak");
+    let voices: Vec<_> = lines.iter().map(|l| l.text.clone()).zip(voices).collect();
+    timer.done("speak");
 
     let stretches = stretches(&moments);
     let encore = moments.mistake.is_none();
@@ -131,12 +133,29 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     let cameras = camera::cameras(&plan, &takes, &world);
     timer.done("edit and camera");
 
-    let speech = |line: &Line| voices.iter().find(|v| v.0 == line.spoken).map(|v| v.1.clone()).unwrap_or_default();
+    let speech = |line: &Line| voices.iter().find(|v| v.0 == line.text).map(|v| v.1.clone()).unwrap_or_default();
     let speeches: Vec<Mono> = plan.lines.iter().map(speech).collect();
     let sound = sound::mix(&plan, &takes, &cameras, &speeches);
     timer.done("sound");
 
     Ok(Made { plan, takes, cameras, world, encore, sound, timings: timer.timings })
+}
+
+/// Has the coach say the lines, and notes in them how long each takes and
+/// when its words come.
+fn speak(lines: &mut [Line], options: &Options) -> Result<Vec<Mono>> {
+    let progress = &options.progress;
+    if !voice::installed(&options.voice_dir) {
+        voice::fetch(&options.voice_dir, |done, all| progress("Downloading the voice", 0.12 + 0.02 * done as f32 / all as f32))?;
+    }
+    progress("Speaking", 0.14);
+    let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+    let speeches = Voice::load(&options.voice_dir)?.say_all(&texts)?;
+    let heard = |(line, Speech { sound, words }): (&mut Line, Speech)| {
+        (line.start, line.end, line.words) = (0.0, sound.samples.len() as f32 / sound.rate as f32, words);
+        sound
+    };
+    Ok(lines.iter_mut().zip(speeches).map(heard).collect())
 }
 
 /// What of each round may be shown.

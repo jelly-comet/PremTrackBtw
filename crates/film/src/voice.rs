@@ -43,31 +43,6 @@ const TAKES: u64 = 4;
 /// How sure a take has to be of its least sure word.
 const GOOD_TAKE: f32 = 0.35;
 
-/// Who speaks. None is a real, named person: they are voices of Phonon's
-/// catalogue, which gives them these names.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Coach {
-    /// American, high in energy, pushes and encourages.
-    #[default]
-    Russell,
-    /// American, modern, confident and friendly.
-    Harper,
-    /// British, young and punchy.
-    Alfie,
-}
-
-impl Coach {
-    pub const ALL: [Coach; 3] = [Coach::Russell, Coach::Harper, Coach::Alfie];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Coach::Russell => "russell",
-            Coach::Harper => "harper",
-            Coach::Alfie => "alfie",
-        }
-    }
-}
-
 /// Something said.
 #[derive(Debug, Clone)]
 pub struct Speech {
@@ -109,12 +84,8 @@ struct Take {
 }
 
 impl Voice {
-    /// The default coach, from the files [`fetch`] put in `dir`.
+    /// From the files [`fetch`] put in `dir`.
     pub fn load(dir: &Path) -> Result<Voice> {
-        Voice::load_coach(dir, Coach::default())
-    }
-
-    pub fn load_coach(dir: &Path, coach: Coach) -> Result<Voice> {
         if !installed(dir) {
             bail!("the coach's voice isn't downloaded yet");
         }
@@ -122,9 +93,8 @@ impl Voice {
         let config: TTSConfig = serde_json::from_slice(&config).context("reading the voice's settings")?;
         let weights = ptts::loader::load_weights::<Q80F32>(&dir.join(files::WEIGHTS), &CPU)?;
         let model = TTSModel::load(&weights, Box::new(NoTokenizer), &config, &HashMap::new())?;
-        let file = dir.join(format!("{}.safetensors", coach.name()));
-        let prompt =
-            ptts::loader::load_voice_emb(&file, config.embeddings_ext.as_deref(), model.speaker_proj(), &CPU)?;
+        let ending = config.embeddings_ext.as_deref();
+        let prompt = ptts::loader::load_voice_emb(&dir.join(files::COACH), ending, model.speaker_proj(), &CPU)?;
         let tokenizer = tokenizers::Tokenizer::from_file(dir.join(files::TOKENIZER))
             .map_err(|e| anyhow::anyhow!("reading the voice's vocabulary: {e}"))?;
         let reader = Reader::load(&weights, &config)?;
