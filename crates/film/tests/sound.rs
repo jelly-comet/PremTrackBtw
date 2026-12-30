@@ -80,6 +80,19 @@ fn the_music_drops_with_the_decisive_kill() {
     assert!(level(&stems.music, decisive[0]) > 3.0 * level(&stems.music, decisive[0] - 0.03));
 }
 
+/// The edit often starts a line right after the decisive kill.
+#[test]
+fn the_drop_is_felt_even_under_a_line() {
+    let (mut plan, takes) = (made_up::plan(), made_up::takes());
+    let drop = Story::of(&plan, &takes, &[]).sections[1].turn.unwrap();
+    plan.lines.truncate(1);
+    (plan.lines[0].start, plan.lines[0].end) = (drop + 0.1, drop + 3.0);
+    let stems = sound::stems(&plan, &takes, &made_up::cameras(&plan, &takes), &speeches());
+    let loud = master::momentary(&stems.music);
+    let at = |second: f32| loud[(second * 10.0) as usize];
+    assert!(at(drop + 0.1) > at(drop + 1.6) + 3.0, "{} then {}", at(drop + 0.1), at(drop + 1.6));
+}
+
 #[test]
 fn a_film_with_nothing_in_it_is_still_a_sound() {
     let mut plan = made_up::plan();

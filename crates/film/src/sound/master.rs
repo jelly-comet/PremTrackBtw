@@ -145,10 +145,20 @@ pub fn still_to_clear(voice: &[f32], others: &Stereo, clear: impl Fn(usize) -> f
     spread(&soft, samples(0.1), voice.len())
 }
 
-/// Turns a sound down by so many dB at every sample.
-pub fn turn_down(sound: &mut Stereo, db: &[f32]) {
+/// Turns a sound down by so many dB at every sample, but by no more than is
+/// `left`, and takes that away from it.
+pub fn turn_down(sound: &mut Stereo, db: &[f32], left: &mut [f32]) {
+    let gains: Vec<f32> = db
+        .iter()
+        .zip(left)
+        .map(|(db, left)| {
+            let down = db.min(*left);
+            *left -= down;
+            from_db(-down)
+        })
+        .collect();
     for channel in sound.channels() {
-        channel.iter_mut().zip(db).for_each(|(s, db)| *s *= from_db(-db));
+        channel.iter_mut().zip(&gains).for_each(|(s, k)| *s *= k);
     }
 }
 
