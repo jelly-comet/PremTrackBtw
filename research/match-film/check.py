@@ -1099,6 +1099,9 @@ def one(job):
         if spoil:
             import spoil as spoiler
 
+            for kind, spoiled in spoiler.moved(film) if off else ():
+                far, wrong = checker.positions(spoiled)
+                caught[kind, bool(wrong) or max(far)[0] > 1] += 1
             for kind, spoiled in spoiler.spoiled(film, checker.f):
                 if kind.startswith("no claims") and not any(f[1] == "fact" and f[0] == spoiler.where(film, spoiled) for f in findings):
                     continue  # An opinion needs none.

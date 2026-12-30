@@ -226,6 +226,25 @@ def spoiled(film, facts):
         yield from stories(film, i, rng, facts)
 
 
+def moved(film):
+    """`(kind, film)` for a few ways to show players where they weren't."""
+    rng = random.Random(len(film["frames"]))
+    busy = [i for i, shot in enumerate(film["frames"]) if len(shot["players"]) > 1]
+    for i in rng.sample(busy, min(20, len(busy))):
+        for kind in ("position: two units off", "position: two players swapped", "position: one left out", "position: a second too late"):
+            shot = copy.deepcopy(film["frames"][i])
+            players = shot["players"]
+            if kind.endswith("off"):
+                players[0]["at"][0] += 2
+            elif kind.endswith("swapped"):
+                players[0]["player"], players[1]["player"] = players[1]["player"], players[0]["player"]
+            elif kind.endswith("out"):
+                players.pop()
+            else:
+                shot["tick"] += 64
+            yield kind, {**film, "frames": [shot]}
+
+
 def where(before, after):
     """The first line that differs."""
     return next(i for i, (a, b) in enumerate(zip(before["lines"], after["lines"])) if a != b)
