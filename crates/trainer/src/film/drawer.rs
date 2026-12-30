@@ -135,7 +135,9 @@ impl OnCard {
         let wrong = Arc::new(Mutex::new(None));
         let note = |wrong: &Arc<Mutex<Option<String>>>| {
             let wrong = wrong.clone();
-            move |why: String| drop(wrong.lock().expect("no one panics here").get_or_insert(why))
+            move |why: String| {
+                wrong.lock().expect("no one panics here").get_or_insert(why);
+            }
         };
         let (error, lost) = (note(&wrong), note(&wrong));
         device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| error(e.to_string())));

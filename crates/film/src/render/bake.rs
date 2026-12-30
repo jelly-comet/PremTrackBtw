@@ -12,7 +12,7 @@ use crate::world::{V3, World, add, cross, dot, length, scale, sub, unit};
 
 /// Grow this when the light would come out differently, so that kept files
 /// are made anew.
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 /// The size of a dot of baked light, in game units.
 const DOT: f32 = 8.0;
 /// The sun's shadow picture is this many dots wide and high.
@@ -697,7 +697,7 @@ impl Layout {
             };
             let colour = paler(chart.coat.colour);
             let shine = [0, 1, 2].map(|i| colour[i] * (palette.sun[i] * sun / std::f32::consts::PI + other[i]));
-            (shine, (stop.distance / 220.0).min(1.0), false)
+            (shine, (stop.distance / 170.0).min(1.0), false)
         };
         let mut out = vec![[0.0f32; 3]; self.dots];
         let results: Vec<(Vec<bool>, Vec<V3>)> = self
@@ -728,7 +728,7 @@ impl Layout {
                         return None;
                     }
                     let good = 1.0 / (rays - backs) as f32;
-                    Some((i, [0, 1, 2].map(|k| sum[k] * good + palette.indoors[k] * (open * good).powf(1.3))))
+                    Some((i, [0, 1, 2].map(|k| sum[k] * good + palette.indoors[k] * (open * good).powf(0.8))))
                 };
                 // A floor goes on below walls, and what is under it is not for
                 // it to see. Only a surface whose whole front is inside a wall
