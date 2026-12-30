@@ -60,7 +60,7 @@ pub fn plan(hero: u64, map: &str, takes: &[Take], stretches: &[Stretch], mut lin
     loop {
         let mut shortest = None;
         for roomy in [1.0, 0.75, 0.5, 0.25, 0.0] {
-            let pace = Pace { breath: 0.18 + 0.3 * roomy, lead: 0.4 + 0.7 * roomy, tail: 0.4 + 0.5 * roomy };
+            let pace = Pace { breath: 0.18 + 0.3 * roomy, lead: 0.4 + 0.4 * roomy, tail: 0.4 + 0.4 * roomy };
             let plan = fit(hero, map, takes, stretches, &lines, pace);
             if plan.seconds <= LONGEST - 0.5 {
                 return plan;
@@ -169,10 +169,14 @@ impl Cutter<'_> {
                 _ => pass.push(Said { at: about, fight, lines: vec![line] }),
             }
         }
+        let (roomy, count) = (self.pace, passes.len());
         for (i, pass) in passes.into_iter().enumerate() {
-            let opening = if i == 0 { std::mem::take(&mut opening) } else { vec![] };
-            self.pass(stretch, from..to, opening, pass);
+            // Going back over the same ticks is one thought: no pause for it.
+            self.pace.lead = if i == 0 { roomy.lead } else { 0.2 };
+            self.pace.tail = if i + 1 == count { roomy.tail } else { 0.1 };
+            self.pass(stretch, from..to, std::mem::take(&mut opening), pass);
         }
+        self.pace = roomy;
     }
 
     /// One way through a stretch, from early to late.
@@ -201,9 +205,10 @@ impl Cutter<'_> {
             let next = after.map_or(self.pace.tail, |n| room(take, self.hero, n));
             marks.push((s.at, own + speech(&s.lines) + next));
         }
-        // The end: the last key and what follows it, or as long as there are words.
+        // The end: a key that comes while the last words are said, or as long as
+        // there are words.
         let needs = marks.last().expect("not empty").1;
-        let keys = stretch.keys.iter().filter(|k| **k > last && **k <= ticks.end).max();
+        let keys = stretch.keys.iter().filter(|k| **k > last && **k <= (last + game(needs)).min(ticks.end)).max();
         let end = keys.map_or(last, |k| k + game(0.5)).max(last + game(needs.min(1.6))).min(ends(take).end);
         marks.push((end.max(last + STEP) - (end - first).rem_euclid(STEP), 0.0));
 
@@ -234,7 +239,7 @@ impl Cutter<'_> {
         }
         self.scene(stretch.part, stretch.take, run_from, &run);
 
-        self.speak(opening, f64::from(opened) + self.pace.lead * 0.5);
+        self.speak(opening, f64::from(opened) + self.pace.lead * 0.35);
         for s in said {
             let at = starts.iter().find(|p| p.0 == s.at).map_or(f64::from(opened), |p| p.1);
             self.speak(s.lines, at + if s.fight { AFTER_KILL } else { 0.0 });
