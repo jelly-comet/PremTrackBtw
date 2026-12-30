@@ -6,6 +6,7 @@
 //! same file twice (even renamed) is a no-op.
 
 mod gear;
+mod training;
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -18,6 +19,7 @@ use cs2_analysis::{MatchReport, PlayerReport};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub use gear::{Gear, GearKind, GearSettings, MatchGear};
+pub use training::Training;
 
 const MIGRATIONS: &[&str] = &[r#"
     CREATE TABLE matches (
@@ -186,6 +188,15 @@ const MIGRATIONS: &[&str] = &[r#"
     -- a smoke could have prevented (JSON). NULL when analyzed before they
     -- were kept (version 23).
     ALTER TABLE matches ADD COLUMN throws TEXT;
+"#, r#"
+    -- The finished runs of the trainer's drills: how each went (JSON).
+    CREATE TABLE trainings (
+        id      INTEGER PRIMARY KEY,
+        steamid INTEGER NOT NULL,
+        at      INTEGER NOT NULL,
+        outcome TEXT    NOT NULL
+    );
+    CREATE INDEX trainings_steamid ON trainings(steamid, at);
 "#];
 
 pub struct Store {

@@ -19,6 +19,7 @@ mod sensitivity;
 mod skills;
 mod smokes;
 mod swing;
+mod trainer;
 mod weapons;
 
 use cs2_analysis::trends::Metric;
@@ -61,6 +62,7 @@ pub fn open(tab: &'static Tab, state: &Entity<State>, window: &mut Window, cx: &
         "sensitivity" => cx.new(|cx| sensitivity::Sensitivity::new(state, cx)).into(),
         "gear" => cx.new(|cx| gear::GearPage::new(state, cx)).into(),
         "compare" => cx.new(|cx| compare::Compare::new(state, cx)).into(),
+        "trainer" => cx.new(|cx| trainer::TrainerPage::new(state, window, cx)).into(),
         "profile" => cx.new(|cx| profile::ProfilePage::new(state, window, cx)).into(),
         _ => unreachable!("every tab has a page"),
     }

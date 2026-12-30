@@ -304,23 +304,29 @@ impl Number {
 /// higher up by more than luck, the one with the widest gap, measured by how
 /// far players of one rating differ in it.
 pub fn habit(stats: &HandStats, rating: Option<i32>) -> Option<(&'static Number, Standing)> {
-    widest(stats, rating, Verdict::Worse)
+    habits(stats, rating).into_iter().next()
+}
+
+/// Every number that is worse than players higher up by more than luck, the widest gap first.
+pub fn habits(stats: &HandStats, rating: Option<i32>) -> Vec<(&'static Number, Standing)> {
+    behind(stats, rating, Verdict::Worse)
 }
 
 /// Without a [`habit`]: the number furthest behind players higher up, though
 /// the gap can be luck. `None` if they are behind in nothing.
 pub fn nearest(stats: &HandStats, rating: Option<i32>) -> Option<(&'static Number, Standing)> {
-    widest(stats, rating, Verdict::WithinLuck)
+    behind(stats, rating, Verdict::WithinLuck).into_iter().next()
 }
 
-fn widest(stats: &HandStats, rating: Option<i32>, which: Verdict) -> Option<(&'static Number, Standing)> {
+fn behind(stats: &HandStats, rating: Option<i32>, which: Verdict) -> Vec<(&'static Number, Standing)> {
     let gap = |n: &Number, s: &Standing| {
         let behind = s.value - s.higher.unwrap_or(s.value);
         (if n.lower_is_better { behind } else { -behind }) / n.between
     };
     let standings = NUMBERS.iter().filter_map(|n| Some((n, n.standing(stats, rating)?)));
-    let behind = standings.filter(|(n, s)| s.verdict == which && gap(n, s) > 0.0);
-    behind.max_by(|a, b| gap(a.0, &a.1).total_cmp(&gap(b.0, &b.1)))
+    let mut behind: Vec<_> = standings.filter(|(n, s)| s.verdict == which && gap(n, s) > 0.0).collect();
+    behind.sort_by(|a, b| gap(b.0, &b.1).total_cmp(&gap(a.0, &a.1)));
+    behind
 }
 
 #[cfg(test)]

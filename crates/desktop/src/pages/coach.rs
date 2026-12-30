@@ -10,6 +10,7 @@ use cs2_cli::ask::{Exchange, Reply, Stage};
 use cs2_cli::coach::{self, Priority, Report as Answer};
 use cs2_cli::goals::{self, Measure, Progress, Verdict};
 use cs2_cli::habits;
+use cs2_view::advice::drill_for_metric;
 use cs2_view::data;
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -17,6 +18,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, IconName};
 
 use crate::ai::{self, MatchNames, Panel, Text};
+use super::skills::train_button;
 use crate::assets::Lucide;
 use crate::prelude::*;
 use crate::state::{Failed, Load, State, background, follow, follow_last, load, toast};
@@ -187,7 +189,12 @@ fn show_report(page: &WeakEntity<Report>, state: &Entity<State>, me: u64, report
     content = content.child(ui::section_title("Work on"));
     for (i, p) in report.priorities.iter().enumerate() {
         let track = page.upgrade().and_then(|entity| entity.read(cx).track_button(i, p, page));
-        let mut rows = vec![ai::focus(&p.title, &p.evidence, &p.advice, div().children(track), cx)];
+        let drill = match Measure::parse(&p.measure) {
+            Some(Measure::Metric(metric)) => drill_for_metric(metric.key).map(|drill| (metric.key, drill)),
+            _ => None,
+        };
+        let train = drill.map(|(key, drill)| train_button(key, drill, state));
+        let mut rows = vec![ai::focus(&p.title, &p.evidence, &p.advice, h_flex().gap_2().children(train).children(track), cx)];
         rows.extend(p.examples.iter().enumerate().map(|(row, example)| ai::moment(state, row, me, &names, example, cx)));
         content = content.child(ui::boxed(rows, cx).id(("priority", i)));
     }

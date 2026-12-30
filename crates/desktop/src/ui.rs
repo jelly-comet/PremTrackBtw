@@ -416,6 +416,17 @@ pub fn more(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button 
     Button::new(id).ghost().small().label(label)
 }
 
+/// The button under a list that goes on: "Show 8 more", in steps of `step`, as
+/// long as some are `left`.
+pub fn show_more<V: 'static>(id: &'static str, left: usize, step: usize, more_shown: fn(&mut V), cx: &mut Context<V>) -> Option<Div> {
+    (left > 0).then(|| {
+        h_flex().child(more(id, format!("Show {} more", left.min(step))).on_click(cx.listener(move |view, _, _, cx| {
+            more_shown(view);
+            cx.notify();
+        })))
+    })
+}
+
 pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text = text.into();
     move |window, cx| Tooltip::new(text.clone()).build(window, cx)

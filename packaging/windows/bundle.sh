@@ -12,6 +12,7 @@ mkdir -p "$out/bin" "$out/share/licenses/prem-track-btw"
 
 strip -o "$out/bin/prem-track-btw.exe" "$bin_dir/prem-track-btw.exe"
 strip -o "$out/bin/prem-track-gui.exe" "$bin_dir/prem-track-gui.exe"
+strip -o "$out/bin/prem-track-trainer.exe" "$bin_dir/prem-track-trainer.exe"
 
 # Every DLL of MSYS2's the programs load, and those these load: the C++ runtime,
 # OpenMP and the Vulkan loader, for the AI features. The others are Windows' own.

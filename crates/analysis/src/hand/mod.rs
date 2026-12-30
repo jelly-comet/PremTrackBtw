@@ -69,6 +69,10 @@ pub struct Hand {
     pub mouse: Option<bool>,
     /// The in-game sensitivity their turns show; the one used most, if they changed it.
     pub sensitivity: Option<f64>,
+    /// Their `m_yaw`: the degrees a count turns the view sideways at sensitivity
+    /// 1. `None` where the sensitivity is, and in matches saved before this was kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub m_yaw: Option<f64>,
     /// Their first rifle shots after running.
     pub shots: Vec<keys::Event>,
     pub flicks: Vec<flicks::Flick>,
@@ -84,6 +88,11 @@ impl Hand {
     /// The in-game sensitivity, where the mouse turned the view.
     pub fn sensitivity(&self) -> Option<f64> {
         self.sensitivity.filter(|_| self.by_mouse())
+    }
+
+    /// [`Hand::m_yaw`], where the mouse turned the view.
+    pub fn m_yaw(&self) -> Option<f64> {
+        self.m_yaw.filter(|_| self.by_mouse())
     }
 
     /// Its flicks, where they were the mouse's.
@@ -103,7 +112,7 @@ impl Hand {
 }
 
 /// An angle from -180 to 180 degrees.
-fn wrap(degrees: f64) -> f64 {
+pub fn wrap(degrees: f64) -> f64 {
     (degrees + 180.0).rem_euclid(360.0) - 180.0
 }
 
@@ -159,7 +168,7 @@ fn join(stays: Vec<Hand>) -> HashMap<u64, Hand> {
         // Of someone who changed slots, the longest stay says it.
         let longest = longest.entry(stay.steamid).or_default();
         if stay.commands >= *longest {
-            (hand.mouse, hand.sensitivity, *longest) = (stay.mouse, stay.sensitivity, stay.commands);
+            (hand.mouse, hand.sensitivity, hand.m_yaw, *longest) = (stay.mouse, stay.sensitivity, stay.m_yaw, stay.commands);
         }
         hand.commands += stay.commands;
         hand.unread |= stay.unread;
@@ -185,6 +194,7 @@ fn stay(player: &Player, positions: &Positions) -> Hand {
             turn::Verdict::TooLittle => None,
         },
         sensitivity: turn.sensitivity,
+        m_yaw: turn.m_yaw(),
         shots: keys::read(player, motion),
         flicks: flicks::flicks(player, &positions.frames),
         sprays: sprays::read(player, &positions.frames),

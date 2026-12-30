@@ -267,7 +267,7 @@ fn parse_number(text: &str) -> Option<f64> {
 
 /// An input for a number, typed with a point or a comma. Left to itself, the
 /// kit drops a comma, which makes 085 of 0,85.
-fn number_input(field: &Field, value: f64, window: &mut Window, cx: &mut Context<InputState>) -> InputState {
+pub(super) fn number_input(field: &Field, value: f64, window: &mut Window, cx: &mut Context<InputState>) -> InputState {
     InputState::new(window, cx)
         .min(field.min)
         .max(field.max)
@@ -279,7 +279,7 @@ fn number_input(field: &Field, value: f64, window: &mut Window, cx: &mut Context
 
 /// Turn a decimal comma into a point as it is typed: stepping the number up
 /// and down reads only that.
-fn point_for_comma(input: &mut InputState, window: &mut Window, cx: &mut Context<InputState>) {
+pub(super) fn point_for_comma(input: &mut InputState, window: &mut Window, cx: &mut Context<InputState>) {
     let typed = input.value();
     if typed.contains(',') {
         let at = input.cursor_position();
@@ -290,8 +290,8 @@ fn point_for_comma(input: &mut InputState, window: &mut Window, cx: &mut Context
 
 /// A number to type or step, between `min` and `max`, with at most `digits` decimals.
 #[derive(Clone, Copy)]
-struct Field {
-    title: &'static str,
+pub(super) struct Field {
+    pub(super) title: &'static str,
     about: &'static str,
     min: f64,
     max: f64,
@@ -301,13 +301,13 @@ struct Field {
 
 impl Field {
     /// The number typed, within what is allowed.
-    fn read(&self, text: &str) -> Option<f64> {
+    pub(super) fn read(&self, text: &str) -> Option<f64> {
         let scale = 10f64.powi(self.digits);
         parse_number(text).map(|v| (v.clamp(self.min, self.max) * scale).round() / scale)
     }
 }
 
-const fn field(title: &'static str, about: &'static str, (min, max, step): (f64, f64, f64), digits: i32) -> Field {
+pub(super) const fn field(title: &'static str, about: &'static str, (min, max, step): (f64, f64, f64), digits: i32) -> Field {
     Field { title, about, min, max, step, digits }
 }
 

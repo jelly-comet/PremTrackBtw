@@ -103,7 +103,7 @@ pub fn grade_step(m: &Metric, v: f64) -> Option<usize> {
 
 /// An in-game sensitivity, up to three decimals as players write it: 0.5, 1.25.
 pub fn sensitivity(v: f64) -> String {
-    format!("{v:.3}").trim_end_matches('0').trim_end_matches('.').to_string()
+    cs2_drills::trimmed(v, 3)
 }
 
 /// The game's colour tiers: one per 5000 rating, the last from 30000 up.

@@ -47,7 +47,8 @@ analysis on top.
 
 ## A look at the app
 
-The matches in these screenshots are real; the player names are made up.
+The matches in these screenshots are real; the player names are made up. Those
+of the Trainer show example matches and runs.
 
 ### Every match, with both scoreboards
 
@@ -97,6 +98,24 @@ The **Hand** page puts your stops, flicks and sprays next to those of players
 number to see what it means, as a short animation, and the moments behind it.
 
 ![The Hand page with the habit to train first and an explained number](docs/screenshots/hand.webp)
+
+### Train what it finds
+
+The **Trainer** has eight short aim drills, from spray control to
+counter-strafing, and recommends those for what your matches show. They run with
+the sensitivity and crosshair of your newest match, CS2's field of view and, if
+you like, your stretched 4:3.
+
+![The Trainer page with recommended drills and two playlists](docs/screenshots/trainer.webp)
+
+| | |
+|---|---|
+| **Spray control**: follow the red dots, then see where your bullets went<br>![Spray control after a spray, with the bullets in the circle](docs/screenshots/trainer-spray.webp) | **Counter-strafing**: run out, stop, shoot; the bar is your speed<br>![Counter-strafing with a player beside the wall and the speed bar](docs/screenshots/trainer-strafe.webp) |
+| **Holding an angle**: wait at the edge for whoever swings out<br>![Holding an angle as a player comes out from behind the wall](docs/screenshots/trainer-angle.webp) | **Many heads**: clear six heads in any order<br>![Many heads with six heads to shoot](docs/screenshots/trainer-heads.webp) |
+
+Charts show how each drill goes from run to run.
+
+![Progress charts of the counter-strafing drill](docs/screenshots/trainer-progress.webp)
 
 ### Compare your spray with the recoil pattern
 
@@ -275,6 +294,43 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   without grenades or saving while your team bought.
 - **Compare:** your recent matches next to the other players in your
   matches, with a dot for each on every row.
+- **Trainer**, under Coaching: eight drills in a window of their own, with the
+  sensitivity (and `m_yaw`) and the crosshair of your newest matches. **Spray
+  control** is ten sprays of a whole magazine with the AK-47, M4A4, M4A1-S,
+  Galil AR or FAMAS; red dots show the way to pull, with a ring that moves along
+  them at the gun's speed, and after each spray you see where your bullets went
+  and which one was furthest off. The view climbs with the recoil, as in the
+  game. **Small fixes** is a minute of heads 1° to 4° from each other, three
+  hits each. **Head-height flicks** is a minute of players at different
+  distances, as far apart as your own flicks were, those that went wrong more
+  often. **Counter-strafing** is a minute of running out from behind a wall with
+  A or D (or the arrow keys) by the game's own friction and acceleration,
+  stopping with the opposite key and shooting a head; a bar shows when you are
+  slow enough to shoot straight, and each shot says how early or late it and the
+  opposite key were. In the other four, all a minute long, you hold a wall's
+  edge for whoever swings out (**Holding an angle**, with your time from their
+  head showing to the hit), shoot a player who runs left and right (**Strafing
+  heads**), clear six heads in any order (**Many heads**), or keep the crosshair
+  on a running head (**Tracking**). Two playlists play drills one after the
+  other: a **warm-up** of 5 minutes and a **training** of about 15, with more of
+  the drills recommended for you. Finished runs are saved with the numbers of
+  the Hand page, counted the same way (so for sprays, the first ten bullets),
+  and the share of bullets in the circle. **Your progress** charts each number
+  of a drill from run to run, with the average of five runs, your best, and from
+  ten runs on how you did in your first five; for sprays, each gun by itself.
+  **Recommended for you** lists the drills for what your matches show: Hand
+  numbers clearly behind better players, then aim skills in which you beat fewer
+  than 40% of the players in your matches. The **sensitivity finder** plays 15
+  rounds of 20 seconds at five sensitivities from 0.62 to 1.62 times yours,
+  without saying which is which, and compares the time per head. It names a
+  better one only if luck alone would hardly make the difference; runs add up
+  until then. A soft tick sounds for each hit, a chime for the last one at a
+  head. Ctrl shoots like the left button. Escape pauses and closes it, F11
+  leaves full screen.
+  Under **Settings**: your newest match's sensitivity or a custom one, how loud
+  hits sound, and the resolution (CS2's own by default, read from its settings
+  on this computer), stretched or with black bars, smooth edges and V-Sync. The
+  field of view is always CS2's: 90° across at 4:3, 106° at 16:9.
 - **Report, Ask, Profile**, under Coaching: the coach's report with your
   goals (**Track** makes a priority one), questions about your matches, and
   your profile, which full reviews read. Rounds the coach names open in the
@@ -332,16 +388,17 @@ files with this build's llama.cpp, adds model files from anywhere, and picks
 the default model and the context size. It also shows the models folder and
 moves it elsewhere. A download carries on when the preferences are closed.
 
-To build both programs yourself:
+To build the programs yourself:
 
 ```bash
 cargo install --path crates/cli       # the `prem-track-btw` command
 cargo install --path crates/desktop   # the app, `prem-track-gui`
+cargo install --path crates/trainer   # the trainer the app opens, `prem-track-trainer`
 ```
 
-On Linux, `packaging/install-from-source.sh` does both and adds a launcher. Run it
+On Linux, `packaging/install-from-source.sh` does all three and adds a launcher. Run it
 again to update; `--uninstall` removes them. The build needs the development
-packages of libxcb, libxkbcommon, fontconfig and Vulkan;
+packages of libxcb, libxkbcommon, fontconfig, Wayland and Vulkan;
 [the release workflow](.github/workflows/release.yml) lists them for Debian and for Windows.
 
 ## Fetching your demos
@@ -821,8 +878,10 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 | `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download and unpacking |
 | `crates/cli` | `prem-track-btw` binary: analyze, fetch, import, history, trends, compare, maps; its modules double as a library for the app |
 | `crates/coach` | what the AI coach reads and writes: prompts, reviews and running the model |
+| `crates/drills` | the trainer's drills without an engine: what to aim at, how the view turns, how a run went |
 | `crates/view` | what the app shows, without its toolkit: reading the database, settings, wording and grades |
 | `crates/desktop` | `prem-track-gui`: the desktop app, made with GPUI (pages in `src/pages`, charts in `src/chart.rs`) |
+| `crates/trainer` | `prem-track-trainer`: the window the drills run in, made with [Bevy](https://bevy.org), which the app opens |
 
 Examples in `crates/analysis/examples` help when adding or checking a metric:
 `probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`

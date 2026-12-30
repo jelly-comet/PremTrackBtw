@@ -13,7 +13,7 @@ if command -v cygpath >/dev/null; then sources="$(cygpath -u "${CARGO_HOME:-$USE
 sources="$sources/registry/src"
 
 files=() names=() # the licence texts found, and whose each is
-crates="$(cargo tree --locked -p prem-track-btw -p prem-track-gui -e normal --target "$target" --prefix none \
+crates="$(cargo tree --locked -p prem-track-btw -p prem-track-gui -p prem-track-trainer -e normal --target "$target" --prefix none \
   -f '{p}|{l}' | tr -d '\r' | sed -E 's/ \((proc-macro|\*)\)//g' | grep -v ' (' | sort -u)"
 
 echo "PremTrackBtw contains these Rust crates:"
@@ -40,7 +40,7 @@ for file in "$sources"/*/llama-cpp-sys-2-*/llama.cpp/LICENSE; do
   if [ -f "$file" ]; then files+=("$file") names+=("llama.cpp"); fi
 done
 
-# The font for Linux systems that have none.
+# The font of the trainer, and of the app on Linux systems that have none.
 files+=(crates/desktop/assets/fonts/OFL.txt) names+=("Noto Sans")
 
 declare -A users texts # by a text's checksum: whose it is, and a file with it
