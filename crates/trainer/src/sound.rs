@@ -32,7 +32,7 @@ impl Tone {
         match self {
             Tone::Tick => rise(0.002) * 0.35 * ring(1150.0, 0.012),
             // A fifth, the higher note shorter and only just there.
-            Tone::Chime => rise(0.006) * (0.2 * ring(880.0, 0.06) + 0.06 * ring(1320.0, 0.035)),
+            Tone::Chime => rise(0.01) * (0.11 * ring(880.0, 0.06) + 0.02 * ring(1320.0, 0.035)),
         }
     }
 
