@@ -9,6 +9,7 @@
 
 use std::ops::Range;
 
+use crate::pick::{Best, Moments};
 use crate::plan::{Line, Part, Plan, Scene};
 use crate::take::Take;
 
@@ -22,6 +23,19 @@ pub struct Stretch {
     pub to: i32,
     /// The decisive ticks in it: kills, a death, a plant.
     pub keys: Vec<i32>,
+}
+
+/// The parts of the chosen rounds the film shows. Without a mistake the next
+/// best round takes its place.
+pub fn stretches(moments: &Moments) -> Vec<Stretch> {
+    let shine = |part, best: &Best| Stretch { part, take: best.take, from: best.from, to: best.to, keys: best.beats.iter().map(|b| b.tick).collect() };
+    let mut out = vec![shine(Part::Best, &moments.best)];
+    match (&moments.mistake, &moments.encore) {
+        (Some(m), _) => out.push(Stretch { part: Part::Mistake, take: m.take, from: m.from, to: m.to, keys: vec![m.death] }),
+        (None, Some(encore)) => out.push(shine(Part::Mistake, encore)),
+        (None, None) => {}
+    }
+    out
 }
 
 pub const SHORTEST: f32 = 45.0;
