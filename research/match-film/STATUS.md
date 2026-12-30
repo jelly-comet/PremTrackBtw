@@ -31,6 +31,7 @@ The whole chain runs: a first film (55 s, Mirage, the public FACEIT match) was m
 
 ## When it goes on
 1. **Decide who draws.** See what the aim trainer's engine can do: read awpy's map meshes, draw to a picture off screen, run on Windows and Linux without a gaming card. If it can, it takes the place of `render/`; the figures, colours and light there can move over. Everything else only needs `Renderer::draw`'s job done: a `Moment`, a `plan::Camera`, a `plan::Picture`. The renderer here can stay as the fallback, and it needs no graphics card.
+   **Shape of the picture:** the owner suggested 16:9 on 30 December 2026, because this is a desktop app. Plan: 16:9 (1920x1080) by default, 9:16 as a choice for TikTok. `plan::WIDTH` and `HEIGHT` are fixed at 1080x1920 now, and `camera.rs` (framing, what TikTok's buttons cover) and `overlay.rs` (where text goes) are laid out for that: make the shape a setting of the film, and film each shape anew instead of cropping.
 2. Put the voice into `make.rs`.
 3. Finish the checker, run it over every player of the development demos, fix what it finds.
 4. Second pass of the camera on Dust2, Inferno and Nuke; then speed.
