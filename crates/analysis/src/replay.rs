@@ -354,6 +354,15 @@ fn side(name: Option<&str>) -> Option<Side> {
     }
 }
 
+/// Sides are only played for before the first round that counts.
+fn only_early_knife_rounds(rounds: &mut [Round]) {
+    let mut played = false;
+    for round in rounds {
+        round.is_knife_round &= !played;
+        played |= !round.is_knife_round;
+    }
+}
+
 /// Round `number`, from 1, not counting a knife round.
 fn numbered(rounds: &[Round], number: i32) -> Option<&Round> {
     rounds.iter().filter(|r| !r.is_knife_round).nth(usize::try_from(number).ok()?.checked_sub(1)?)
@@ -453,6 +462,17 @@ pub struct Demo {
 
 impl Demo {
     pub fn open(path: &Path) -> Result<Demo> {
+        Demo::read(path, |_| ())
+    }
+
+    /// [`Demo::open`] with the rounds numbered as the scoreboard has them.
+    /// awpy takes any round in which only knives killed for a knife round, late
+    /// ones too. The reports count like that, so `open` does as well.
+    pub fn open_as_scored(path: &Path) -> Result<Demo> {
+        Demo::read(path, only_early_knife_rounds)
+    }
+
+    fn read(path: &Path, correct: fn(&mut [Round])) -> Result<Demo> {
         let parser = Parser::from_file(path).with_context(|| format!("opening demo {}", path.display()))?;
         parser.verify().context("not a CS2 demo")?;
         let map = parser.file_header().context("reading demo header")?.map_name.unwrap_or_default();
@@ -477,6 +497,8 @@ impl Demo {
                 positions.join().map_err(|_| join("positions"))?.context("reading positions")?,
             ))
         })?;
+        let mut rounds = rounds;
+        correct(&mut rounds);
         let windows: Vec<(i32, i32)> = (1..).map_while(|round| window(&rounds, round, tickrate)).collect();
         let positions = Positions::join(positions, &windows);
         Ok(Demo { parser, map, tickrate, rounds, timers: Timers::of(&convars), events, thrown, positions })
@@ -752,5 +774,13 @@ mod tests {
         assert_eq!(window(&rounds, 2, 64.0).map(|w| w.0), Some(9000));
         assert_eq!(window(&rounds, 3, 64.0), None);
         assert_eq!(window(&rounds, 0, 64.0), None);
+    }
+
+    #[test]
+    fn a_late_round_of_knife_kills_counts_for_the_score() {
+        let round = |knife: bool| Round { is_knife_round: knife, ..Default::default() };
+        let mut rounds = [round(true), round(false), round(true)];
+        only_early_knife_rounds(&mut rounds);
+        assert_eq!(rounds.map(|r| r.is_knife_round), [true, false, false]);
     }
 }

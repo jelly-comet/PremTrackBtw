@@ -19,10 +19,13 @@ use crate::take::{Pose, Take};
 use crate::words;
 use crate::world::{length, sub};
 
-/// What the whole film says at most, in words: a minute with air in it.
+/// What the whole film says at most, in words: a minute with air in it. More
+/// is written than fits, and what can best be spared is left out.
 pub const MOST_WORDS: usize = 145;
 /// Beats closer together than this are told in one breath.
 const ONE_BREATH_SECONDS: f32 = 3.5;
+/// A kill that moved the chance by less than this isn't told with numbers.
+const WORTH_SAYING: f64 = 0.095;
 /// So many groups of beats are told; the ones that moved least are only shown.
 const MOST_GROUPS: usize = 3;
 
@@ -68,10 +71,13 @@ const ALL_FACTS: &[&str] = &[
     // One beat, or a few in one breath.
     "kill", "weapon", "victim_place", "metres", "headshot", "first_kill", "last_kill", "after", "gap", "avenged", "group", "group_span", "group_last", "group_two",
     "planted", "defused", "time_left", "hurt",
+    "rise_from", "rise_to", "blind_kill", "own_health",
     // The mistake.
     "stepped_out", "death", "killer_weapon", "killer_metres", "killer_place", "from_chance", "to_chance", "fell", "in_trouble", "untraded", "an",
     "same_enemy", "all_theirs", "damage", "health", "bomb_down", "no_bomb", "clock", "bomb_time", "ahead", "alone", "alone_metres", "two_angles", "enemies_n",
     "unused", "nades", "low", "mates", "running", "knife", "grenade_out", "bomb_out", "blind", "own_flash", "crosshair", "degrees",
+    // What speaks for them.
+    "trade_time", "got_one", "bomb_against", "hurry", "last_alive", "alone_numbers", "flashed", "bomb_lost",
 ];
 
 // The hook: the first thing heard, over the best moment.
@@ -98,6 +104,14 @@ const HOOK: &[Say] = &[
     Say("Two rounds. One made me smile. One didn't.", &["bad_part"]),
     Say("I came here to complain. You've made that difficult.", &["good_too"]),
     Say("Two rounds I liked. Don't get used to it.", &["good_too"]),
+    Say("Good news first. Then we need to talk.", &["bad_part"]),
+    Say("First the one you'll want to show people. Then the one you won't.", &["bad_part"]),
+    Say("Sit down. One of these is going to feel great.", &["bad_part"]),
+    Say("Compliment first. Enjoy it while it lasts.", &["bad_part"]),
+    Say("{kills} inside {span}. I watched it twice. For work.", &[]),
+    Say("{kills} inside {span}. Then I kept watching, unfortunately.", &["bad_part"]),
+    Say("{kills} in one round. Let's enjoy that before I ruin it.", &["bad_part"]),
+    Say("{chance} percent, my numbers said. You never read my numbers.", &["unlikely", "won"]),
 ];
 
 /// Over a best round that isn't much of one. Only opinions.
@@ -106,6 +120,9 @@ const SMALL_HOOK: &[Say] = &[
     Say("Not one for the trophy cabinet. There's still something in here for you.", &[]),
     Say("I won't pretend this was pretty. Stay anyway. It's fixable.", &[]),
     Say("Tough one to film. Easy one to learn from.", &[]),
+    Say("No fireworks today. Good. Fireworks teach you nothing.", &[]),
+    Say("Quiet game. Those are the ones worth watching back.", &[]),
+    Say("I had to dig for this one. It was worth the shovel.", &[]),
 ];
 
 const BEST_SETUP: &[Say] = &[
@@ -121,7 +138,23 @@ const BEST_SETUP: &[Say] = &[
     Say("Round {round}, {score}. Watch closely.", &[]),
 ];
 
+/// More about the start of the round.
+const ALSO_SETUP: &[Say] = &[
+    Say("You're on {own_health} health, too.", &[]),
+    Say("With {own_health} health. Nobody would blame you for hiding.", &[]),
+];
+
+/// How far a kill, or a few of them, moved the round.
+const RISE: &[Say] = &[
+    Say("That takes your side from {rise_from} percent to {rise_to}.", &[]),
+    Say("{rise_from} percent before that. {rise_to} after.", &[]),
+    Say("My numbers go from {rise_from} percent to {rise_to}. I had to look twice.", &[]),
+    Say("From {rise_from} percent to {rise_to}. That's what it was worth.", &[]),
+];
+
 const KILL: &[Say] = &[
+    Say("There's a flash still in your eyes, and you get one anyway. {after}.", &["kill", "blind_kill"]),
+    Say("Half blind, and you still find one {victim_place}.", &["blind_kill"]),
     Say("First kill of the round is yours, {victim_place}. {weapon}, {metres}.", &["first_kill"]),
     Say("You open the round: one down {victim_place}.", &["first_kill"]),
     Say("First blood, and it's yours. {after} now.", &["first_kill"]),
@@ -134,7 +167,7 @@ const KILL: &[Say] = &[
     Say("{gap} later, another one, {victim_place}.", &[]),
     Say("{gap} later, one more. {after} now.", &[]),
     Say("One with the {weapon}, {metres} out. {after}.", &[]),
-    Say("You take one down. {after}.", &[]),
+    Say("You take one down. {after}.", &["kill"]),
     Say("You take one down.", &["kill"]),
 ];
 
@@ -211,6 +244,23 @@ const SMALL_PRAISE: &[Say] = &[
     Say("Not a highlight reel. But I'd build on it.", &[]),
     Say("Small, but tidy. I'll take it.", &[]),
     Say("I've seen worse days start better.", &[]),
+    Say("Nobody claps for this. I do, quietly.", &[]),
+    Say("It's not much. It's honest work.", &[]),
+    Say("You won't frame it. I'd still keep it.", &[]),
+    Say("Boring, useful, good. I like boring.", &[]),
+    Say("That's a brick. Houses are made of those.", &[]),
+];
+
+/// After a round won alone. Only opinions.
+const CLUTCH_PRAISE: &[Say] = &[
+    Say("My coffee went cold watching that. Worth it.", &[]),
+    Say("That's the round your friends hear about. Repeatedly.", &[]),
+    Say("I'd stopped breathing. I'm told that's bad.", &[]),
+    Say("You make panic look like a plan.", &[]),
+    Say("I'd have saved. I'd have been wrong.", &[]),
+    Say("Calm hands. I'd bottle that and sell it.", &[]),
+    Say("Somebody on your team is already taking credit for this.", &[]),
+    Say("That's nerve. I can't coach nerve.", &[]),
 ];
 
 /// Only opinions.
@@ -225,6 +275,24 @@ const PRAISE: &[Say] = &[
     Say("I may have smiled. Don't tell anyone.", &[]),
     Say("I'd have taken half of that.", &[]),
     Say("Annoyingly good. Right.", &[]),
+    Say("I wrote one word in my notes. It's yes.", &[]),
+    Say("Do that every week and I'll run out of jokes.", &[]),
+    Say("That's how it looks when you trust yourself.", &[]),
+    Say("I'd charge people to see that.", &[]),
+    Say("Clean. Not much left for me to do here.", &[]),
+    Say("Remember how that felt. Then do it again.", &[]),
+    Say("Good round. I said it. It's on record.", &[]),
+    Say("I'd like to complain, but I'd have to make something up.", &[]),
+    Say("Print that one. Put it on the fridge.", &[]),
+    Say("That's worth an early night and no more queueing. You won't listen.", &[]),
+    Say("Somebody taught you well. Or nobody did. Either way.", &[]),
+    Say("I've paid money to watch worse.", &[]),
+    Say("That's a round with your name on it.", &[]),
+    Say("If it's always like that, I'm overpaid.", &[]),
+    Say("Nice. I'll deny I said so.", &[]),
+    Say("You can stop smiling now. No? Fair enough.", &[]),
+    Say("That gets a nod. I don't nod much.", &[]),
+    Say("I've got nothing. Honestly, nothing. Next.", &[]),
 ];
 
 const MISTAKE_SETUP: &[Say] = &[
@@ -240,6 +308,10 @@ const MISTAKE_SETUP: &[Say] = &[
     Say("Same player, round {round}, {score}. You're {place}.", &[]),
     Say("Now, round {round}. You knew this was coming.", &[]),
     Say("Which brings me to round {round}.", &[]),
+    Say("Right, the other one. Round {round}, {score}, and you're {place}.", &[]),
+    Say("Now for the bill. Round {round}. {numbers}, you're {place}.", &[]),
+    Say("Enough sunshine. Round {round}, {score}.", &[]),
+    Say("And then, round {round}. {numbers}. Put the popcorn down.", &[]),
 ];
 
 /// What they did, said over the moment before it goes wrong.
@@ -260,7 +332,7 @@ fn choice(reason: &Reason) -> &'static [Say] {
         Reason::Ahead => &[
             Say("Stop there. You're ahead, {ahead}. They need something to happen. You step out and offer it.", &["stepped_out"]),
             Say("{ahead}. You're up. No hurry at all. And you step out.", &["stepped_out"]),
-            Say("You're {ahead} up. I'd be bored on purpose here. You step out.", &["stepped_out"]),
+            Say("You're {ahead} up. I'd happily be bored here. You step out.", &["stepped_out"]),
         ],
         Reason::Alone { .. } => &[
             Say("Stop there. Your nearest teammate is {alone_metres} away. You step out on your own.", &["stepped_out"]),
@@ -314,6 +386,57 @@ fn choice(reason: &Reason) -> &'static [Say] {
     }
 }
 
+/// Why it matters. General advice, nothing about this match.
+fn why(reason: Option<&Reason>) -> &'static [Say] {
+    match reason {
+        Some(Reason::SameEnemy { .. }) => &[
+            Say("Whoever just hit you knows exactly where you'll be. Don't be there.", &[]),
+            Say("The second round of a fight goes to the one who's ready. That's rarely the one who's hurt.", &[]),
+        ],
+        Some(Reason::TimeWasTheirs) => &[
+            Say("When time works for you, every peek is a present.", &[]),
+            Say("The clock wins more rounds than any rifle. Let it work.", &[]),
+        ],
+        Some(Reason::Ahead) => &[
+            Say("With more players, a quiet round is a won round.", &[]),
+            Say("When you're up, an even trade is fine. A free kill isn't.", &[]),
+        ],
+        Some(Reason::Alone { .. }) => &[
+            Say("Die next to a friend and it's a trade. Die alone and it's a donation.", &[]),
+            Say("A teammate that far off can only watch. Watching doesn't help.", &[]),
+        ],
+        Some(Reason::TwoAngles { .. }) => &[
+            Say("You can win one duel. Two at once is a lottery.", &[]),
+            Say("You've only got one crosshair. Give it one job.", &[]),
+        ],
+        Some(Reason::Unused) => &[
+            Say("A grenade in your pocket has never helped anyone.", &[]),
+            Say("One flash turns a fair fight into an unfair one. I like unfair.", &[]),
+        ],
+        Some(Reason::Low { .. }) => &[
+            Say("On that little health, any hit ends it. So let somebody else find out who's there.", &[]),
+            Say("Low health is still a gun. It's just not a shield.", &[]),
+        ],
+        Some(Reason::Running { .. }) => &[
+            Say("A rifle on the run shoots wherever it likes. That's rarely where you're looking.", &[]),
+            Say("Half a second of standing still beats ten bullets of hoping.", &[]),
+        ],
+        Some(Reason::NoGun { .. }) => &[
+            Say("Drawing a gun takes about a second. You rarely get one.", &[]),
+            Say("You run faster without the gun. You also lose faster.", &[]),
+        ],
+        Some(Reason::Blind { .. }) => &[
+            Say("A flash passes in a moment. Being dead takes longer.", &[]),
+            Say("If you can't see them, assume they can see you.", &[]),
+        ],
+        Some(Reason::CrosshairOff { .. }) => &[
+            Say("Every degree you have to turn is time they spend shooting.", &[]),
+            Say("The best aim is the one that doesn't have to move.", &[]),
+        ],
+        None => &[Say("Some rounds just go wrong. That's allowed.", &[])],
+    }
+}
+
 /// A second thing to point at, in a few words.
 fn also(reason: &Reason) -> &'static [Say] {
     match reason {
@@ -332,7 +455,16 @@ fn also(reason: &Reason) -> &'static [Say] {
         Reason::Ahead => &[Say("And you were ahead, {ahead}.", &[]), Say("While ahead, {ahead}.", &[])],
         Reason::CrosshairOff { .. } => &[Say("Your crosshair's about {degrees} degrees off, too.", &["crosshair"])],
         Reason::SameEnemy { .. } => &[Say("The same enemy who'd already hit you for {damage}.", &["same_enemy"])],
-        _ => &[],
+        Reason::TimeWasTheirs => &[
+            Say("The bomb's down, too. They had to come to you.", &["bomb_down"]),
+            Say("No bomb down, {clock} left. They had to hurry, not you.", &["no_bomb"]),
+        ],
+        Reason::NoGun { .. } => &[
+            Say("And the knife's still out.", &["knife"]),
+            Say("And you're still holding a grenade.", &["grenade_out"]),
+            Say("And the bomb's still in your hands.", &["bomb_out"]),
+        ],
+        Reason::Blind { .. } => &[Say("And you walk on while you're blind.", &["blind"])],
     }
 }
 
@@ -340,6 +472,40 @@ const FAIR: &[Say] = &[
     Say("This is the death I'd pick on, and I can't be too hard on you for it.", &["death"]),
     Say("I looked for something worse. I'm picking on this one, and gently.", &["death"]),
     Say("I won't call this a blunder. It's just the one that stung.", &["death"]),
+];
+
+/// The same with what speaks for the player.
+const EXCUSED: &[Say] = &[
+    Say("I'm not going to shout about this one. The bomb was ticking, somebody had to go.", &["death", "bomb_against"]),
+    Say("Hard to be cross here. The bomb's down, and it isn't yours. You have to go.", &["death", "bomb_against"]),
+    Say("In fairness, there's {clock} on the clock. Somebody had to go.", &["death", "hurry"]),
+    Say("You're the last one left, {alone_numbers}. I'm only picking at how.", &["death", "last_alive"]),
+    Say("On your own, {alone_numbers}. Most people lose this one. I'll be gentle.", &["death", "last_alive"]),
+    Say("They flash you first, and I can't blame you for a white screen.", &["death", "flashed"]),
+    Say("You're blind here, and it's their flash. So, gently.", &["death", "flashed"]),
+];
+
+/// Said after the death.
+const TRADED: &[Say] = &[
+    Say("A teammate gets them back inside {trade_time}, so it wasn't for nothing.", &[]),
+    Say("Your team trades it inside {trade_time}. That softens it.", &[]),
+    Say("Inside {trade_time} a teammate evens it up. Thank them.", &[]),
+];
+
+const GOT_ONE: &[Say] = &[
+    Say("To be fair, you'd just taken one of them down.", &["got_one"]),
+    Say("You did get one first. I haven't forgotten.", &["got_one"]),
+    Say("One of theirs went just before you. Credit where it's due.", &["got_one"]),
+];
+
+const BOMB_LOST: &[Say] = &[
+    Say("And the bomb drops with you.", &["bomb_lost"]),
+    Say("You had the bomb, too. Now it's on the floor.", &["bomb_lost"]),
+];
+
+/// What the line about the death left out.
+const KILLER: &[Say] = &[
+    Say("They were {killer_place}, {killer_metres} away.", &["death"]),
 ];
 
 const DEATH: &[Say] = &[
@@ -354,13 +520,14 @@ const DEATH: &[Say] = &[
 ];
 
 const COST: &[Say] = &[
-    Say("Your side goes from {from_chance} percent to {to_chance}.", &["fell"]),
-    Say("That's {from_chance} percent turning into {to_chance}.", &["fell"]),
-    Say("{from_chance} percent before it. {to_chance} after.", &["fell"]),
+    Say("Your side goes from {from_chance} percent to {to_chance}.", &["fell", "lost"]),
+    Say("That's {from_chance} percent turning into {to_chance}.", &["fell", "lost"]),
+    Say("{from_chance} percent before it. {to_chance} after.", &["fell", "lost"]),
     Say("The round was at {from_chance} percent. Now it's {to_chance}. And they take it.", &["fell", "lost"]),
     Say("{from_chance} percent becomes {to_chance}, and the round's theirs.", &["fell", "lost"]),
     Say("Round lost.", &["lost"]),
     Say("From {from_chance} percent to {to_chance}. Your team still won it. Buy them something.", &["fell", "won"]),
+    Say("{from_chance} percent before it, {to_chance} after. And your team still won it. I'd send flowers.", &["fell", "won"]),
     Say("{from_chance} percent down to {to_chance}. Somebody else had to fix that.", &["fell", "won", "in_trouble"]),
     Say("{from_chance} percent becomes {to_chance}. Your team drags it back without you.", &["fell", "won", "in_trouble"]),
     Say("Your team still won it. I'd not make a habit of that.", &["won"]),
@@ -371,6 +538,8 @@ const PICKY: &[Say] = &[
     Say("Picky? Yes. That's the job.", &[]),
     Say("A small thing. I collect those.", &[]),
     Say("I'd forgive it. I'd also fix it.", &[]),
+    Say("Yes, I'm being fussy. You'll thank me later.", &[]),
+    Say("It's a detail. Good players are made of details.", &[]),
 ];
 
 /// Only opinions.
@@ -379,14 +548,29 @@ fn verdict(reason: Option<&Reason>) -> &'static [Say] {
         Some(Reason::SameEnemy { .. }) => &[Say("I'd have let that one go.", &[]), Say("I admire the grudge. I'd have moved.", &[])],
         Some(Reason::TimeWasTheirs) => &[Say("I'd have sat still and been rude about it.", &[]), Say("I'd have made them come and get me.", &[])],
         Some(Reason::Ahead) => &[Say("I'd have waited.", &[]), Say("I'd have held, and let them get nervous.", &[])],
-        Some(Reason::Alone { .. }) => &[Say("I'd have waited for company.", &[]), Say("Brave. I'd have taken a friend.", &[])],
+        Some(Reason::Alone { .. }) => &[
+            Say("I'd have waited for company.", &[]),
+            Say("Brave. I'd have taken a friend.", &[]),
+            Say("I'd have let someone catch up.", &[]),
+            Say("I like independence. Just not there.", &[]),
+            Say("I'd have stayed near the others. It's warmer.", &[]),
+        ],
         Some(Reason::TwoAngles { .. }) => &[Say("I'd have picked one of those fights, not both.", &[]), Say("I'd have taken them one at a time.", &[])],
-        Some(Reason::Unused) => &[Say("I'd have spent it. You can't take it with you.", &[]), Say("I'd have used one of those first.", &[])],
+        Some(Reason::Unused) => &[
+            Say("I'd have spent it. You can't take it with you.", &[]),
+            Say("I'd have used one of those first.", &[]),
+            Say("I'd have thrown it at the wall before I kept it.", &[]),
+            Say("I'd have gone in empty-handed and proud.", &[]),
+        ],
         Some(Reason::Low { .. }) => &[Say("I'd have gone second.", &[]), Say("I'd have watched someone else's back there.", &[])],
-        Some(Reason::Running { .. }) => &[Say("I'd have taken the half second.", &[]), Say("I'd have stopped first.", &[])],
+        Some(Reason::Running { .. }) => &[
+            Say("I'd have taken the half second.", &[]),
+            Say("I'd have stopped first.", &[]),
+            Say("I'd have been late and accurate.", &[]),
+        ],
         Some(Reason::NoGun { .. }) => &[Say("I'd have had the gun up a corner earlier.", &[]), Say("I'd have switched sooner.", &[])],
         Some(Reason::Blind { .. }) => &[Say("I'd have sat that one out.", &[]), Say("I'd have backed off until I could see.", &[])],
-        Some(Reason::CrosshairOff { .. }) => &[Say("I'd have aimed at the corner before I went.", &[]), Say("I'd have made that aim ready first.", &[])],
+        Some(Reason::CrosshairOff { .. }) => &[Say("I'd have aimed at the corner before I went.", &[]), Say("I'd have lined it up before I went.", &[])],
         None => &[Say("I'd probably have done the same.", &[])],
     }
 }
@@ -397,6 +581,8 @@ fn next(reason: Option<&Reason>) -> &'static [Say] {
         Some(Reason::SameEnemy { .. }) => &[
             Say("So, next time: hit once, move once. Never the same fight from the same spot.", &[]),
             Say("One thing for next time. Somebody hurts you, change your angle before you go again.", &[]),
+            Say("Homework. After you're hit, the next peek comes from somewhere else. Or from someone else.", &[]),
+            Say("Write this down. Hurt means move. Revenge can wait.", &[]),
         ],
         Some(Reason::TimeWasTheirs) => &[
             Say("Homework. When the clock's on your side, pick a corner, and stay in it.", &[]),
@@ -409,14 +595,25 @@ fn next(reason: Option<&Reason>) -> &'static [Say] {
         Some(Reason::Alone { .. }) => &[
             Say("One thing for next time. Before you step out, find your nearest teammate. Too far? Wait.", &[]),
             Say("So, next time, count to three and let a teammate catch up. Then go together.", &[]),
+            Say("Homework. Stay close enough to a teammate that they could finish your fight.", &[]),
+            Say("Next time, say it out loud: who's coming with me? If it's nobody, neither are you.", &[]),
+            Say("One thing for next time. Look at the map before you look at the enemy.", &[]),
+            Say("So, next time you're that far out, turn around. Boring, I know. Works, too.", &[]),
+            Say("Write this down. Two together, always. You're allowed to be second.", &[]),
         ],
         Some(Reason::TwoAngles { .. }) => &[
             Say("Next time, step out so only one of them can see you. Then do the next one.", &[]),
             Say("One thing for next time. One corner, one enemy, one fight.", &[]),
+            Say("Homework. Before you step out, ask who else can see that spot.", &[]),
+            Say("So, next time, take it in slices. The wall is your friend, lean on it.", &[]),
         ],
         Some(Reason::Unused) => &[
             Say("Homework. Before you take the fight, throw something at it.", &[]),
             Say("So, next time: grenade first, fight second.", &[]),
+            Say("Write this down. If the round gets loud, your grenades should be gone already.", &[]),
+            Say("One thing for next time. Pick one grenade at the start, and decide where it goes.", &[]),
+            Say("Next time, don't save it for later. Later is where grenades go to die.", &[]),
+            Say("So, next time you hear yourself think, I'll keep this one: throw it.", &[]),
         ],
         Some(Reason::Low { .. }) => &[
             Say("Next time you're that low, be the second one out. Let the healthy one go first.", &[]),
@@ -425,6 +622,9 @@ fn next(reason: Option<&Reason>) -> &'static [Say] {
         Some(Reason::Running { .. }) => &[
             Say("Write this down. Stop, then shoot. In that order.", &[]),
             Say("So, next time: tap the opposite key, feel the stop, then fire.", &[]),
+            Say("Homework. Ten minutes of stopping before shooting. Dull. Worth it.", &[]),
+            Say("One thing for next time. Feet first, trigger second.", &[]),
+            Say("Next time, stand still for one bullet. Just one. It's usually enough.", &[]),
         ],
         Some(Reason::NoGun { .. }) => &[
             Say("Write this down. Gun out before the corner, not after it.", &[]),
@@ -441,6 +641,8 @@ fn next(reason: Option<&Reason>) -> &'static [Say] {
         None => &[
             Say("So nothing dramatic for next time. After every kill, move a step before you look again.", &[]),
             Say("One small thing for next time. When a fight's done, reload behind something, then look.", &[]),
+            Say("And keep a note of what you did well. It's easier to repeat that way.", &[]),
+            Say("If you want homework: watch this one back, and count how often you stood still.", &[]),
         ],
     }
 }
@@ -452,6 +654,40 @@ const SIGN_OFF: &[Say] = &[
     Say("That's all. Good game.", &[]),
     Say("One habit. I'll be watching.", &[]),
     Say("Simple. Annoying, but simple.", &[]),
+    Say("Off you go. Make me proud, or at least less busy.", &[]),
+    Say("Now drink some water. Then queue.", &[]),
+    Say("Try it once. Then try it when it matters.", &[]),
+    Say("I'll be here. I'm always here.", &[]),
+    Say("Class dismissed.", &[]),
+    Say("You've got this. I've got my notes.", &[]),
+    Say("Until next time. Bring a good round.", &[]),
+    Say("That's one thing. I had a list, I was being kind.", &[]),
+    Say("Go and win something.", &[]),
+    Say("Come back with a worse mistake. No, wait. A smaller one.", &[]),
+    Say("Same time next match?", &[]),
+    Say("Good talk. Mostly me, but good.", &[]),
+    Say("Send this to a teammate. They've got habits too.", &[]),
+    Say("Fix that, and we'll argue about something smaller.", &[]),
+    Say("Right. Back to work, both of us.", &[]),
+    Say("And smile. It's a game.", &[]),
+    Say("I believe in you. It's in my contract.", &[]),
+    Say("End of lecture. Go play.", &[]),
+    Say("One match at a time. See you soon.", &[]),
+    Say("If it works, it was my idea.", &[]),
+];
+
+/// Instead of a second round, when there is none to show. Only opinions.
+const NO_SECOND: &[Say] = &[
+    Say("Normally there's a second half, where I complain. I went looking. There's nothing in there worth your time.", &[]),
+    Say("This is the bit where I pull you apart. I looked for a reason, and I'm annoyed to say I've none.", &[]),
+];
+
+/// Before the advice. Only opinions.
+const SUM_UP: &[Say] = &[
+    Say("So. One to keep, one to fix.", &[]),
+    Say("Good round, bad round, same hands. That's the encouraging part.", &[]),
+    Say("Keep the first one. Learn from the second.", &[]),
+    Say("The good one's no accident. The other one's no disaster.", &[]),
 ];
 
 const ENCORE_SETUP: &[Say] = &[
@@ -459,6 +695,8 @@ const ENCORE_SETUP: &[Say] = &[
     Say("This is where I'd usually complain. I've nothing good enough. Have another one instead: round {round}, {numbers}.", &[]),
     Say("Now, I went looking for an expensive mistake, and found none worth your time. So: round {round}, {score}.", &[]),
     Say("This is where I'd usually complain. I've nothing good enough. Have round {round} instead.", &[]),
+    Say("I had my red pen ready. Didn't need it. Here's round {round} instead, {numbers}.", &[]),
+    Say("No lecture today. I looked, believe me. Round {round}, {score}.", &[]),
 ];
 
 /// Picks templates: which one follows from the match, none is used twice.
@@ -552,12 +790,31 @@ fn trimmed(mut lines: Vec<Written>) -> Vec<Line> {
     lines.into_iter().map(|l| Line { spare: l.spare, ..l.line }).collect()
 }
 
+/// What there is to learn from a mistake: the reason it is told with.
+fn lesson(m: &Mistake) -> Option<&Reason> {
+    m.reasons.iter().find(|r| !beside_the_point(m, r))
+}
+
+/// Whoever had to go had no one to wait for, and no time.
+fn beside_the_point(m: &Mistake, reason: &Reason) -> bool {
+    m.avoidable < CLEARLY_AVOIDABLE
+        && (m.excuses.pressed || m.excuses.last_alive)
+        && matches!(reason, Reason::Ahead | Reason::Alone { .. } | Reason::TwoAngles { .. } | Reason::Low { .. })
+}
+
 fn outro(moments: &Moments, writer: &mut Writer, out: &mut Vec<Written>) {
     let nothing = Facts::default();
-    let reason = moments.mistake.as_ref().and_then(|m| m.reasons.first());
+    let reason = moments.mistake.as_ref().and_then(lesson);
     let take = moments.takes.len() - 1;
     let about = out.iter().rev().find_map(|w| w.line.about);
-    for (says, spare) in [(next(reason), 0), (SIGN_OFF, 3)] {
+        let (sum_up, spared) = match (&moments.mistake, &moments.encore) {
+        (Some(_), _) => (SUM_UP, 6),
+        (None, Some(_)) => (&[][..], 0),
+        (None, None) => (NO_SECOND, 0),
+    };
+    // Room is left without a mistake to go through.
+    let more = if moments.mistake.is_none() { next(reason) } else { &[] };
+    for (says, spare) in [(sum_up, spared), (more, 4), (next(reason), 0), (SIGN_OFF, 1)] {
         if let Some(draft) = writer.say(says, &nothing) {
             out.push(Written { line: line(Part::Outro, take, about, draft), spare });
         }
@@ -700,6 +957,10 @@ impl<'a> Telling<'a> {
         let kills: Vec<i32> = best.beats.iter().filter(|b| matches!(b.act, Act::Kill(_))).map(|b| b.tick).collect();
         let [first, .., last] = kills[..] else { return };
         let count = kills.len();
+        // "Three kills" of a round with four would sell them short.
+        if count != pick::kills_between(replay, self.me(), replay.live_tick, replay.end_tick) {
+            return;
+        }
         let claim = Claim::KillsBetween { player: self.moments.hero, from: first, to: last, count };
         facts.add("kills", words::counted(count, "kill"), vec![claim]);
         let (whole, seconds) = whole_seconds(first, last, replay.tickrate);
@@ -708,12 +969,16 @@ impl<'a> Telling<'a> {
         }
     }
 
-    fn add_clutch(&self, best: &Best, facts: &mut Facts) {
-        let Some(clutch) = best.clutch else { return };
-        let (numbers, claim) = self.numbers(clutch.tick);
+    /// The numbers of a clutch as they stand at `tick`.
+    fn add_clutch(&self, best: &Best, tick: i32, facts: &mut Facts) {
+        if best.clutch.is_none() {
+            return;
+        }
+        let (numbers, claim) = self.numbers(tick);
+        let against = claim_enemies(&claim);
         facts.add("versus", numbers, vec![claim.clone()]);
-        facts.add("against", words::number(clutch.against), vec![claim.clone()]);
-        if clutch.against >= 3 {
+        facts.add("against", words::number(against), vec![claim.clone()]);
+        if against >= 3 {
             facts.add("many", "", vec![claim.clone()]);
         }
         if let Some(won) = facts.0.get("won").cloned() {
@@ -733,7 +998,9 @@ impl<'a> Telling<'a> {
         let before = best.clutch.map_or_else(|| worst, |c| pick::around(replay, c.tick).1);
         let mut hook = self.round_facts(best.from);
         self.sum(best, &mut hook);
-        self.add_clutch(best, &mut hook);
+        if let Some(clutch) = best.clutch {
+            self.add_clutch(best, clutch.tick, &mut hook);
+        }
         self.add_chance(&mut hook, before);
         let loudest = best.beats.iter().max_by(|a, b| (a.after - a.before).total_cmp(&(b.after - b.before))).map_or(first, |b| b.tick);
         let small = !best.won && best.beats.len() < 2;
@@ -745,12 +1012,29 @@ impl<'a> Telling<'a> {
             self.add_chance(&mut setup, best.from);
         }
         self.push(out, self.part, best.from, 0, writer.say(BEST_SETUP, &setup));
+        if let Some(pose) = self.pose(self.me(), best.from).filter(|p| p.health <= 50) {
+            let claim = Claim::Health { tick: best.from, player: self.moments.hero, health: pose.health };
+            setup.add("own_health", words::number(pose.health as usize), vec![claim]);
+            self.push(out, self.part, best.from, 3, writer.say(ALSO_SETUP, &setup));
+        }
         if out.len() > 1 && gives_chance(&out[1..]) {
             hook.0.remove("chance");
         }
         self.tell_beats(writer, best, out);
+        // From one number to another is enough of them.
+        if out.iter().any(|w| w.line.claims.iter().filter(|c| matches!(c, Claim::WinChance { .. })).count() > 1) {
+            hook.0.remove("chance");
+        }
         self.end_best(writer, best, hook, out);
-        self.push(out, self.part, best.to, 2, writer.say(if best.beats.len() < 2 { SMALL_PRAISE } else { PRAISE }, &Facts::default()));
+        self.praise(writer, best, out);
+    }
+
+    /// Only opinions, in proportion to what they are about.
+    fn praise(&self, writer: &mut Writer, best: &Best, out: &mut Vec<Written>) {
+        let nothing = Facts::default();
+        let clutch = best.clutch.and_then(|_| writer.say(CLUTCH_PRAISE, &nothing));
+        let plain = || writer.say(if best.beats.len() < 2 { SMALL_PRAISE } else { PRAISE }, &nothing);
+        self.push(out, self.part, best.to, 2, clutch.or_else(plain));
     }
 
     fn tell_encore(&self, writer: &mut Writer, best: &Best, out: &mut Vec<Written>) {
@@ -759,6 +1043,7 @@ impl<'a> Telling<'a> {
         let mut facts = self.round_facts(best.from);
         self.sum(best, &mut facts);
         self.end_best(writer, best, facts, out);
+        self.praise(writer, best, out);
     }
 
     /// How the round ended, after what the player did.
@@ -783,9 +1068,8 @@ impl<'a> Telling<'a> {
             let claim = Claim::Health { tick: end, player: self.moments.hero, health: pose.health };
             facts.add("health_left", words::number(pose.health as usize), vec![claim]);
         }
-        let spare = if best.clutch.is_some() { 0 } else { 1 };
         let draft = writer.say(ENDED, &facts).or_else(|| writer.say(BEST_END, &facts));
-        self.push(out, self.part, best.beats.last().map_or(best.to, |b| b.tick), spare, draft);
+        self.push(out, self.part, best.beats.last().map_or(best.to, |b| b.tick), 1, draft);
     }
 
     /// The beats, told in groups, and the moment they were left alone.
@@ -796,7 +1080,7 @@ impl<'a> Telling<'a> {
             let kills = matches!((&a.act, &b.act), (Act::Kill(_), Act::Kill(_)));
             kills && !alone_between && b.tick - a.tick <= breath
         }).collect();
-        let moved = |g: &&[Beat]| g.iter().map(|b| (b.after - b.before).max(0.0)).sum::<f64>();
+        let moved = |g: &&[Beat]| rise(g);
         let last = best.beats.last().map(|b| b.tick);
         while groups.len() > MOST_GROUPS {
             // The last is how it ends: it stays.
@@ -805,10 +1089,15 @@ impl<'a> Telling<'a> {
             groups.remove(least);
         }
         let mut clutch = best.clutch;
+        // The start of the round may have been told with these numbers already.
+        if clutch.is_some_and(|c| c.tick <= best.from) && out.last().is_some_and(|w| says_alone(&w.line.claims)) {
+            clutch = None;
+        }
+        let biggest = groups.iter().map(|g| rise(g)).max_by(f64::total_cmp).unwrap_or_default();
         let mut told: Option<i32> = None;
         for group in groups {
             if let Some(alone) = clutch.take_if(|c| c.tick <= group[0].tick) {
-                self.tell_clutch(writer, best, alone.tick, out);
+                self.tell_clutch(writer, best, alone.tick.max(best.from), out);
                 told = None;
             }
             let (says, facts) = self.group(group, told);
@@ -816,12 +1105,30 @@ impl<'a> Telling<'a> {
             // Without the special case, the plain one.
             let draft = writer.say(says, &facts).or_else(|| writer.say(KILL, &facts));
             self.push(out, self.part, group[0].tick, 0, draft);
+            if rise(group) >= biggest {
+                self.push(out, self.part, group[group.len() - 1].tick, 3, writer.say(RISE, &self.rise_facts(group)));
+            }
         }
+    }
+
+    /// How far a few beats moved the chance, when that is worth a sentence.
+    fn rise_facts(&self, group: &[Beat]) -> Facts {
+        let mut facts = Facts::default();
+        let replay = &self.take().replay;
+        let after = pick::around(replay, group[group.len() - 1].tick).1;
+        let ((from, from_claim), (to, to_claim)) = (self.chance(group[0].since), self.chance(after));
+        // What followed from a few hits is anyone's guess.
+        let theirs = !matches!(group[0].act, Act::Hurt { .. });
+        if theirs && to - from >= WORTH_SAYING && after < replay.end_tick {
+            facts.add("rise_from", words::percent(from), vec![from_claim]);
+            facts.add("rise_to", words::percent(to), vec![to_claim]);
+        }
+        facts
     }
 
     fn tell_clutch(&self, writer: &mut Writer, best: &Best, tick: i32, out: &mut Vec<Written>) {
         let mut facts = self.round_facts(tick);
-        self.add_clutch(best, &mut facts);
+        self.add_clutch(best, tick, &mut facts);
         self.add_chance(&mut facts, pick::around(&self.take().replay, tick).1);
         self.push(out, self.part, tick, 0, writer.say(CLUTCH, &facts));
     }
@@ -836,7 +1143,9 @@ impl<'a> Telling<'a> {
         if claim_enemies(&claim) > 0 {
             facts.add("after", after, vec![claim]);
         }
-        if let Some(earlier) = told {
+        // Not "seven seconds later" past a kill that isn't told.
+        let untold = |from: i32| pick::kills_between(replay, self.me(), from + 1, first.tick - 1) > 0;
+        if let Some(earlier) = told.filter(|&t| !untold(t)) {
             let seconds = (first.tick - earlier) as f32 / replay.tickrate;
             let whole = seconds.round() as usize;
             if (2..=20).contains(&whole) {
@@ -895,6 +1204,9 @@ impl<'a> Telling<'a> {
         if kill.headshot {
             facts.add("headshot", "", vec![killed.clone()]);
         }
+        if let Some(blind) = self.still_blind(kill.tick) {
+            facts.add("blind_kill", "", vec![killed.clone(), blind]);
+        }
         if let Some((place, at)) = self.place(kill.victim, kill.tick - 1) {
             facts.add("victim_place", place, vec![killed.clone(), at]);
         }
@@ -919,6 +1231,15 @@ impl<'a> Telling<'a> {
                 facts.add("avenged", words::counted(whole, "second"), vec![self.killed(i), killed, took]);
             }
         }
+    }
+
+    /// The flash the hero can't see through at `tick`.
+    fn still_blind(&self, tick: i32) -> Option<Claim> {
+        let take = self.take();
+        let left = |b: &crate::take::Blinded| b.seconds - (tick - b.tick) as f32 / take.replay.tickrate;
+        let mine = |b: &&crate::take::Blinded| b.who == self.me() && b.tick < tick && left(b) >= pick::STILL_BLIND_SECONDS;
+        let b = take.blinded.iter().rfind(mine)?;
+        Some(Claim::Blind { tick, from: b.tick, player: self.moments.hero, by: b.by.map(|by| self.id(by)), seconds: b.seconds })
     }
 
     fn add_group(&self, facts: &mut Facts, group: &[Beat]) {
@@ -951,27 +1272,43 @@ impl<'a> Telling<'a> {
         let fair = m.avoidable < CLEARLY_AVOIDABLE;
         let mut said = 0;
         if fair {
-            self.push(out, self.part, m.choice, 0, writer.say(FAIR, &facts));
+            let draft = writer.say(EXCUSED, &facts).or_else(|| writer.say(FAIR, &facts));
+            // Blind is something they are only by the end.
+            let blind = draft.as_ref().is_some_and(|d| d.claims.iter().any(|c| matches!(c, Claim::Blind { .. })));
+            self.push(out, self.part, if blind { m.death - 1 } else { m.choice }, 0, draft);
         } else if let Some(reason) = m.reasons.first() {
             self.push(out, self.part, self.about(m, reason), 0, writer.say(choice(reason), &facts));
             said = 1;
         }
-        let first = m.reasons.first();
+        let first = lesson(m);
         // Not the health twice, and nobody aims a knife.
         let covered = |r: &Reason| match r {
             Reason::Low { .. } => matches!(first, Some(Reason::SameEnemy { .. })),
             Reason::CrosshairOff { .. } => m.reasons.iter().any(|r| matches!(r, Reason::NoGun { .. })),
-            _ => false,
+            _ => beside_the_point(m, r),
         };
-        let more = m.reasons.iter().skip(said).filter(|r| !also(r).is_empty() && !covered(r)).take(2);
-        for (i, reason) in more.enumerate() {
+        // The picture doesn't go back: what can be seen first is said first.
+        // The one the advice is about stays.
+        let mut more: Vec<(u8, &Reason)> = (if fair { 0 } else { 2 }..).step_by(if fair { 3 } else { 1 }).zip(m.reasons.iter().skip(said).filter(|r| !covered(r)).take(2)).collect();
+        more.sort_by_key(|(_, r)| self.about(m, r));
+        for (spare, reason) in more {
             let earliest = out.last().and_then(|w| w.line.about).unwrap_or(m.choice);
-            self.push(out, self.part, self.about(m, reason).max(earliest), 3 - i as u8, writer.say(also(reason), &facts));
+            self.push(out, self.part, self.about(m, reason).max(earliest), spare, writer.say(also(reason), &facts));
         }
-        self.push(out, self.part, m.death, 0, writer.say(DEATH, &facts));
+        let death = writer.say(DEATH, &facts);
+        let killer_told = death.as_ref().is_some_and(|d| d.claims.iter().any(|c| matches!(c, Claim::At { .. } | Claim::Distance { .. })));
+        self.push(out, self.part, m.death, 0, death);
+        if !killer_told {
+            self.push(out, self.part, m.death, 5, writer.say(KILLER, &facts));
+        }
+        self.push(out, self.part, m.death, 0, writer.say(GOT_ONE, &facts));
+        self.push(out, self.part, m.death, 4, writer.say(BOMB_LOST, &facts));
         self.push(out, self.part, m.death, 0, writer.say(COST, &facts));
-        let judged = if fair && !m.reasons.is_empty() { PICKY } else { verdict(m.reasons.first()) };
-        self.push(out, self.part, m.death, 1, writer.say(judged, &Facts::default()));
+        self.push(out, self.part, m.death, 0, writer.say(TRADED, &facts));
+        let nothing = Facts::default();
+        let judged = if fair && first.is_some() { PICKY } else { verdict(first) };
+        self.push(out, self.part, m.death, 2, writer.say(judged, &nothing));
+        self.push(out, self.part, m.death, 3, writer.say(why(first), &nothing));
     }
 
     /// The tick at which a reason can be seen.
@@ -1002,7 +1339,8 @@ impl<'a> Telling<'a> {
         }
         let (before, after) = pick::around(replay, m.death);
         let ((from, from_claim), (to, to_claim)) = (self.chance(before), self.chance(after));
-        if words::percent(from) != words::percent(to) && from > to {
+        // "From five percent to under five" says nothing.
+        if words::percent(from) != words::percent(to) && from - to >= 0.05 {
             facts.add("from_chance", words::percent(from), vec![from_claim.clone()]);
             facts.add("to_chance", words::percent(to), vec![to_claim.clone()]);
             if to < 0.5 {
@@ -1010,7 +1348,7 @@ impl<'a> Telling<'a> {
             }
             facts.add("fell", "", vec![from_claim, to_claim]);
         }
-        if matches!(kill.weapon.as_str(), "ak47" | "awp" | "aug" | "mp9" | "mp7" | "mp5sd") {
+        if matches!(kill.weapon.as_str(), "ak47" | "awp" | "aug" | "mp9" | "mp7" | "mp5sd" | "m4a1" | "m4a1_silencer" | "xm1014" | "g3sg1" | "scar20") {
             facts.add("an", "", vec![killed.clone()]);
         }
         let others = pick::alive(replay, me, m.death).0 > 0;
@@ -1022,6 +1360,7 @@ impl<'a> Telling<'a> {
             let claim = Claim::LineOpened { tick: contact, player: hero, enemy: self.id(killer), stepped_out: true };
             facts.add("stepped_out", "", vec![claim]);
         }
+        self.add_excuses(&mut facts, m);
         let (own, enemies) = pick::alive(replay, me, m.choice);
         if own > 1 {
             let claim = Claim::Alive { tick: m.choice, player: hero, own, enemies };
@@ -1031,6 +1370,47 @@ impl<'a> Telling<'a> {
             self.add_reason(&mut facts, m, reason);
         }
         facts
+    }
+
+    fn add_excuses(&self, facts: &mut Facts, m: &Mistake) {
+        let replay = &self.take().replay;
+        let (me, hero, excuses) = (self.me(), self.moments.hero, &m.excuses);
+        if let Some(trade) = excuses.trade {
+            let (whole, seconds) = whole_seconds(m.death, replay.kills[trade].tick, replay.tickrate);
+            // At the same moment there is nothing to wait for.
+            if seconds > 0.0 {
+                let took = Claim::Seconds { from: m.death, to: replay.kills[trade].tick, seconds };
+                facts.add("trade_time", words::counted(whole, "second"), vec![self.killed(m.kill), self.killed(trade), took]);
+            }
+        }
+        if let Some(got) = excuses.got_one {
+            let from = replay.kills[got].tick;
+            let ago = Claim::Seconds { from, to: m.death, seconds: (m.death - from) as f32 / replay.tickrate };
+            facts.add("got_one", "", vec![self.killed(got), ago]);
+        }
+        let (numbers, claim) = self.numbers(m.choice);
+        if excuses.last_alive {
+            facts.add("last_alive", "", vec![claim.clone()]);
+            facts.add("alone_numbers", numbers, vec![claim]);
+        }
+        if excuses.pressed && self.side() == Side::Ct {
+            let planted = replay.bomb.iter().find(|b| b.action == BombAction::Planted && b.tick <= m.choice).map(|b| b.tick);
+            facts.add("bomb_against", "", vec![Claim::BombDown { tick: m.choice, planted_at: planted }]);
+        }
+        if excuses.pressed && let Clock::Round(seconds) = replay.clock_at(m.choice.into()) {
+            let claims = vec![Claim::BombDown { tick: m.choice, planted_at: None }, Claim::TimeLeft { tick: m.choice, on_bomb: false, seconds }];
+            facts.add("clock", words::counted(seconds as usize, "second"), claims.clone());
+            facts.add("hurry", "", claims);
+        }
+        if let Some(blind) = excuses.flashed {
+            let b = &self.take().blinded[blind];
+            let by = b.by.map(|by| self.id(by));
+            facts.add("flashed", "", vec![Claim::Blind { tick: m.death - 1, from: b.tick, player: hero, by, seconds: b.seconds }]);
+        }
+        let carried = replay.states_at(f64::from(m.death - 1)).into_iter().any(|s| s.player == me && s.gear.bomb);
+        if carried && !replay.bomb.iter().any(|b| b.tick <= m.death) {
+            facts.add("bomb_lost", "", vec![Claim::HasBomb { tick: m.death - 1, player: hero }, self.killed(m.kill)]);
+        }
     }
 
     fn add_health(&self, facts: &mut Facts, tick: i32) {
@@ -1131,6 +1511,15 @@ impl<'a> Telling<'a> {
     }
 }
 
+/// How far a few beats moved their side's chance up.
+fn rise(group: &[Beat]) -> f64 {
+    group.iter().map(|b| (b.after - b.before).max(0.0)).sum()
+}
+
+fn says_alone(claims: &[Claim]) -> bool {
+    claims.iter().any(|c| matches!(c, Claim::Alive { own: 1, .. }))
+}
+
 fn gives_chance(lines: &[Written]) -> bool {
     lines.iter().any(|w| w.line.claims.iter().any(|c| matches!(c, Claim::WinChance { .. })))
 }
@@ -1161,13 +1550,14 @@ mod tests {
             Reason::CrosshairOff { degrees: 0.0 },
         ];
         let told = [
-            CLUTCH_HOOK, HOOK, BEST_SETUP, KILL, LAST_KILL, GROUP, PLANT, DEFUSE, HURT, CLUTCH, ENDED, BEST_END, MISTAKE_SETUP, FAIR, DEATH, COST, ENCORE_SETUP,
+            CLUTCH_HOOK, HOOK, BEST_SETUP, ALSO_SETUP, RISE, KILL, LAST_KILL, GROUP, PLANT, DEFUSE, HURT, CLUTCH, ENDED, BEST_END, MISTAKE_SETUP, FAIR, EXCUSED, DEATH, KILLER, GOT_ONE,
+            BOMB_LOST, TRADED, COST, ENCORE_SETUP,
         ];
         let mut out: Vec<(Say, bool)> = told.concat().into_iter().map(|s| (s, false)).collect();
-        out.extend([PRAISE, SMALL_PRAISE, SMALL_HOOK, PICKY, SIGN_OFF, next(None), verdict(None)].concat().into_iter().map(|s| (s, true)));
+        out.extend([PRAISE, CLUTCH_PRAISE, SMALL_PRAISE, SMALL_HOOK, PICKY, SIGN_OFF, SUM_UP, NO_SECOND, next(None), verdict(None), why(None)].concat().into_iter().map(|s| (s, true)));
         for reason in &reasons {
             out.extend([choice(reason), also(reason)].concat().into_iter().map(|s| (s, false)));
-            out.extend([verdict(Some(reason)), next(Some(reason))].concat().into_iter().map(|s| (s, true)));
+            out.extend([verdict(Some(reason)), next(Some(reason)), why(Some(reason))].concat().into_iter().map(|s| (s, true)));
         }
         out
     }
@@ -1188,7 +1578,7 @@ mod tests {
         ("first kill", &["first_kill"]),
         ("first blood", &["first_kill"]),
         ("open the round", &["first_kill"]),
-        ("last one", &["last_kill"]),
+        ("last one", &["last_kill", "last_alive"]),
         ("the last {group}", &["group_last"]),
         ("take them both", &["group_two"]),
         ("round won", &["won", "clutch_won"]),
@@ -1202,15 +1592,15 @@ mod tests {
         ("step out", &["stepped_out"]),
         ("stepping out", &["stepped_out"]),
         ("go looking", &["stepped_out"]),
-        ("trades it", &["untraded"]),
-        ("bomb's down", &["bomb_down", "planted"]),
+        ("trades it", &["untraded", "trade_time"]),
+        ("bomb's down", &["bomb_down", "planted", "bomb_against"]),
         ("bomb's planted", &["bomb_down"]),
         ("bomb goes off", &["exploded"]),
         ("no bomb down", &["no_bomb"]),
         ("the clock does", &["ran_out"]),
         ("defuse", &["defused"]),
         ("knife", &["knife"]),
-        ("you're blind", &["blind"]),
+        ("you're blind", &["blind", "flashed"]),
         ("own flash", &["own_flash"]),
         ("running", &["running"]),
         ("on the run", &["running"]),
@@ -1232,6 +1622,19 @@ mod tests {
         ("crosshair's", &["crosshair"]),
         ("bad part", &["bad_part"]),
         ("complaint", &["bad_part"]),
+        ("a flash still", &["blind_kill"]),
+        ("half blind", &["blind_kill"]),
+        ("the bomb drops", &["bomb_lost"]),
+        ("had the bomb", &["bomb_lost"]),
+        ("the bomb was ticking", &["bomb_against"]),
+        ("they flash you", &["flashed"]),
+        ("their flash", &["flashed"]),
+        ("last one left", &["last_alive"]),
+        ("on your own, {", &["last_alive"]),
+        ("one of them down", &["got_one"]),
+        ("get one first", &["got_one"]),
+        ("a teammate gets", &["trade_time"]),
+        ("take one down", &["kill"]),
     ];
 
     #[test]
@@ -1260,6 +1663,24 @@ mod tests {
                 assert!(draft.claims.contains(&claim(i as i32)), "{name} is not claimed in {:?}", say.0);
             }
         }
+    }
+
+    #[test]
+    fn the_advice_is_about_something_that_was_said() {
+        let mistake = |reasons, avoidable, pressed| Mistake {
+            take: 0, from: 0, to: 0, choice: 0, contact: None, stepped_out: true, death: 0, kill: 0, before: 0.5, after: 0.2,
+            reasons, avoidable, excuses: pick::Excuses { pressed, ..Default::default() },
+        };
+        let alone = Reason::Alone { teammate: 1, units: 2000.0 };
+        assert_eq!(lesson(&mistake(vec![alone.clone(), Reason::Unused], 0.6, false)), Some(&alone));
+        // Someone who had to go isn't told to wait for a teammate.
+        assert_eq!(lesson(&mistake(vec![alone.clone(), Reason::Unused], 0.2, true)), Some(&Reason::Unused));
+        assert_eq!(lesson(&mistake(vec![alone], 0.2, true)), None);
+    }
+
+    #[test]
+    fn there_is_enough_to_choose_from_for_ten_films_of_one_player() {
+        assert!(PRAISE.len() >= 25 && SIGN_OFF.len() >= 25 && CLUTCH_PRAISE.len() >= 8 && SMALL_PRAISE.len() >= 8);
     }
 
     #[test]
