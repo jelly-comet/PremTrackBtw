@@ -41,6 +41,8 @@ pub enum View {
     Model,
     /// The hero from the front.
     Portrait,
+    /// From one spot, turning after the hero as they pass.
+    Watch,
 }
 
 /// Film without a change of subject.
@@ -134,7 +136,7 @@ pub fn film(plan: &Plan, takes: &[Take], world: &World) -> Filmed {
 
 /// Whether one shot can run into the next.
 fn joins(a: &Shot, b: &Shot) -> bool {
-    !b.cut && a.on == b.on && [a, b].iter().all(|s| !matches!(s.view, View::Model | View::Portrait))
+    !b.cut && a.on == b.on && [a, b].iter().all(|s| !matches!(s.view, View::Model | View::Portrait | View::Watch))
 }
 
 /// `new` put in the place of what the shots showed then. What would be left
@@ -670,6 +672,46 @@ impl Set<'_> {
         if far >= most { most } else { good }
     }
 
+    /// The best spot to watch a player from. Wherever anyone stood in this
+    /// round is free space, so those are the spots tried.
+    fn best_spot(&self, shot: &Shot) -> (V3, f32) {
+        let frames: Vec<usize> = shot.frames.clone().step_by(6).chain([shot.frames.end - 1]).collect();
+        let people: Vec<&Pose> = frames.iter().filter_map(|&f| self.stage.pose(f, shot.on)).collect();
+        let near = |at: V3| people.iter().map(|p| length(sub(head(p), at))).fold(f32::MAX, f32::min);
+        let mut spots: Vec<V3> = vec![];
+        for instant in self.takes[shot.take].instants.iter().step_by(24) {
+            for pose in &instant.poses {
+                let spot = add(pose.at, [0.0, 0.0, 58.0]);
+                if (110.0..900.0).contains(&near(spot)) && spots.iter().all(|s| length(sub(*s, spot)) > 40.0) {
+                    spots.push(spot);
+                }
+            }
+        }
+        let score = |spot: &V3| {
+            if self.world.room(*spot, 2.0 * MARGIN) < 1.3 * MARGIN || inside(self.world, *spot) {
+                return -1.0;
+            }
+            let seen = people.iter().filter(|p| self.world.sees(*spot, head(p)) && self.world.sees(*spot, chest(p))).count() as f32 / people.len() as f32;
+            let crowd = frames.iter().any(|&f| self.stage.poses[f].iter().flatten().any(|p| length(sub(chest(p), *spot)) < 80.0));
+            let far = people.iter().map(|p| length(sub(head(p), *spot))).sum::<f32>() / people.len() as f32;
+            // How fast the camera would have to turn.
+            let turn = people.windows(2).map(|w| dot(unit(sub(head(w[0]), *spot)), unit(sub(head(w[1]), *spot))).clamp(-1.0, 1.0).acos().to_degrees()).fold(0.0, f32::max);
+            seen - if crowd { 0.5 } else { 0.0 } - (far - 260.0).abs() * 0.0004 - (turn - 8.0).max(0.0) * 0.03
+        };
+        let scored: Vec<(V3, f32)> = spots.par_iter().map(|s| (*s, score(s))).collect();
+        scored.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((self.head(shot.frames.start, shot.on), -1.0))
+    }
+
+    /// Films a player from one spot.
+    fn look_after(&self, shot: &Shot, eye: V3) -> Vec<Camera> {
+        let heads: Vec<V3> = shot.frames.clone().map(|f| self.head(f, shot.on)).collect();
+        let aims: Vec<V3> = heads.iter().map(|h| sub(add(*h, [0.0, 0.0, -22.0]), eye)).collect();
+        // The whole of them, large enough to follow.
+        let fovs: Vec<f32> = aims.iter().map(|a| (2.0 * (85.0 / length(*a)).atan().to_degrees()).clamp(26.0, 72.0)).collect();
+        let (aims, fovs) = (calm_aims(&aims, 4.0, 3.0), smooth(&fovs, 10.0));
+        aims.into_iter().zip(fovs).map(|(aim, fov)| Camera { eye, target: add(eye, scale(unit(aim), 100.0)), roll: 0.0, fov }).collect()
+    }
+
     /// Films a shot from above.
     fn look_down(&self, shot: &Shot, hold: Hold) -> Vec<Camera> {
         let centre = self.centre(shot);
@@ -698,9 +740,15 @@ impl Set<'_> {
         while i < shots.len() {
             let n = 1 + shots[i..].windows(2).take_while(|w| joins(&w[0], &w[1])).count();
             let from = row.shots.len();
-            if shots[i].view == View::Model {
-                let (hold, score) = self.best_above(&shots[i]);
-                row.cameras.extend(self.look_down(&shots[i], hold));
+            if matches!(shots[i].view, View::Model | View::Watch) {
+                let (cameras, score) = if shots[i].view == View::Model {
+                    let (hold, score) = self.best_above(&shots[i]);
+                    (self.look_down(&shots[i], hold), score)
+                } else {
+                    let (eye, score) = self.best_spot(&shots[i]);
+                    (self.look_after(&shots[i], eye), score)
+                };
+                row.cameras.extend(cameras);
                 row.shots.push(shots[i].clone());
                 row.score += score;
             } else {
@@ -785,12 +833,14 @@ impl Set<'_> {
                 Shot { view: View::Portrait, on: hero, with: None, ..shot.clone() },
                 Shot { view: View::Chase, on: hero, with: None, ..shot.clone() },
                 Shot { view: View::Model, on: hero, with: enemy, ..shot.clone() },
+                Shot { view: View::Watch, on: hero, with: None, ..shot.clone() },
             ];
             if let Some(enemy) = enemy {
                 ways.push(Shot { view: View::Reveal, on: enemy, with: Some(hero), ..shot.clone() });
                 ways.push(Shot { view: View::Duel, on: hero, with: Some(enemy), ..shot.clone() });
             }
             ways.retain(|s| s.view != View::Model || self.best_above(s).1 >= 0.55);
+            ways.retain(|s| s.view != View::Watch || self.best_spot(s).1 >= 0.6);
             // A cut more has to be worth it.
             let now = sum(&faults);
             let tried = ways.into_iter().map(|new| {
