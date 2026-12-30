@@ -282,8 +282,8 @@ pub fn streak(light: &mut Light, view: &View, a: V3, b: V3, size: f32, colours: 
     let far = along[0].hypot(along[1]).max(1e-3);
     let steep = along[1].abs() > along[0].abs();
     let (w, h) = (light.width as f32, light.height as f32);
-    let half = |z: f32| (size / (z * view.pixel())).max(0.9);
-    let widest = half(p.2.min(q.2)).min(60.0) * 2.0;
+    let half = |z: f32| (size / (z * view.pixel())).clamp(0.9, 4.0);
+    let widest = half(p.2.min(q.2)).min(8.0) * 2.0;
     let (main, cross) = if steep { ((p.1, q.1, h), (p.0, q.0, w)) } else { ((p.0, q.0, w), (p.1, q.1, h)) };
     let (first, last) = ((main.0.min(main.1) - widest).clamp(0.0, main.2), (main.0.max(main.1) + widest).clamp(0.0, main.2));
     for m in first as usize..last as usize {
@@ -347,7 +347,7 @@ fn spill(light: &Light) -> (usize, usize, Vec<V3>) {
 
 fn mean(out: &mut [V3], count: usize, reach: usize, get: impl Fn(usize) -> V3) {
     let over = 1.0 / (2 * reach + 1) as f32;
-    let mut sum = scale(get(0), reach as f32 + 1.0);
+    let mut sum = scale(get(0), reach as f32);
     for i in 0..reach {
         sum = add(sum, get(i.min(count - 1)));
     }
@@ -374,8 +374,9 @@ pub fn finish(light: &Light, palette: &Palette, out: &mut Picture) {
     });
 }
 
+#[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn develop(light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette: &Palette, y: usize, height: usize, out: &mut [[u8; 4]]) {
+fn develop_body(light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette: &Palette, y: usize, height: usize, out: &mut [[u8; 4]]) {
     let width = out.len();
     let dy = (y as f32 + 0.5) / height as f32 - 0.5;
     for x0 in (0..width).step_by(LANES) {
@@ -384,12 +385,12 @@ fn develop(light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette: &Pa
             let d = light[n(i)];
             [d[0], d[1], d[2]]
         });
-        let bright = Wide3::from(|i| {
-            let fx = ((n(i) as f32 + 0.5) / 4.0 - 0.5).clamp(0.0, above.len() as f32 - 1.001);
-            let (sx, tx) = (fx as usize, fx.fract());
-            let row = |r: &[V3]| add(scale(r[sx], 1.0 - tx), scale(r[sx + 1], tx));
-            add(scale(row(above), 1.0 - ty), scale(row(below), ty))
-        });
+        // Eight pixels lie over two and a half dots of the spill.
+        let from = (Wide::from(|i| n(i) as f32) * 0.25 - Wide::of(0.375)).between(0.0, above.len() as f32 - 1.001);
+        let left = from.floor();
+        let (tx, column) = (from - left, left.whole());
+        let get = |row: &[V3], step: usize| Wide3::from(|i| row[column[i] as usize + step]);
+        let bright = get(above, 0).mix(get(above, 1), tx).mix(get(below, 0).mix(get(below, 1), tx), Wide::of(ty));
         let dx = Wide::from(|i| (n(i) as f32 + 0.5) / width as f32 - 0.5);
         let rim = Wide::of(1.0) - (dx * dx * 0.9 + Wide::of(dy * dy * 0.75)).min(Wide::of(0.5));
         c = c.add(bright.times(Wide::of(0.55))).times(rim * (palette.exposure * 0.62));
@@ -418,6 +419,8 @@ fn develop(light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette: &Pa
         }
     }
 }
+
+super::widely!(develop, develop_wide, develop_body, (light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette: &Palette, y: usize, height: usize, out: &mut [[u8; 4]]));
 
 /// Which way a direction points on average with some spread; for rays in
 /// all directions.

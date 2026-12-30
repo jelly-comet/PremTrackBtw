@@ -2,23 +2,21 @@
 //! Made here from noise, no pictures needed.
 
 use super::palette::Stuff;
+use super::wide::{Whole, Wide, byte, whole};
 
 /// A picture that repeats: `SIDE` dots cover [`SPAN`] game units.
 pub const SIDE: usize = 512;
-pub const SPAN: f32 = 256.0;
+pub const SPAN: f32 = 128.0;
 const LEVELS: usize = 9;
 const KINDS: usize = 9;
 /// The slow noise that keeps large areas from looking the same everywhere.
 pub const CLOUDY: usize = 8;
 
-/// Brightness (128 is unchanged), how much is worn away, and which way the
-/// surface leans across and up (128 is flat).
-type Dot = [u8; 4];
-
 pub struct Textures {
-    dots: Vec<Dot>,
-    /// Where each size starts within one kind.
-    levels: [usize; LEVELS],
+    /// Each dot is four bytes in one number, lowest first: brightness (128
+    /// is unchanged), how much is worn away, and which way the surface
+    /// leans across and up (128 is flat).
+    dots: Vec<u32>,
     kind: usize,
 }
 
@@ -79,9 +77,9 @@ fn surface(kind: usize, x: f32, y: f32) -> (f32, f32, f32) {
             (-0.5 * chips + 0.55 * fine + 0.25 * strokes, 0.10 * fine + 0.12 * (broad - 0.5), chips * 0.75)
         }
         k if k == Stuff::Paving as usize => {
-            let (edge, stone) = stones(x, y, 42.666_668, 32.0, 31);
-            let joint = 1.0 - step(0.5, 1.9, edge + fine * 1.2);
-            (-0.9 * joint + 0.5 * fine + 0.25 * stone, 0.30 * (stone - 0.5) + 0.14 * fine, joint * 0.85)
+            let (edge, stone) = stones(x, y, 25.6, 16.0, 31);
+            let joint = 1.0 - step(0.3, 1.1, edge + fine * 0.9);
+            (-0.6 * joint + 0.35 * fine + 0.2 * stone, 0.26 * (stone - 0.5) + 0.14 * fine, joint * 0.65)
         }
         k if k == Stuff::Tiles as usize => {
             // Half-round tiles in rows down the slope.
@@ -94,9 +92,9 @@ fn surface(kind: usize, x: f32, y: f32) -> (f32, f32, f32) {
             (1.8 * round + 1.2 * v, 0.34 * tone + 0.1 * fine, gap * 0.9)
         }
         k if k == Stuff::Planks as usize => {
-            let wide = SPAN / 24.0;
-            let plank = (y * 24.0).floor() as i32;
-            let v = (y * 24.0).fract() * wide;
+            let wide = SPAN / 12.0;
+            let plank = (y * 12.0).floor() as i32;
+            let v = (y * 12.0).fract() * wide;
             let edge = v.min(wide - v);
             let grain = rough(x, y * 1.0, 6, 3, 51 + plank as u32) + 0.6 * noise(x, y * 1.0, 96, 57);
             let lines = noise(0.13 * grain + x * 0.02, y, 192, 59) - 0.5;
@@ -111,7 +109,7 @@ fn surface(kind: usize, x: f32, y: f32) -> (f32, f32, f32) {
         }
         k if k == Stuff::Blocks as usize => {
             let (edge, stone) = stones(x, y, 32.0, 16.0, 71);
-            let joint = 1.0 - step(0.3, 1.5, edge + fine * 1.6);
+            let joint = 1.0 - step(0.3, 1.2, edge + fine * 1.4);
             (-0.9 * joint + 0.7 * fine + 0.35 * stone, 0.24 * (stone - 0.5) + 0.16 * fine, joint * 0.7)
         }
         k if k == Stuff::Earth as usize => {
@@ -166,33 +164,41 @@ impl Textures {
                 }
             }
         });
-        Textures { dots, levels, kind }
+        Textures { dots: dots.into_iter().map(u32::from_le_bytes).collect(), kind }
     }
 
-    /// The surface at a place in game units, smoothed over `blur` units:
+    /// The surface at eight places in game units, smoothed over `blur` units:
     /// brightness around 0, wear from 0 to 1, and its two leans.
     #[inline(always)]
-    pub fn at(&self, kind: usize, x: f32, y: f32, blur: f32) -> [f32; 4] {
-        let level = blur * (SIDE as f32 / SPAN);
+    pub fn at(&self, kinds: Whole, x: Wide, y: Wide, blur: Wide) -> [Wide; 4] {
+        let blur = (blur * (SIDE as f32 / SPAN * 1.2)).between(1.0, 4000.0);
         // The size whose dots are nearest to the blur asked for.
-        let l = ((level.max(1.0) * 1.2).to_bits() >> 23).wrapping_sub(127).min(LEVELS as u32 - 1) as usize;
-        let side = SIDE >> l;
-        let k = side as f32 / SPAN;
-        let (x, y) = (x * k - 0.5, y * k - 0.5);
+        let level = whole(|i| ((blur.0[i].to_bits() >> 23) - 127).min(LEVELS as u32 - 1));
+        let k = Wide::from(|i| (SIDE as u32 >> level[i]) as i32 as f32 * (1.0 / SPAN));
+        let (x, y) = (x * k - Wide::of(0.5), y * k - Wide::of(0.5));
         let (i, j) = (x.floor(), y.floor());
         let (u, v) = (x - i, y - j);
-        let base = kind * self.kind + self.levels[l];
-        let mask = side - 1;
-        let (i, j) = (i as i32 as usize, j as i32 as usize);
-        let (x0, x1) = (i & mask, i.wrapping_add(1) & mask);
-        let (y0, y1) = ((j & mask) * side, (j.wrapping_add(1) & mask) * side);
-        let get = |n: usize| self.dots[base + n].map(f32::from);
-        let (a, b, c, d) = (get(y0 + x0), get(y0 + x1), get(y1 + x0), get(y1 + x1));
-        let mut out = [0.0; 4];
-        for i in 0..4 {
-            let top = a[i] + (b[i] - a[i]) * u;
-            out[i] = top + (c[i] + (d[i] - c[i]) * u - top) * v;
-        }
-        [(out[0] - 128.0) / 128.0, out[1] / 255.0, (out[2] - 128.0) / 90.0, (out[3] - 128.0) / 90.0]
+        let (i, j) = (i.whole(), j.whole());
+        let mask = whole(|n| (SIDE as u32 >> level[n]) - 1);
+        // How many dots there are in the larger sizes before this one.
+        let first = whole(|n| {
+            let side = SIDE as u32 >> level[n];
+            kinds[n] * self.kind as u32 + ((SIDE * SIDE) as u32 - side * side) / 3 * 4
+        });
+        let (left, right) = (whole(|n| i[n] as u32 & mask[n]), whole(|n| (i[n] as u32).wrapping_add(1) & mask[n]));
+        let row = |step: u32| whole(|n| first[n] + ((j[n] as u32).wrapping_add(step) & mask[n]) * (mask[n] + 1));
+        let (top, bottom) = (row(0), row(1));
+        let get = |row: &Whole, column: &Whole| whole(|n| self.dots[(row[n] + column[n]) as usize]);
+        let dots = [get(&top, &left), get(&top, &right), get(&bottom, &left), get(&bottom, &right)];
+        let channel = |c: u32| {
+            let [a, b, c, d] = [0, 1, 2, 3].map(|k| byte(&dots[k], c * 8));
+            a.mix(b, u).mix(c.mix(d, u), v)
+        };
+        [
+            (channel(0) - Wide::of(128.0)) * (1.0 / 128.0),
+            channel(1) * (1.0 / 255.0),
+            (channel(2) - Wide::of(128.0)) * (1.0 / 90.0),
+            (channel(3) - Wide::of(128.0)) * (1.0 / 90.0),
+        ]
     }
 }

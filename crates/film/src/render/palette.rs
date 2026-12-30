@@ -59,6 +59,8 @@ pub struct Palette {
     pub roof: Coat,
     pub ceiling: Coat,
     pub props: [Coat; 4],
+    /// Pipes, rails and lamp posts.
+    pub thin: Coat,
     pub exposure: f32,
     /// Added to the shadows and multiplied with the lights at the very end.
     pub lift: V3,
@@ -79,8 +81,8 @@ pub fn of(map: &str) -> Palette {
     use Stuff::*;
     let sandstone = Palette {
         sun_way: towards(215.0, 38.0),
-        sun: times(ink(0xffd9a0), 5.2),
-        zenith: times(ink(0x4f9fd8), 1.15),
+        sun: times(ink(0xffe0b4), 5.0),
+        zenith: times(ink(0x5299dc), 1.35),
         horizon: times(ink(0xbfe0e6), 1.25),
         glow: times(ink(0xffd9a8), 1.7),
         indoors: times(ink(0xe8c8a8), 0.30),
@@ -93,7 +95,7 @@ pub fn of(map: &str) -> Palette {
             coat(Blocks, 0xd8b483, 0xa98458),
         ],
         skirting: coat(Blocks, 0xb98f66, 0x8f6a48),
-        floor: coat(Paving, 0xd3b48c, 0x9c7a56),
+        floor: coat(Paving, 0xcfb594, 0x99805f),
         wild: coat(Earth, 0xcdaa7c, 0xb08a5e),
         flat_roof: coat(Plaster, 0xe6cfa6, 0xb8935f),
         roof: coat(Tiles, 0xc8703f, 0x8c4526),
@@ -104,7 +106,8 @@ pub fn of(map: &str) -> Palette {
             coat(Metal, 0x2f8f8c, 0x1f5f60),
             coat(Metal, 0xc4573a, 0x833422),
         ],
-        exposure: 1.0,
+        thin: coat(Metal, 0x5a5d60, 0x7a5a42),
+        exposure: 0.92,
         lift: [0.010, 0.012, 0.024],
         gain: [1.03, 1.0, 0.96],
     };
@@ -112,7 +115,7 @@ pub fn of(map: &str) -> Palette {
         "de_mirage" => Palette {
             walls: [
                 coat(Plaster, 0xf0d3a6, 0xc08c5c),
-                coat(Plaster, 0xe2a57a, 0xaa6a48),
+                coat(Plaster, 0xdca683, 0xa5694c),
                 coat(Plaster, 0xf6e6cc, 0xcaa67c),
                 coat(Blocks, 0xdcb788, 0xad8559),
             ],

@@ -234,6 +234,17 @@ impl Tile {
                 return;
             }
         }
+        // Most triangles in a square either miss it or cover it: look at the
+        // corners of the part in question before going through its pixels.
+        let mut whole = true;
+        for e in edges {
+            let (dx, dy) = (e[0] * (right - left + 1) as f32, e[1] * (bottom - top + 1) as f32);
+            let at = e[2] + e[0] * left as f32 + e[1] * top as f32;
+            if at + dx.max(0.0) + dy.max(0.0) < 0.0 {
+                return;
+            }
+            whole &= at + dx.min(0.0) + dy.min(0.0) >= 0.0;
+        }
         const COLUMN: Wide = Wide([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
         let (first, last) = (left as usize / LANES, right as usize / LANES);
         let zero = Wide::of(0.0);
@@ -244,7 +255,11 @@ impl Tile {
                 let start = [at(edges[0]), at(edges[1]), at(edges[2]), at(near)];
                 for g in first..=last {
                     let go = |i: usize, s: Slope| start[i] + (g * LANES) as f32 * s[0];
-                    let inside = go(0, edges[0]).at_least(zero) & go(1, edges[1]).at_least(zero) & go(2, edges[2]).at_least(zero);
+                    let inside = if whole {
+                        Mask::from(|i| (g * LANES + i) as i32 >= left && (g * LANES + i) as i32 <= right)
+                    } else {
+                        go(0, edges[0]).at_least(zero) & go(1, edges[1]).at_least(zero) & go(2, edges[2]).at_least(zero)
+                    };
                     let n = go(3, near);
                     let old = self.near[s][y][g];
                     let draw: Mask = inside & n.over(old) & most.over(n);

@@ -128,7 +128,6 @@ impl Wide {
 }
 
 impl Mask {
-    pub const NONE: Mask = Mask([0; LANES]);
     #[inline(always)]
     pub fn from(f: impl Fn(usize) -> bool) -> Mask {
         Mask(each!(i, if f(i) { u32::MAX } else { 0 }))
@@ -148,11 +147,6 @@ impl Mask {
     #[inline(always)]
     pub fn pick_id(self, yes: u32, no: [u32; LANES]) -> [u32; LANES] {
         each!(i, (self.0[i] & yes) | (!self.0[i] & no[i]))
-    }
-    /// 1 for yes, 0 for no.
-    #[inline(always)]
-    pub fn one(self) -> Wide {
-        Wide(each!(i, f32::from_bits(self.0[i] & 1.0f32.to_bits())))
     }
 }
 impl BitAnd for Mask {
@@ -175,6 +169,25 @@ impl Not for Mask {
     fn not(self) -> Mask {
         Mask(each!(i, !self.0[i]))
     }
+}
+
+/// Eight whole numbers.
+pub type Whole = [u32; LANES];
+
+/// One byte of each number, as a fraction-free float.
+#[inline(always)]
+pub fn byte(v: &Whole, shift: u32) -> Wide {
+    Wide(each!(i, (v[i] >> shift & 255) as i32 as f32))
+}
+/// The lower or upper 16 bits of each number.
+#[inline(always)]
+pub fn half(v: &Whole, shift: u32) -> Wide {
+    Wide(each!(i, (v[i] >> shift & 0xffff) as i32 as f32))
+}
+/// Works something out for each of eight.
+#[inline(always)]
+pub fn whole(f: impl Fn(usize) -> u32) -> Whole {
+    each!(i, f(i))
 }
 
 /// Three directions of eight points.

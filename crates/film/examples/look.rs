@@ -153,11 +153,11 @@ fn main() -> anyhow::Result<()> {
             let rate = f64::from(take.replay.tickrate) / 30.0;
             let start = f64::from(take.replay.live_tick) + f64::from(number(1)) * f64::from(take.replay.tickrate);
             let (clock, work) = (Instant::now(), busy());
-            for frame in 0..frames {
+            for frame in (0..frames).step_by(if parts.contains(&"half") { 2 } else { 1 }) {
                 let scene = stage.moment(take, start + frame as f64 * rate, number(2) as u8, frame as f32 / 30.0);
                 let Some(hero) = scene.figures.iter().find(|f| f.hero).or(scene.figures.first()) else { continue };
                 let on = add(hero.at, [0.0, 0.0, 60.0]);
-                let shown = free(&world, camera(hero.at, hero.yaw, parts[3]), on);
+                let shown = free(&world, camera(hero.at, if parts.contains(&"still") { 90.0 } else { hero.yaw }, parts[3]), on);
                 renderer.draw(&scene, &shown, &mut picture);
                 let file = if frames > 1 { format!("{map}-{name}-{frame:04}.png") } else { format!("{map}-{name}.png") };
                 save(&out.join(file), &picture)?;
