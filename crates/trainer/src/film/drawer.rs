@@ -205,3 +205,55 @@ impl OnCard {
         Ok(Picture { width, height, pixels })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use cs2_film::render::Figure;
+    use cs2_film::world::V3;
+
+    use super::*;
+
+    /// A square yard with a wall across it.
+    fn yard() -> World {
+        let (mut points, mut triangles) = (vec![], vec![]);
+        let mut square = |p: [V3; 4]| {
+            let n = points.len() as u32;
+            points.extend(p);
+            triangles.extend([[n, n + 1, n + 2], [n, n + 2, n + 3]]);
+        };
+        square([[-600.0, -600.0, 0.0], [600.0, -600.0, 0.0], [600.0, 600.0, 0.0], [-600.0, 600.0, 0.0]]);
+        square([[300.0, 200.0, 0.0], [300.0, -200.0, 0.0], [300.0, -200.0, 150.0], [300.0, 200.0, 150.0]]);
+        World::new(points, triangles)
+    }
+
+    fn mean(picture: &Picture, rows: std::ops::Range<usize>) -> [f32; 3] {
+        let part = &picture.pixels[rows.start * picture.width..rows.end * picture.width];
+        [0, 1, 2].map(|c| part.iter().map(|p| f32::from(p[c])).sum::<f32>() / part.len() as f32)
+    }
+
+    #[test]
+    fn a_card_draws_what_the_processor_does() {
+        let cache = std::env::temp_dir().join(format!("prem-track-film-{}", std::process::id()));
+        let (world, size) = (yard(), [320, 180]);
+        let camera = Camera { eye: [-200.0, 30.0, 90.0], target: [100.0, 0.0, 40.0], roll: 0.0, fov: 60.0 };
+        let moment = Moment { figures: vec![Figure { hero: true, ..Figure::default() }], ..Moment::default() };
+        let Ok(mut card) = new(&world, "de_test", size, &cache, true) else {
+            eprintln!("no card here, not even an imitated one: nothing to compare");
+            return;
+        };
+        // Twice at once: they come back in order, and the same.
+        card.ask(moment.clone(), &camera).unwrap();
+        card.ask(moment.clone(), &camera).unwrap();
+        let (one, two) = (card.next().unwrap(), card.next().unwrap());
+        assert!(one.pixels == two.pixels);
+        assert!(card.next().is_err());
+
+        let mut slow = Picture::new(size[0], size[1]);
+        Renderer::new(&world, "de_test", &cache).draw(&moment, &camera, &mut slow);
+        for rows in [0..60, 60..120, 120..180] {
+            let (a, b) = (mean(&one, rows.clone()), mean(&slow, rows.clone()));
+            assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 16.0), "{rows:?}: {a:?} {b:?}");
+        }
+        std::fs::remove_dir_all(cache).unwrap();
+    }
+}

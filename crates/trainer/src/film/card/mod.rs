@@ -4,11 +4,11 @@
 //!
 //! It knows a map ([`Setting`]), a frame ([`Scenery`]) and a camera, and draws
 //! into any picture it is given, in a window or not. It uses `wgpu`, which
-//! Bevy itself draws with, in seven steps: people as the sun sees them, walls
-//! and bodies and sky, smoke and sunbeams at half the size, everything
-//! together with streaks and glows, and the spill of bright light on ever
-//! smaller pictures and back, then the finished picture. No step needs more than the oldest cards that
-//! Bevy runs on have.
+//! Bevy itself draws with. In order: people as the sun sees them; walls, bodies
+//! and sky; smoke, sunbeams and dark corners at half the size; all of it
+//! together, with streaks and glows; what is out of focus; the spill of bright
+//! light over ever smaller pictures; and the finished picture. No step needs
+//! more than the oldest cards that Bevy runs on have.
 
 mod frame;
 mod map;
@@ -198,53 +198,49 @@ impl Card {
         self.queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         let (points, corners) = bodies(scenery);
         let sparks: Vec<Shine> = scenery.sparks.iter().filter_map(|s| shine(s, &view)).collect();
-        self.counts = Counts { draws: 0, triangles: 0, written: size_of::<frame::Frame>() as u64 };
-        self.counts.written += self.bodies.fill(&self.device, &self.queue, &points);
-        self.counts.written += self.corners.fill(&self.device, &self.queue, &corners);
-        self.counts.written += self.sparks.fill(&self.device, &self.queue, &sparks);
+        let mut counts = Counts { draws: 0, triangles: 0, written: size_of::<frame::Frame>() as u64 };
+        counts.written += self.bodies.fill(&self.device, &self.queue, &points);
+        counts.written += self.corners.fill(&self.device, &self.queue, &corners);
+        counts.written += self.sparks.fill(&self.device, &self.queue, &sparks);
         let corners = 0..corners.len() as u32;
 
         let (pipes, pics) = (&self.pipelines, &self.pictures);
         if !scenery.people.is_empty() {
-            let mut pass = begin(commands, "people", &pics.people, None, Some(&pics.people_depth), Some(NOTHING));
+            let mut pass = begin(commands, "people", &pics.people, None, Some(&pics.people_depth), NOTHING);
             pass.set_bind_group(0, &self.alone, &[]);
             pass.set_pipeline(&pipes.people);
             pass.set_vertex_buffer(0, self.bodies.buffer.slice(..));
             pass.set_index_buffer(self.corners.buffer.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(corners.clone(), 0, 0..1);
-            self.counts.add(corners.len());
+            counts.add(corners.len());
         }
         {
-            let mut pass = begin(commands, "solid", &pics.many, Some(&pics.solid), Some(&pics.depth), Some(wgpu::Color::TRANSPARENT));
+            let mut pass = begin(commands, "solid", &pics.many, Some(&pics.solid), Some(&pics.depth), wgpu::Color::TRANSPARENT);
             pass.set_bind_group(0, &self.all, &[]);
             pass.set_pipeline(&pipes.bodies);
             pass.set_vertex_buffer(0, self.bodies.buffer.slice(..));
             pass.set_index_buffer(self.corners.buffer.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(corners.clone(), 0, 0..1);
-            self.counts.add(corners.len());
+            counts.add(corners.len());
             pass.set_pipeline(&pipes.walls);
             pass.set_vertex_buffer(0, self.map.walls.slice(..));
             for group in seen(&self.map.groups, &view) {
                 pass.draw(group.first * 3..(group.first + group.count) * 3, 0..1);
-                self.counts.add(group.count as usize * 3);
+                counts.add(group.count as usize * 3);
             }
             pass.set_pipeline(&pipes.sky);
             pass.draw(0..3, 0..1);
-            self.counts.add(3);
+            counts.add(3);
         }
-        let mut sheet = |commands: &mut wgpu::CommandEncoder, name: &str, pipe: &wgpu::RenderPipeline, from: &wgpu::BindGroup, to: &wgpu::TextureView| {
-            let mut pass = begin(commands, name, to, None, None, None);
-            pass.set_bind_group(0, &self.all, &[]);
-            pass.set_bind_group(1, from, &[]);
-            pass.set_pipeline(pipe);
-            pass.draw(0..3, 0..1);
-            self.counts.add(3);
-        };
-        sheet(commands, "haze", &pipes.haze, &pics.read_solid, &pics.haze[0]);
-        sheet(commands, "even haze", &pipes.even_haze, &pics.read_haze, &pics.haze[1]);
-        sheet(commands, "open", &pipes.openness, &pics.read_solid, &pics.open[0]);
-        sheet(commands, "even open", &pipes.even_open, &pics.read_open, &pics.open[1]);
-        sheet(commands, "together", &pipes.together, &pics.read_together, &pics.light[0]);
+        for step in [
+            ("haze", &pipes.haze, &pics.read_solid, &pics.haze[0]),
+            ("even haze", &pipes.even_haze, &pics.read_haze, &pics.haze[1]),
+            ("open", &pipes.openness, &pics.read_solid, &pics.open[0]),
+            ("even open", &pipes.even_open, &pics.read_open, &pics.open[1]),
+            ("together", &pipes.together, &pics.read_together, &pics.light[0]),
+        ] {
+            self.sheet(commands, step, &mut counts);
+        }
         if !sparks.is_empty() {
             let mut pass = commands.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("sparks"),
@@ -256,28 +252,31 @@ impl Card {
             pass.set_pipeline(&pipes.sparks);
             pass.set_vertex_buffer(0, self.sparks.buffer.slice(..));
             pass.draw(0..4, 0..sparks.len() as u32);
-            self.counts.draws += 1;
-            self.counts.triangles += 2 * sparks.len() as u32;
+            counts.add(6 * sparks.len());
         }
-        let mut sheet = |commands: &mut wgpu::CommandEncoder, name: &str, pipe: &wgpu::RenderPipeline, from: &wgpu::BindGroup, to: &wgpu::TextureView| {
-            let mut pass = begin(commands, name, to, None, None, None);
-            pass.set_bind_group(0, &self.all, &[]);
-            pass.set_bind_group(1, from, &[]);
-            pass.set_pipeline(pipe);
-            pass.draw(0..3, 0..1);
-            self.counts.add(3);
-        };
-        sheet(commands, "focus", &pipes.focus, &pics.read_light[0], &pics.light[1]);
-        sheet(commands, "spill", &pipes.spill, &pics.read_light[1], &pics.down[0]);
-        for i in 1..pics.down.len() {
-            sheet(commands, "smaller", &pipes.smaller, &pics.read_down[i - 1], &pics.down[i]);
+        let mut last = vec![("focus", &pipes.focus, &pics.read_light[0], &pics.light[1]), ("spill", &pipes.spill, &pics.read_light[1], &pics.down[0])];
+        last.extend((1..pics.down.len()).map(|i| ("smaller", &pipes.smaller, &pics.read_down[i - 1], &pics.down[i])));
+        last.extend((0..pics.up.len()).rev().map(|i| ("larger", &pipes.larger, &pics.read_up[i], &pics.up[i])));
+        last.push(("develop", &pipes.develop, &pics.read_all, out));
+        for step in last {
+            self.sheet(commands, step, &mut counts);
         }
-        for i in (0..pics.up.len()).rev() {
-            sheet(commands, "larger", &pipes.larger, &pics.read_up[i], &pics.up[i]);
-        }
-        sheet(commands, "develop", &pipes.develop, &pics.read_all, out);
+        self.counts = counts;
+    }
+
+    /// One step over the whole of a picture: with a pipeline, from what it
+    /// reads to what it fills.
+    fn sheet(&self, commands: &mut wgpu::CommandEncoder, (name, pipe, from, to): Step, counts: &mut Counts) {
+        let mut pass = begin(commands, name, to, None, None, wgpu::Color::TRANSPARENT);
+        pass.set_bind_group(0, &self.all, &[]);
+        pass.set_bind_group(1, from, &[]);
+        pass.set_pipeline(pipe);
+        pass.draw(0..3, 0..1);
+        counts.add(3);
     }
 }
+
+type Step<'a> = (&'a str, &'a wgpu::RenderPipeline, &'a wgpu::BindGroup, &'a wgpu::TextureView);
 
 impl Counts {
     fn add(&mut self, corners: usize) {
@@ -302,11 +301,11 @@ fn begin<'a>(
     to: &wgpu::TextureView,
     resolve: Option<&wgpu::TextureView>,
     depth: Option<&wgpu::TextureView>,
-    clear: Option<wgpu::Color>,
+    clear: wgpu::Color,
 ) -> wgpu::RenderPass<'a> {
     commands.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(name),
-        color_attachments: &[Some(attach(to, resolve, Some(clear.unwrap_or(wgpu::Color::TRANSPARENT))))],
+        color_attachments: &[Some(attach(to, resolve, Some(clear)))],
         depth_stencil_attachment: depth.map(|view| wgpu::RenderPassDepthStencilAttachment {
             view,
             depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),

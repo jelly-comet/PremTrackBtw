@@ -333,7 +333,7 @@ fn upright(f: &Figure) -> Bones {
     let stoop = mix(0.10, 0.46, f.crouch) + f.pitch.clamp(-60.0, 60.0) * 0.0035 + 0.03 * f.dip;
     let spine = unit(add(add(UP, scale(front, stoop)), lean));
 
-    let height = mix(35.4, 17.5, f.crouch) - f.dip + f.bob + f.air * 1.5 - 0.8 * run;
+    let height = mix(36.9, 17.5, f.crouch) - f.dip + f.bob + f.air * 1.5 - 0.8 * run;
     let back = scale(front, -mix(1.6, 5.5, f.crouch));
     let hips = Frame::new(add(add(f.at, [0.0, 0.0, height]), back), unit(add(UP, scale(lean, 0.6))), hip_front);
 
@@ -353,7 +353,7 @@ fn upright(f: &Figure) -> Bones {
     }
 
     let kick = f.recoil;
-    let chest_at = add(add(hips.at, scale(spine, mix(20.5, 19.0, f.crouch))), scale(front, -0.9 * kick - 1.4 * f.hurt));
+    let chest_at = add(add(hips.at, scale(spine, mix(19.4, 19.0, f.crouch))), scale(front, -0.9 * kick - 1.4 * f.hurt));
     let chest = Frame::new(chest_at, spine, ahead(chest_yaw));
     let aim = {
         let (sin, cos) = (f.pitch - 3.0 * kick).to_radians().sin_cos();
