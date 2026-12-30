@@ -47,7 +47,7 @@ fn score(canvas: &mut Canvas, board: &Board) {
     let (middle, y) = ((LEFT + RIGHT) / 2.0, (top + bottom) / 2.0);
     let mine = board.side.unwrap_or(Side::T);
     for (side, there, way) in [(mine, board.own, -1.0), (mine.other(), board.enemies, 1.0)] {
-        for i in 0..there.max(5) {
+        for i in 0..there.max(board.team) {
             let x = middle + way * (118.0 + 30.0 * i as f32);
             let (tall, clear) = if i < there { (21.0, 1.0) } else { (7.0, 0.45) };
             canvas.slab([x - 9.0, y - tall, x + 9.0, y + tall], 6.0, ink_of(side), clear * alpha);

@@ -57,7 +57,7 @@ fn strip(canvas: &mut Canvas, board: &Board) {
         let [x0, x1] = across(66.0, 120.0);
         canvas.slab([x0, TOP, x1, bottom], 0.5, ink, alpha);
         canvas.centred(Words::new(&won.to_string(), Face::Heavy, 43.0, INK).alpha(alpha), (x0 + x1) / 2.0, y);
-        for i in 0..there.max(5) {
+        for i in 0..there.max(board.team) {
             let [x0, x1] = across(136.0 + 14.0 * i as f32, 144.0 + 14.0 * i as f32);
             let (tall, clear) = if i < there { (13.0, 1.0) } else { (3.0, 0.4) };
             canvas.slab([x0, y - tall, x1, y + tall], 2.0, ink, clear * alpha);

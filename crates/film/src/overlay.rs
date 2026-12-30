@@ -101,6 +101,9 @@ pub struct Board {
     bar: f32,
     #[serde(skip)]
     side: Option<Side>,
+    /// Players a side: five, or two in a Wingman match.
+    #[serde(skip)]
+    team: usize,
     #[serde(skip)]
     alpha: f32,
 }
@@ -436,6 +439,7 @@ impl<'a> Overlay<'a> {
             won,
             bar: decided.unwrap_or(earlier + (chance - earlier) * f64::from(ease(since, 0.35))) as f32,
             side: Some(side),
+            team: replay.players.len().div_ceil(2).min(5),
             alpha,
         })
     }
