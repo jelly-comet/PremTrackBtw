@@ -3,14 +3,17 @@
 //! A film is a row of shots. Each hangs the camera on an arm that starts at
 //! a player's head, points some way and is as long as the walls allow: a
 //! camera that comes to its place through free space can't end up in a wall
-//! or behind one, and always sees the player it hangs on. For every shot many
-//! ways to hold the arm are tried and the one that shows the most is kept, so
-//! within a shot nothing jumps. The ways of neighbouring shots on the same
-//! player run into each other; only a new subject or a jump in time cuts.
+//! or behind one, and always sees the player it hangs on. Three times a second
+//! every way to point the arm is judged by what it shows, and the film takes
+//! the row of ways that shows the most while turning the least. Neighbouring
+//! shots on the same player run into each other; only a new subject or a jump
+//! in time cuts. The view from above hangs on nobody and stands still.
 
 use std::ops::Range;
 
-use crate::plan::{Camera, FPS, HEIGHT, Part, Plan, WIDTH};
+use rayon::prelude::*;
+
+use crate::plan::{Camera, FPS, HEIGHT, Line, Part, Plan, WIDTH};
 use crate::take::{Pose, Take};
 use crate::world::{V3, World, add, cross, dot, length, scale, sub, unit};
 
@@ -20,7 +23,8 @@ pub const CLOSEST: f32 = 8.0;
 /// The parts of the picture that TikTok's buttons and the captions cover.
 pub const COVERED_TOP: f32 = 0.15;
 pub const COVERED_BOTTOM: f32 = 0.22;
-const COVERED_SIDE: f32 = 0.07;
+/// People are kept this far from the sides.
+const SIDE: f32 = 0.15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -63,46 +67,58 @@ pub fn cameras(plan: &Plan, takes: &[Take], world: &World) -> Vec<Camera> {
 
 pub fn film(plan: &Plan, takes: &[Take], world: &World) -> Filmed {
     let stage = Stage::new(plan, takes);
-    let mut shots = shots(plan, takes, &stage);
+    let mut shots = shots(plan, takes, world, &stage);
     let set = Set { plan, takes, world, stage: &stage };
-    let mut holds: Vec<Hold> = vec![];
-    for i in 0..shots.len() {
-        let joined = i.checked_sub(1).filter(|_| !shots[i].cut).map(|j| holds[j]);
-        // The last shot leads back to the film's first picture.
-        let again = shots[i].cut && set.part(&shots[i]) == Part::Outro && shots[i].with == shots[0].with;
-        let (mut hold, mut score) = if again { (holds[0], f32::MAX) } else { set.best_hold(&shots[i], joined) };
-        // The model view needs open sky; indoors, show the fight instead.
-        if shots[i].view == View::Model && score < 0.6 {
-            let mut other = Shot { view: if shots[i].with.is_some() { View::Reveal } else { View::Portrait }, ..shots[i].clone() };
-            if let (View::Reveal, Some(enemy)) = (other.view, other.with) {
-                (other.on, other.with) = (enemy, Some(other.on));
-            }
-            let (h, s) = set.best_hold(&other, None);
-            if s > score {
-                (hold, score) = (h, s);
-                shots[i] = other;
+    let hero = |shot: &Shot| takes[shot.take].replay.player_index(plan.hero).unwrap_or(0);
+    let chase = |shot: &Shot| Shot { view: View::Chase, on: hero(shot), with: None, ..shot.clone() };
+    let mut above: Vec<Option<Hold>> = vec![None; shots.len()];
+    for (shot, hold) in shots.iter_mut().zip(&mut above) {
+        // The model view needs open sky; indoors, show the hero instead.
+        if shot.view == View::Model {
+            let (best, score) = set.best_above(shot);
+            *hold = Some(best);
+            if score < 0.55 {
+                (*shot, *hold) = (chase(shot), None);
             }
         }
-        if shots[i].view != View::Chase && score < 0.25 {
-            let other = Shot { view: View::Chase, on: set.hero(shots[i].take), with: None, ..shots[i].clone() };
-            let (h, s) = set.best_hold(&other, None);
-            if s > score {
-                hold = h;
-                shots[i] = other;
+        // An enemy waiting for someone who isn't in sight says little.
+        if shot.view == View::Reveal && stage.alive[shot.frames.start][usize::from(hero(shot))] {
+            let frames = || shot.frames.clone().step_by(5);
+            let met = frames().filter(|&f| shot.with.is_some_and(|w| meet(world, &stage, f, shot.on, w))).count();
+            if met * 5 < frames().count() * 2 {
+                *shot = chase(shot);
             }
         }
-        holds.push(hold);
-    }
-    for i in 1..shots.len() {
-        let (before, now) = (&shots[i - 1], &shots[i]);
-        let new = before.on != now.on || before.view == View::Model || now.view == View::Model || now.view == View::Portrait;
-        shots[i].cut |= new || before.view == View::Portrait;
     }
     let mut cameras = Vec::with_capacity(plan.frames());
+    let mut opening = None;
     let mut i = 0;
     while i < shots.len() {
-        let n = 1 + shots[i + 1..].iter().take_while(|s| !s.cut).count();
-        cameras.extend(set.run(&shots[i..i + n], &holds[i..i + n]));
+        if i > 0 {
+            let (before, now) = (&shots[i - 1], &shots[i]);
+            let apart = |s: &Shot| matches!(s.view, View::Model | View::Portrait);
+            shots[i].cut |= before.on != now.on || apart(before) || apart(now);
+        }
+        let joins = |a: &Shot, b: &Shot| !b.cut && a.on == b.on && [a, b].iter().all(|s| !matches!(s.view, View::Model | View::Portrait));
+        let n = 1 + shots[i..].windows(2).take_while(|w| joins(&w[0], &w[1])).count();
+        if let Some(hold) = above[i] {
+            cameras.extend(set.look_down(&shots[i], hold));
+        } else {
+            let run = &shots[i..i + n];
+            // The last shot leads back to the film's first picture.
+            let again = opening.filter(|_| set.part(&run[0]) == Part::Outro && run[0].on == shots[0].on);
+            let (mut holds, score) = set.holds(run, again);
+            if score < 0.45 && matches!(run[0].view, View::Portrait | View::Reveal) && stage.alive[run[0].frames.start][usize::from(hero(&run[0]))] {
+                let other = chase(&shots[i]);
+                let (better, higher) = set.holds(std::slice::from_ref(&other), None);
+                if higher > score {
+                    holds = better;
+                    shots[i] = other;
+                }
+            }
+            opening = opening.or(Some(holds[0]));
+            cameras.extend(set.run(&shots[i..i + n], &holds));
+        }
         i += n;
     }
     Filmed { cameras, shots }
@@ -178,19 +194,19 @@ struct Beat {
 }
 
 /// Splits the film into shots.
-fn shots(plan: &Plan, takes: &[Take], stage: &Stage) -> Vec<Shot> {
+fn shots(plan: &Plan, takes: &[Take], world: &World, stage: &Stage) -> Vec<Shot> {
     let mut shots = vec![];
     let mut from = 0;
     while from < stage.scenes.len() {
         let index = stage.scenes[from];
         let to = from + stage.scenes[from..].iter().take_while(|s| **s == index).count();
-        scene_shots(plan, takes, stage, index, from..to, &mut shots);
+        scene_shots(plan, takes, world, stage, index, from..to, &mut shots);
         from = to;
     }
     shots
 }
 
-fn scene_shots(plan: &Plan, takes: &[Take], stage: &Stage, index: usize, frames: Range<usize>, out: &mut Vec<Shot>) {
+fn scene_shots(plan: &Plan, takes: &[Take], world: &World, stage: &Stage, index: usize, frames: Range<usize>, out: &mut Vec<Shot>) {
     let scene = &plan.scenes[index];
     let take = &takes[scene.take];
     let Some(hero) = take.replay.player_index(plan.hero) else { return };
@@ -232,13 +248,23 @@ fn scene_shots(plan: &Plan, takes: &[Take], stage: &Stage, index: usize, frames:
             let mut free = frames.start;
             for (i, beat) in beats.iter().enumerate() {
                 let until = beats.get(i + 1).map_or(frames.end, |b| b.frame);
-                let duel = beat.frame.saturating_sub(seconds(1.5)).max(free);
+                // The two come into one picture shortly before they see each other.
+                let early = beat.frame.saturating_sub(seconds(2.2)).max(free);
+                let meets = (early..beat.frame).find(|&f| meet(world, stage, f, hero, beat.other)).unwrap_or(beat.frame);
+                let duel = meets.saturating_sub(seconds(0.4)).min(beat.frame.saturating_sub(seconds(0.8))).max(free);
                 if duel >= free + seconds(2.4) {
                     paint(duel - seconds(1.3)..duel, (View::Reveal, beat.other, Some(hero)));
                 }
+                let died = !stage.alive[beat.frame][usize::from(hero)];
                 let mut stop = beat.frame + seconds(1.6);
                 if until < stop + seconds(3.0) {
                     stop = until.min(beat.frame + seconds(3.0));
+                }
+                if died {
+                    // The hero is down: over to who did it.
+                    paint(duel..frames.end, (View::Duel, hero, Some(beat.other)));
+                    paint(beat.frame + seconds(0.9)..frames.end, (View::Reveal, beat.other, Some(hero)));
+                    break;
                 }
                 paint(duel..stop, (View::Duel, hero, Some(beat.other)));
                 if until > stop + seconds(5.0) || (until == frames.end && until > stop + seconds(1.2)) {
@@ -247,7 +273,10 @@ fn scene_shots(plan: &Plan, takes: &[Take], stage: &Stage, index: usize, frames:
                 free = stop;
             }
             if scene.part == Part::Mistake {
-                for line in plan.lines.iter().filter(|l| l.part_of == Some(Part::Mistake)) {
+                let here = |l: &&Line| l.part_of == Some(Part::Mistake) && l.start >= scene.start && l.start < scene.end;
+                // First the hero; where everyone is once it matters.
+                let opening = |l: &&Line| l.about.is_none();
+                for line in plan.lines.iter().filter(here).skip_while(opening) {
                     // Words about a fight show the fight; others, where everyone is.
                     if line.about.is_some_and(|t| kills.iter().any(|k| (k.0 - t).abs() <= 4)) {
                         continue;
@@ -262,23 +291,37 @@ fn scene_shots(plan: &Plan, takes: &[Take], stage: &Stage, index: usize, frames:
             }
         }
     }
-    let first = out.len();
+    let mut runs: Vec<(Range<usize>, (View, u8, Option<u8>))> = vec![];
     for (i, view) in views.iter().enumerate() {
-        let frame = frames.start + i;
-        match out[first..].last_mut() {
-            Some(shot) if (shot.view, shot.on, shot.with) == *view => shot.frames.end = frame + 1,
-            // Too short a shot goes to the one before it.
-            Some(shot) if views[i..].iter().take_while(|v| *v == view).count() < seconds(0.8) => shot.frames.end = frame + 1,
-            last => {
-                let cut = last.is_none_or(|l| l.on != view.1);
-                out.push(Shot { frames: frame..frame + 1, view: view.0, take: scene.take, on: view.1, with: view.2, cut });
-            }
+        match runs.last_mut() {
+            Some((range, last)) if last == view => range.end = i + 1,
+            _ => runs.push((i..i + 1, *view)),
         }
+    }
+    // Too short a shot goes to the one before it, or after it if it is the first.
+    while runs.len() > 1 {
+        let Some(i) = runs.iter().position(|(range, _)| range.len() < seconds(0.8)) else { break };
+        let (range, _) = runs.remove(i);
+        match i.checked_sub(1) {
+            Some(before) => runs[before].0.end = range.end,
+            None => runs[0].0.start = range.start,
+        }
+    }
+    for (i, (range, (view, on, with))) in runs.into_iter().enumerate() {
+        let frames = frames.start + range.start..frames.start + range.end;
+        out.push(Shot { frames, view, take: scene.take, on, with, cut: i == 0 });
     }
 }
 
-/// How the arm is held in a shot: degrees from where it would point by
-/// itself, degrees up, and its length.
+/// Whether two players could see each other.
+fn meet(world: &World, stage: &Stage, frame: usize, a: u8, b: u8) -> bool {
+    matches!((stage.pose(frame, a), stage.pose(frame, b)), (Some(a), Some(b)) if world.sees(head(a), head(b)) || world.sees(head(a), chest(b)))
+}
+
+/// Frames between two choices of how to hold the arm.
+const CHOICE: usize = 10;
+
+/// How the arm is held: degrees around z and up, and its length.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Hold {
     turn: f32,
@@ -295,10 +338,6 @@ struct Set<'a> {
 }
 
 impl Set<'_> {
-    fn hero(&self, take: usize) -> u8 {
-        self.takes[take].replay.player_index(self.plan.hero).unwrap_or(0)
-    }
-
     fn part(&self, shot: &Shot) -> Part {
         self.plan.scenes[self.stage.scenes[shot.frames.start]].part
     }
@@ -307,11 +346,55 @@ impl Set<'_> {
         self.stage.pose(frame, player).map_or([0.0; 3], head)
     }
 
+    /// The place the model view turns around: the middle of where the people
+    /// it is about are during the shot.
+    fn centre(&self, shot: &Shot) -> V3 {
+        let (mut sum, mut count) = ([0.0; 3], 0.0);
+        for frame in shot.frames.clone().step_by(10) {
+            for player in [Some(shot.on), shot.with].into_iter().flatten() {
+                sum = add(sum, self.head(frame, player));
+                count += 1.0;
+            }
+        }
+        scale(sum, 1.0 / f32::max(count, 1.0))
+    }
+
+    /// Where the model view is seen from.
+    fn above(&self, shot: &Shot, centre: V3, hold: Hold, frame: usize) -> V3 {
+        let gone = (frame - shot.frames.start) as f32 / FPS as f32 * 3.0;
+        add(centre, scale(pointing(hold.turn + gone, hold.up), hold.arm))
+    }
+
+    /// How good a model view would be: it hangs on nobody, so it has to be
+    /// proven clear of walls, and has to see everyone it is about.
+    fn score_above(&self, shot: &Shot, centre: V3, hold: Hold) -> f32 {
+        let mut score = 0.0;
+        let mut count = 0.0;
+        for frame in shot.frames.clone().step_by(9) {
+            let eye = self.above(shot, centre, hold, frame);
+            if self.world.room(eye, 3.0 * MARGIN) < 2.0 * MARGIN {
+                return -1.0;
+            }
+            let people = [Some(shot.on), shot.with];
+            let people: Vec<&Pose> = people.iter().flatten().filter_map(|p| self.stage.pose(frame, *p)).collect();
+            let seen = people.iter().filter(|p| self.world.sees(eye, head(p)) && self.world.sees(eye, chest(p))).count();
+            let fov = match people[..] {
+                [a, b] => pair(eye, head(a), head(b)).fov,
+                _ => 45.0,
+            };
+            score += seen as f32 / people.len().max(1) as f32 - (fov - 45.0).max(0.0) * 0.012;
+            count += 1.0;
+        }
+        if inside(self.world, self.above(shot, centre, hold, shot.frames.start)) {
+            return -1.0;
+        }
+        score / f32::max(count, 1.0) - 0.0002 * hold.arm
+    }
+
     /// Which way the arm points by itself, in degrees around z.
     fn way(&self, shot: &Shot, frame: usize) -> f32 {
         let yaw = |f: usize, p: u8| self.stage.pose(f, p).map_or(0.0, |p| p.yaw);
         match (shot.view, shot.with) {
-            (View::Model, _) => 0.0,
             (View::Portrait, _) => yaw(shot.frames.start, shot.on),
             (View::Duel | View::Reveal, Some(with)) => {
                 let away = sub(self.head(frame, shot.on), self.head(frame, with));
@@ -321,94 +404,98 @@ impl Set<'_> {
         }
     }
 
-    /// Degrees the arm has drifted by at a frame: still pictures stay alive.
-    fn drift(&self, shot: &Shot, frame: usize) -> f32 {
-        let t = (frame as f32 - shot.frames.start as f32) / FPS as f32;
-        match (self.part(shot), shot.view) {
-            (Part::Outro, _) => (frame as f32 - shot.frames.end as f32) / FPS as f32 * 7.0,
-            (_, View::Chase) => 0.0,
-            (_, View::Model) => t * 4.0,
-            (_, View::Portrait) => t * 9.0,
-            _ => t * 7.0,
-        }
+    /// Degrees the camera has gone around by itself at a frame: pictures that
+    /// nearly stand still stay alive.
+    fn drift(&self, start: usize, frame: usize) -> f32 {
+        let normal = self.takes[self.plan.scenes[self.stage.scenes[frame]].take].replay.tickrate / FPS as f32;
+        let slow = (start + 1..=frame).filter(|&f| self.stage.ticks[f] - self.stage.ticks[f - 1] < f64::from(normal) * 0.7).count();
+        slow as f32 / FPS as f32 * 6.0
     }
 
-    /// Of all ways to hold the arm, the one that shows a shot best.
-    fn best_hold(&self, shot: &Shot, joined: Option<Hold>) -> (Hold, f32) {
-        let mut holds = vec![];
-        let mut hold = |turns: &[f32], ups: &[f32], arms: &[f32]| {
-            for &turn in turns {
-                for &up in ups {
-                    holds.extend(arms.iter().map(|&arm| Hold { turn, up, arm }));
+    /// The best place to look down from, and how good it is.
+    fn best_above(&self, shot: &Shot) -> (Hold, f32) {
+        let centre = self.centre(shot);
+        let mut best = (Hold { turn: 0.0, up: 60.0, arm: 1000.0 }, f32::MIN);
+        for turn in (0..360).step_by(20) {
+            for up in [42.0, 54.0, 66.0] {
+                for arm in [1500.0, 1100.0, 800.0, 550.0, 400.0] {
+                    let hold = Hold { turn: turn as f32, up, arm };
+                    let score = self.score_above(shot, centre, hold);
+                    if score > best.1 {
+                        best = (hold, score);
+                    }
                 }
             }
-        };
-        match shot.view {
-            View::Chase => hold(&[14.0, -14.0, 30.0, -30.0, 50.0, -50.0], &[14.0, 24.0, 38.0], &[165.0]),
-            View::Duel => hold(&[18.0, -18.0, 30.0, -30.0, 46.0, -46.0, 70.0, -70.0], &[10.0, 20.0, 32.0, 46.0], &[150.0, 220.0]),
-            View::Reveal => hold(&[18.0, -18.0, 32.0, -32.0, 50.0, -50.0], &[8.0, 18.0, 32.0], &[130.0, 190.0]),
-            View::Portrait => hold(&[28.0, -28.0, 50.0, -50.0, 80.0, -80.0], &[2.0, 12.0, 24.0], &[150.0]),
-            View::Model => {
-                let around: Vec<f32> = (0..18).map(|i| i as f32 * 20.0).collect();
-                hold(&around, &[42.0, 54.0, 66.0], &[1500.0, 1100.0, 800.0, 550.0]);
-            }
         }
-        let count = 7.min(shot.frames.len());
-        let samples: Vec<usize> = (0..count).map(|i| shot.frames.start + (2 * i + 1) * shot.frames.len() / (2 * count)).collect();
-        let scored = holds.into_iter().map(|hold| {
-            let sum: f32 = samples.iter().map(|&f| self.score(shot, hold, f)).sum();
-            let worst = samples.iter().map(|&f| self.score(shot, hold, f)).fold(f32::MAX, f32::min);
-            let mut score = 0.75 * sum / count as f32 + 0.25 * worst;
-            if let Some(before) = joined.filter(|_| shot.view != View::Model) {
-                score -= 0.002 * (before.turn - hold.turn).abs() + 0.002 * (before.up - hold.up).abs();
+        best
+    }
+
+    /// How the arm is held through shots that run into each other, chosen
+    /// every [`CHOICE`] frames, and how good the pictures are on average.
+    fn holds(&self, shots: &[Shot], again: Option<Hold>) -> (Vec<Hold>, f32) {
+        let ways: Vec<Hold> = (0..24)
+            .flat_map(|i| [4.0, 14.0, 26.0, 40.0, 56.0].map(|up| Hold { turn: i as f32 * 15.0, up, arm: 160.0 }))
+            .collect();
+        let (start, end) = (shots[0].frames.start, shots[shots.len() - 1].frames.end);
+        let at: Vec<usize> = (start..end).step_by(CHOICE).chain([end - 1]).collect();
+        // The best sum of scores up to each choice, for each way, and the way before it.
+        let mut sums: Vec<f32> = vec![0.0; ways.len()];
+        let mut back: Vec<Vec<usize>> = vec![];
+        for (n, &frame) in at.iter().enumerate() {
+            let shot = shots.iter().find(|s| s.frames.contains(&frame)).unwrap_or(&shots[0]);
+            let drift = self.drift(start, frame);
+            let scores: Vec<f32> = ways.par_iter().map(|w| self.score(shot, Hold { turn: w.turn + drift, ..*w }, frame)).collect();
+            let turning = |a: &Hold, b: &Hold| {
+                let (turn, up) = (wrap(a.turn - b.turn).abs(), (a.up - b.up).abs());
+                0.0015 * (turn + up) + 0.000_04 * (turn * turn + up * up)
+            };
+            let mut next = vec![0.0; ways.len()];
+            let mut from = vec![0; ways.len()];
+            for (b, way) in ways.iter().enumerate() {
+                let come = |a: &usize| sums[*a] - if n == 0 { 0.0 } else { turning(&ways[*a], way) };
+                let a = (0..ways.len()).max_by(|a, b| come(a).total_cmp(&come(b))).unwrap_or(0);
+                (next[b], from[b]) = (come(&a) + scores[b], a);
+                if let Some(again) = again.filter(|_| n + 1 == at.len()) {
+                    next[b] -= 20.0 * turning(&Hold { turn: way.turn + drift, ..*way }, &again);
+                }
             }
-            // Given the same picture, the calmer angle.
-            (hold, score - 0.0006 * hold.turn.abs() * f32::from(u8::from(shot.view != View::Model)) - 0.001 * hold.up)
-        });
-        scored.max_by(|a, b| a.1.total_cmp(&b.1)).expect("there are ways to hold it")
+            sums = next;
+            back.push(from);
+        }
+        let mut way = (0..ways.len()).max_by(|a, b| sums[*a].total_cmp(&sums[*b])).unwrap_or(0);
+        let average = sums[way] / at.len() as f32;
+        let mut holds = vec![];
+        for (from, &frame) in back.iter().zip(&at).rev() {
+            holds.push(Hold { turn: ways[way].turn + self.drift(start, frame), ..ways[way] });
+            way = from[way];
+        }
+        holds.reverse();
+        (holds, average)
     }
 
     /// How good a picture one frame would be, from about 0 to 1.
     fn score(&self, shot: &Shot, hold: Hold, frame: usize) -> f32 {
         let from = self.head(frame, shot.on);
-        let way = pointing(self.way(shot, frame) + hold.turn + self.drift(shot, frame), hold.up);
-        let arm = self.reach(from, way, hold.arm);
-        let eye = add(from, scale(way, arm));
-        let mut score = match shot.view {
-            View::Model => (arm / 700.0).min(1.0) * 0.35,
-            _ => (arm / hold.arm.min(150.0)).min(1.0) * 0.5,
-        };
-        if arm < 60.0 {
-            score -= 0.5;
-        }
-        if shot.view == View::Model && arm < 400.0 {
-            score -= 0.6;
-        }
-        let crowded = self.stage.poses[frame].iter().enumerate().any(|(p, pose)| {
-            self.stage.alive[frame][p] && p != usize::from(shot.on) && pose.as_ref().is_some_and(|p| length(sub(chest(p), eye)) < 55.0)
-        });
+        let off = wrap(hold.turn - self.way(shot, frame)).abs();
+        let arm = self.reach(from, pointing(hold.turn, hold.up), hold.arm);
+        let eye = add(from, scale(pointing(hold.turn, hold.up), arm));
+        // A long arm shows more; one shorter than a step only shows a neck.
+        let mut score = (arm / hold.arm).min(1.0) * 0.5 - ((110.0 - arm) / 60.0).clamp(0.0, 1.0) * 0.7;
+        score -= (off - if shot.view == View::Portrait { 60.0 } else { 30.0 }).max(0.0) * 0.004;
+        score -= 0.0025 * (hold.up - 14.0).abs();
+        let near = self.stage.poses[frame].iter().enumerate().filter(|(p, _)| self.stage.alive[frame][*p] && *p != usize::from(shot.on));
+        let nearest = near.filter_map(|(_, p)| p.as_ref()).map(|p| length(sub(chest(p), eye))).fold(f32::MAX, f32::min);
+        score -= ((110.0 - nearest) / 60.0).clamp(0.0, 1.0) * 0.6;
         let take = &self.takes[shot.take];
         let tick = self.stage.ticks[frame] as i32;
         let clouded = take.replay.smokes.iter().any(|s| tick >= s.start && tick < s.end && length(sub([s.x, s.y, s.z + 60.0], eye)) < 180.0);
-        score -= 0.4 * f32::from(u8::from(crowded)) + 0.6 * f32::from(u8::from(clouded));
-        let feet = |p: &Pose| add(p.at, [0.0, 0.0, 6.0]);
-        if let Some(with) = shot.with.and_then(|w| self.stage.pose(frame, w)) {
-            let seen = [head(with), chest(with), feet(with)].iter().filter(|p| self.world.sees(eye, **p)).count();
-            score += 0.3 * seen as f32 / 3.0;
-            let pair = pair(eye, from, head(with));
-            score += if pair.fits { 0.2 } else { 0.0 };
-            // One in front of the other hides them.
-            if pair.apart < 4.0 {
-                score -= 0.15;
-            }
-        } else {
-            score += 0.5;
-        }
-        if shot.view == View::Model {
-            let seen = self.stage.pose(frame, shot.on).map_or(0, |p| [chest(p), feet(p)].iter().filter(|p| self.world.sees(eye, **p)).count());
-            score += 0.15 * seen as f32 / 2.0;
-        }
-        score
+        score -= 0.5 * f32::from(u8::from(clouded));
+        let Some(with) = shot.with.and_then(|w| self.stage.pose(frame, w)) else { return score + 0.5 };
+        let seen = [head(with), chest(with), add(with.at, [0.0, 0.0, 6.0])].iter().filter(|p| self.world.sees(eye, **p)).count();
+        let pair = pair(eye, from, head(with));
+        score += 0.3 * seen as f32 / 3.0 + if pair.fits { 0.2 } else { 0.0 } - (pair.fov - 50.0).max(0.0) * 0.008;
+        // One in front of the other hides them.
+        score - (6.0 - pair.apart).max(0.0) * 0.04
     }
 
     /// How long an arm from a head can be before a wall is too near: the
@@ -428,39 +515,59 @@ impl Set<'_> {
         if far >= most { most } else { good }
     }
 
+    /// Films a shot from above.
+    fn look_down(&self, shot: &Shot, hold: Hold) -> Vec<Camera> {
+        let centre = self.centre(shot);
+        let mut eyes = vec![];
+        let (mut aims, mut fovs) = (vec![], vec![]);
+        for frame in shot.frames.clone() {
+            let eye = self.above(shot, centre, hold, frame);
+            let on = self.head(frame, shot.on);
+            let (aim, fov) = match shot.with {
+                Some(with) => { let p = pair(eye, on, self.head(frame, with)); (p.aim, p.fov) }
+                None => (sub(on, eye), 40.0),
+            };
+            eyes.push(eye);
+            aims.push(aim);
+            // A slow push in keeps the picture alive.
+            fovs.push(fov.max(30.0) * (1.06 - 0.06 * (frame - shot.frames.start) as f32 / shot.frames.len() as f32));
+        }
+        let (aims, fovs) = (calm_aims(&aims, 9.0, 1.5), smooth(&fovs, 9.0));
+        eyes.into_iter().zip(aims).zip(fovs).map(|((eye, aim), fov)| Camera { eye, target: add(eye, scale(unit(aim), 100.0)), roll: 0.0, fov }).collect()
+    }
+
     /// Films shots that run into each other.
     fn run(&self, shots: &[Shot], holds: &[Hold]) -> Vec<Camera> {
         let (start, end) = (shots[0].frames.start, shots[shots.len() - 1].frames.end);
-        let of: Vec<(&Shot, Hold)> = shots.iter().zip(holds).flat_map(|(s, h)| s.frames.clone().map(move |_| (s, *h))).collect();
+        let of: Vec<&Shot> = shots.iter().flat_map(|s| s.frames.clone().map(move |_| s)).collect();
         let frames: Vec<usize> = (start..end).collect();
         let on = shots[0].on;
         let raw: Vec<V3> = frames.iter().map(|&f| self.head(f, on)).collect();
         let anchors: Vec<V3> = smooth_points(&raw, 3.0).into_iter().zip(&raw).map(|(soft, hard)| self.near(soft, *hard)).collect();
 
-        let mut turn = 0.0;
-        let ways: Vec<f32> = frames
-            .iter()
-            .zip(&of)
-            .enumerate()
-            .map(|(i, (&f, (shot, hold)))| {
-                let now = self.way(shot, f) + hold.turn + self.drift(shot, f);
-                turn = if i == 0 { now } else { turn + wrap(now - turn) };
-                turn
-            })
-            .collect();
-        let ways = calm(&ways, 8.0, 3.2);
-        let ups = smooth(&of.iter().map(|(_, h)| h.up).collect::<Vec<_>>(), 9.0);
-        let most = smooth(&of.iter().map(|(_, h)| h.arm).collect::<Vec<_>>(), 9.0);
+        // From one choice to the next, the short way round.
+        let mut turns: Vec<f32> = vec![];
+        for hold in holds {
+            turns.push(turns.last().map_or(hold.turn, |t| t + wrap(hold.turn - t)));
+        }
+        let between = |of: &[f32], i: usize| {
+            let (k, share) = (i / CHOICE, (i % CHOICE) as f32 / CHOICE as f32);
+            let next = of[(k + 1).min(of.len() - 1)];
+            of[k] + (next - of[k]) * share
+        };
+        let ups: Vec<f32> = holds.iter().map(|h| h.up).collect();
+        let ways = calm(&(0..frames.len()).map(|i| between(&turns, i)).collect::<Vec<_>>(), 8.0, 3.2);
+        let ups = smooth(&(0..frames.len()).map(|i| between(&ups, i)).collect::<Vec<_>>(), 9.0);
+        let most = holds[0].arm;
         let arms: Vec<V3> = ways.iter().zip(&ups).map(|(w, u)| pointing(*w, *u)).collect();
-        let free: Vec<f32> = (0..frames.len()).map(|i| self.reach(anchors[i], arms[i], most[i])).collect();
+        let free: Vec<f32> = (0..frames.len()).map(|i| self.reach(anchors[i], arms[i], most)).collect();
         let lengths = below(&free, 9);
         let eyes: Vec<V3> = (0..frames.len()).map(|i| self.clear(anchors[i], arms[i], lengths[i])).collect();
-
-        let others: Vec<Option<V3>> = of.iter().zip(&frames).map(|((s, _), &f)| s.with.map(|w| self.head(f, w))).collect();
+        let others: Vec<Option<V3>> = of.iter().zip(&frames).map(|(s, &f)| s.with.map(|w| self.head(f, w))).collect();
         let mut aims = vec![];
         let mut fovs = vec![];
         for (i, &eye) in eyes.iter().enumerate() {
-            let shot = of[i].0;
+            let shot = of[i];
             let (aim, fov) = match others[i] {
                 Some(other) => {
                     let pair = pair(eye, anchors[i], other);
@@ -471,7 +578,7 @@ impl Set<'_> {
             aims.push(aim);
             fovs.push(fov);
         }
-        let aims = smooth_points(&aims, 5.0);
+        let aims = calm_aims(&aims, 5.0, 3.0);
         let fovs = smooth(&fovs, 6.0);
         let pushes = self.pushes(&of, start);
         (0..frames.len())
@@ -484,16 +591,16 @@ impl Set<'_> {
 
     /// How far the camera pushes in: a jolt with each kill, that lets go
     /// slowly.
-    fn pushes(&self, of: &[(&Shot, Hold)], start: usize) -> Vec<f32> {
+    fn pushes(&self, of: &[&Shot], start: usize) -> Vec<f32> {
         let mut out = vec![0.0f32; of.len()];
         for i in 1..of.len() {
-            let (shot, _) = of[i];
+            let shot = of[i];
             let (a, b) = (self.stage.ticks[start + i - 1], self.stage.ticks[start + i]);
-            let hero = self.hero(shot.take);
+            let hero = self.takes[shot.take].replay.player_index(self.plan.hero).unwrap_or(0);
             let hit = self.takes[shot.take].replay.kills.iter().any(|k| {
                 f64::from(k.tick) > a && f64::from(k.tick) <= b && (k.killer == Some(hero) || k.victim == hero)
             });
-            if hit && shot.view != View::Model {
+            if hit {
                 for (j, o) in out[i..].iter_mut().enumerate() {
                     let t = j as f32 / FPS as f32;
                     *o = o.max(if t < 0.13 { t / 0.13 } else { (-(t - 0.13) / 0.9).exp() });
@@ -582,7 +689,7 @@ fn pair(eye: V3, a: V3, b: V3) -> Pair {
                 high[i] = high[i].max(dot(p, axis) / deep);
             }
         }
-        let wide = (high[0] - low[0]) / (2.0 * (1.0 - 2.0 * COVERED_SIDE)) * HEIGHT as f32 / WIDTH as f32;
+        let wide = (high[0] - low[0]) / (2.0 * (1.0 - 2.0 * SIDE)) * HEIGHT as f32 / WIDTH as f32;
         let tall = (high[1] - low[1]) / (2.0 * (1.0 - COVERED_TOP - COVERED_BOTTOM));
         fov = 2.0 * wide.max(tall).atan().to_degrees();
         fov = fov.clamp(34.0, 82.0);
@@ -598,11 +705,10 @@ fn pair(eye: V3, a: V3, b: V3) -> Pair {
 fn alone(eye: V3, at: V3, view: View) -> (V3, f32) {
     let to = sub(at, eye);
     match view {
-        View::Model => (add(to, [0.0, 0.0, -30.0]), 40.0),
         View::Portrait => (add(to, [0.0, 0.0, -14.0]), 52.0),
         _ => {
             let flat = unit([to[0], to[1], 0.0]);
-            (add(to, add(scale(flat, 110.0), [0.0, 0.0, -14.0])), 68.0)
+            (add(to, add(scale(flat, 110.0), [0.0, 0.0, -30.0])), 66.0)
         }
     }
 }
@@ -654,6 +760,19 @@ fn calm(of: &[f32], mut width: f32, most: f32) -> Vec<f32> {
         let soft = smooth(of, width);
         let fastest = soft.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
         if fastest <= most || width > 45.0 {
+            return soft;
+        }
+        width *= 1.3;
+    }
+}
+
+/// Smooths directions until none turns by more than `most` degrees a frame.
+fn calm_aims(of: &[V3], mut width: f32, most: f32) -> Vec<V3> {
+    let of: Vec<V3> = of.iter().map(|a| unit(*a)).collect();
+    loop {
+        let soft = smooth_points(&of, width);
+        let slowest = soft.windows(2).map(|w| dot(unit(w[0]), unit(w[1]))).fold(1.0, f32::min);
+        if slowest >= most.to_radians().cos() || width > 45.0 {
             return soft;
         }
         width *= 1.3;

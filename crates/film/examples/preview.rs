@@ -151,7 +151,10 @@ fn draw(wide: usize, high: usize, frame: usize, plan: &Plan, takes: &[Take], wor
         let take = &takes[scene.take];
         let hero = take.replay.player_index(plan.hero);
         let side = hero.map(|h| side_of(take, h));
-        for pose in take.poses_at(tick) {
+        let (now, last): (_, Vec<_>) = (take.poses_at(tick), take.replay.kills.iter().filter(|k| f64::from(k.tick) <= tick).collect());
+        let fallen = last.iter().filter(|k| now.iter().all(|p| p.player != k.victim)).filter_map(|k| take.pose_at(k.victim, f64::from(k.tick - 2)));
+        let fallen: Vec<_> = fallen.collect();
+        for pose in now.iter().chain(&fallen) {
             let colour = if Some(pose.player) == hero {
                 [255.0, 215.0, 40.0]
             } else if Some(side_of(take, pose.player)) == side {
@@ -159,7 +162,8 @@ fn draw(wide: usize, high: usize, frame: usize, plan: &Plan, takes: &[Take], wor
             } else {
                 [235.0, 50.0, 40.0]
             };
-            canvas.body(pose.at, 72.0 - 18.0 * pose.crouch, pose.yaw, colour);
+            let high = if now.iter().any(|p| p.player == pose.player) { 72.0 - 18.0 * pose.crouch } else { 18.0 };
+            canvas.body(pose.at, high, pose.yaw, colour);
         }
         for s in take.replay.smokes.iter().filter(|s| tick >= f64::from(s.start) && tick < f64::from(s.end)) {
             canvas.body([s.x, s.y, s.z], 120.0, 0.0, [215.0, 215.0, 215.0]);

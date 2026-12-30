@@ -227,15 +227,17 @@ impl Cutter<'_> {
             let slowed = |t: i32| t >= decisive - game(0.05) && t < decisive + game(0.3);
             let section = Section { busy, slowed: ticks.iter().map(|&t| slowed(t)).collect(), step: f64::from(STEP) / rate };
             starts.push((a, self.shown(&run)));
-            let (weights, cut) = section.fit(need, a == start);
-            match cut {
-                None => run.extend(weights),
-                Some(cut) => {
-                    run.extend(&weights[..cut.start]);
-                    self.scene(stretch.part, stretch.take, run_from, &run);
-                    run_from = ticks[cut.end];
-                    run = weights[cut.end..].to_vec();
+            let (weights, kept) = section.fit(need, a == start);
+            for (i, weight) in weights.into_iter().enumerate() {
+                if !kept[i] {
+                    continue;
                 }
+                if i > 0 && !kept[i - 1] {
+                    self.scene(stretch.part, stretch.take, run_from, &run);
+                    run_from = ticks[i];
+                    run = vec![];
+                }
+                run.push(weight);
             }
         }
         self.scene(stretch.part, stretch.take, run_from, &run);
@@ -341,15 +343,17 @@ fn ends(take: &Take) -> Range<i32> {
     }
 }
 
-/// When the hero fights, in ticks: worth real time.
+/// When the hero fights, in ticks: worth real time. Shots long before any of
+/// the keys, if there are some, are only noise on the way.
 fn action(take: &Take, hero: u64, keys: &[i32]) -> Vec<Range<i32>> {
     let rate = take.replay.tickrate;
     let around = |tick: i32, before: f32, after: f32| tick - (before * rate) as i32..tick + (after * rate) as i32;
     let me = take.replay.player_index(hero);
+    let near = |tick: i32| keys.is_empty() || keys.iter().any(|&k| tick <= k + rate as i32 && tick >= k - (4.0 * rate) as i32);
     let mut all: Vec<_> = keys.iter().map(|&k| around(k, 0.9, 0.45)).collect();
-    all.extend(take.replay.kills.iter().filter(|k| k.killer == me || Some(k.victim) == me).map(|k| around(k.tick, 0.9, 0.45)));
-    all.extend(take.replay.shots.iter().filter(|s| Some(s.player) == me).map(|s| around(s.tick, 0.3, 0.2)));
-    all.extend(take.hits.iter().filter(|h| h.by == me || Some(h.who) == me).map(|h| around(h.tick, 0.3, 0.3)));
+    all.extend(take.replay.kills.iter().filter(|k| (k.killer == me || Some(k.victim) == me) && near(k.tick)).map(|k| around(k.tick, 0.9, 0.45)));
+    all.extend(take.replay.shots.iter().filter(|s| Some(s.player) == me && near(s.tick)).map(|s| around(s.tick, 0.3, 0.2)));
+    all.extend(take.hits.iter().filter(|h| (h.by == me || Some(h.who) == me) && near(h.tick)).map(|h| around(h.tick, 0.3, 0.3)));
     all
 }
 
@@ -370,36 +374,37 @@ impl Section {
     }
 
     /// Film seconds per second for each step, so that the whole takes `need`
-    /// seconds, or longer if fights do; and steps to cut out.
-    fn fit(&self, need: f64, opening: bool) -> (Vec<f64>, Option<Range<usize>>) {
+    /// seconds, or longer if fights do; and which steps to keep.
+    fn fit(&self, need: f64, opening: bool) -> (Vec<f64>, Vec<bool>) {
+        let all = vec![true; self.busy.len()];
         let long = |w: &[f64]| w.iter().sum::<f64>() * self.step;
         let mut weights = self.weights(1.0);
         let missing = need - long(&weights);
         if missing >= 0.0 {
             slow_down(&mut weights, missing, self.step, opening);
-            return (weights, None);
+            return (weights, all);
         }
         let fast = self.weights(FASTEST);
         if long(&fast) <= need {
             let (a, b) = (long(&fast), long(&weights));
             let dead = FASTEST + (1.0 - FASTEST) * (need - a) / (b - a).max(1e-9);
-            return (self.weights(dead), None);
+            return (self.weights(dead), all);
         }
-        // Too long even in a hurry: cut out the middle of the longest walk,
-        // and show what is left of it at a calmer speed.
-        let Some(walk) = longest(&self.busy.iter().zip(&self.slowed).map(|(b, s)| !b && !s).collect::<Vec<_>>()) else {
-            return (fast, None);
-        };
+        // Too long even in a hurry: cut out the middle of the longest walks,
+        // and show what is left of them at a calmer speed.
         let calm = self.weights(1.0 / 1.4);
-        let extra = ((long(&calm) - need) / self.step * 1.4) as usize;
+        let mut extra = ((long(&calm) - need) / self.step * 1.4) as i32;
+        let mut kept = all;
+        let mut walks: Vec<bool> = self.busy.iter().zip(&self.slowed).map(|(b, s)| !b && !s).collect();
         let keep = (0.5 / self.step) as usize;
-        if walk.len() <= 2 * keep + 10 || extra < 10 {
-            return (fast, None);
+        while let Some(walk) = longest(&walks).filter(|w| extra > 10 && w.len() > 2 * keep + 10) {
+            let out = (extra as usize).min(walk.len() - 2 * keep);
+            // The arrival matters more than the departure.
+            kept[walk.start + keep..walk.start + keep + out].fill(false);
+            walks[walk].fill(false);
+            extra -= out as i32;
         }
-        let out = extra.min(walk.len() - 2 * keep);
-        // The arrival matters more than the departure.
-        let begin = walk.start + keep.min(walk.len() - out);
-        (calm, Some(begin..begin + out))
+        if kept.iter().all(|k| *k) { (fast, kept) } else { (calm, kept) }
     }
 }
 
