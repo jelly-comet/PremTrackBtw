@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use bevy::prelude::*;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, FromSample, SampleFormat, SizedSample, SupportedBufferSize};
+use cpal::{BufferSize, FromSample, I24, SampleFormat, SizedSample, SupportedBufferSize};
 use cs2_drills::Volume;
 
 use crate::Trainer;
@@ -120,6 +120,7 @@ fn stream(coming: Receiver<Tone>, volume: Volume) -> Result<cpal::Stream, Box<dy
     let stream = match supported.sample_format() {
         SampleFormat::F32 => build::<f32>(&device, config, mixer),
         SampleFormat::I16 => build::<i16>(&device, config, mixer),
+        SampleFormat::I24 => build::<I24>(&device, config, mixer),
         SampleFormat::I32 => build::<i32>(&device, config, mixer),
         SampleFormat::U8 => build::<u8>(&device, config, mixer),
         other => return Err(format!("the output takes {other} samples").into()),
@@ -213,6 +214,19 @@ mod tests {
         let mut block = [0i16; 512];
         Mixer::new(coming, Volume::Medium, RATE).fill(&mut block, 2);
         assert!(block.chunks(2).all(|frame| frame[0] == frame[1]) && block.iter().any(|s| *s != 0));
+    }
+
+    #[test]
+    fn a_24_bit_output_is_as_loud_as_any() {
+        let loudest = |mixer: &mut Mixer| {
+            let mut block = [I24::new(0).unwrap(); 4800];
+            mixer.fill(&mut block, 1);
+            block.iter().map(|s| s.inner().abs()).max().unwrap() as f32 / 8_388_608.0
+        };
+        let (send, coming) = channel();
+        send.send(Tone::Tick).unwrap();
+        let peak = played(&[Tone::Tick], Volume::Loud, 0.6).iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+        assert!((loudest(&mut Mixer::new(coming, Volume::Loud, RATE)) - peak).abs() < 0.001);
     }
 
     /// A trainer whose crosshair is on the head at `beside` degrees from it.

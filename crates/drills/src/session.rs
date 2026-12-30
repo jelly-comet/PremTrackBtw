@@ -459,7 +459,7 @@ impl Session {
         if self.setup.drill != Drill::Angles {
             return;
         }
-        let hidden = peek::is_blocked(0.0, View::towards(EYE, self.figure.head));
+        let hidden = !self.figure.shows();
         match self.sighted {
             None if !hidden && at < self.length() => {
                 self.sighted = Some(at);
@@ -743,6 +743,14 @@ impl Figure {
         (HEAD_RADIUS / away(self.head, eye)).asin().to_degrees()
     }
 
+    /// Whether any of it shows beside the wall, from its middle: as much as can be hit there.
+    fn shows(&self) -> bool {
+        let head = View::towards(EYE, self.head);
+        // As far out as [`View::apart`] still has it on the head.
+        let edge = self.size(EYE) / head.pitch.to_radians().cos();
+        !peek::is_blocked(0.0, View { yaw: head.yaw + edge.copysign(head.yaw), ..head })
+    }
+
     /// Whether a bullet that flies this way hits it.
     fn is_hit(&self, eye: Point, towards: View) -> bool {
         towards.apart(View::towards(eye, self.head)) <= self.size(eye)
@@ -992,7 +1000,7 @@ mod tests {
             now += FRAME;
             s.advance(now);
             let head = View::towards(EYE, s.figure().head);
-            let shows = !peek::is_blocked(0.0, head);
+            let shows = s.figure().shows();
             since = if shows { since.or(Some(now)) } else { None };
             if since.is_some_and(|since| now - since > 0.25) && s.outcome().peeks % 2 == 1 {
                 look(&mut s, head);
@@ -1005,6 +1013,38 @@ mod tests {
         assert!(run.cleared.abs_diff(run.peeks / 2) <= 1 && run.hits == run.shots, "{run:?}");
         assert!((run.hit_ms / f64::from(run.cleared) - 255.0).abs() < 10.0, "{run:?}");
         assert!(s.last_hit().is_some());
+    }
+
+    #[test]
+    fn a_hit_on_the_first_of_a_head_is_a_peek_with_a_time() {
+        for seed in 1..20 {
+            let mut s = Session::new(Setup { drill: Drill::Angles, ..Setup::default() }, seed * 7919);
+            let edge = (peek::HALF / peek::AHEAD).atan().to_degrees() + 0.05;
+            // Who it is, by how far away they are, and the peeks before theirs.
+            let mut who = (0.0, 0);
+            // Waits just past the wall's edge and taps ten times a second.
+            for frame in 1.. {
+                let now = f64::from(frame) * FRAME;
+                s.advance(now);
+                if s.over() {
+                    break;
+                }
+                if s.figure().head[0] != who.0 {
+                    who = (s.figure().head[0], s.outcome().peeks);
+                }
+                let head = View::towards(EYE, s.figure().head);
+                let to = View { yaw: s.side() * edge, ..head };
+                look(&mut s, to);
+                if frame % 14 == 0 {
+                    let before = s.outcome().cleared;
+                    s.press(now);
+                    s.release(now);
+                    let run = s.outcome();
+                    assert!(run.cleared == before || run.peeks == who.1 + 1 && s.last_hit().is_some(), "{run:?}");
+                }
+            }
+            assert!(s.outcome().cleared > 5, "{:?}", s.outcome());
+        }
     }
 
     #[test]

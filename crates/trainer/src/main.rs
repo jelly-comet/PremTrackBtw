@@ -145,11 +145,11 @@ impl Trainer {
     }
 }
 
-fn main() {
+fn main() -> AppExit {
     let argument = std::env::args().nth(1);
     if argument.as_deref() == Some("--version") {
         println!("prem-track-trainer {}", env!("CARGO_PKG_VERSION"));
-        return;
+        return AppExit::Success;
     }
     let setup = match argument.map(|json| serde_json::from_str::<Setup>(&json)) {
         None => Setup::default(),
@@ -169,13 +169,14 @@ fn main() {
         ..default()
     };
     let plugins = DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() });
+    // How it ended is for the app: after an error it says so.
     App::new()
         .add_plugins(plugins)
         .insert_resource(sound::Sound::open(setup.volume))
         .insert_resource(Trainer::new(setup))
         .add_systems(Startup, (screen::build, (screen::show, room::build, hud::build)).chain())
         .add_systems(Update, (play, sound::play, mouse::hold, rest, screen::fit, room::look, room::show, room::follow, room::lead, hud::crosshair, hud::speed, hud::text).chain())
-        .run();
+        .run()
 }
 
 /// What the mouse and the keys did since the last frame, in order, so that a

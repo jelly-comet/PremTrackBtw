@@ -52,18 +52,19 @@ if [ "$uninstall" = 1 ]; then
   exit 0
 fi
 
-# Libraries that are missing, or too old for the app.
-problems="$(LC_ALL=C ldd -r "$here/bin/prem-track-gui" 2>&1 | grep -E 'not found|undefined symbol' || true)"
+# Libraries that are missing, or too old for the app or its trainer.
+problems="$(LC_ALL=C ldd -r "$here/bin/prem-track-gui" "$here/bin/prem-track-trainer" 2>&1 |
+  grep -E 'not found|undefined symbol' | awk '!seen[$0]++' || true)"
 if [ -n "$problems" ]; then
   echo "This system can't run the app:" >&2
   echo "$problems" | head -5 >&2
   cat >&2 <<'HELP'
 
-It needs glibc 2.41 or newer, the Vulkan loader, xkbcommon and OpenMP:
-  Arch           sudo pacman -S vulkan-icd-loader libxkbcommon-x11 gcc-libs
-  Fedora 42+     sudo dnf install vulkan-loader libxkbcommon-x11 libgomp
+It needs glibc 2.41 or newer, the Vulkan loader, xkbcommon, ALSA and OpenMP:
+  Arch           sudo pacman -S vulkan-icd-loader libxkbcommon-x11 alsa-lib gcc-libs
+  Fedora 42+     sudo dnf install vulkan-loader libxkbcommon-x11 alsa-lib libgomp
   Debian 13+, Ubuntu 25.04+
-                 sudo apt install libvulkan1 libxkbcommon-x11-0 libgomp1
+                 sudo apt install libvulkan1 libxkbcommon-x11-0 libasound2t64 libgomp1
 On an older system, use the Flatpak instead: it brings its own.
 HELP
   exit 1
