@@ -21,3 +21,4 @@ ab_glyph = "0.2.33"
 
 [dev-dependencies]
 clap.workspace = true
+png = "0.18"

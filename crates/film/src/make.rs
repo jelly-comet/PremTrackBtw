@@ -10,13 +10,14 @@ use serde::Serialize;
 
 use crate::encode::{self, Encoder};
 use crate::overlay::Overlay;
-use crate::plan::{Camera, FPS, HEIGHT, Part, Picture, Plan, WIDTH};
+use crate::plan::{Camera, FPS, HEIGHT, Line, Mono, Part, Picture, Plan, WIDTH};
 use crate::sound::Stereo;
 use crate::take::Take;
 use crate::world::World;
 use crate::pick::{self, Best, Moments};
 use crate::edit::{self, Stretch};
-use crate::{camera, rough, script};
+use crate::render::{Renderer, Stage};
+use crate::{camera, rough, script, sound};
 
 /// Pictures drawn and waiting for their text, at 8 MB each.
 const AHEAD: usize = 3;
@@ -89,8 +90,9 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     let cameras = camera::cameras(&plan, &takes, &world);
     timer.done("edit and camera");
 
-    let said: Vec<_> = plan.lines.iter().filter_map(|l| Some((l.start, voices.iter().find(|v| v.0 == l.spoken)?.1.clone()))).collect();
-    let sound = rough::mix(&plan, &said);
+    let speech = |line: &Line| voices.iter().find(|v| v.0 == line.spoken).map(|v| v.1.clone()).unwrap_or_default();
+    let speeches: Vec<Mono> = plan.lines.iter().map(speech).collect();
+    let sound = sound::mix(&plan, &takes, &cameras, &speeches);
     timer.done("sound");
 
     Ok(Made { plan, takes, cameras, world, encore, sound, timings: timer.timings })
@@ -150,15 +152,22 @@ pub fn make(demo: &std::path::Path, hero: u64, options: &Options) -> Result<Made
 /// Draws the film's pictures, still without text.
 pub struct Painter<'a> {
     film: &'a Made,
+    renderer: Renderer,
+    /// One for each take.
+    stages: Vec<Stage>,
 }
 
 impl Painter<'_> {
     /// `None` past the film's end.
     pub fn draw(&mut self, frame: usize) -> Option<Picture> {
         let film = self.film;
-        let (scene, tick) = film.plan.at(frame as f32 / FPS as f32)?;
+        let second = frame as f32 / FPS as f32;
+        let (scene, tick) = film.plan.at(second)?;
+        let take = &film.takes[scene.take];
+        let hero = take.replay.player_index(film.plan.hero)?;
+        let moment = self.stages[scene.take].moment(take, tick, hero, second);
         let mut picture = Picture::new(WIDTH, HEIGHT);
-        rough::render(&film.world, &film.takes[scene.take], tick, film.cameras.get(frame)?, &mut picture);
+        self.renderer.draw(&moment, film.cameras.get(frame)?, &mut picture);
         Some(picture)
     }
 }
@@ -187,8 +196,12 @@ impl Made {
         Overlay::new(&self.plan, &self.takes, Some(&self.world), self.encore)
     }
 
-    pub fn painter(&self, _options: &Options) -> Painter<'_> {
-        Painter { film: self }
+    pub fn painter(&self, options: &Options) -> Painter<'_> {
+        Painter {
+            film: self,
+            renderer: Renderer::new(&self.world, &self.plan.map, &options.cache_dir),
+            stages: self.takes.iter().map(Stage::new).collect(),
+        }
     }
 
     /// One picture of the film, finished.

@@ -1640,6 +1640,7 @@ dependencies = [
  "clap",
  "cs2-analysis",
  "openh264",
+ "png",
  "rayon",
  "ruaac",
  "serde",
