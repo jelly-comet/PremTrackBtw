@@ -129,7 +129,8 @@ impl TrainerPage {
             Drill::Spray => format!("{} with the {}", drill.title(), display_name(&self.state.read(cx).settings.trainer.gun)),
             _ => drill.title().to_string(),
         };
-        let runs = self.charts.first().map_or(0, |(p, _)| p.runs.len());
+        // A number can be missing from a run, such as one without a flick.
+        let runs = self.charts.iter().map(|(p, _)| p.runs.len()).max().unwrap_or(0);
         let about = match runs {
             0 | 1 => format!("{what}: {} so far. Your progress shows from the second one on.", plural(runs, "run", "runs")),
             _ => format!(
@@ -139,11 +140,16 @@ impl TrainerPage {
             ),
         };
         let cards = self.charts.iter().map(|(p, chart)| progress_card(p, chart, cx)).collect::<Vec<_>>();
+        // Four in rows of three would leave one alone.
+        let columns = match ui::fitting(width, px(300.), 3) {
+            3 if cards.len() == 4 => 2,
+            columns => columns,
+        };
         v_flex()
             .gap_2()
-            .child(h_flex().flex_wrap().gap_2().justify_between().child(ui::section_title("Your progress")).child(drills))
+            .child(h_flex().flex_wrap().items_end().gap_2().justify_between().child(ui::section_title("Your progress")).child(drills))
             .child(ui::dim(about, cx))
-            .when(runs > 1, |d| d.child(ui::grid(ui::fitting(width, px(300.), 3), cards)))
+            .when(runs > 1, |d| d.child(ui::grid(columns, cards)))
     }
 
     fn change(&mut self, change: impl FnOnce(&mut settings::Trainer), cx: &mut Context<Self>) {
@@ -214,7 +220,7 @@ impl TrainerPage {
     fn make_resolution_picker(&mut self, game: Option<[u32; 2]>, window: &mut Window, cx: &mut Context<Self>) {
         let as_game = match game {
             Some(size) => format!("As in CS2: {}", resolution_name(size)),
-            None => "As in CS2 (not found, so your screen's)".to_string(),
+            None => "As in CS2 (not found)".to_string(),
         };
         let mut choices = vec![Choice::new(as_game, Resolution::Game), Choice::new("Your screen's", Resolution::Screen)];
         choices.extend(RESOLUTIONS.map(|size| Choice::new(resolution_name(size), Resolution::Fixed(size))));
@@ -228,7 +234,7 @@ impl TrainerPage {
         self.resolution = Some((picker, pick));
     }
 
-    fn settings(&self, cx: &mut Context<Self>) -> Div {
+    fn settings(&self, game: Option<[u32; 2]>, cx: &mut Context<Self>) -> Div {
         let trainer = self.state.read(cx).settings.trainer.clone();
         let resolution = self.resolution.as_ref().map(|(picker, _)| div().w(px(280.)).child(Select::new(picker).small().accessibility_label("Resolution")));
         let format = TabBar::new("format")
@@ -242,8 +248,12 @@ impl TrainerPage {
         };
         let smooth = switch("smooth", "Smooth edges", trainer.smooth, |trainer, on| trainer.smooth = on);
         let vsync = switch("vsync", "V-Sync", trainer.vsync, |trainer, on| trainer.vsync = on);
+        let size = match (trainer.resolution, game) {
+            (Resolution::Game, None) => "CS2's wasn't found on this computer, so the trainer uses your screen's.",
+            _ => "The trainer fills the whole screen at any of them.",
+        };
         let rows = [
-            ui::row("Resolution", Some("The trainer fills the whole screen at any of them.".into()), div().children(resolution), cx),
+            ui::row("Resolution", Some(size.into()), div().children(resolution), cx),
             ui::row("Format", Some("How a resolution of another format than your screen's, such as 4:3, fills it.".into()), format, cx),
             ui::row("Smooth edges", Some("4× MSAA. Costs a little speed on a slow graphics card.".into()), smooth, cx),
             ui::row("V-Sync", Some("No torn pictures, but the view follows your mouse a little later.".into()), vsync, cx),
@@ -281,7 +291,7 @@ impl Render for TrainerPage {
         let content = v_flex().gap_4().child(super::heading("Trainer", about, views, cx));
         let content = match self.view {
             View::Drills => content.child(self.drills(&d, width, cx)),
-            View::Settings => content.child(self.settings(cx)),
+            View::Settings => content.child(self.settings(d.game, cx)),
         };
         ui::page("trainer", super::WIDTH, content)
     }

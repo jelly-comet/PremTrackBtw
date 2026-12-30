@@ -179,7 +179,8 @@ impl Trend {
             // Heads are whole ones; only their average isn't.
             Some(v) if self.unit == Unit::Number => fmt_to(self.unit, Some(v), if v.fract() == 0.0 { 0 } else { 1 }),
             Some(v) if self.unit == Unit::Degrees => fmt_to(self.unit, Some(v), 2),
-            _ => fmt(self.unit, value),
+            Some(v) => fmt_to(self.unit, Some(v), 0),
+            None => fmt(self.unit, value),
         }
     }
 
