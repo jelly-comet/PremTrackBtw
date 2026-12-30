@@ -132,7 +132,7 @@ fn main() {
         .add_plugins(plugins)
         .insert_resource(Trainer::new(setup))
         .add_systems(Startup, (screen::build, (screen::show, room::build, hud::build)).chain())
-        .add_systems(Update, (play, mouse::hold, rest, screen::fit, room::look, room::show, hud::crosshair, hud::text).chain())
+        .add_systems(Update, (play, mouse::hold, rest, screen::fit, room::look, room::show, room::lead, hud::crosshair, hud::text).chain())
         .run();
 }
 

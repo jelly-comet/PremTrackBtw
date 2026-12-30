@@ -2,7 +2,7 @@
 
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
-use cs2_drills::{Drill, EYE, Figure, HEAD_RADIUS, Point, View};
+use cs2_drills::{Drill, EYE, Figure, HEAD_RADIUS, Kind, Point, TARGET, View};
 
 use crate::{Stage, Trainer};
 
@@ -12,27 +12,58 @@ pub const FOV: f32 = 73.74;
 /// The room's size in game units: how far the walls are from the player, and how high.
 const FAR: f32 = 1400.0;
 const HIGH: f32 = 480.0;
+/// How far away the wall behind the target of a spray is, all of whose guide is on it.
+const BEHIND: f32 = 400.0;
 /// A game unit in the engine's, metres.
 const UNIT: f32 = 1.0 / 52.0;
 /// How far apart the lines on the floor are, in game units.
 const TILE: f32 = 100.0;
-/// How large a bullet hole looks, in degrees.
-const HOLE: f32 = 0.13;
+/// How large a bullet hole looks, in degrees, and the dots and the ring of the guide.
+const HOLE: f32 = 0.2;
+const DOT: f32 = 0.15;
+const RING: f32 = 0.55;
+/// How far away they are drawn, in game units: in front of the figure and,
+/// for what is far below it, of the floor.
+const NEAR: f64 = 150.0;
+
+/// The parts of a body under its head, all of them capsules: how far from its
+/// middle, from where to where above the floor, and how thick, in game units
+/// for someone who stands. As large as a player's in CS2.
+const BODY: [(f32, [f32; 2], f32); 7] = [
+    // The neck and the chest, then the arms and the legs.
+    (0.0, [50.0, 61.0], 2.6),
+    (-3.2, [31.0, 57.0], 5.8),
+    (3.2, [31.0, 57.0], 5.8),
+    (-9.4, [30.0, 56.0], 2.6),
+    (9.4, [30.0, 56.0], 2.6),
+    (-4.6, [0.0, 38.0], 4.2),
+    (4.6, [0.0, 38.0], 4.2),
+];
+/// Which of them are the legs.
+const LEGS: usize = 5;
 
 /// The figure and the bullet holes, drawn anew as they change.
 #[derive(Component)]
 pub struct Shown;
 
+/// The ring that moves along the guide.
+#[derive(Component)]
+pub struct Lead;
+
 #[derive(Resource)]
 pub struct Look {
     ball: Handle<Mesh>,
-    body: Handle<Mesh>,
+    /// As [`BODY`].
+    body: [Handle<Mesh>; BODY.len()],
     /// The head by how many hits are left, from 1.
     head: [Handle<StandardMaterial>; 3],
     clothes: Handle<StandardMaterial>,
+    trousers: Handle<StandardMaterial>,
     hit: Handle<StandardMaterial>,
     missed: Handle<StandardMaterial>,
-    unpulled: Handle<StandardMaterial>,
+    guide: Handle<StandardMaterial>,
+    /// The rings of a round target, from the outer one in: mesh, colour and size.
+    target: [(Handle<Mesh>, Handle<StandardMaterial>, f32); 3],
 }
 
 /// A place in the game's axes (ahead, left, up) in Bevy's.
@@ -52,7 +83,7 @@ pub fn camera() -> impl Bundle {
     (Camera3d::default(), Tonemapping::None, Projection::Perspective(lens), Transform::from_translation(place(EYE)))
 }
 
-pub fn build(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+pub fn build(trainer: Res<Trainer>, mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     commands.insert_resource(ClearColor(Color::srgb_u8(0x1b, 0x20, 0x28)));
     commands.insert_resource(GlobalAmbientLight { brightness: 420.0, ..default() });
     let sun = Transform::from_xyz(4.0, 12.0, 9.0).looking_at(Vec3::new(0.0, 0.0, -14.0), Vec3::Y);
@@ -76,6 +107,9 @@ pub fn build(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mater
         part([across, HIGH, 2.0], [0.0, HIGH / 2.0, ahead], &wall);
         part([2.0, HIGH, across], [ahead, HIGH / 2.0, 0.0], &side);
     }
+    if trainer.setup.drill == Drill::Spray {
+        part([across, HIGH, 2.0], [0.0, HIGH / 2.0, -BEHIND], &wall);
+    }
     for i in 1..(across / TILE) as i32 {
         let at = i as f32 * TILE - FAR;
         part([2.0, 0.4, across], [at, 0.0, 0.0], &line);
@@ -83,22 +117,32 @@ pub fn build(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mater
     }
 
     let mut bright = |color| materials.add(StandardMaterial { base_color: color, unlit: true, ..default() });
-    let (hit, missed, unpulled) = (bright(Color::srgb_u8(0xff, 0xe0, 0x4d)), bright(Color::srgb_u8(0xff, 0x7a, 0x3c)), bright(Color::srgb_u8(0xb8, 0xc0, 0xcc)));
+    let (hit, missed) = (bright(Color::srgb_u8(0x1d, 0x22, 0x2b)), bright(Color::srgb_u8(0xff, 0xd8, 0x3d)));
+    let (guide, ring) = (bright(Color::srgb_u8(0xff, 0x1e, 0x1e)), bright(Color::WHITE));
+    let lead = Mesh3d(meshes.add(Annulus::new(0.8, 1.0)));
+    commands.spawn((Lead, lead, MeshMaterial3d(ring), Transform::default(), Visibility::Hidden));
+    let (ring, disc) = (meshes.add(Annulus::new(0.93, 1.0)), meshes.add(Circle::new(1.0)));
+    let target = [
+        (ring.clone(), bright(Color::srgb_u8(0xc9, 0x52, 0x52)), TARGET as f32),
+        (ring, bright(Color::srgb_u8(0x4f, 0xa3, 0x5c)), 1.0),
+        (disc, bright(Color::srgb_u8(0x4c, 0x62, 0xe0)), 0.4),
+    ];
     let mut plain = |color| materials.add(StandardMaterial { base_color: color, perceptual_roughness: 0.8, ..default() });
     commands.insert_resource(Look {
         ball: meshes.add(Sphere::new(1.0).mesh().uv(32, 18)),
-        // From the floor to the neck of someone 64 units high at the eyes.
-        body: meshes.add(Capsule3d::new(8.0, 40.0)),
+        body: BODY.map(|(_, [from, to], thick)| meshes.add(Capsule3d::new(thick, to - from - 2.0 * thick))),
         head: [Color::srgb_u8(0xff, 0x9a, 0x76), Color::srgb_u8(0xf4, 0x69, 0x4b), Color::srgb_u8(0xdb, 0x3a, 0x34)].map(&mut plain),
         clothes: plain(Color::srgb_u8(0x3c, 0x55, 0x78)),
+        trousers: plain(Color::srgb_u8(0x2c, 0x38, 0x4c)),
         hit,
         missed,
-        unpulled,
+        guide,
+        target,
     });
 }
 
 pub fn look(trainer: Res<Trainer>, mut camera: Single<&mut Transform, With<Camera3d>>) {
-    camera.rotation = turn(trainer.session.view());
+    camera.rotation = turn(trainer.session.camera());
 }
 
 /// Draw the figure and the bullet holes when they changed.
@@ -120,34 +164,58 @@ pub fn show(trainer: Res<Trainer>, look: Res<Look>, shown: Query<Entity, With<Sh
     };
     let figure = session.figure();
     let left = (figure.left as usize).clamp(1, look.head.len());
-    draw(&look.ball, &look.head[left - 1], Transform::from_translation(place(figure.head)).with_scale(Vec3::splat(HEAD_RADIUS as f32 * UNIT)));
-    if figure.body {
-        draw(&look.body, &look.clothes, body(&figure));
+    if figure.kind == Kind::Target {
+        let at = View::towards(EYE, figure.head);
+        for (i, (mesh, material, size)) in look.target.iter().enumerate() {
+            // Behind the dots, and each before the one around it.
+            draw(mesh, material, seen(at, *size, NEAR * (1.05 - 0.01 * i as f64)).with_rotation(turn(at)));
+        }
+    } else {
+        let head = Transform::from_translation(place(figure.head)).with_scale(Vec3::splat(HEAD_RADIUS as f32 * UNIT));
+        draw(&look.ball, &look.head[left - 1], head);
     }
-    if trainer.setup.drill == Drill::Spray {
-        for view in session.unpulled() {
-            draw(&look.ball, &look.unpulled, hole(view, &figure, 0.6));
+    if figure.kind == Kind::Player {
+        for (i, (mesh, at)) in look.body.iter().zip(body(&figure)).enumerate() {
+            draw(mesh, if i < LEGS { &look.clothes } else { &look.trousers }, at);
         }
     }
+    for view in session.guide() {
+        draw(&look.ball, &look.guide, seen(view, DOT, NEAR));
+    }
     for mark in session.marks() {
-        draw(&look.ball, if mark.hit { &look.hit } else { &look.missed }, hole(mark.towards, &figure, 1.0));
+        draw(&look.ball, if mark.hit { &look.hit } else { &look.missed }, seen(mark.towards, HOLE, NEAR));
     }
 }
 
-/// Where a figure's body is: under its head, down to the floor.
-fn body(figure: &Figure) -> Transform {
-    let [ahead, left, up] = figure.head;
-    let neck = up - HEAD_RADIUS;
-    // The mesh is 56 units high; someone who crouches is that much shorter.
-    Transform::from_translation(place([ahead, left, neck / 2.0])).with_scale(Vec3::new(UNIT, UNIT * neck as f32 / 56.0, UNIT))
+/// Move the ring to where the guide is right now.
+pub fn lead(trainer: Res<Trainer>, ring: Single<(&mut Transform, &mut Visibility), With<Lead>>) {
+    let (mut at, mut visibility) = ring.into_inner();
+    let lead = trainer.session.lead().filter(|_| matches!(trainer.stage, Stage::Running | Stage::Paused));
+    visibility.set_if_neq(if lead.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+    if let Some(view) = lead {
+        at.set_if_neq(seen(view, RING, NEAR).with_rotation(turn(view)));
+    }
 }
 
-/// A bullet hole seen this way, just in front of the figure, as large from anywhere.
-fn hole(towards: View, figure: &Figure, size: f32) -> Transform {
-    let away = 0.9 * figure.head[0].hypot(figure.head[1]);
+/// Where the parts of a figure's body are: under its head, down to the floor, facing the player.
+fn body(figure: &Figure) -> [Transform; BODY.len()] {
+    let [ahead, left, up] = figure.head;
+    let facing = Quat::from_rotation_y(left.atan2(ahead) as f32);
+    // Someone who crouches is that much shorter.
+    let short = (up / EYE[2]) as f32;
+    BODY.map(|(side, [from, to], _)| {
+        let middle = Vec3::new(side, (from + to) / 2.0 * short, 0.0) * UNIT;
+        Transform::from_translation(place([ahead, left, 0.0]) + facing * middle)
+            .with_rotation(facing)
+            .with_scale(Vec3::new(UNIT, UNIT * short, UNIT))
+    })
+}
+
+/// Something round seen this way and this far away, reaching this many degrees from its middle.
+fn seen(towards: View, size: f32, away: f64) -> Transform {
     let ahead = towards.forward();
     let at = [0, 1, 2].map(|k| EYE[k] + ahead[k] * away);
-    Transform::from_translation(place(at)).with_scale(Vec3::splat(HOLE.to_radians().tan() * away as f32 * UNIT * size))
+    Transform::from_translation(place(at)).with_scale(Vec3::splat(size.to_radians().tan() * away as f32 * UNIT))
 }
 
 #[cfg(test)]
@@ -166,19 +234,43 @@ mod tests {
 
     #[test]
     fn a_hole_is_on_the_line_of_the_bullet() {
-        let figure = Figure { head: [600.0, 0.0, 64.0], body: true, left: 1 };
         let view = View { yaw: 2.0, pitch: -3.0 };
-        let there = (hole(view, &figure, 1.0).translation - place(EYE)).normalize();
+        let there = (seen(view, HOLE, NEAR).translation - place(EYE)).normalize();
         assert!(there.distance(turn(view) * Vec3::NEG_Z) < 1e-5);
     }
 
     #[test]
-    fn a_body_reaches_from_the_floor_to_the_neck() {
-        for up in [64.0, 46.0] {
-            let body = body(&Figure { head: [600.0, 0.0, up], body: true, left: 1 });
-            let half = 28.0 * body.scale.y;
-            assert!((body.translation.y - half).abs() < 1e-5);
-            assert!((body.translation.y + half - (up - HEAD_RADIUS) as f32 * UNIT).abs() < 1e-5);
+    fn the_guide_is_on_the_wall_to_its_end() {
+        for gun in cs2_drills::GUNS {
+            let session = cs2_drills::Session::new(cs2_drills::Setup { gun: gun.into(), ..default() }, 1);
+            let guide = session.guide();
+            let floor = (EYE[2] / f64::from(BEHIND)).atan().to_degrees();
+            assert!(guide.iter().all(|view| view.pitch < floor));
+            assert!(guide[9].pitch > guide[0].pitch + 2.0, "it goes down");
         }
+    }
+
+    #[test]
+    fn a_body_reaches_from_the_floor_to_the_head() {
+        for up in [64.0, 46.0] {
+            let figure = Figure { head: [600.0, 0.0, up], kind: Kind::Player, left: 1 };
+            let ends = |i: usize, at: &Transform| {
+                let half = (BODY[i].1[1] - BODY[i].1[0]) / 2.0 * at.scale.y;
+                [at.translation.y - half, at.translation.y + half]
+            };
+            let ends: Vec<f32> = body(&figure).iter().enumerate().flat_map(|(i, at)| ends(i, at)).collect();
+            let (low, high) = (ends.iter().copied().fold(f32::MAX, f32::min), ends.iter().copied().fold(f32::MIN, f32::max));
+            assert!(low.abs() < 1e-5);
+            // Into the head, but not through it.
+            let head = up as f32 * UNIT;
+            assert!(high < head && high > head - HEAD_RADIUS as f32 * UNIT, "{high} and {head}");
+        }
+    }
+
+    #[test]
+    fn a_body_faces_the_player() {
+        let [.., left, right] = body(&Figure { head: [300.0, 300.0, 64.0], kind: Kind::Player, left: 1 });
+        let (left, right) = (left.translation, right.translation);
+        assert!((left.length() - right.length()).abs() < 1e-4, "{left} and {right}");
     }
 }

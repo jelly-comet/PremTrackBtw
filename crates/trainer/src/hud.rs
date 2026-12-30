@@ -27,6 +27,10 @@ const PLAIN: Crosshair = Crosshair {
 #[derive(Component)]
 pub struct Sight;
 
+/// The middle of the picture, where the mouse points, for a crosshair that leaves it.
+#[derive(Component)]
+pub struct Middle;
+
 /// The text in the middle and its background, and the line at the top.
 #[derive(Component)]
 pub struct Card;
@@ -47,6 +51,9 @@ pub fn build(eye: Res<Eye>, mut fonts: ResMut<Assets<Font>>, mut commands: Comma
     let whole = || Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() };
     // In the game's picture, so that it is stretched with it, as in the game.
     commands.spawn((Sight, whole(), UiTargetCamera(eye.0)));
+    let middle = Node { justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..whole() };
+    let dot = (Node { width: vh(0.4), height: vh(0.4), ..default() }, BackgroundColor(Color::WHITE));
+    commands.spawn((Middle, middle, Visibility::Hidden, UiTargetCamera(eye.0))).with_child(dot);
     let top = Node { justify_content: JustifyContent::Center, padding: UiRect::top(vh(3)), ..whole() };
     commands.spawn(top).with_child((Top, Text::default(), size(2.2), TextLayout::justify(Justify::Center)));
     let middle = Node { justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..whole() };
@@ -66,6 +73,7 @@ pub fn crosshair(
     trainer: Res<Trainer>,
     window: Single<&Window>,
     sight: Single<(Entity, &mut Node, &mut Visibility), With<Sight>>,
+    mut middle: Single<&mut Visibility, (With<Middle>, Without<Sight>)>,
     mut commands: Commands,
     mut drawn: Local<Option<Vec2>>,
 ) {
@@ -73,6 +81,8 @@ pub fn crosshair(
     let code = trainer.setup.crosshair.as_deref().and_then(Crosshair::decode).unwrap_or(PLAIN);
     let shows = if trainer.running() { Visibility::Inherited } else { Visibility::Hidden };
     visibility.set_if_neq(shows);
+    let leaves = code.follow_recoil && trainer.setup.drill == Drill::Spray;
+    middle.set_if_neq(if leaves { shows } else { Visibility::Hidden });
     let area = screen::size(&trainer.setup.graphics, &window);
     if drawn.replace(area) != Some(area) {
         commands.entity(entity).despawn_children().with_children(|sight| {
@@ -86,8 +96,11 @@ pub fn crosshair(
             }
         });
     }
-    let kick = if code.follow_recoil { trainer.session.kick() } else { [0.0; 2] };
-    let [x, y] = moved(kick, area.y);
+    // To where a bullet would go now, seen from the picture's middle.
+    let (goes, middle) = (trainer.session.view(), trainer.session.camera());
+    let [up, left] = trainer.session.push();
+    let off = [goes.pitch + up - middle.pitch, goes.yaw + left - middle.yaw];
+    let [x, y] = moved(if code.follow_recoil { off } else { [0.0; 2] }, area.y);
     if (node.left, node.top) != (px(x), px(y)) {
         (node.left, node.top) = (px(x), px(y));
     }
@@ -164,9 +177,14 @@ fn ready(trainer: &Trainer) -> String {
     let setup = &trainer.setup;
     let sensitivity = format!("{:.3}", setup.sensitivity);
     let sensitivity = sensitivity.trim_end_matches('0').trim_end_matches('.');
+    // With "follow recoil" it shows where the bullets go, not where the mouse points.
+    let crosshair = match setup.crosshair.as_deref().and_then(Crosshair::decode) {
+        Some(code) if code.follow_recoil => "Your crosshair moves with the recoil, so follow the ring with the white dot. ",
+        _ => "",
+    };
     let more = match setup.drill {
         Drill::Spray => format!(
-            "{SPRAYS} sprays. Grey dots show where the bullets go without a pull, coloured ones where yours went. Unlike in the game, your view doesn't shake.\n\n"
+            "{SPRAYS} sprays. The red dots show the way to pull: start in the middle of the circle, hold the trigger and stay in the white ring as it moves. {crosshair}Dark dots are bullets that hit the circle, yellow ones missed it.\n\n"
         ),
         Drill::Fixes | Drill::Flicks => "One minute. The gun has no recoil here.\n\n".into(),
     };
@@ -182,7 +200,7 @@ fn progress(drill: Drill, session: &Session) -> String {
     let mut lines = vec![format!("Spray {:.0} of {SPRAYS}", (f64::from(SPRAYS) - left + 1.0).min(SPRAYS.into()))];
     if let Some(note) = session.note() {
         lines.push(note.into());
-    } else if let Some(sums) = session.last_spray().filter(|_| session.kick() == [0.0; 2]) {
+    } else if let Some(sums) = session.last_spray().filter(|_| !session.is_spraying()) {
         // Between two sprays: how the last one was, and where to look at it.
         if let Some(jumps) = sums.uneven() {
             lines.push(format!("Jumps {jumps:.2}° per bullet"));
@@ -233,8 +251,8 @@ mod tests {
         assert_eq!(boxes.len(), 8, "four arms and their outlines");
         assert!(boxes[..4].iter().all(|(_, color)| *color == Color::srgba_u8(0, 0, 0, 255)), "outlines go below");
         let left = |i: usize| boxes[i].0.left;
-        // The hole from 958 to 963 has the middle pixel, 960, at its middle.
-        assert_eq!((left(4), left(5)), (px(963), px(952)));
+        // The hole from 957 to 963 has the middle, 960, at its middle.
+        assert_eq!((left(4), left(5)), (px(963), px(951)));
         let ring = parts(&Crosshair { style: 3, ..PLAIN }, Vec2::new(1920.0, 1080.0));
         assert!(ring.len() == 2 && ring.iter().all(|(node, _)| node.border != UiRect::DEFAULT));
     }

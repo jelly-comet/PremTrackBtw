@@ -17,8 +17,13 @@ pub const EYE: Point = [0.0, 0.0, 64.0];
 const CROUCHED: f64 = 46.0;
 /// How large a head is: a little over a quarter of a player's 32 units across.
 pub const HEAD_RADIUS: f64 = 4.5;
-/// Half the width of a body, for the bullets of a spray.
-pub const BODY: f64 = 8.0;
+/// How large the target of a spray is, from its middle in degrees: as on the
+/// Recoil Master map.
+pub const TARGET: f64 = 1.6;
+/// How much of the recoil the picture moves by (`view_recoil_tracking`), and
+/// how soon it settles after a spray, in seconds: to a third in this time.
+const CLIMB: f64 = 0.45;
+const SETTLES: f64 = 0.12;
 /// How many sprays a run has, and how long one with heads takes.
 pub const SPRAYS: u32 = 10;
 const SECONDS: f64 = 60.0;
@@ -51,10 +56,20 @@ const TINY: f64 = 1e-6;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Figure {
     pub head: Point,
-    /// With a body under the head.
-    pub body: bool,
+    pub kind: Kind,
     /// How many hits are left.
     pub left: u32,
+}
+
+/// What there is to shoot at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A round target.
+    Target,
+    /// A head by itself.
+    Head,
+    /// A head with a body under it.
+    Player,
 }
 
 /// Where a bullet landed.
@@ -84,6 +99,8 @@ pub struct Session {
     tried: bool,
     marks: Vec<Mark>,
     spray: Option<Spray>,
+    /// When the last spray ended, and how far the recoil had pushed by then.
+    pushed: (f64, [f64; 2]),
     /// From when on the gun is at rest.
     rested: f64,
     last: Option<sprays::Sums>,
@@ -102,7 +119,7 @@ impl Session {
         let outcome = Outcome::new(setup.drill, (setup.drill == Drill::Spray).then_some(gun.clone()), setup.sensitivity);
         let figure = Figure {
             head: [SPRAYED, 0.0, EYE[2]],
-            body: setup.drill != Drill::Fixes,
+            kind: if setup.drill == Drill::Spray { Kind::Target } else { Kind::Head },
             left: if setup.drill == Drill::Fixes { HITS } else { 1 },
         };
         let mut session = Session {
@@ -115,6 +132,7 @@ impl Session {
             tried: false,
             marks: Vec::new(),
             spray: None,
+            pushed: (0.0, [0.0; 2]),
             rested: 0.0,
             last: None,
             note: None,
@@ -143,13 +161,48 @@ impl Session {
         &self.marks
     }
 
-    /// Where the bullets of the last spray would have landed without a pull,
-    /// from the first one on.
-    pub fn unpulled(&self) -> Vec<View> {
-        let Some(first) = self.marks.first().filter(|_| self.setup.drill == Drill::Spray) else { return Vec::new() };
-        let [up, left] = self.recoil[0].map(f64::from);
-        let from = View { yaw: first.towards.yaw - left, pitch: first.towards.pitch - up };
-        self.recoil[..self.marks.len()].iter().map(|r| View { yaw: from.yaw + f64::from(r[1]), pitch: from.pitch + f64::from(r[0]) }).collect()
+    /// How to pull in a spray: where the crosshair has to be at each bullet, so
+    /// that they all land where the first one does. It is the recoil turned
+    /// over, less what the [`camera`](Self::camera) climbs by itself, from
+    /// where the spray under way began, else from the middle of the target.
+    /// Empty in the other drills, which have no recoil.
+    pub fn guide(&self) -> Vec<View> {
+        if self.setup.drill != Drill::Spray {
+            return Vec::new();
+        }
+        let begun = self.spray.as_ref().and_then(|s| s.views.first().copied());
+        let from = begun.unwrap_or(View::towards(EYE, self.figure.head));
+        self.recoil.iter().map(|r| pushed(from, r.map(|by| f64::from(by) * (CLIMB - 1.0)))).collect()
+    }
+
+    /// Where on the [`guide`](Self::guide) the crosshair has to be right now.
+    pub fn lead(&self) -> Option<View> {
+        let first = *self.guide().first()?;
+        let push = if self.spray.is_some() { self.push() } else { [0.0; 2] };
+        Some(pushed(first, push.map(|by| by * (CLIMB - 1.0))))
+    }
+
+    /// Where the picture looks: the recoil moves it up, as in the game, though
+    /// not as far as the bullets.
+    pub fn camera(&self) -> View {
+        pushed(self.view, self.push().map(|by| by * CLIMB))
+    }
+
+    /// How far up (negative) and left the recoil pushes a bullet right now, in
+    /// degrees. It goes back once the spray is over.
+    pub fn push(&self) -> [f64; 2] {
+        let Some(spray) = &self.spray else {
+            let (ended, push) = self.pushed;
+            return push.map(|by| by * (-(self.now - ended).max(0.0) / SETTLES).exp());
+        };
+        let bullet = ((self.now - spray.pressed) / sprays::cycle(&self.setup.gun)).clamp(0.0, (MAX_BULLETS - 1) as f64);
+        let from = self.recoil[bullet as usize].map(f64::from);
+        let to = self.recoil[(bullet as usize + 1).min(MAX_BULLETS - 1)].map(f64::from);
+        [0, 1].map(|k| from[k] + (to[k] - from[k]) * bullet.fract())
+    }
+
+    pub fn is_spraying(&self) -> bool {
+        self.spray.is_some()
     }
 
     /// The bullet of the last spray that landed furthest from the first one:
@@ -177,12 +230,6 @@ impl Session {
     /// Something the player should know right now.
     pub fn note(&self) -> Option<&'static str> {
         self.note
-    }
-
-    /// How far the recoil has pushed the gun off the view.
-    pub fn kick(&self) -> [f64; 2] {
-        let last = self.spray.as_ref().and_then(|s| s.views.len().checked_sub(1));
-        last.map_or([0.0; 2], |i| self.recoil[i].map(f64::from))
     }
 
     /// What is left of the run: seconds, or sprays.
@@ -283,7 +330,9 @@ impl Session {
     }
 
     fn end_spray(&mut self) {
+        let push = self.push();
         let Some(spray) = self.spray.take() else { return };
+        self.pushed = (self.now, push);
         self.changes += 1;
         if spray.views.len() < MIN_BULLETS {
             self.note = Some("Too short to count: hold the trigger for ten bullets");
@@ -342,7 +391,7 @@ impl Session {
             }
         };
         let ahead = to.forward();
-        Figure { head: [0, 1, 2].map(|k| EYE[k] + ahead[k] * FIXED), body: false, left: HITS }
+        Figure { head: [0, 1, 2].map(|k| EYE[k] + ahead[k] * FIXED), kind: Kind::Head, left: HITS }
     }
 
     fn flick_from(&mut self, from: View) -> Figure {
@@ -357,28 +406,30 @@ impl Session {
         // One in four crouches.
         let up = if self.random.below(4) == 0 { CROUCHED } else { EYE[2] };
         let (sin, cos) = yaw.to_radians().sin_cos();
-        Figure { head: [distance * cos, distance * sin, up], body: true, left: 1 }
+        Figure { head: [distance * cos, distance * sin, up], kind: Kind::Player, left: 1 }
     }
 }
 
 impl Figure {
-    /// How far its head reaches from the middle, in degrees as seen from [`EYE`].
+    /// How far from its middle a hit can be, in degrees as seen from [`EYE`].
     pub fn size(&self) -> f64 {
+        if self.kind == Kind::Target {
+            return TARGET;
+        }
         let away = (0..3).map(|k| (self.head[k] - EYE[k]).powi(2)).sum::<f64>().sqrt();
         (HEAD_RADIUS / away).asin().to_degrees()
     }
 
-    /// Whether a bullet that flies this way hits it, head or body.
+    /// Whether a bullet that flies this way hits it.
     fn is_hit(&self, towards: View) -> bool {
         let [left, below] = towards.off(View::towards(EYE, self.head));
-        if left.hypot(below) <= self.size() {
-            return true;
-        }
-        let ahead = self.head[0].hypot(self.head[1]);
-        let feet = View::towards(EYE, [ahead, 0.0, 0.0]).pitch;
-        let level = View::towards(EYE, [ahead, 0.0, self.head[2]]).pitch;
-        self.body && (level..=feet).contains(&towards.pitch) && left.abs() <= (BODY / ahead).atan().to_degrees()
+        left.hypot(below) <= self.size()
     }
+}
+
+/// `view`, moved by the recoil this far up (negative) and left.
+fn pushed(view: View, [up, left]: [f64; 2]) -> View {
+    View { yaw: view.yaw + left, pitch: view.pitch + up }
 }
 
 /// Numbers that look random, the same ones for the same seed (xorshift).
@@ -454,6 +505,41 @@ mod tests {
     }
 
     #[test]
+    fn a_spray_that_follows_the_guide_stays_where_it_began() {
+        let mut s = session(Drill::Spray);
+        let head = View::towards(EYE, s.figure().head);
+        assert_eq!((s.guide()[0], s.lead()), (head, Some(head)), "it starts at the head");
+        // The gun climbs and drifts to one side at the end, so the mouse goes down and to the other.
+        // The picture climbs by a part of it itself, so the crosshair only has the rest to go.
+        let last = s.guide()[9];
+        assert!((last.pitch - head.pitch - 9.53 * 0.55).abs() < 1e-3 && (last.yaw - head.yaw - 1.51 * 0.55).abs() < 1e-3, "{last:?}");
+        // Begun beside the head, it goes on from there.
+        let from = View { yaw: 0.3, pitch: 0.2 };
+        look(&mut s, from);
+        let mut now = 0.1;
+        s.advance(now);
+        s.press(now);
+        while s.last_spray().is_none() {
+            now += FRAME;
+            s.advance(now);
+            // The crosshair goes to the ring, however much the recoil has moved it.
+            let (lead, crosshair, view) = (s.lead().unwrap(), s.camera(), s.view());
+            look(&mut s, View { yaw: view.yaw + lead.yaw - crosshair.yaw, pitch: view.pitch + lead.pitch - crosshair.pitch });
+        }
+        // The mouse is a frame behind the guide here.
+        for mark in s.marks() {
+            let off = mark.towards.off(from);
+            assert!(off[0].hypot(off[1]) < 0.2, "{off:?}");
+        }
+        assert_eq!(s.guide()[0], head, "back to the middle for the next one");
+        // The picture settles before the next one can start.
+        s.advance(now + f64::from(REST_SECONDS));
+        let left = s.camera().off(s.view());
+        assert!(left[0].hypot(left[1]) < 0.02, "{left:?}");
+        assert!(session(Drill::Flicks).guide().is_empty() && session(Drill::Fixes).lead().is_none());
+    }
+
+    #[test]
     fn a_spray_without_a_pull_climbs_as_the_gun_does() {
         let mut s = session(Drill::Spray);
         let mut now = 0.0;
@@ -462,8 +548,7 @@ mod tests {
         let climb = s.last_spray().unwrap().climb().unwrap();
         assert!((climb - 9.53 / 9.0).abs() < 0.001, "{climb}");
         assert!(s.outcome().hits < 5);
-        // Without a pull they land where that says, the last one up high.
-        assert!(s.unpulled().iter().zip(s.marks()).all(|(u, m)| (u.yaw - m.towards.yaw).hypot(u.pitch - m.towards.pitch) < 1e-9));
+        // The last one is up high.
         let (bullet, [_, below]) = s.furthest().unwrap();
         assert!(bullet >= 9 && below < -9.0, "{bullet} {below}");
     }

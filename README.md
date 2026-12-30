@@ -285,17 +285,17 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
 - **Trainer**, under Coaching: three drills in a window of their own, with the
   sensitivity (and `m_yaw`) and the crosshair of your newest matches. **Spray
   control** is ten sprays of ten bullets with the AK-47, M4A4, M4A1-S, Galil AR
-  or FAMAS; after each you see where your bullets went, where they would have
-  gone without a pull, and which one was furthest off. **Small fixes** is a
-  minute of heads 1° to 4° from each other, three hits each. **Head-height
+  or FAMAS; red dots show the way to pull, with a ring that moves along them at the
+  gun's speed, and after each spray you see where your bullets went and which
+  one was furthest off. The view climbs with the recoil, as in the game.
+  **Small fixes** is a minute of heads 1° to 4° from each other, three hits each. **Head-height
   flicks** is a minute of players at different distances, as far apart as your
   own flicks were, those that went wrong more often. Finished runs are saved
   with the numbers of the Hand page, counted the same way. **Your progress**
   charts each number of a drill from run to run, with the average of five runs,
   your best, and from ten runs on how you did in your first five; for sprays,
   each gun by itself. If one of them is your habit to train, its drill is
-  marked. The spray drill shows where bullets go, but doesn't shake your view
-  as the game does, and there is no sound.
+  marked. There is no sound.
   Escape pauses and closes it, F11 leaves full screen.
   Under **Settings**: the resolution (CS2's own by default, read from its
   settings on this computer), stretched or with black bars, smooth edges and
