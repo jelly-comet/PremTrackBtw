@@ -44,7 +44,7 @@ pub const LONGEST: f32 = 60.0;
 pub const SILENCE: f32 = 1.5;
 
 /// Film seconds per second of the round.
-const FASTEST: f64 = 1.0 / 2.5;
+const FASTEST: f64 = 1.0 / 2.2;
 const SLOW: f64 = 1.0 / 0.35;
 const SLOWEST: f64 = 1.0 / 0.22;
 /// The ticks between two points of a scene's time.
@@ -62,10 +62,16 @@ struct Pace {
 
 /// Fits the film together. The lines come as the voice spoke them: `start`
 /// is 0, `end` how long they last, and `words` count from the line's start.
-/// Lines that name no part belong to the one before them. If the words don't
-/// fit into a minute, lines that are about no tick or else that
-/// repeat a moment, are left out.
-pub fn plan(hero: u64, map: &str, takes: &[Take], stretches: &[Stretch], mut lines: Vec<Line>) -> Plan {
+/// Lines that name no part belong to the one before them.
+pub fn plan(hero: u64, map: &str, takes: &[Take], stretches: &[Stretch], lines: Vec<Line>) -> Plan {
+    plan_and_dropped(hero, map, takes, stretches, lines).0
+}
+
+/// The plan, and the lines left out because the words didn't fit into a
+/// minute. Only opinions the script marked as spare go: anything else would
+/// leave a hole in what is told, so then the film is a little longer.
+pub fn plan_and_dropped(hero: u64, map: &str, takes: &[Take], stretches: &[Stretch], mut lines: Vec<Line>) -> (Plan, Vec<Line>) {
+    let mut dropped = vec![];
     let mut part = Part::Hook;
     for line in &mut lines {
         part = *line.part_of.get_or_insert(part);
@@ -79,20 +85,15 @@ pub fn plan(hero: u64, map: &str, takes: &[Take], stretches: &[Stretch], mut lin
             let plan = fit(hero, map, takes, stretches, &lines, pace);
             let fits = plan.seconds <= LONGEST - 0.5;
             if fits && (roomy == 0.0 || dead_air(&plan, takes) <= SILENCE - 0.1) {
-                return plan;
+                return (plan, dropped);
             }
             shortest = Some(plan);
         }
-        // Too many words: the first to go is the longest that shows nothing,
-        // or else one of several about the same moment.
-        let long = |i: &usize| lines[*i].end;
-        let silent = |i: &usize| lines[*i].about.is_none() && lines[*i].part_of != Some(Part::Hook);
-        let doubled = |i: &usize| *i > 0 && lines[*i].part_of != Some(Part::Outro) && lines[*i].part_of == lines[i - 1].part_of && lines[*i].about == lines[i - 1].about;
-        let spare = (0..lines.len()).filter(silent).max_by(|a, b| long(a).total_cmp(&long(b)));
-        let spare = spare.or((0..lines.len()).filter(doubled).min_by(|a, b| long(a).total_cmp(&long(b))));
+        let opinion = |l: &Line| l.spare > 0 && l.claims.is_empty();
+        let spare = (0..lines.len()).filter(|&i| opinion(&lines[i])).max_by_key(|&i| lines[i].spare);
         match (spare, shortest) {
-            (Some(i), _) => drop(lines.remove(i)),
-            (None, Some(plan)) => return plan,
+            (Some(i), _) => dropped.push(lines.remove(i)),
+            (None, Some(plan)) => return (plan, dropped),
             (None, None) => unreachable!("one pace is always tried"),
         }
     }
@@ -620,12 +621,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_film_with_too_many_words_drops_those_that_show_nothing() {
+    fn a_film_with_too_many_words_drops_only_spare_opinions() {
         let takes = vec![take(&[2000])];
         let stretches = [Stretch { part: Part::Best, take: 0, from: 800, to: 2400, keys: vec![2000] }];
-        let mut lines = vec![line(Part::Best, 0, Some(2000), 30.0)];
-        lines.extend(vec![line(Part::Best, 0, None, 10.0); 4]);
-        let plan = plan(7, "de_test", &takes, &stretches, lines);
-        assert!(plan.seconds <= LONGEST && plan.lines[0].about == Some(2000));
+        let mut lines = vec![line(Part::Best, 0, Some(2000), 30.0), line(Part::Best, 0, None, 20.0)];
+        lines.extend([1, 3].map(|spare| Line { spare, ..line(Part::Best, 0, None, 10.0) }));
+        let (plan, dropped) = plan_and_dropped(7, "de_test", &takes, &stretches, lines);
+        assert!(plan.lines.iter().all(|l| l.spare == 0) && dropped.len() == 2);
+        assert_eq!(dropped[0].spare, 3);
     }
 }

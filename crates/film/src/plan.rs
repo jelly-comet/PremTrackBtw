@@ -42,6 +42,9 @@ pub struct Line {
     /// is said.
     pub about: Option<i32>,
     pub claims: Vec<crate::claim::Claim>,
+    /// How gladly it is left out when there is too much to say: 0 never.
+    #[serde(default)]
+    pub spare: u8,
     /// Set by the edit. Words are `(start, end, word)` in film time.
     pub start: f32,
     pub end: f32,

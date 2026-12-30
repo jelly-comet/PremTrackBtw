@@ -21,6 +21,9 @@ use rayon::prelude::*;
 struct Args {
     demo: PathBuf,
     map: PathBuf,
+    /// Print one JSON object a player instead of words.
+    #[arg(long)]
+    json: bool,
     /// Draw a contact sheet of each film into this folder.
     #[arg(long)]
     sheets: Option<PathBuf>,
@@ -48,22 +51,34 @@ fn main() -> Result<()> {
         let moments = match pick::moments(&demo, Some(&world), hero) {
             Ok(moments) => moments,
             Err(why) => {
-                println!("player {n}: {why:#}");
+                eprintln!("player {n}: {why:#}");
                 continue;
             }
         };
         let takes = &moments.takes;
         let lines: Vec<Line> = script::write(&moments).into_iter().map(spoken).collect();
         let started = std::time::Instant::now();
-        let plan = edit::plan(hero, demo.map(), takes, &edit::stretches(&moments), lines);
+        let (plan, dropped) = edit::plan_and_dropped(hero, demo.map(), takes, &edit::stretches(&moments), lines);
         let edited = started.elapsed();
         let filmed = camera::film(&plan, takes, &world);
         let took = started.elapsed() - edited;
         let checks = camera::check(&plan, takes, &world, &filmed);
-        println!("player {n}: {:.1} s, {} scenes, {} shots, silence {:.1} s, filmed in {took:.1?}", plan.seconds, plan.scenes.len(), filmed.shots.len(), edit::dead_air(&plan, takes));
-        println!("  {checks:?}");
-        if args.player.is_some() {
-            tell(&plan, &filmed);
+        if args.json {
+            let said = |l: &Line| serde_json::json!({ "part": l.part_of, "text": l.text, "spare": l.spare, "opinion": l.claims.is_empty() });
+            let report = serde_json::json!({
+                "player": n, "map": plan.map, "seconds": plan.seconds, "silence": edit::dead_air(&plan, takes),
+                "overlapping_lines": plan.lines.windows(2).filter(|w| w[1].start < w[0].end).count(),
+                "dropped": dropped.iter().map(said).collect::<Vec<_>>(),
+                "camera_seconds": took.as_secs_f32(), "checks": checks, "shots": filmed.shots,
+            });
+            println!("{report}");
+        } else {
+            println!("player {n}: {:.1} s, {} scenes, {} shots, silence {:.1} s, filmed in {took:.1?}", plan.seconds, plan.scenes.len(), filmed.shots.len(), edit::dead_air(&plan, takes));
+            println!("  {checks:?}");
+            dropped.iter().for_each(|line| println!("  left out: {}", line.text));
+            if args.player.is_some() {
+                tell(&plan, &filmed);
+            }
         }
         if let Some(folder) = &args.sheets {
             sheet(&args, &folder.join(format!("sheet{n}.ppm")), &plan, takes, &world, &filmed)?;

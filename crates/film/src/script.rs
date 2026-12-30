@@ -549,7 +549,7 @@ fn trimmed(mut lines: Vec<Written>) -> Vec<Line> {
         let Some(i) = (0..lines.len()).filter(|&i| lines[i].spare > 0).max_by_key(|&i| lines[i].spare) else { break };
         lines.remove(i);
     }
-    lines.into_iter().map(|l| l.line).collect()
+    lines.into_iter().map(|l| Line { spare: l.spare, ..l.line }).collect()
 }
 
 fn outro(moments: &Moments, writer: &mut Writer, out: &mut Vec<Written>) {
