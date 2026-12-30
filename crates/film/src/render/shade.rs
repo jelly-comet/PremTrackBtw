@@ -135,6 +135,7 @@ pub struct Desk {
     shadows: Vec<usize>,
     close: Vec<usize>,
     lamps: Vec<Lamp>,
+    clouds: Vec<(V3, f32)>,
 }
 
 const MOST: usize = TILE * TILE * SAMPLES + LANES;
@@ -187,6 +188,7 @@ impl Desk {
             shadows: Vec::new(),
             close: Vec::new(),
             lamps: Vec::new(),
+            clouds: Vec::new(),
         })
     }
 
@@ -295,6 +297,7 @@ impl Stage<'_> {
         desk.shadows.clear();
         desk.close.clear();
         desk.lamps.clear();
+        desk.clouds.clear();
         if desk.walls.count == 0 && desk.moving.count == 0 {
             return;
         }
@@ -307,6 +310,14 @@ impl Stage<'_> {
             });
             if tile.sees(self.view, around(-1.0), around(1.0)) {
                 desk.close.push(i);
+            }
+        }
+        for &(at, r) in self.clouds {
+            // The cloud, and the air in its shadow.
+            let end = add(at, scale(self.palette.sun_way, -900.0));
+            let (low, high) = ([0, 1, 2].map(|i| at[i].min(end[i]) - r * 1.6), [0, 1, 2].map(|i| at[i].max(end[i]) + r * 1.6));
+            if tile.sees(self.view, low, high) {
+                desk.clouds.push((at, r));
             }
         }
         for l in self.lamps {
@@ -450,7 +461,7 @@ impl Stage<'_> {
 
         // The sky, kept off by people standing near and by smoke.
         let mut open = Wide::of(1.0);
-        for &(middle, r) in self.clouds {
+        for &(middle, r) in &desk.clouds {
             let to = Wide3(Wide::of(middle[0]) - at.0, Wide::of(middle[1]) - at.1, Wide::of(middle[2]) - at.2);
             let along = to.dot(Wide3::of(sun_way));
             let d2 = to.dot(to);
@@ -524,14 +535,17 @@ impl Stage<'_> {
             let blur = 0.9 / (way[2] + 0.10);
             let a = cloud(x * 0.21, y * 0.45, blur * 0.5);
             let b = cloud(x * 0.65 + 90.0, y * 1.3 + 31.0, blur);
-            let thick = ((a + 0.35 * b + 0.02) * 4.2).clamp(0.0, 1.0);
-            let thick = thick * thick * (3.0 - 2.0 * thick) * (way[2] * 7.0).min(1.0) * 0.62;
+            let thick = ((a + 0.35 * b - 0.03) * 4.2).clamp(0.0, 1.0);
+            let thick = thick * thick * (3.0 - 2.0 * thick) * ((way[2] - 0.015) * 5.0).min(1.0) * 0.6;
             let bright = 1.0 + 0.8 * toward.max(0.0).powi(4);
             let cloud = [0, 1, 2].map(|i| (0.55 * palette.glow[i] + 0.55 * palette.horizon[i]) * bright);
             sky = add(scale(sky, 1.0 - thick), scale(cloud, thick));
-        } else {
-            sky = add(scale(palette.haze, 0.6), scale(sky, 0.4));
         }
+        // The far haze reaches up a little.
+        let low = 1.0 - ((way[2] - 0.0) / 0.22).clamp(0.0, 1.0);
+        let near_sun = toward.max(0.0).powi(3) * 0.8;
+        let far = add(scale(palette.haze, 1.0 - near_sun), scale(palette.glow, near_sun));
+        sky = add(scale(sky, 1.0 - low * low * 0.92), scale(far, low * low * 0.92));
         let disc = ((toward - 0.99935) / 0.00025).clamp(0.0, 1.0);
         let halo = toward.max(0.0).powi(300) * 0.8;
         add(sky, scale(palette.sun, disc * 5.0 + halo))

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
-use super::palette::{Coat, Palette};
+use super::palette::{Coat, Palette, Stuff};
 use crate::world::{V3, World, add, cross, dot, length, scale, sub, unit};
 
 /// Grow this when the light would come out differently, so that kept files
@@ -872,7 +872,7 @@ fn dress(palette: &Palette, ground: &Ground, face: V3, middle: V3, (low, high): 
     if face[2] > 0.6 {
         let coat = if above > 200.0 {
             if face[2] < 0.985 { palette.roof } else { palette.flat_roof }
-        } else if face[2] < 0.97 && high[2] - low[2] > 24.0 && area > 40_000.0 {
+        } else if (face[2] < 0.97 && high[2] - low[2] > 24.0 && area > 40_000.0) || area > palette.plain {
             palette.wild
         } else {
             palette.floor
@@ -884,11 +884,13 @@ fn dress(palette: &Palette, ground: &Ground, face: V3, middle: V3, (low, high): 
     }
     // Kerbs and steps are part of the ground.
     if high[2] - low[2] < 22.0 && above < 90.0 {
-        return (Coat { colour: scale(palette.floor.colour, 0.92), ..palette.flat_roof }, NO_FOOT);
+        return (Coat { stuff: Stuff::Plaster, colour: scale(palette.floor.colour, 0.92), worn: palette.floor.worn }, NO_FOOT);
     }
     // Houses: walls near each other share a colour, up to a point where
     // the next one starts.
     let (mut best, mut house) = (f32::MAX, 0);
+    // Small parts of one wall are asked for the same place.
+    let middle = [0, 1].map(|i| (middle[i] / 192.0).round() * 192.0);
     let cell = |v: f32| (v / 620.0).floor() as i32;
     for x in cell(middle[0]) - 1..=cell(middle[0]) + 1 {
         for y in cell(middle[1]) - 1..=cell(middle[1]) + 1 {

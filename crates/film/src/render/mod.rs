@@ -157,7 +157,10 @@ impl Renderer {
         mesh.clear();
         let bones: Vec<figure::Bones> = scene.figures.iter().map(|f| figure::bones(f, &self.world)).collect();
         for (i, (f, b)) in scene.figures.iter().zip(&bones).enumerate() {
-            figure::build(&mut mesh, f, b, i as u32);
+            // Through someone's own eyes one does not see their head.
+            if length(sub(b.head.at, camera.eye)) > 16.0 {
+                figure::build(&mut mesh, f, b, i as u32);
+            }
         }
         if let Some(bomb) = scene.bomb.filter(|b| b.exploded.is_none()) {
             figure::planted(&mut mesh, bomb.at);
@@ -330,7 +333,7 @@ impl Renderer {
         }
         for f in &scene.fires {
             let k = f.grown * f.left * (1.0 + 0.12 * (scene.seconds * 23.0).sin() + 0.08 * (scene.seconds * 37.0).sin());
-            lamps.push(Lamp { at: add(f.at, [0.0, 0.0, 34.0]), colour: scale([4.2, 1.5, 0.34], k * 1.5), reach: 420.0 });
+            lamps.push(Lamp { at: add(f.at, [0.0, 0.0, 34.0]), colour: scale([3.6, 1.2, 0.24], k), reach: 360.0 });
         }
         for b in &scene.bursts {
             let k = (-b.age * if b.flash { 11.0 } else { 8.0 }).exp();
@@ -455,7 +458,7 @@ impl Renderer {
             effects::glow(light, view, b.at, size * 0.28, scale(colour, 4.0 * k), 2);
         }
         for f in &scene.fires {
-            effects::glow(light, view, add(f.at, [0.0, 0.0, 26.0]), 190.0, scale([0.50, 0.15, 0.025], f.grown * f.left), 2);
+            effects::glow(light, view, add(f.at, [0.0, 0.0, 26.0]), 170.0, scale([0.22, 0.06, 0.008], f.grown * f.left), 2);
         }
         if let Some(b) = scene.bomb {
             match b.exploded {
