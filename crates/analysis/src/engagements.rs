@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::rank;
 
-pub(crate) const PAWN: &str = "CCSPlayerPawn";
-pub(crate) const CONTROLLER: &str = "CCSPlayerController";
+pub const PAWN: &str = "CCSPlayerPawn";
+pub const CONTROLLER: &str = "CCSPlayerController";
 pub(crate) const ORIGIN: &str = "CBodyComponent.m_skeletonInstance.m_vecOrigin";
 /// Eye height above the origin, standing and crouched.
 const EYE_STANDING: f32 = 64.0;
@@ -102,7 +102,7 @@ fn world(cell: i64, offset: f32) -> f64 {
 
 /// Where the fields with an entity's position are.
 #[derive(Default)]
-pub(crate) struct Origin {
+pub struct Origin {
     cell: [Option<u64>; 3],
     offset: [Option<u64>; 3],
 }
@@ -114,13 +114,13 @@ impl Origin {
     }
 
     /// For the class with these `fields`.
-    pub(crate) fn resolve(fields: &Serializer) -> Self {
+    pub fn resolve(fields: &Serializer) -> Self {
         let [cx, cy, cz, x, y, z] = Self::fields().map(|name| fields.resolve_field_key(&name));
         Self { cell: [cx, cy, cz], offset: [x, y, z] }
     }
 
     /// The position of `e`, if it has one.
-    pub(crate) fn of(&self, e: &Entity) -> Option<[f32; 3]> {
+    pub fn of(&self, e: &Entity) -> Option<[f32; 3]> {
         if !self.offset[0].is_some_and(|k| e.fields.contains_key(&k)) {
             return None;
         }
@@ -538,7 +538,7 @@ pub(crate) fn sighting(tick: i32, observer: &Pawn, target: &Pawn) -> Sighting {
 }
 
 /// An angle difference in -180..180 degrees.
-pub(crate) fn wrap_degrees(a: f32) -> f32 {
+pub fn wrap_degrees(a: f32) -> f32 {
     (a + 180.0).rem_euclid(360.0) - 180.0
 }
 
