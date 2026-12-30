@@ -81,10 +81,10 @@ impl Take {
         Ok(replays.into_iter().map(|replay| Take::of(demo, replay, &bodies, places.clone())).collect())
     }
 
-    fn of(demo: &Demo, replay: Replay, bodies: &[(i32, Vec<Body>)], places: Vec<String>) -> Take {
+    /// The damage in a round.
+    pub fn hits(demo: &Demo, replay: &Replay) -> Vec<Hit> {
         let shown = |tick: i32| tick >= replay.first_tick && tick <= replay.last_tick;
-        let events = demo.events();
-        let hits = events.damages.iter().filter(|d| shown(d.tick)).filter_map(|d| {
+        let hits = demo.events().damages.iter().filter(|d| shown(d.tick)).filter_map(|d| {
             Some(Hit {
                 tick: d.tick,
                 by: d.attacker_steamid.and_then(|id| replay.player_index(id)),
@@ -94,6 +94,12 @@ impl Take {
                 hitgroup: d.hitgroup_name.clone(),
             })
         });
+        cut_to_health(hits.collect())
+    }
+
+    fn of(demo: &Demo, replay: Replay, bodies: &[(i32, Vec<Body>)], places: Vec<String>) -> Take {
+        let shown = |tick: i32| tick >= replay.first_tick && tick <= replay.last_tick;
+        let events = demo.events();
         let blinds = events.blinds.iter().filter(|b| shown(b.tick)).filter_map(|b| {
             Some(Blinded {
                 tick: b.tick,
@@ -102,7 +108,7 @@ impl Take {
                 seconds: b.duration,
             })
         });
-        let hits = cut_to_health(hits.collect());
+        let hits = Take::hits(demo, &replay);
         let blinded = blinds.collect();
         let instants = bodies.iter().filter(|(tick, _)| shown(*tick)).map(|(tick, bodies)| instant(&replay, *tick, bodies)).collect();
         Take { instants, places, hits, blinded, replay }
