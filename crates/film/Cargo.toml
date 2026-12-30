@@ -12,6 +12,13 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rayon = "1"
+# The voice: Phonon's runtime (MIT or Apache-2.0), in Rust throughout.
+ptts = "0.10.2"
+xn = "0.2.16"
+tokenizers = { version = "0.23.1", default-features = false, features = ["fancy-regex"] }
+ebur128 = "0.1"
+ureq = "3.6.0"
+sha2 = "0.11.3"
 
 [dev-dependencies]
 clap.workspace = true
