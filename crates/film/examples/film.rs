@@ -1,0 +1,74 @@
+//! Makes the film of one player's match:
+//! `film DEMO [STEAMID] [--out film.mp4]`, with `film.json` for the checkers beside it.
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use cs2_film::make::{Options, make, prepare};
+
+#[derive(Parser)]
+struct Args {
+    demo: PathBuf,
+    /// Without one, the player with the most kills.
+    steamid: Option<u64>,
+    #[arg(long, default_value = "film.mp4")]
+    out: PathBuf,
+    /// Holds maps, the voice and what is downloaded once. Default: ~/film.
+    #[arg(long)]
+    data: Option<PathBuf>,
+    /// Only draws the pictures at these seconds, as `OUT-SECOND.ppm`.
+    #[arg(long, value_delimiter = ',')]
+    stills: Vec<f32>,
+}
+
+fn main() -> Result<()> {
+    let args = Args::parse();
+    let data = args.data.or_else(|| Some(std::env::home_dir()?.join("film"))).context("no home folder: give --data")?;
+    let hero = match args.steamid {
+        Some(id) => id,
+        None => most_kills(&args.demo)?,
+    };
+    let last = std::sync::Mutex::new(String::new());
+    let options = Options {
+        maps_dir: data.join("maps"),
+        voice_dir: data.join("voice"),
+        cache_dir: data.join("openh264"),
+        out: args.out.clone(),
+        progress: Box::new(move |what, _| {
+            let mut last = last.lock().expect("no one panics here");
+            if *last != what {
+                eprintln!("{what}");
+                *last = what.into();
+            }
+        }),
+    };
+    let start = std::time::Instant::now();
+    if !args.stills.is_empty() {
+        let made = prepare(&args.demo, hero, &options)?;
+        let overlay = made.overlay();
+        println!("{:.1} s of film, ready after {:.1} s", made.plan.seconds, start.elapsed().as_secs_f32());
+        for second in args.stills {
+            let picture = made.picture(&overlay, (second * 30.0) as usize)?;
+            let rgb: Vec<u8> = picture.pixels.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+            let head = format!("P6 {} {} 255\n", picture.width, picture.height);
+            std::fs::write(args.out.with_extension(format!("{second:05.2}.ppm")), [head.as_bytes(), &rgb].concat())?;
+        }
+        return Ok(());
+    }
+    let made = make(&args.demo, hero, &options)?;
+    for (what, seconds) in &made.timings {
+        println!("{seconds:7.2} s  {what}");
+    }
+    println!("{:7.2} s  for {:.1} s of film: {}", start.elapsed().as_secs_f32(), made.plan.seconds, args.out.display());
+    std::fs::write(args.out.with_extension("json"), serde_json::to_string(&made.record()?)?)?;
+    Ok(())
+}
+
+fn most_kills(demo: &std::path::Path) -> Result<u64> {
+    let demo = cs2_analysis::replay::Demo::open(demo)?;
+    let mut kills = std::collections::BTreeMap::new();
+    for killer in demo.events().kills.iter().filter_map(|k| k.attacker_steamid) {
+        *kills.entry(killer).or_insert(0) += 1;
+    }
+    kills.into_iter().max_by_key(|k| k.1).map(|k| k.0).context("a match without kills")
+}
