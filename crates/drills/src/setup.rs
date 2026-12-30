@@ -12,12 +12,17 @@ pub enum Drill {
     Fixes,
     Flicks,
     Strafes,
+    Angles,
+    Moving,
+    Many,
+    Track,
     /// Not a drill of its own ([`ALL`](Self::ALL)): flicks at several sensitivities, to find the best.
     Finder,
 }
 
 impl Drill {
-    pub const ALL: [Drill; 4] = [Drill::Spray, Drill::Fixes, Drill::Flicks, Drill::Strafes];
+    pub const ALL: [Drill; 8] =
+        [Drill::Spray, Drill::Fixes, Drill::Flicks, Drill::Strafes, Drill::Angles, Drill::Moving, Drill::Many, Drill::Track];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -25,6 +30,10 @@ impl Drill {
             Drill::Fixes => "Small fixes",
             Drill::Flicks => "Head-height flicks",
             Drill::Strafes => "Counter-strafing",
+            Drill::Angles => "Holding an angle",
+            Drill::Moving => "Strafing heads",
+            Drill::Many => "Many heads",
+            Drill::Track => "Tracking",
             Drill::Finder => "Sensitivity finder",
         }
     }
@@ -36,6 +45,10 @@ impl Drill {
             Drill::Fixes => "Hit each head three times, then go on to the next one close by.",
             Drill::Flicks => "Flick to each player's head and shoot once you are on it.",
             Drill::Strafes => "Run out from behind the wall with A or D, stop with the opposite key, and shoot the head as you come to a stand.",
+            Drill::Angles => "Hold the wall's bright edge and shoot the head of whoever swings out, before they are gone again.",
+            Drill::Moving => "Shoot the head of a player who runs left and right.",
+            Drill::Many => "Shoot the six heads in any order. A new one comes for each you hit.",
+            Drill::Track => "Keep the crosshair on the head of a player who runs left and right. You don't have to shoot.",
             Drill::Finder => "Shoot each player's head as fast as you can without missing, in short rounds at five sensitivities around yours.",
         }
     }
@@ -49,6 +62,41 @@ impl Drill {
             "low" => Some(Drill::Flicks),
             "fast" | "prompt" | "wait" | "late" => Some(Drill::Strafes),
             _ => None,
+        }
+    }
+}
+
+/// Drills to play one after the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Playlist {
+    WarmUp,
+    Training,
+}
+
+impl Playlist {
+    pub const ALL: [Playlist; 2] = [Playlist::WarmUp, Playlist::Training];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Playlist::WarmUp => "Warm-up",
+            Playlist::Training => "Training",
+        }
+    }
+
+    /// Its drills in order, with more of the one for the player's own `habit`.
+    pub fn drills(self, habit: Option<Drill>) -> Vec<Drill> {
+        use Drill::*;
+        match self {
+            // From a slow hand to quick ones, then with the keys.
+            Playlist::WarmUp => vec![Track, Many, Fixes, Flicks, Strafes],
+            Playlist::Training => {
+                let mut drills = vec![Track, Many, Fixes, Fixes, Flicks, Flicks, Moving, Moving, Angles, Angles, Strafes, Strafes, Spray, Spray];
+                if let Some(habit) = habit {
+                    let after = drills.iter().rposition(|d| *d == habit).map_or(drills.len(), |last| last + 1);
+                    drills.splice(after..after, [habit, habit]);
+                }
+                drills
+            }
         }
     }
 }
@@ -82,6 +130,8 @@ impl Default for Graphics {
 #[serde(default)]
 pub struct Setup {
     pub drill: Drill,
+    /// Drills to play one after the other, instead of only that one.
+    pub playlist: Vec<Drill>,
     /// The gun of [`Drill::Spray`], one of [`GUNS`].
     pub gun: String,
     /// The in-game sensitivity, and the degrees a count turns the view sideways at 1.
@@ -101,6 +151,7 @@ impl Default for Setup {
     fn default() -> Self {
         Setup {
             drill: Drill::Spray,
+            playlist: Vec::new(),
             gun: GUNS[0].into(),
             sensitivity: 1.0,
             m_yaw: turn::UNIT,
@@ -110,5 +161,21 @@ impl Default for Setup {
             steamid: 0,
             db: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn training_has_every_drill_and_more_of_the_habit() {
+        let count = |list: &[Drill], drill| list.iter().filter(|d| **d == drill).count();
+        let plain = Playlist::Training.drills(None);
+        assert!(Drill::ALL.iter().all(|d| plain.contains(d)) && !plain.contains(&Drill::Finder));
+        let own = Playlist::Training.drills(Some(Drill::Flicks));
+        assert_eq!((count(&plain, Drill::Flicks), count(&own, Drill::Flicks), own.len()), (2, 4, plain.len() + 2));
+        assert!(own.windows(4).any(|w| w == [Drill::Flicks; 4]), "one after the other");
+        assert_eq!(Playlist::WarmUp.drills(Some(Drill::Spray)), Playlist::WarmUp.drills(None));
     }
 }

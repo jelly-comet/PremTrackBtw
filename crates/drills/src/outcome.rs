@@ -39,6 +39,20 @@ pub struct Outcome {
     /// The first shots at each player after running out.
     #[serde(default)]
     pub keys: keys::Sums,
+    /// How often someone came out in [`Drill::Angles`], and the milliseconds
+    /// from then to the hit, added up.
+    #[serde(default)]
+    pub peeks: u32,
+    #[serde(default)]
+    pub hit_ms: f64,
+    /// The seconds of [`Drill::Track`] that count, those with the crosshair on
+    /// the head, and the degrees from it times seconds, added up.
+    #[serde(default)]
+    pub aimed: f64,
+    #[serde(default)]
+    pub on: f64,
+    #[serde(default)]
+    pub off: f64,
     /// The rounds of [`Drill::Finder`], in the order they were played.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<Round>,
@@ -79,7 +93,12 @@ impl Number {
 
 impl Outcome {
     pub fn new(drill: Drill, gun: Option<String>, sensitivity: f64) -> Self {
-        Outcome { drill, gun, sensitivity, shots: 0, hits: 0, cleared: 0, firsts: 0, miss: 0.0, flicks: 0, low: 0, sprays: Default::default(), keys: Default::default(), rounds: Vec::new() }
+        Outcome { drill, gun, sensitivity, shots: 0, hits: 0, cleared: 0, firsts: 0, miss: 0.0, flicks: 0, low: 0, sprays: Default::default(), keys: Default::default(), peeks: 0, hit_ms: 0.0, aimed: 0.0, on: 0.0, off: 0.0, rounds: Vec::new() }
+    }
+
+    /// Whether nothing was done in it.
+    pub fn is_empty(&self) -> bool {
+        self.shots == 0 && self.aimed == 0.0
     }
 
     /// Its numbers, the one it is about first. Those of the Hand page are
@@ -101,6 +120,20 @@ impl Outcome {
             ],
             Drill::Fixes => vec![miss, cleared, hit],
             Drill::Flicks => vec![miss, number("Flicks that end low", share(self.low, self.flicks), Unit::Percent, lower), cleared, hit],
+            Drill::Angles => vec![
+                number("Time to the hit", (self.cleared > 0).then(|| self.hit_ms / f64::from(self.cleared)), Unit::Millis, lower),
+                number("Peeks hit", share(self.cleared, self.peeks), Unit::Percent, Better::Higher),
+                hit,
+            ],
+            Drill::Moving => vec![cleared, miss, hit],
+            Drill::Many => vec![cleared, hit, miss],
+            Drill::Track => {
+                let aimed = |sum: f64| (self.aimed > 0.0).then(|| sum / self.aimed);
+                vec![
+                    number("Time on the head", aimed(100.0 * self.on), Unit::Percent, Better::Higher),
+                    number("Distance from the head", aimed(self.off), Unit::Degrees, lower),
+                ]
+            }
             // What it is about is no number to get better at (see `finder::find`).
             Drill::Finder => vec![cleared, hit],
             Drill::Strafes => {

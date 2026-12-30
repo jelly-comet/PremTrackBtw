@@ -12,6 +12,7 @@ use cs2_analysis::hand::sprays::{self, MAX_BULLETS, REST_SECONDS};
 use cs2_analysis::inputs::button;
 use cs2_analysis::weapons::ACCURATE_SHARE;
 
+use crate::runner::Runner;
 use crate::view::{Point, View};
 use crate::finder::{self, REST, ROUND, ROUNDS, Round};
 use crate::{Drill, Outcome, Setup, peek};
@@ -43,6 +44,23 @@ const FLICKED: std::ops::Range<f64> = 450.0..1200.0;
 const SIDE: f64 = 45.0;
 /// How far a small fix goes, in degrees, and how far from the middle.
 const FIX: std::ops::Range<f64> = 1.0..4.0;
+/// How many heads there are in [`Drill::Many`], how far to the sides and up,
+/// and how far apart at least, in degrees.
+const MANY: usize = 6;
+const MANY_SIDE: f64 = 9.0;
+const MANY_UP: f64 = 4.0;
+const APART: f64 = 1.5;
+/// How far away someone to track is, how long each of them, in seconds, and
+/// how much of that is to find them.
+const TRACKED: std::ops::Range<f64> = 400.0..800.0;
+const EACH: f64 = 10.0;
+const FOUND: f64 = 0.6;
+/// Before a peek, and how long it goes on once in sight, in seconds.
+const WAIT: std::ops::Range<f64> = 1.0..2.8;
+const OUT: std::ops::Range<f64> = 0.3..0.7;
+/// How far behind the wall's edge they begin, in game units, and the seconds to there.
+const BEFORE: f64 = 60.0;
+const TO_EDGE: f64 = 0.42;
 const FIX_SIDE: f64 = 10.0;
 const FIX_UP: f64 = 5.0;
 /// The lengths of flicks without any of the player's own.
@@ -107,6 +125,14 @@ pub struct Session {
     /// The view by time.
     views: Vec<(f64, [f64; 2])>,
     figure: Figure,
+    /// The other heads of [`Drill::Many`].
+    others: Vec<Figure>,
+    /// What moves the figure, if it moves.
+    runner: Option<Runner>,
+    /// When it came into sight in [`Drill::Angles`].
+    sighted: Option<f64>,
+    /// The milliseconds to the last hit there.
+    last_hit: Option<f64>,
     /// The side of the wall the figure shows at in [`Drill::Strafes`]: 1 for left, -1 for right.
     side: f64,
     /// Whether the figure was shot at.
@@ -157,6 +183,10 @@ impl Session {
             now: 0.0,
             views: vec![(0.0, [0.0; 2])],
             figure,
+            others: Vec::new(),
+            runner: None,
+            sighted: None,
+            last_hit: None,
             side: 0.0,
             tried: false,
             marks: Vec::new(),
@@ -180,6 +210,10 @@ impl Session {
         if session.setup.drill != Drill::Spray {
             // Not where the player looks already.
             session.next();
+            while session.setup.drill == Drill::Many && session.others.len() < MANY - 1 {
+                session.others.push(session.figure);
+                session.next();
+            }
         }
         session
     }
@@ -215,6 +249,16 @@ impl Session {
     /// The milliseconds between two frames, on average: keys are timed no finer.
     pub fn frame_ms(&self) -> f64 {
         1000.0 * self.now / f64::from(self.frames.max(1))
+    }
+
+    /// The other figures there are.
+    pub fn others(&self) -> &[Figure] {
+        &self.others
+    }
+
+    /// The milliseconds the last hit in [`Drill::Angles`] took.
+    pub fn last_hit(&self) -> Option<f64> {
+        self.last_hit
     }
 
     /// Where bullets landed: those of the last spray, or the last shot at a head.
@@ -309,7 +353,7 @@ impl Session {
 
     /// The round of [`Drill::Finder`], from 0.
     pub fn round(&self) -> usize {
-        ((self.now / (REST + ROUND)) as usize).min(ROUNDS - 1)
+        if self.setup.drill == Drill::Finder { ((self.now / (REST + ROUND)) as usize).min(ROUNDS - 1) } else { 0 }
     }
 
     /// Whether it is the rest before a round of it, with nobody to shoot at.
@@ -336,6 +380,7 @@ impl Session {
         let at = self.see(now - TINY);
         match self.setup.drill {
             Drill::Spray => self.begin_spray(at),
+            Drill::Track => {}
             _ if at < self.length() && !self.resting() => self.shoot(at),
             _ => {}
         }
@@ -365,7 +410,7 @@ impl Session {
 
     /// The frame ends.
     pub fn advance(&mut self, now: f64) {
-        let before = (self.round(), self.resting());
+        let (before, last) = ((self.round(), self.resting()), self.now);
         self.now = self.see(now);
         self.frames += 1;
         if (self.round(), self.resting()) != before {
@@ -375,6 +420,8 @@ impl Session {
         }
         self.fire_until(self.now);
         self.walker.advance(self.now * TICKS);
+        self.run(self.now);
+        self.track(self.now - last);
         let done = self.stops.iter().take_while(|s| self.now * TICKS >= *s + Walker::SETTLED).count();
         for shot in self.stops.drain(..done) {
             self.last_stop = self.walker.read(shot);
@@ -394,6 +441,42 @@ impl Session {
         let old = self.views.partition_point(|v| v.0 < self.now - KEPT);
         // One from before stays, to have a view at every moment since.
         self.views.drain(..old.saturating_sub(1));
+    }
+
+    /// Move the figure to where it is at `at`.
+    fn run(&mut self, at: f64) {
+        let Some(runner) = &mut self.runner else { return };
+        self.figure.head[1] = runner.at(at);
+        if self.setup.drill != Drill::Angles {
+            return;
+        }
+        let hidden = peek::is_blocked(0.0, View::towards(EYE, self.figure.head));
+        match self.sighted {
+            None if !hidden && at < SECONDS => {
+                self.sighted = Some(at);
+                self.outcome.peeks += 1;
+            }
+            // Gone again without a hit.
+            Some(_) if hidden => self.next(),
+            _ => {}
+        }
+    }
+
+    /// Count how close the crosshair was over the last `seconds` of tracking.
+    fn track(&mut self, seconds: f64) {
+        if self.setup.drill != Drill::Track || self.now >= SECONDS {
+            return;
+        }
+        if self.now >= self.came + EACH {
+            self.next();
+            self.came = self.now;
+        } else if self.now >= self.came + FOUND {
+            let [left, below] = self.view.off(View::towards(EYE, self.figure.head));
+            let off = left.hypot(below);
+            self.outcome.aimed += seconds;
+            self.outcome.off += off * seconds;
+            self.outcome.on += if off <= self.figure.size(EYE) { seconds } else { 0.0 };
+        }
     }
 
     /// Keep the view as it is at `at`, or at the last time if that is later.
@@ -459,20 +542,23 @@ impl Session {
     /// One shot at a head. The gun has no recoil here: it is about the aim.
     fn shoot(&mut self, at: f64) {
         let strafes = self.setup.drill == Drill::Strafes;
+        let walled = strafes || self.setup.drill == Drill::Angles;
+        self.run(at);
+        self.pick_nearest();
         self.walker.advance(at * TICKS);
         let (aside, speed) = self.walker.at(at * TICKS);
         let eye = [EYE[0], aside, EYE[2]];
         let head = View::towards(eye, self.figure.head);
         let [left, below] = self.view.off(head);
         let off = left.hypot(below);
-        let blocked = |towards| strafes && peek::is_blocked(aside, towards);
+        let blocked = |towards| walled && peek::is_blocked(aside, towards);
         // On the run a bullet goes anywhere but where the crosshair is.
         let hit = off <= self.figure.size(eye) && !blocked(self.view) && !(strafes && speed > ACCURATE_SHARE);
         self.outcome.shots += 1;
         self.outcome.hits += u32::from(hit);
         let away = match self.setup.drill {
-            Drill::Strafes if blocked(self.view) => peek::AHEAD - 12.0,
-            Drill::Strafes => self.figure.head[0] - 15.0,
+            _ if blocked(self.view) => peek::AHEAD - 12.0,
+            Drill::Strafes | Drill::Angles => self.figure.head[0] - 15.0,
             _ => HOLES,
         };
         self.marks = vec![Mark { towards: self.view, hit, at: along(eye, self.view, away) }];
@@ -498,8 +584,29 @@ impl Session {
             if self.figure.left == 0 {
                 self.outcome.cleared += 1;
                 self.time_hit(at);
+                if let Some(sighted) = self.sighted {
+                    let ms = 1000.0 * (at - sighted);
+                    self.outcome.hit_ms += ms;
+                    self.last_hit = Some(ms);
+                }
                 self.next();
             }
+        }
+    }
+
+    /// Of many heads, the shot is meant for the nearest.
+    fn pick_nearest(&mut self) {
+        let off = |f: &Figure| {
+            let [left, below] = self.view.off(View::towards(EYE, f.head));
+            left.hypot(below)
+        };
+        let nearest = (0..self.others.len()).min_by(|&a, &b| off(&self.others[a]).total_cmp(&off(&self.others[b])));
+        if let Some(i) = nearest.filter(|&i| off(&self.others[i]) < off(&self.figure)) {
+            std::mem::swap(&mut self.others[i], &mut self.figure);
+        }
+        // Each shot is the first at its head: there is no order.
+        if self.setup.drill == Drill::Many {
+            self.tried = false;
         }
     }
 
@@ -522,9 +629,23 @@ impl Session {
     /// The next head: as far from this one as the drill goes.
     fn next(&mut self) {
         let from = View::towards(EYE, self.figure.head);
+        (self.runner, self.sighted) = (None, None);
         self.figure = match self.setup.drill {
             Drill::Strafes => self.behind_wall(),
             Drill::Fixes => self.fix_from(from),
+            Drill::Many => self.beside_others(),
+            Drill::Angles => self.about_to_peek(),
+            Drill::Moving => {
+                let size = self.flick_size();
+                let figure = self.flick_from(from, size);
+                self.runner = Some(Runner::dodging(self.now, figure.head[1], &mut self.random));
+                figure
+            }
+            Drill::Track => {
+                let (distance, side) = (self.random.within(TRACKED), self.random.within(-0.2..0.2));
+                self.runner = Some(Runner::dodging(self.now, side * distance, &mut self.random));
+                Figure { head: [distance, side * distance, EYE[2]], kind: Kind::Player, left: 1 }
+            }
             Drill::Spray | Drill::Flicks => {
                 let size = self.flick_size();
                 self.flick_from(from, size)
@@ -577,6 +698,29 @@ impl Session {
         self.side = if left { 1.0 } else { -1.0 };
         let aside = peek::stand(from, self.side, sight, distance);
         Figure { head: [distance, aside, self.height()], kind: Kind::Player, left: 1 }
+    }
+
+    /// Someone behind one of the wall's edges, who runs out in a moment.
+    fn about_to_peek(&mut self) -> Figure {
+        self.side = if self.random.below(2) == 0 { 1.0 } else { -1.0 };
+        let (distance, wait, out) = (self.random.within(peek::DISTANCE), self.random.within(WAIT), self.random.within(OUT));
+        let from = self.side * (peek::HALF * distance / peek::AHEAD - BEFORE);
+        self.runner = Some(Runner::peeking(self.now, from, self.side, wait, TO_EDGE + out));
+        Figure { head: [distance, from, self.height()], kind: Kind::Player, left: 1 }
+    }
+
+    /// A head apart from all the others.
+    fn beside_others(&mut self) -> Figure {
+        loop {
+            let to = View { yaw: self.random.within(-MANY_SIDE..MANY_SIDE), pitch: self.random.within(-MANY_UP..MANY_UP) };
+            let apart = |f: &Figure| {
+                let [left, below] = to.off(View::towards(EYE, f.head));
+                left.hypot(below) >= APART
+            };
+            if self.others.iter().chain([&self.figure]).all(apart) {
+                return Figure { head: along(EYE, to, FIXED), kind: Kind::Head, left: 1 };
+            }
+        }
     }
 
     /// How high someone's head is: one in four crouches.
@@ -835,6 +979,87 @@ mod tests {
         s.press(*now);
         s.key(*now, back, false);
         wait(s, now, 0.6);
+    }
+
+    #[test]
+    fn whoever_swings_out_is_timed_from_when_they_show() {
+        let mut s = session(Drill::Angles);
+        let (mut now, mut since) = (0.0, None);
+        // Every second one is let go; the others are hit 0.25 seconds after they show.
+        while !s.over() {
+            now += FRAME;
+            s.advance(now);
+            let head = View::towards(EYE, s.figure().head);
+            let shows = !peek::is_blocked(0.0, head);
+            since = if shows { since.or(Some(now)) } else { None };
+            if since.is_some_and(|since| now - since > 0.25) && s.outcome().peeks % 2 == 1 {
+                look(&mut s, head);
+                s.press(now);
+                since = None;
+            }
+        }
+        let run = s.outcome();
+        assert!((14..=30).contains(&run.peeks), "{run:?}");
+        assert!(run.cleared.abs_diff(run.peeks / 2) <= 1 && run.hits == run.shots, "{run:?}");
+        assert!((run.hit_ms / f64::from(run.cleared) - 255.0).abs() < 10.0, "{run:?}");
+        assert!(s.last_hit().is_some());
+    }
+
+    #[test]
+    fn a_strafing_head_is_hit_where_it_is_now() {
+        let mut s = session(Drill::Moving);
+        let mut now = 0.0;
+        for cleared in 1..=20 {
+            let first = s.figure().head;
+            let until = now + 1.3;
+            while now < until {
+                now += FRAME;
+                s.advance(now);
+            }
+            let head = s.figure().head;
+            assert!(head[0] == first[0] && head[1] != first[1], "it moved, but sideways only");
+            look(&mut s, View::towards(EYE, head));
+            s.press(now);
+            assert_eq!((s.outcome().cleared, s.outcome().hits), (cleared, cleared));
+        }
+    }
+
+    #[test]
+    fn many_heads_go_in_any_order() {
+        let mut s = session(Drill::Many);
+        for shot in 1..=30 {
+            assert_eq!(s.others().len(), MANY - 1);
+            let all: Vec<_> = s.others().iter().copied().chain([s.figure()]).map(|f| View::towards(EYE, f.head)).collect();
+            for (i, a) in all.iter().enumerate() {
+                let apart = |b: &View| a.off(*b)[0].hypot(a.off(*b)[1]) >= APART;
+                assert!(all[i + 1..].iter().all(apart));
+            }
+            look(&mut s, all[shot % MANY]);
+            s.press(0.1 * shot as f64);
+            assert_eq!(s.outcome().cleared, shot as u32);
+        }
+        assert!(s.outcome().miss < 1e-6);
+    }
+
+    #[test]
+    fn tracking_counts_the_time_on_the_head() {
+        let run = |beside: f64| {
+            let mut s = session(Drill::Track);
+            let mut now = 0.0;
+            while !s.over() {
+                now += FRAME;
+                let head = View::towards(EYE, s.figure().head);
+                look(&mut s, View { yaw: head.yaw + beside, ..head });
+                s.press(now);
+                s.advance(now);
+            }
+            s.outcome().clone()
+        };
+        let (on, beside) = (run(0.0), run(2.0));
+        // A frame behind, which is little even for the nearest.
+        assert!((on.aimed - 6.0 * (EACH - FOUND)).abs() < 0.2 && on.on / on.aimed > 0.95, "{on:?}");
+        assert!(beside.on == 0.0 && (beside.off / beside.aimed - 2.0).abs() < 0.1, "{beside:?}");
+        assert!(on.shots == 0 && !on.is_empty());
     }
 
     #[test]

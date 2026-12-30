@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use cs2_analysis::crosshair::{Crosshair, Drawing, Outline, Rect as Part, Shape};
 use cs2_analysis::hand::keys::{Event, LATE_MS};
 use cs2_analysis::weapons::ACCURATE_SHARE;
-use cs2_drills::{Drill, Number, SPRAYS, Session, finder};
+use cs2_drills::{Drill, Number, SPRAYS, Session, Setup, finder};
 
 use crate::room::FOV;
 use crate::screen::{self, Eye};
@@ -196,29 +196,55 @@ pub fn text(
     let shows = if trainer.running() { Visibility::Hidden } else { Visibility::Inherited };
     card.set_if_neq(shows);
     if trainer.running() {
-        top.set_if_neq(Text(progress(trainer.setup.drill, &trainer.session)));
+        let playlist = &trainer.setup.playlist;
+        let place = if playlist.is_empty() { String::new() } else { format!("Drill {} of {}    ", trainer.place + 1, playlist.len()) };
+        top.set_if_neq(Text(place + &progress(trainer.setup.drill, &trainer.session)));
         return;
     }
     let (heading, about) = match &trainer.stage {
         Stage::Ready | Stage::Running => (trainer.setup.drill.title().to_string(), ready(&trainer)),
         Stage::Paused => ("Paused".into(), "Click to go on.   Esc closes the trainer. A run is only saved once it is over.".into()),
-        Stage::Over(ended) => ("Done".into(), result(&trainer.session, ended)),
+        Stage::Over(ended) => (format!("{}: done", trainer.setup.drill.title()), format!("{}\n{}", result(&trainer.session, ended), next(&trainer))),
     };
     title.set_if_neq(Text(heading));
     words.set_if_neq(Text(about));
     top.set_if_neq(Text::default());
 }
 
+/// What a click does after a run.
+fn next(trainer: &Trainer) -> String {
+    let place = format!("{} of {}", trainer.place + 2, trainer.setup.playlist.len());
+    match trainer.coming() {
+        Some(drill) if drill == trainer.setup.drill => format!("Next, {place}: the same again.\n\nClick to start it.   Esc closes the trainer."),
+        Some(drill) => {
+            let setup = Setup { drill, ..trainer.setup.clone() };
+            format!("Next, {place}: {}\n{}\n{}Click to start it.   Esc closes the trainer.", drill.title(), drill.task(), about(&setup))
+        }
+        None if !trainer.setup.playlist.is_empty() => "That was the last drill. Click to play them all again.   Esc closes the trainer.".into(),
+        None => "Click to go again.   Esc closes the trainer.".into(),
+    }
+}
+
 fn ready(trainer: &Trainer) -> String {
     let setup = &trainer.setup;
     let sensitivity = format!("{:.3}", setup.sensitivity);
     let sensitivity = sensitivity.trim_end_matches('0').trim_end_matches('.');
+    let list = match setup.playlist.len() {
+        0 => String::new(),
+        drills => format!("The first of {drills} drills, one after the other. Each is saved as it ends, so you can stop after any of them.\n\n"),
+    };
+    let (task, more) = (setup.drill.task(), about(setup));
+    format!("{list}{task}\n{more}Sensitivity {sensitivity}\n\nClick to start.   Esc closes the trainer, F11 leaves full screen.")
+}
+
+/// What else there is to know before a drill.
+fn about(setup: &Setup) -> String {
     // With "follow recoil" it shows where the bullets go, not where the mouse points.
     let crosshair = match setup.crosshair.as_deref().and_then(Crosshair::decode) {
         Some(code) if code.follow_recoil => "Your crosshair moves with the recoil, so follow the ring with the white dot. ",
         _ => "",
     };
-    let more = match setup.drill {
+    match setup.drill {
         Drill::Spray => format!(
             "{SPRAYS} sprays. The red dots show the way to pull: start in the middle of the circle, hold the trigger and stay in the white ring as it moves. {crosshair}Dark dots are bullets that hit the circle, yellow ones missed it.\n\n"
         ),
@@ -233,8 +259,13 @@ fn ready(trainer: &Trainer) -> String {
         Drill::Strafes => "One minute. Run to the wall's bright edge: that is where the next player shows. The bar at the bottom is your speed: \
                            left of the white line the gun shoots straight, right of it a shot never hits.\n\n"
             .into(),
-    };
-    format!("{}\n{more}Sensitivity {sensitivity}\n\nClick to start.   Esc closes the trainer, F11 leaves full screen.", setup.drill.task())
+        Drill::Angles => "One minute. Your crosshair can already wait where the head will be. One in four crouches. The time runs from \
+                          when the head shows.\n\n"
+            .into(),
+        Drill::Moving => "One minute. Wait for the moment they turn, or shoot as they run into your crosshair.\n\n".into(),
+        Drill::Many => "One minute. The gun has no recoil here.\n\n".into(),
+        Drill::Track => "One minute, with another player every ten seconds. The first moment of each is yours to find them.\n\n".into(),
+    }
 }
 
 /// The line at the top during a run.
@@ -248,8 +279,14 @@ fn progress(drill: Drill, session: &Session) -> String {
             false => format!("{round}    {seconds:.0} s"),
         };
     }
+    if drill == Drill::Track {
+        return format!("{left:.0} s");
+    }
     if drill != Drill::Spray {
-        let mut lines = vec![format!("{left:.0} s    {} heads", session.outcome().cleared)];
+        let run = session.outcome();
+        let heads = if drill == Drill::Angles { format!("{} of {} peeks hit", run.cleared, run.peeks) } else { format!("{} heads", run.cleared) };
+        let mut lines = vec![format!("{left:.0} s    {heads}")];
+        lines.extend(session.last_hit().map(|ms| format!("Hit after {ms:.0} ms")));
         lines.extend(session.note().map(String::from).or_else(|| session.last_stop().map(stop)));
         return lines.join("\n");
     }
@@ -321,14 +358,12 @@ fn result(session: &Session, ended: &Ended) -> String {
     }
     lines.push(String::new());
     lines.extend(ended.unsaved.clone());
-    lines.push("Click to go again.   Esc closes the trainer.".into());
     lines.join("\n")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cs2_drills::Setup;
     use cs2_store::Training;
 
     #[test]
@@ -349,6 +384,18 @@ mod tests {
         assert_eq!(moved([f64::from(FOV) / 2.0, 0.0], 1080.0), [0.0, 540.0]);
         let [x, y] = moved([-5.0, 2.0], 1080.0);
         assert!(x < 0.0 && y < 0.0, "up and to the left");
+    }
+
+    #[test]
+    fn a_playlist_says_what_comes_next() {
+        let mut trainer = Trainer::new(Setup { playlist: vec![Drill::Track, Drill::Many, Drill::Many], ..Default::default() });
+        assert!(ready(&trainer).starts_with("The first of 3 drills"));
+        assert!(next(&trainer).starts_with("Next, 2 of 3: Many heads\nShoot the six heads"));
+        trainer.go_on();
+        assert!(next(&trainer).starts_with("Next, 3 of 3: the same again."));
+        trainer.go_on();
+        assert!(next(&trainer).starts_with("That was the last drill."));
+        assert!(next(&Trainer::new(Setup::default())).starts_with("Click to go again."));
     }
 
     #[test]

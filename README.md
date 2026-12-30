@@ -282,7 +282,7 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   without grenades or saving while your team bought.
 - **Compare:** your recent matches next to the other players in your
   matches, with a dot for each on every row.
-- **Trainer**, under Coaching: four drills in a window of their own, with the
+- **Trainer**, under Coaching: eight drills in a window of their own, with the
   sensitivity (and `m_yaw`) and the crosshair of your newest matches. **Spray
   control** is ten sprays of a whole magazine with the AK-47, M4A4, M4A1-S,
   Galil AR or FAMAS; red dots show the way to pull, with a ring that moves along
@@ -295,16 +295,22 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   A or D (or the arrow keys) by the game's own friction and acceleration,
   stopping with the opposite key and shooting a head; a bar shows when you are
   slow enough to shoot straight, and each shot says how early or late it and the
-  opposite key were. Finished runs are saved with the numbers of the Hand page,
-  counted the same way (so for sprays, the first ten bullets), and the share of
-  bullets in the circle. **Your progress** charts each number of a drill from
-  run to run, with the average of five runs, your best, and from ten runs on how
-  you did in your first five; for sprays, each gun by itself. If one of them is
-  your habit to train, its drill is marked. The **sensitivity finder** plays 15
-  rounds of 20 seconds at five sensitivities from 0.62 to 1.62 times yours,
-  without saying which is which, and compares the time per head. It names a
-  better one only if luck alone would hardly make the difference; runs add up
-  until then. There is no sound.
+  opposite key were. In the other four, all a minute long, you hold a wall's
+  edge for whoever swings out (**Holding an angle**, with your time from their
+  head showing to the hit), shoot a player who runs left and right (**Strafing
+  heads**), clear six heads in any order (**Many heads**), or keep the crosshair
+  on a running head (**Tracking**). Two playlists play drills one after the
+  other: a **warm-up** of 5 minutes and a **training** of about 15, with more of
+  the drill for the habit that goes wrong most. Finished runs are saved with the
+  numbers of the Hand page, counted the same way (so for sprays, the first ten
+  bullets), and the share of bullets in the circle. **Your progress** charts
+  each number of a drill from run to run, with the average of five runs, your
+  best, and from ten runs on how you did in your first five; for sprays, each
+  gun by itself. If one of them is your habit to train, its drill is marked. The
+  **sensitivity finder** plays 15 rounds of 20 seconds at five sensitivities
+  from 0.62 to 1.62 times yours, without saying which is which, and compares the
+  time per head. It names a better one only if luck alone would hardly make the
+  difference; runs add up until then. There is no sound.
   Escape pauses and closes it, F11 leaves full screen.
   Under **Settings**: your newest match's sensitivity or a custom one, and the
   resolution (CS2's own by default, read from its

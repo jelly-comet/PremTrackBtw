@@ -41,12 +41,18 @@ const BODY: [(f32, [f32; 2], f32); 7] = [
     (-4.6, [0.0, 38.0], 4.2),
     (4.6, [0.0, 38.0], 4.2),
 ];
+/// The head, as a [`Part`].
+const HEAD: usize = BODY.len();
 /// Which of them are the legs.
 const LEGS: usize = 5;
 
 /// The figure and the bullet holes, drawn anew as they change.
 #[derive(Component)]
 pub struct Shown;
+
+/// A part of someone who may run: which of [`BODY`], or [`HEAD`].
+#[derive(Component)]
+pub struct Part(usize);
 
 /// The ring that moves along the guide.
 #[derive(Component)]
@@ -64,6 +70,9 @@ pub struct Look {
     hit: Handle<StandardMaterial>,
     missed: Handle<StandardMaterial>,
     guide: Handle<StandardMaterial>,
+    /// The walls some drills have: the one behind a spray, and the one that players stand behind.
+    behind: (Handle<Mesh>, Handle<StandardMaterial>),
+    screen: (Handle<Mesh>, Handle<StandardMaterial>),
     /// The bright edge of the wall that somebody stands behind.
     edge: (Handle<Mesh>, Handle<StandardMaterial>),
     /// The rings of a round target, from the outer one in: mesh, colour and size.
@@ -87,7 +96,7 @@ pub fn camera() -> impl Bundle {
     (Camera3d::default(), Tonemapping::None, Projection::Perspective(lens), Transform::from_translation(place(EYE)))
 }
 
-pub fn build(trainer: Res<Trainer>, mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
+pub fn build(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     commands.insert_resource(ClearColor(Color::srgb_u8(0x1b, 0x20, 0x28)));
     commands.insert_resource(GlobalAmbientLight { brightness: 420.0, ..default() });
     let sun = Transform::from_xyz(4.0, 12.0, 9.0).looking_at(Vec3::new(0.0, 0.0, -14.0), Vec3::Y);
@@ -112,13 +121,6 @@ pub fn build(trainer: Res<Trainer>, mut commands: Commands, mut meshes: ResMut<A
         part([across, HIGH, 2.0], [0.0, HIGH / 2.0, ahead], &wall);
         part([2.0, HIGH, across], [ahead, HIGH / 2.0, 0.0], &side);
     }
-    if trainer.setup.drill == Drill::Spray {
-        part([across, HIGH, 2.0], [0.0, HIGH / 2.0, -BEHIND], &wall);
-    }
-    if trainer.setup.drill == Drill::Strafes {
-        // Its front is what hides them, and it is too thin to do so any longer.
-        part([2.0 * peek::HALF as f32, SCREEN, 2.0], [0.0, SCREEN / 2.0, -peek::AHEAD as f32 - 1.0], &screen);
-    }
     for i in 1..(across / TILE) as i32 {
         let at = i as f32 * TILE - FAR;
         part([2.0, 0.4, across], [at, 0.0, 0.0], &line);
@@ -136,6 +138,8 @@ pub fn build(trainer: Res<Trainer>, mut commands: Commands, mut meshes: ResMut<A
         (ring, bright(Color::srgb_u8(0x4f, 0xa3, 0x5c)), 1.0),
         (disc, bright(Color::srgb_u8(0x4c, 0x62, 0xe0)), 0.4),
     ];
+    let behind = (meshes.add(Cuboid::new(across, HIGH, 2.0)), wall);
+    let screen = (meshes.add(Cuboid::new(2.0 * peek::HALF as f32, SCREEN, 2.0)), screen);
     let edge = (meshes.add(Cuboid::new(5.0, SCREEN, 1.0)), bright(Color::srgb_u8(0x5c, 0xd0, 0xff)));
     let mut plain = |color| materials.add(StandardMaterial { base_color: color, perceptual_roughness: 0.8, ..default() });
     commands.insert_resource(Look {
@@ -147,6 +151,8 @@ pub fn build(trainer: Res<Trainer>, mut commands: Commands, mut meshes: ResMut<A
         hit,
         missed,
         guide,
+        behind,
+        screen,
         edge,
         target,
     });
@@ -158,23 +164,31 @@ pub fn look(trainer: Res<Trainer>, mut camera: Single<&mut Transform, With<Camer
 }
 
 /// Draw the figure and the bullet holes when they changed.
-pub fn show(trainer: Res<Trainer>, look: Res<Look>, shown: Query<Entity, With<Shown>>, mut commands: Commands, mut before: Local<Option<(u32, bool)>>) {
+pub fn show(trainer: Res<Trainer>, look: Res<Look>, shown: Query<Entity, With<Shown>>, mut commands: Commands, mut before: Local<Option<(Drill, u32, bool)>>) {
     let session = &trainer.session;
     // Before a run and after it the text is what to look at.
     let visible = matches!(trainer.stage, Stage::Running | Stage::Paused);
     // A new run starts at 0 changes again, and there is text between two.
-    let state = (session.changes(), visible);
+    let drill = trainer.setup.drill;
+    let state = (drill, session.changes(), visible);
     if before.replace(state) == Some(state) {
         return;
     }
     shown.iter().for_each(|entity| commands.entity(entity).despawn());
-    if !visible {
-        return;
-    }
     let mut draw = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, transform: Transform| {
         commands.spawn((Shown, Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), transform));
     };
-    if session.resting() {
+    // Walls stay as they are while there is text.
+    let mut wall = |(mesh, material): &(Handle<Mesh>, Handle<StandardMaterial>), high: f32, ahead: f64| {
+        draw(mesh, material, Transform::from_translation(place([ahead, 0.0, f64::from(high) / 2.0])).with_scale(Vec3::splat(UNIT)));
+    };
+    match drill {
+        Drill::Spray => wall(&look.behind, HIGH, BEHIND.into()),
+        // Its front is what hides them, and it is too thin to do so any longer.
+        Drill::Strafes | Drill::Angles => wall(&look.screen, SCREEN, peek::AHEAD + 1.0),
+        _ => {}
+    }
+    if !visible || session.resting() {
         return;
     }
     let figure = session.figure();
@@ -185,13 +199,9 @@ pub fn show(trainer: Res<Trainer>, look: Res<Look>, shown: Query<Entity, With<Sh
             // Behind the dots, and each before the one around it.
             draw(mesh, material, seen(at, *size, NEAR * (1.05 - 0.01 * i as f64)).with_rotation(turn(at)));
         }
-    } else {
-        let head = Transform::from_translation(place(figure.head)).with_scale(Vec3::splat(HEAD_RADIUS as f32 * UNIT));
-        draw(&look.ball, &look.head[left - 1], head);
-    }
-    if figure.kind == Kind::Player {
-        for (i, (mesh, at)) in look.body.iter().zip(body(&figure)).enumerate() {
-            draw(mesh, if i < LEGS { &look.clothes } else { &look.trousers }, at);
+    } else if figure.kind == Kind::Head {
+        for figure in session.others().iter().chain([&figure]) {
+            draw(&look.ball, &look.head[left - 1], head(figure));
         }
     }
     if session.side() != 0.0 {
@@ -205,6 +215,30 @@ pub fn show(trainer: Res<Trainer>, look: Res<Look>, shown: Query<Entity, With<Sh
     for mark in session.marks() {
         draw(&look.ball, if mark.hit { &look.hit } else { &look.missed }, hole(mark.at));
     }
+    if figure.kind == Kind::Player {
+        // Each part known, to be moved without drawing all anew.
+        commands.spawn((Shown, Part(HEAD), Mesh3d(look.ball.clone()), MeshMaterial3d(look.head[left - 1].clone()), head(&figure)));
+        for (i, (mesh, at)) in look.body.iter().zip(body(&figure)).enumerate() {
+            let material = if i < LEGS { &look.clothes } else { &look.trousers };
+            commands.spawn((Shown, Part(i), Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), at));
+        }
+    }
+}
+
+/// Move someone who runs.
+pub fn follow(trainer: Res<Trainer>, mut parts: Query<(&Part, &mut Transform)>) {
+    if parts.is_empty() {
+        return;
+    }
+    let figure = trainer.session.figure();
+    let body = body(&figure);
+    for (part, mut at) in &mut parts {
+        at.set_if_neq(if part.0 == HEAD { head(&figure) } else { body[part.0] });
+    }
+}
+
+fn head(figure: &Figure) -> Transform {
+    Transform::from_translation(place(figure.head)).with_scale(Vec3::splat(HEAD_RADIUS as f32 * UNIT))
 }
 
 /// Move the ring to where the guide is right now.

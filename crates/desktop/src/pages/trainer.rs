@@ -8,13 +8,13 @@ use cs2_analysis::crosshair::Crosshair;
 use cs2_analysis::trends::Better;
 use cs2_analysis::weapons::display_name;
 use cs2_drills::finder::{self, Found, Verdict};
-use cs2_drills::{Drill, GUNS, Outcome, Setup};
+use cs2_drills::{Drill, GUNS, Outcome, Playlist, Setup};
 use cs2_store::Training;
 use cs2_view::data;
 use cs2_view::format::{self, date, plural};
 use cs2_view::progress::{Progress, ROLLING, progress};
 use cs2_view::settings::{self, RESOLUTIONS, Resolution, resolution_name};
-use gpui_kit::component::Disableable as _;
+use gpui_kit::component::{Disableable as _, Selectable as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, NumberInput};
 use gpui_kit::component::select::{Select, SelectEvent};
@@ -125,16 +125,13 @@ impl TrainerPage {
     /// How a drill goes from run to run.
     fn progress(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
         let drill = self.following();
-        let drills = TabBar::new("followed")
-            .segmented()
-            .small()
-            .selected_index(Drill::ALL.iter().position(|d| *d == drill).unwrap_or(0))
-            .children(Drill::ALL.map(Drill::title))
-            .on_click(cx.listener(|page, i: &usize, _, cx| {
-                page.followed = Some(Drill::ALL[*i]);
+        let drills = Drill::ALL.map(|d| {
+            Button::new(("followed", d as usize)).label(d.title()).small().ghost().selected(d == drill).on_click(cx.listener(move |page, _, _, cx| {
+                page.followed = Some(d);
                 page.make_charts(cx);
                 cx.notify();
-            }));
+            }))
+        });
         let what = match drill {
             Drill::Spray => format!("{} with the {}", drill.title(), display_name(&self.state.read(cx).settings.trainer.gun)),
             _ => drill.title().to_string(),
@@ -153,7 +150,8 @@ impl TrainerPage {
         let columns = columns(width, px(300.), cards.len());
         v_flex()
             .gap_2()
-            .child(h_flex().flex_wrap().items_end().gap_2().justify_between().child(ui::section_title("Your progress")).child(drills))
+            .child(ui::section_title("Your progress"))
+            .child(h_flex().flex_wrap().gap_1().children(drills))
             .child(ui::dim(about, cx))
             .when(runs > 1, |d| d.child(ui::grid(columns, cards)))
     }
@@ -172,9 +170,31 @@ impl TrainerPage {
 
     /// The button that opens the trainer.
     fn start(&self, d: &data::Trainer, drill: Drill, cx: &mut Context<Self>) -> Button {
-        let setup = self.setup(d, drill, cx);
-        let start = Button::new(("start", drill as usize)).label("Start").icon(Lucide::Play).small().disabled(self.state.read(cx).training);
+        self.opens(("start", drill as usize), self.setup(d, drill, cx), cx)
+    }
+
+    fn opens(&self, id: impl Into<ElementId>, setup: Setup, cx: &mut Context<Self>) -> Button {
+        let start = Button::new(id).label("Start").icon(Lucide::Play).small().disabled(self.state.read(cx).training);
         start.on_click(cx.listener(move |page, _, _, cx| page.state.update(cx, |state, cx| state.train(setup.clone(), cx))))
+    }
+
+    /// Drills one after the other.
+    fn playlist(&self, d: &data::Trainer, list: Playlist, cx: &mut Context<Self>) -> AnyElement {
+        let habit = d.habit.map(|(drill, _)| drill);
+        let drills = list.drills(habit);
+        let about = match (list, habit) {
+            (Playlist::WarmUp, _) => "Before you play: from calm to quick, one of each.".to_string(),
+            (Playlist::Training, Some(habit)) => format!("Every drill, most of them twice, and {} twice more: that is what to train first.", habit.title()),
+            (Playlist::Training, None) => "Every drill, most of them twice.".to_string(),
+        };
+        let setup = Setup { playlist: drills.clone(), ..self.setup(d, drills[0], cx) };
+        ui::card(cx)
+            .child(div().font_semibold().child(format!("{}, about {} minutes", list.title(), drills.len())))
+            .child(ui::dim(about, cx))
+            .child(ui::caption(in_words(&drills), cx))
+            .child(div().flex_1())
+            .child(h_flex().child(self.opens(("playlist", list as usize), setup, cx)))
+            .into_any_element()
     }
 
     /// What the finder is, and what it found.
@@ -237,6 +257,7 @@ impl TrainerPage {
     }
 
     fn drills(&self, d: &data::Trainer, width: Pixels, cx: &mut Context<Self>) -> Div {
+        let playlists = Playlist::ALL.map(|list| self.playlist(d, list, cx));
         let cards = Drill::ALL.map(|drill| self.drill(d, drill, cx));
         let left = d.runs.len().saturating_sub(self.shown);
         let more = (left > 0).then(|| {
@@ -252,7 +273,8 @@ impl TrainerPage {
         v_flex()
             .gap_4()
             .child(played_with(d, self.state.read(cx).settings.trainer.sensitivity, cx))
-            .child(ui::grid(columns(width, px(280.), cards.len()), cards))
+            .child(v_flex().gap_2().child(ui::section_title("Playlists")).child(ui::grid(ui::fitting(width, px(280.), 2), playlists)))
+            .child(v_flex().gap_2().child(ui::section_title("Drills")).child(ui::grid(columns(width, px(280.), cards.len()), cards)))
             .child(self.finder(d, cx))
             .child(self.progress(width, cx))
             .child(v_flex().gap_2().child(ui::section_title("Your runs")).child(ui::boxed(runs, cx)).children(more.map(|more| h_flex().child(more))))
@@ -396,8 +418,21 @@ fn trains(drill: Drill) -> &'static str {
         Drill::Fixes => "Trains the distance from the head at your shots.",
         Drill::Flicks => "Trains flicks that end low, and the distance from the head.",
         Drill::Strafes => "Trains shots fired too fast, the wait after a stop, and a late opposite key.",
+        Drill::Angles => "Trains your reaction, with the crosshair already waiting at head height.",
+        Drill::Moving => "Trains the timing of your shots at someone who dodges.",
+        Drill::Many => "Trains going from one head to the next without a stop in between.",
+        Drill::Track => "Trains a steady hand, for sprays and for players who run.",
         Drill::Finder => "",
     }
+}
+
+/// "Tracking, Many heads, Small fixes ×2"
+fn in_words(drills: &[Drill]) -> String {
+    let group = |same: &[Drill]| match same.len() {
+        1 => same[0].title().to_string(),
+        times => format!("{} ×{times}", same[0].title()),
+    };
+    drills.chunk_by(|a, b| a == b).map(group).collect::<Vec<_>>().join(", ")
 }
 
 /// The sensitivity and crosshair the drills are played with.
@@ -493,6 +528,8 @@ fn short(title: &'static str) -> &'static str {
         "Wait from stop to shot" => "Wait",
         "Opposite key came late" => "Late key",
         "Bullets in the circle" => "In circle",
+        "Time to the hit" => "Hit after",
+        "Time on the head" => "On head",
         other => other,
     }
 }
@@ -507,9 +544,14 @@ mod tests {
     fn every_number_fits_its_column() {
         for drill in Drill::ALL {
             let keys = cs2_analysis::hand::keys::Sums { shots: 1, waits: 1, counters: 1, ..Default::default() };
-            let outcome = Outcome { shots: 1, firsts: 1, flicks: 1, keys, ..Outcome::new(drill, None, 1.0) };
+            let outcome = Outcome { shots: 1, cleared: 1, peeks: 1, aimed: 1.0, firsts: 1, flicks: 1, keys, ..Outcome::new(drill, None, 1.0) };
             assert!(outcome.numbers().iter().all(|n| short(n.title).len() <= 10), "{drill:?}");
         }
+    }
+
+    #[test]
+    fn a_playlist_counts_what_repeats() {
+        assert_eq!(in_words(&[Drill::Track, Drill::Fixes, Drill::Fixes, Drill::Spray]), "Tracking, Small fixes ×2, Spray control");
     }
 
     #[test]

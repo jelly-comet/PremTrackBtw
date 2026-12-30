@@ -20,7 +20,7 @@ use bevy::prelude::*;
 use bevy::window::{MonitorSelection, WindowEvent, WindowMode, WindowResolution};
 use bevy::winit::{UpdateMode, WinitSettings};
 use cs2_analysis::inputs::button;
-use cs2_drills::{Session, Setup};
+use cs2_drills::{Drill, Session, Setup};
 use cs2_store::{Store, Training};
 
 /// The app's, so that the desktop shows its icon.
@@ -53,14 +53,30 @@ struct Ended {
 struct Trainer {
     setup: Setup,
     session: Session,
+    /// Which drill of the playlist it is, from 0.
+    place: usize,
     stage: Stage,
     /// How long the run has been going, without its pauses.
     clock: f64,
 }
 
 impl Trainer {
-    fn new(setup: Setup) -> Self {
-        Trainer { session: Session::new(setup.clone(), seed()), setup, stage: Stage::Ready, clock: 0.0 }
+    fn new(mut setup: Setup) -> Self {
+        setup.drill = setup.playlist.first().copied().unwrap_or(setup.drill);
+        Trainer { session: Session::new(setup.clone(), seed()), setup, place: 0, stage: Stage::Ready, clock: 0.0 }
+    }
+
+    /// The playlist's next drill, unless this was its last.
+    fn coming(&self) -> Option<Drill> {
+        self.setup.playlist.get(self.place + 1).copied()
+    }
+
+    /// Go on to the playlist's next drill, or play the same again.
+    fn go_on(&mut self) {
+        self.place = if self.coming().is_some() { self.place + 1 } else { 0 };
+        self.setup.drill = self.setup.playlist.get(self.place).copied().unwrap_or(self.setup.drill);
+        self.session = Session::new(self.setup.clone(), seed());
+        self.clock = 0.0;
     }
 
     fn running(&self) -> bool {
@@ -72,10 +88,7 @@ impl Trainer {
         match &self.stage {
             Stage::Running => return self.session.press(self.clock),
             Stage::Over(ended) if now < ended.at + STRAY => return,
-            Stage::Over(_) => {
-                self.session = Session::new(self.setup.clone(), seed());
-                self.clock = 0.0;
-            }
+            Stage::Over(_) => self.go_on(),
             Stage::Ready | Stage::Paused => {}
         }
         self.stage = Stage::Running;
@@ -126,7 +139,7 @@ fn main() {
         }
     };
     let window = Window {
-        title: format!("PremTrackBtw: {}", setup.drill.title()),
+        title: if setup.playlist.is_empty() { format!("PremTrackBtw: {}", setup.drill.title()) } else { "PremTrackBtw: Trainer".into() },
         name: Some(APP_ID.into()),
         mode: WindowMode::BorderlessFullscreen(MonitorSelection::Current),
         // The screen's own pixels, as the game draws its crosshair.
@@ -139,7 +152,7 @@ fn main() {
         .add_plugins(plugins)
         .insert_resource(Trainer::new(setup))
         .add_systems(Startup, (screen::build, (screen::show, room::build, hud::build)).chain())
-        .add_systems(Update, (play, mouse::hold, rest, screen::fit, room::look, room::show, room::lead, hud::crosshair, hud::speed, hud::text).chain())
+        .add_systems(Update, (play, mouse::hold, rest, screen::fit, room::look, room::show, room::follow, room::lead, hud::crosshair, hud::speed, hud::text).chain())
         .run();
 }
 
@@ -186,7 +199,7 @@ fn end(setup: &Setup, session: &Session, at: f64) -> Ended {
         return Ended { at, before: Vec::new(), unsaved: Some("Not saved: open the trainer from the app to keep your runs.".into()) };
     };
     let outcome = session.outcome();
-    if outcome.shots == 0 {
+    if outcome.is_empty() {
         return Ended { at, before: Vec::new(), unsaved: Some("Not saved: there was no shot.".into()) };
     }
     let saved = Store::open(db).and_then(|store| {
@@ -222,7 +235,6 @@ fn seed() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cs2_drills::Drill;
 
     #[test]
     fn a_click_right_after_a_run_doesn_t_start_another() {
@@ -235,6 +247,21 @@ mod tests {
         trainer.press(61.0);
         trainer.advance(61.0);
         assert!(trainer.running() && trainer.session.left() == 60.0);
+    }
+
+    #[test]
+    fn a_playlist_goes_from_drill_to_drill() {
+        let mut trainer = Trainer::new(Setup { playlist: vec![Drill::Track, Drill::Fixes, Drill::Fixes], ..default() });
+        let mut played = Vec::new();
+        for _ in 0..4 {
+            trainer.press(0.0);
+            assert!(trainer.running() && trainer.clock == 0.0 && trainer.session.outcome().drill == trainer.setup.drill);
+            played.push((trainer.setup.drill, trainer.coming().is_some()));
+            trainer.stage = Stage::Over(Ended { at: -1.0, before: Vec::new(), unsaved: None });
+            trainer.clock = 60.0;
+        }
+        // From the start again after the last one.
+        assert_eq!(played, [(Drill::Track, true), (Drill::Fixes, true), (Drill::Fixes, false), (Drill::Track, true)]);
     }
 
     #[test]
