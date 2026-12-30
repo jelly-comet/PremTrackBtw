@@ -16,7 +16,7 @@ pub struct Outcome {
     pub sensitivity: f64,
     #[serde(default)]
     pub shots: u32,
-    /// Those on a head, or for a spray anywhere on the target.
+    /// Those on a head, or for a spray in the target's circle.
     #[serde(default)]
     pub hits: u32,
     /// Heads done with.
@@ -36,6 +36,10 @@ pub struct Outcome {
     #[serde(default)]
     pub sprays: sprays::Sums,
 }
+
+/// The number for all of a spray's bullets. The others about sprays are for
+/// the first ten, as on the Hand page.
+const IN_CIRCLE: &str = "Bullets in the circle";
 
 /// One number of a run.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,7 +88,8 @@ impl Outcome {
                 number("Spray jumps per bullet", self.sprays.uneven().map(f64::from), Unit::Degrees, lower),
                 // Pulling too far is as bad as too little.
                 number("Climb or sink per bullet", self.sprays.climb().map(|c| f64::from(c).abs()), Unit::Degrees, lower),
-                hit,
+                // The first version had sprays of ten bullets and another target.
+                hit.filter(|_| self.shots > self.sprays.sprays * sprays::MAX_BULLETS as u32).map(|n| Number { title: IN_CIRCLE, ..n }),
             ],
             Drill::Fixes => vec![miss, cleared, hit],
             Drill::Flicks => vec![miss, number("Flicks that end low", share(self.low, self.flicks), Unit::Percent, lower), cleared, hit],
@@ -116,6 +121,13 @@ mod tests {
         let titles: Vec<_> = Outcome::new(Drill::Fixes, None, 1.0).numbers().iter().map(|n| n.title).collect();
         assert_eq!(titles, ["Heads"]);
         assert!(Outcome::new(Drill::Spray, None, 1.0).numbers().is_empty());
+    }
+
+    #[test]
+    fn only_whole_magazines_say_how_many_were_in_the_circle() {
+        let run = |shots| Outcome { shots, hits: 60, sprays: sprays::Sums { sprays: 10, steps: 90, up: 1.0, down: 0.5 }, ..Outcome::new(Drill::Spray, None, 1.0) };
+        assert_eq!(run(200).numbers().last().map(|n| (n.title, n.text())), Some((IN_CIRCLE, "30%".into())));
+        assert!(run(100).numbers().iter().all(|n| n.title != IN_CIRCLE));
     }
 
     #[test]

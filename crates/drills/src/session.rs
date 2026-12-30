@@ -6,7 +6,7 @@
 //! from the start of the run.
 
 use cs2_analysis::hand::flicks::{self, FAR, LOW, NEAR};
-use cs2_analysis::hand::sprays::{self, MAX_BULLETS, MIN_BULLETS, REST_SECONDS};
+use cs2_analysis::hand::sprays::{self, MAX_BULLETS, REST_SECONDS};
 
 use crate::view::{Point, View};
 use crate::{Drill, Outcome, Setup};
@@ -89,7 +89,8 @@ struct Spray {
 
 pub struct Session {
     setup: Setup,
-    recoil: [[f32; 2]; MAX_BULLETS],
+    /// How far each bullet of the magazine flies off the view.
+    recoil: Vec<[f32; 2]>,
     view: View,
     now: f64,
     /// The view by time.
@@ -114,8 +115,8 @@ pub struct Session {
 
 impl Session {
     pub fn new(setup: Setup, seed: u64) -> Session {
-        let gun = if sprays::recoil(&setup.gun).is_some() { setup.gun.clone() } else { crate::GUNS[0].into() };
-        let recoil = sprays::recoil(&gun).expect("one of the guns with a known recoil");
+        let gun = if sprays::magazine(&setup.gun).is_some() { setup.gun.clone() } else { crate::GUNS[0].into() };
+        let recoil = sprays::magazine(&gun).expect("one of the guns with a known recoil");
         let outcome = Outcome::new(setup.drill, (setup.drill == Drill::Spray).then_some(gun.clone()), setup.sensitivity);
         let figure = Figure {
             head: [SPRAYED, 0.0, EYE[2]],
@@ -195,9 +196,10 @@ impl Session {
             let (ended, push) = self.pushed;
             return push.map(|by| by * (-(self.now - ended).max(0.0) / SETTLES).exp());
         };
-        let bullet = ((self.now - spray.pressed) / sprays::cycle(&self.setup.gun)).clamp(0.0, (MAX_BULLETS - 1) as f64);
+        let last = self.recoil.len() - 1;
+        let bullet = ((self.now - spray.pressed) / sprays::cycle(&self.setup.gun)).clamp(0.0, last as f64);
         let from = self.recoil[bullet as usize].map(f64::from);
-        let to = self.recoil[(bullet as usize + 1).min(MAX_BULLETS - 1)].map(f64::from);
+        let to = self.recoil[(bullet as usize + 1).min(last)].map(f64::from);
         [0, 1].map(|k| from[k] + (to[k] - from[k]) * bullet.fract())
     }
 
@@ -312,7 +314,7 @@ impl Session {
     fn fire_until(&mut self, at: f64) {
         let Some(spray) = &mut self.spray else { return };
         let cycle = sprays::cycle(&self.setup.gun);
-        while spray.views.len() < MAX_BULLETS {
+        while spray.views.len() < self.recoil.len() {
             let bullet = spray.views.len();
             let due = spray.pressed + bullet as f64 * cycle;
             if due > at {
@@ -334,11 +336,12 @@ impl Session {
         let Some(spray) = self.spray.take() else { return };
         self.pushed = (self.now, push);
         self.changes += 1;
-        if spray.views.len() < MIN_BULLETS {
-            self.note = Some("Too short to count: hold the trigger for ten bullets");
+        if spray.views.len() < self.recoil.len() {
+            self.note = Some("Too short to count: hold the trigger until the magazine is empty");
             return;
         }
-        let heights: Vec<f32> = spray.views.iter().zip(self.recoil).map(|(v, r)| -(v.pitch as f32 + r[0])).collect();
+        // As on the Hand page, which follows sprays no further.
+        let heights: Vec<f32> = spray.views.iter().zip(&self.recoil).take(MAX_BULLETS).map(|(v, r)| -(v.pitch as f32 + r[0])).collect();
         let sums = sprays::Sums::of_heights(&heights);
         self.outcome.sprays += sums;
         self.outcome.shots += self.marks.len() as u32;
@@ -480,10 +483,10 @@ mod tests {
 
     /// Where the view has to be `since` seconds into a spray to cancel the recoil.
     fn against(since: f64) -> View {
-        let recoil = sprays::recoil("ak47").unwrap().map(|r| r.map(f64::from));
-        let at = (since / 0.1).clamp(0.0, 9.0);
+        let recoil: Vec<_> = sprays::magazine("ak47").unwrap().iter().map(|r| r.map(f64::from)).collect();
+        let at = (since / 0.1).clamp(0.0, 29.0);
         let (i, part) = (at as usize, at.fract());
-        let to = recoil[(i + 1).min(9)];
+        let to = recoil[(i + 1).min(29)];
         let r = [0, 1].map(|k| recoil[i][k] + (to[k] - recoil[i][k]) * part);
         View { pitch: -r[0], yaw: -r[1] }
     }
@@ -495,13 +498,13 @@ mod tests {
         s.advance(now);
         s.press(now);
         let start = now;
-        play(&mut s, &mut now, start + 0.95, |t| against(t - start));
+        play(&mut s, &mut now, start + 2.95, |t| against(t - start));
         let sums = *s.last_spray().expect("it counted");
         // Between frames the view is on a line, so what is left is next to nothing.
         assert_eq!((sums.sprays, sums.steps), (1, 9));
         assert!(sums.uneven().unwrap() < 0.03, "{sums:?}");
         assert!(s.marks().iter().all(|m| m.hit && m.towards.pitch.abs() < 0.05), "{:?}", s.marks());
-        assert_eq!((s.outcome().shots, s.outcome().hits, s.left()), (10, 10, 9.0));
+        assert_eq!((s.outcome().shots, s.outcome().hits, s.left()), (30, 30, 9.0));
     }
 
     #[test]
@@ -544,13 +547,13 @@ mod tests {
         let mut s = session(Drill::Spray);
         let mut now = 0.0;
         s.press(now);
-        play(&mut s, &mut now, 1.0, |_| View::default());
+        play(&mut s, &mut now, 3.0, |_| View::default());
         let climb = s.last_spray().unwrap().climb().unwrap();
         assert!((climb - 9.53 / 9.0).abs() < 0.001, "{climb}");
         assert!(s.outcome().hits < 5);
         // The last one is up high.
         let (bullet, [_, below]) = s.furthest().unwrap();
-        assert!(bullet >= 9 && below < -9.0, "{bullet} {below}");
+        assert!(bullet >= 24 && below < -11.0, "{bullet} {below}");
     }
 
     #[test]
@@ -558,13 +561,13 @@ mod tests {
         let mut s = session(Drill::Spray);
         let mut now = 0.0;
         s.press(now);
-        play(&mut s, &mut now, 0.25, |_| View::default());
+        play(&mut s, &mut now, 2.85, |_| View::default());
         s.release(now);
-        assert_eq!((s.marks().len(), s.outcome().sprays.sprays, s.outcome().shots), (3, 0, 0));
+        assert_eq!((s.marks().len(), s.outcome().sprays.sprays, s.outcome().shots), (29, 0, 0));
         assert!(s.note().is_some());
         s.press(now);
-        assert_eq!(s.marks().len(), 3, "the gun isn't at rest yet");
-        play(&mut s, &mut now, 1.0, |_| View::default());
+        assert_eq!(s.marks().len(), 29, "the gun isn't at rest yet");
+        play(&mut s, &mut now, 3.6, |_| View::default());
         s.press(now);
         assert_eq!((s.marks().len(), s.note()), (1, None));
     }
@@ -576,10 +579,10 @@ mod tests {
         for spray in 0..SPRAYS {
             assert!(!s.over());
             s.press(now);
-            play(&mut s, &mut now, 2.0 * f64::from(spray + 1), |_| View::default());
+            play(&mut s, &mut now, 4.0 * f64::from(spray + 1), |_| View::default());
         }
         assert!(s.over());
-        assert_eq!((s.outcome().sprays.sprays, s.outcome().shots), (10, 100));
+        assert_eq!((s.outcome().sprays.sprays, s.outcome().shots), (10, 300));
     }
 
     #[test]

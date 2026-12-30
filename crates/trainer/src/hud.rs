@@ -202,8 +202,10 @@ fn progress(drill: Drill, session: &Session) -> String {
         lines.push(note.into());
     } else if let Some(sums) = session.last_spray().filter(|_| !session.is_spraying()) {
         // Between two sprays: how the last one was, and where to look at it.
-        if let Some(jumps) = sums.uneven() {
-            lines.push(format!("Jumps {jumps:.2}° per bullet"));
+        let (marks, jumps) = (session.marks(), sums.uneven());
+        lines.push(format!("{} of {} bullets in the circle", marks.iter().filter(|m| m.hit).count(), marks.len()));
+        if let Some(jumps) = jumps {
+            lines.push(format!("Jumps {jumps:.2}° per bullet in the first ten"));
         }
         if let Some((bullet, off)) = session.furthest() {
             lines.push(format!("Bullet {bullet} landed furthest from the first: {}", way(off)));

@@ -376,6 +376,7 @@ fn short(title: &'static str) -> &'static str {
         "Distance from the head" => "Distance",
         "Flicks that end low" => "End low",
         "Shots that hit" => "Hits",
+        "Bullets in the circle" => "In circle",
         other => other,
     }
 }

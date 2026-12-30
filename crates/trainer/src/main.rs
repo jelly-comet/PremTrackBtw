@@ -234,7 +234,7 @@ mod tests {
         let played = |setup: &Setup| {
             let mut session = Session::new(setup.clone(), 1);
             session.press(0.1);
-            session.advance(2.0);
+            session.advance(4.0);
             session
         };
         let session = played(&setup);

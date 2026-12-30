@@ -27,7 +27,7 @@ impl Drill {
     /// What to do in it.
     pub fn task(self) -> &'static str {
         match self {
-            Drill::Spray => "Hold the trigger for ten bullets and pull against the recoil, so that they all land where the first did.",
+            Drill::Spray => "Hold the trigger until the magazine is empty and pull against the recoil, so that every bullet lands where the first did.",
             Drill::Fixes => "Hit each head three times, then go on to the next one close by.",
             Drill::Flicks => "Flick to each player's head and shoot once you are on it.",
         }
