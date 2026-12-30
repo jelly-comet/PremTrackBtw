@@ -9,10 +9,9 @@ use anyhow::Result;
 use ptts::transformer::{Kind, StreamingTransformer};
 use ptts::tts_model::{TTSConfig, TTSModel};
 use xn::nn::Path;
-use xn::quantized::Q80F32;
 use xn::{CpuDevice, Tensor};
 
-use super::Numbers;
+use super::{Numbers, Weights};
 use super::level::WINDOW;
 
 /// The layer, and the head in it, that follow the text (of
@@ -22,7 +21,7 @@ const HEAD: usize = 0;
 
 /// Runs the layers below the head that follows along, and the head.
 pub struct Reader {
-    below: StreamingTransformer<Q80F32>,
+    below: StreamingTransformer<Weights>,
     /// What the first frame follows on.
     start: Numbers,
     norm_scale: Vec<f32>,
@@ -86,7 +85,7 @@ impl Reader {
     }
 
     /// Where the model looked while it said `codes` for `tokens`.
-    pub fn read(&self, model: &TTSModel<Q80F32>, prompt: &Numbers, tokens: &[u32], codes: &Numbers) -> Result<Read> {
+    pub fn read(&self, model: &TTSModel<Weights>, prompt: &Numbers, tokens: &[u32], codes: &Numbers) -> Result<Read> {
         let flow = &model.flow_lm;
         let frames = codes.dim(1usize)?;
         // Each frame is made from the one before it.
@@ -191,9 +190,10 @@ const PAUSE: f32 = 0.05;
 const PAUSE_UNMARKED: f32 = 0.12;
 
 /// The start and end of each word as heard: `starts` moved to where the
-/// words' sounds are. `marks` tells which words have a comma or full stop
-/// after them; `loudness` is the take's ([`super::level::loudness`]).
-pub fn settle(starts: &[f32], marks: &[bool], loudness: &[f32]) -> Vec<(f32, f32)> {
+/// words' sounds are. `said` are the words as given to the model; `loudness`
+/// is the take's ([`super::level::loudness`]).
+pub fn settle(starts: &[f32], said: &[&str], loudness: &[f32]) -> Vec<(f32, f32)> {
+    let marked = |word: &str| word.ends_with(['.', ',', '!', '?']);
     let floor = loudness.iter().copied().fold(f32::MIN, f32::max) + QUIET;
     let quiet = pauses(loudness, floor);
     let end = loudness.len() as f32 * WINDOW;
@@ -203,7 +203,7 @@ pub fn settle(starts: &[f32], marks: &[bool], loudness: &[f32]) -> Vec<(f32, f32
     let mut words = vec![(first, last); starts.len()];
     for i in 1..starts.len() {
         let turn = (starts[i] + AHEAD).clamp(words[i - 1].0, last);
-        let (shortest, after) = if marks[i - 1] { (PAUSE, AFTER) } else { (PAUSE_UNMARKED, AFTER_UNMARKED) };
+        let (shortest, after) = if marked(said[i - 1]) { (PAUSE, AFTER) } else { (PAUSE_UNMARKED, AFTER_UNMARKED) };
         let near = |q: &&(f32, f32)| {
             q.1 - q.0 >= shortest && q.1 > turn - BEFORE && q.0 < turn + after && q.0 > words[i - 1].0 && q.1 < last
         };
@@ -214,7 +214,37 @@ pub fn settle(starts: &[f32], marks: &[bool], loudness: &[f32]) -> Vec<(f32, f32
         words[i - 1].1 = stop;
         words[i].0 = start;
     }
+    share_out(&mut words, said);
     words
+}
+
+/// Where words run into each other, the model's look alone is off by a tenth
+/// of a second now and then, and so is going by the words' length. Halfway
+/// between the two is closer than either (measured against forced alignment).
+fn share_out(words: &mut [(f32, f32)], said: &[&str]) {
+    let mut from = 0;
+    for to in 1..=words.len() {
+        if to < words.len() && words[to].0 <= words[to - 1].1 {
+            continue;
+        }
+        let all: f32 = said[from..to].iter().map(|w| letters(w)).sum();
+        let (start, long) = (words[from].0, words[to - 1].1 - words[from].0);
+        let mut before = 0.0;
+        for i in from + 1..to {
+            before += letters(said[i - 1]);
+            let middle = (words[i].0 + start + long * before / all.max(1.0)) / 2.0;
+            (words[i - 1].1, words[i].0) = (middle, middle);
+        }
+        from = to;
+    }
+}
+
+/// How long a word takes to say, in letters. One spelled out, as in "A K",
+/// counts for three.
+fn letters(said: &str) -> f32 {
+    let parts: Vec<usize> = said.split([' ', '-']).map(|p| p.chars().filter(|c| c.is_alphabetic()).count()).collect();
+    let spelled = parts.len() > 1;
+    parts.iter().map(|n| if spelled && *n == 1 { 3.0 } else { *n as f32 }).sum()
 }
 
 /// The stretches quieter than `floor`, in seconds.
@@ -277,10 +307,16 @@ mod tests {
         let loudness = [piece(-90.0, 0.1), piece(-20.0, 0.4), piece(-90.0, 0.3), piece(-20.0, 0.4), piece(-90.0, 0.2)].concat();
         let close = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.011 && (a.1 - b.1).abs() < 0.011;
         // The model turned to the second word while the pause began.
-        let words = settle(&[0.0, 0.36], &[true, true], &loudness);
+        let words = settle(&[0.0, 0.36], &["one.", "two."], &loudness);
         assert!(close(words[0], (0.1, 0.5)) && close(words[1], (0.8, 1.2)), "{words:?}");
-        // Two words without a pause between them meet.
-        let words = settle(&[0.0, 0.11], &[false, true], &loudness);
-        assert!(close(words[0], (0.1, 0.3)) && close(words[1], (0.3, 1.2)), "{words:?}");
+        // Two words without a pause between them meet, halfway between where
+        // the model turned (0.3 s) and an even share of the time (0.65 s).
+        let words = settle(&[0.0, 0.11], &["one", "two."], &loudness);
+        assert!(close(words[0], (0.1, 0.475)) && close(words[1], (0.475, 1.2)), "{words:?}");
+    }
+
+    #[test]
+    fn letters_said_one_by_one_take_longer() {
+        assert_eq!(["A K", "a", "four.", "forty-three", "M four"].map(letters), [6.0, 1.0, 4.0, 10.0, 7.0]);
     }
 }

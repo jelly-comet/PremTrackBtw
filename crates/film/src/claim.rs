@@ -54,6 +54,8 @@ pub enum Claim {
     Speed { tick: i32, player: u64, speed: f32 },
     /// The weapon in hand, by its short name.
     Holding { tick: i32, player: u64, weapon: String },
+    /// The player carries the bomb, in hand or not.
+    HasBomb { tick: i32, player: u64 },
     /// Grenades carried. `fire` is a molotov or an incendiary.
     Grenades { tick: i32, player: u64, flashes: u8, smokes: u8, hes: u8, fires: u8 },
     /// The player fired their first shot since `since` at `tick`.

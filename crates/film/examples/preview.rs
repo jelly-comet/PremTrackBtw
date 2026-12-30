@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use clap::Parser;
 use cs2_analysis::replay::Demo;
-use cs2_film::camera::{self, Filmed};
+use cs2_film::camera::{self, Filmed, Framing};
 use cs2_film::edit;
 use cs2_film::pick;
-use cs2_film::plan::{Camera, Line, Picture, Plan};
+use cs2_film::plan::{Camera, Line, Picture, Plan, Shape};
 use cs2_film::render::{Renderer, Stage};
 use cs2_film::script;
 use cs2_film::take::Take;
@@ -42,14 +42,20 @@ struct Args {
     #[arg(long, default_value_t = 60.0)]
     to: f32,
     /// How wide one picture is.
-    #[arg(long, default_value_t = 180)]
+    #[arg(long, default_value_t = 320)]
     wide: usize,
+    /// 9:16, for a phone.
+    #[arg(long)]
+    tall: bool,
+    /// Checks both shapes.
+    #[arg(long)]
+    both: bool,
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
     let world = World::read(&args.map)?;
-    let demo = Demo::open(&args.demo)?;
+    let demo = Demo::open_as_scored(&args.demo)?;
     let heroes: Vec<u64> = demo.round(1)?.players.iter().map(|p| p.steamid).collect();
     for (n, &hero) in heroes.iter().enumerate().filter(|(n, _)| args.player.is_none_or(|p| p == *n)) {
         let moments = match pick::moments(&demo, Some(&world), hero) {
@@ -61,31 +67,35 @@ fn main() -> Result<()> {
         };
         let takes = &moments.takes;
         let lines: Vec<Line> = script::write(&moments).into_iter().map(spoken).collect();
-        let started = std::time::Instant::now();
-        let (plan, dropped) = edit::plan_and_dropped(hero, demo.map(), takes, &edit::stretches(&moments), lines);
-        let edited = started.elapsed();
-        let filmed = camera::film(&plan, takes, &world);
-        let took = started.elapsed() - edited;
-        let checks = camera::check(&plan, takes, &world, &filmed);
-        if args.json {
-            let said = |l: &Line| serde_json::json!({ "part": l.part_of, "text": l.text, "spare": l.spare, "opinion": l.claims.is_empty() });
-            let report = serde_json::json!({
-                "player": n, "map": plan.map, "seconds": plan.seconds, "silence": edit::dead_air(&plan, takes),
-                "overlapping_lines": plan.lines.windows(2).filter(|w| w[1].start < w[0].end).count(),
-                "dropped": dropped.iter().map(said).collect::<Vec<_>>(),
-                "camera_seconds": took.as_secs_f32(), "checks": checks, "shots": filmed.shots,
-            });
-            println!("{report}");
-        } else {
-            println!("player {n}: {:.1} s, {} scenes, {} shots, silence {:.1} s, filmed in {took:.1?}", plan.seconds, plan.scenes.len(), filmed.shots.len(), edit::dead_air(&plan, takes));
-            println!("  {checks:?}");
-            dropped.iter().for_each(|line| println!("  left out: {}", line.text));
-            if args.player.is_some() {
-                tell(&plan, &filmed);
+        let shapes: &[Shape] = if args.both { &[Shape::Wide, Shape::Tall] } else if args.tall { &[Shape::Tall] } else { &[Shape::Wide] };
+        for &shape in shapes {
+            let started = std::time::Instant::now();
+            let (plan, dropped) = edit::plan_and_dropped(hero, demo.map(), takes, &edit::stretches(&moments), lines.clone());
+            let plan = Plan { shape, ..plan };
+            let edited = started.elapsed();
+            let filmed = camera::film(&plan, takes, &world);
+            let took = started.elapsed() - edited;
+            let checks = camera::check(&plan, takes, &world, &filmed);
+            if args.json {
+                let said = |l: &Line| serde_json::json!({ "part": l.part_of, "text": l.text, "spare": l.spare, "opinion": l.claims.is_empty() });
+                let report = serde_json::json!({
+                    "player": n, "map": plan.map, "shape": plan.shape, "seconds": plan.seconds, "silence": edit::dead_air(&plan, takes), "air": edit::air(&plan, takes, &edit::stretches(&moments)),
+                    "overlapping_lines": plan.lines.windows(2).filter(|w| w[1].start < w[0].end).count(),
+                    "dropped": dropped.iter().map(said).collect::<Vec<_>>(),
+                    "camera_seconds": took.as_secs_f32(), "checks": checks, "shots": filmed.shots,
+                });
+                println!("{report}");
+            } else {
+                println!("player {n}: {:.1} s, {} scenes, {} shots, silence {:.1} s, filmed in {took:.1?}", plan.seconds, plan.scenes.len(), filmed.shots.len(), edit::dead_air(&plan, takes));
+                println!("  {checks:?}");
+                dropped.iter().for_each(|line| println!("  left out: {}", line.text));
+                if args.player.is_some() {
+                    tell(&plan, &filmed);
+                }
             }
-        }
-        if let Some(folder) = &args.sheets {
-            sheet(&args, &folder.join(format!("sheet{n}.ppm")), &plan, takes, &world, &filmed)?;
+            if let Some(folder) = &args.sheets {
+                sheet(&args, &folder.join(format!("sheet{n}{}.ppm", if shape == Shape::Tall { "-tall" } else { "" })), &plan, takes, &world, &filmed)?;
+            }
         }
     }
     Ok(())
@@ -116,10 +126,10 @@ fn spoken(line: Line) -> Line {
 }
 
 fn sheet(args: &Args, path: &Path, plan: &Plan, takes: &[Take], world: &World, filmed: &Filmed) -> Result<()> {
-    let (wide, high) = (args.wide, args.wide * 16 / 9);
+    let (wide, high) = (args.wide, (args.wide as f32 / plan.shape.aspect()) as usize);
     let to = args.to.min(plan.seconds);
     let count = ((to - args.from) * args.rate) as usize;
-    let across = (2160 / wide).min(count.max(1));
+    let across = (1920 / wide).min(count.max(1));
     let at = |i: usize| (((args.from + i as f32 / args.rate) * 30.0) as usize).min(filmed.cameras.len() - 1);
     let pictures: Vec<Vec<[u8; 3]>> = if let Some(kept) = &args.look { look(wide, high, &(0..count).map(at).collect::<Vec<_>>(), plan, takes, world, filmed, kept) } else { (0..count)
         .into_par_iter()
@@ -160,7 +170,7 @@ fn look(wide: usize, high: usize, frames: &[usize], plan: &Plan, takes: &[Take],
 }
 
 /// One picture, flat and quick: walls grey, the hero yellow, enemies red,
-/// teammates blue. Bars mark what TikTok covers; a white dot says that
+/// teammates blue. Bars mark what text and buttons cover; a white dot says that
 /// somebody speaks.
 fn draw(wide: usize, high: usize, frame: usize, plan: &Plan, takes: &[Take], world: &World, filmed: &Filmed) -> Vec<[u8; 3]> {
     let camera = &filmed.cameras[frame];
@@ -191,9 +201,10 @@ fn draw(wide: usize, high: usize, frame: usize, plan: &Plan, takes: &[Take], wor
             canvas.body([s.x, s.y, s.z], 120.0, 0.0, [215.0, 215.0, 215.0]);
         }
     }
+    let framing = Framing::of(plan.shape);
     for y in 0..high {
         let share = y as f32 / high as f32;
-        if share < camera::COVERED_TOP || share > 1.0 - camera::COVERED_BOTTOM {
+        if share < framing.top || share > 1.0 - framing.bottom {
             canvas.pixels[y * wide..(y + 1) * wide].iter_mut().for_each(|p| *p = p.map(|c| c / 4 * 3));
         }
     }

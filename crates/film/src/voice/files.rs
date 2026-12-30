@@ -36,9 +36,12 @@ macro_rules! voice {
 pub(super) const CONFIG: &str = "config.json";
 pub(super) const TOKENIZER: &str = "tokenizer.json";
 pub(super) const WEIGHTS: &str = "model.q8.gguf";
+/// "Russell" of Phonon's catalogue: American, quick, pushes and encourages.
+/// Nobody's voice: Gradium generated it from a description.
+pub(super) const COACH: &str = "russell.safetensors";
 
-/// Phonon 31m English and the coaches' voices, by Gradium: Apache-2.0, all
-/// of it.
+/// Phonon 31m English and the coach's voice, by Gradium: Apache-2.0, all of
+/// it.
 static FILES: &[File] = &[
     File {
         name: CONFIG,
@@ -59,22 +62,10 @@ static FILES: &[File] = &[
         sha256: "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae",
     },
     File {
-        name: "russell.safetensors",
+        name: COACH,
         url: voice!("_6Aslh2DxfmnRLmP.safetensors"),
         size: 256_136,
         sha256: "beae9e4030efce0a935fcb0f807dc0784d598bcaa87ad4aacb047436b1eaa411",
-    },
-    File {
-        name: "harper.safetensors",
-        url: voice!("4SZHfMpw-p46Ywgs.safetensors"),
-        size: 256_136,
-        sha256: "6b3da6e2d796a20c51af892c482bd6509fb88267a221aff83c870843dee2a123",
-    },
-    File {
-        name: "alfie.safetensors",
-        url: voice!("X6NceqF285Gr04gb.safetensors"),
-        size: 256_136,
-        sha256: "4de75497fff3030168e8aa6dca23ffeb332b1bc8c25d0bf3507ceadac953ae9c",
     },
 ];
 
@@ -97,7 +88,7 @@ impl File {
             .build()
             .header("User-Agent", USER_AGENT)
             .call()
-            .with_context(|| format!("downloading {}", self.url))?;
+            .context("the coach's voice has to be downloaded once (65 MB), and that didn't work: is there a connection to the internet?")?;
         // One byte more than it should have, to notice a file too long.
         let mut body = response.body_mut().with_config().limit(self.size + 1).reader();
         let (mut data, mut buffer) = (Vec::with_capacity(self.size as usize), vec![0; 1 << 18]);
@@ -130,7 +121,7 @@ pub fn installed(dir: &Path) -> bool {
     FILES.iter().all(|f| f.installed(dir))
 }
 
-/// Download what `dir` lacks of the voice (66 MB in all) and check it.
+/// Download what `dir` lacks of the voice (65 MB in all) and check it.
 /// `progress` is told the bytes done and the bytes to do.
 pub fn fetch(dir: &Path, mut progress: impl FnMut(u64, u64)) -> Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;

@@ -17,7 +17,8 @@ use crate::world::World;
 use crate::pick::{self, Best, Moments};
 use crate::edit::{self, Stretch};
 use crate::render::{Moment, Renderer, Stage};
-use crate::{camera, rough, script, sound};
+use crate::voice::{self, Speech, Voice};
+use crate::{camera, script, sound};
 
 /// Pictures drawn and waiting for their text, at 8 MB each.
 const AHEAD: usize = 3;
@@ -25,7 +26,7 @@ const AHEAD: usize = 3;
 pub struct Options {
     /// Holds the map meshes, `de_mirage.mesh`.
     pub maps_dir: PathBuf,
-    /// Holds the voice.
+    /// Holds the voice, downloaded there when it is missing.
     pub voice_dir: PathBuf,
     /// For what is downloaded once, such as the video codec.
     pub cache_dir: PathBuf,
@@ -80,6 +81,8 @@ impl Drawer for Processor {
 pub struct Made {
     pub plan: Plan,
     pub takes: Vec<Take>,
+    /// Rounds won before each take's, by the player's team and by the other.
+    pub scores: Vec<(usize, usize)>,
     pub cameras: Vec<Camera>,
     pub world: World,
     /// There was no mistake to show, but a second good round.
@@ -109,7 +112,7 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     let progress = &options.progress;
 
     progress("Reading the match", 0.0);
-    let demo = Demo::open(demo)?;
+    let demo = Demo::open_as_scored(demo)?;
     let world = World::read(&options.maps_dir.join(format!("{}.mesh", demo.map())))?;
     timer.done("read the demo and the map");
 
@@ -119,24 +122,42 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
 
     progress("Finding the words", 0.12);
     let mut lines = script::write(&moments);
-    let voices: Vec<_> = lines.iter_mut().map(rough::speak).collect();
+    timer.done("write");
+    let voices = speak(&mut lines, options)?;
     // The edit sorts and drops lines: the words are how a voice finds its line.
-    let voices: Vec<_> = lines.iter().map(|l| l.spoken.clone()).zip(voices).collect();
-    timer.done("write and speak");
+    let voices: Vec<_> = lines.iter().map(|l| l.text.clone()).zip(voices).collect();
+    timer.done("speak");
 
     let stretches = stretches(&moments);
     let encore = moments.mistake.is_none();
-    let takes = moments.takes;
+    let (takes, scores) = (moments.takes, moments.scores);
     let plan = Plan { shape: options.shape, ..edit::plan(hero, demo.map(), &takes, &stretches, lines) };
     let cameras = camera::cameras(&plan, &takes, &world);
     timer.done("edit and camera");
 
-    let speech = |line: &Line| voices.iter().find(|v| v.0 == line.spoken).map(|v| v.1.clone()).unwrap_or_default();
+    let speech = |line: &Line| voices.iter().find(|v| v.0 == line.text).map(|v| v.1.clone()).unwrap_or_default();
     let speeches: Vec<Mono> = plan.lines.iter().map(speech).collect();
     let sound = sound::mix(&plan, &takes, &cameras, &speeches);
     timer.done("sound");
 
-    Ok(Made { plan, takes, cameras, world, encore, sound, timings: timer.timings })
+    Ok(Made { plan, takes, scores, cameras, world, encore, sound, timings: timer.timings })
+}
+
+/// Has the coach say the lines, and notes in them how long each takes and
+/// when its words come.
+fn speak(lines: &mut [Line], options: &Options) -> Result<Vec<Mono>> {
+    let progress = &options.progress;
+    if !voice::installed(&options.voice_dir) {
+        voice::fetch(&options.voice_dir, |done, all| progress("Downloading the voice", 0.12 + 0.02 * done as f32 / all as f32))?;
+    }
+    progress("Speaking", 0.14);
+    let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+    let speeches = Voice::load(&options.voice_dir)?.say_all(&texts)?;
+    let heard = |(line, Speech { sound, words }): (&mut Line, Speech)| {
+        (line.start, line.end, line.words) = (0.0, sound.seconds(), words);
+        sound
+    };
+    Ok(lines.iter_mut().zip(speeches).map(heard).collect())
 }
 
 /// What of each round may be shown.
@@ -270,7 +291,7 @@ struct Shot {
 
 impl Made {
     pub fn overlay(&self) -> Overlay<'_> {
-        Overlay::new(&self.plan, &self.takes, Some(&self.world), self.encore)
+        Overlay::new(&self.plan, &self.takes, &self.scores, Some(&self.world), self.encore)
     }
 
     pub fn painter(&self, options: &Options) -> Result<Painter<'_>> {
@@ -301,6 +322,19 @@ impl Made {
         Ok(picture)
     }
 
+    /// What is written on the pictures: each change, and the frame it comes at.
+    fn written(&self) -> Result<Vec<(usize, serde_json::Value)>> {
+        let overlay = self.overlay();
+        let mut all: Vec<(usize, serde_json::Value)> = Vec::new();
+        for frame in 0..self.plan.frames() {
+            let page = serde_json::to_value(overlay.page(frame as f32 / FPS as f32))?;
+            if all.last().is_none_or(|last| last.1 != page) {
+                all.push((frame, page));
+            }
+        }
+        Ok(all)
+    }
+
     /// Everything a checker needs to hold the film against the demo. It has
     /// the players' Steam IDs, so it isn't for sharing.
     pub fn record(&self) -> Result<serde_json::Value> {
@@ -314,6 +348,6 @@ impl Made {
             Some(Shot { round: take.replay.round, tick, camera: *camera, players: take.poses_at(tick).into_iter().map(drawn).collect() })
         };
         let shots: Vec<Shot> = self.cameras.iter().enumerate().filter_map(shot).collect();
-        Ok(serde_json::json!({ "fps": FPS, "plan": self.plan, "frames": shots, "timings": self.timings }))
+        Ok(serde_json::json!({ "fps": FPS, "plan": self.plan, "frames": shots, "written": self.written()?, "timings": self.timings }))
     }
 }

@@ -11,16 +11,16 @@ pub struct Word {
 /// Written (lower case, without marks around it) and said.
 #[rustfmt::skip]
 const LEXICON: &[(&str, &str)] = &[
-    // Weapons and gear.
+    // Weapons and gear. "Awp" said as a word is heard as "up" or "op".
     ("ak", "A K"), ("aks", "A Ks"), ("ak-47", "A K forty-seven"), ("ak47", "A K forty-seven"),
-    ("awp", "awp"), ("awps", "awps"), ("awper", "awper"), ("awping", "awping"),
+    ("awp", "A W P"), ("awps", "A W Ps"), ("awper", "awper"), ("awping", "awping"),
     ("m4", "M four"), ("m4s", "M fours"), ("m4a4", "M four A four"), ("m4a1", "M four A one"), ("m4a1-s", "M four A one S"),
     ("usp", "U S P"), ("usp-s", "U S P"), ("p250", "P two fifty"), ("p2000", "P two thousand"), ("p90", "P ninety"),
     ("mp5", "M P five"), ("mp5-sd", "M P five"), ("mp7", "M P seven"), ("mp9", "M P nine"),
     ("mac-10", "mac ten"), ("mac10", "mac ten"), ("ump", "ump"), ("ump-45", "ump forty-five"),
     ("tec-9", "tech nine"), ("cz", "C Z"), ("cz75", "C Z seventy-five"), ("r8", "R eight"), ("deag", "deeg"),
     ("ssg", "scout"), ("ssg-08", "scout"), ("scar-20", "scar twenty"), ("g3sg1", "auto sniper"),
-    ("sg", "S G"), ("sg-553", "S G five fifty-three"), ("galil", "galeel"), ("famas", "fahmahs"),
+    ("aug", "awg"), ("five-seven", "five seven"), ("sg", "S G"), ("sg-553", "S G five fifty-three"), ("galil", "Galeal"), ("famas", "fah-mahss"),
     ("xm1014", "X M ten fourteen"), ("mag-7", "mag seven"), ("m249", "M two forty-nine"),
     ("molly", "molly"), ("mollies", "mollies"), ("nade", "nade"), ("nades", "nades"), ("c4", "C four"),
     // Sides, stats and shorthand.
@@ -28,6 +28,7 @@ const LEXICON: &[(&str, &str)] = &[
     ("vs", "versus"), ("vs.", "versus"), ("mvp", "M V P"), ("ot", "overtime"), ("fps", "F P S"),
     ("cs2", "C S two"), ("cs", "C S"),
     // Maps and callouts.
+    ("metre", "meter"), ("metres", "meters"),
     ("dust2", "dust two"), ("dust", "dust"), ("de_dust2", "dust two"), ("aps", "apps"), ("lurker", "lurker"),
 ];
 
@@ -196,7 +197,7 @@ mod tests {
     #[test]
     fn weapons_and_sides_are_said_the_way_players_do() {
         assert_eq!(spoken("Your AK, his M4A1-S."), "Your A K, his M four A one S.");
-        assert_eq!(spoken("The CT's AWP"), "The C T's awp");
+        assert_eq!(spoken("The CT's AWP"), "The C T's A W P");
         assert_eq!(spoken("He has an HE."), "He has an H E.", "only capitals are the grenade");
         assert_eq!(spoken("Dust2 on LAN"), "dust two on LAN");
     }

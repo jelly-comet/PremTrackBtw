@@ -21,7 +21,7 @@ struct Args {
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let demo = Demo::open(&args.demo)?;
+    let demo = Demo::open_as_scored(&args.demo)?;
     let world = World::read(&args.maps.join(format!("{}.mesh", demo.map()))).ok();
     let everyone = || demo.round(1).map(|r| r.players.iter().map(|p| p.steamid).collect());
     let heroes: Vec<u64> = args.steamid.map_or_else(everyone, |id| Ok(vec![id]))?;
@@ -47,10 +47,21 @@ fn checkable(m: &pick::Moments) -> serde_json::Value {
         })
     };
     let replay = &m.takes[0].replay;
+    let lines = script::write(m);
+    // The app's engine asked again, past everything that chooses and words.
+    let chance = |c: &claim::Claim| match *c {
+        claim::Claim::WinChance { round, tick, .. } => {
+            let replay = &m.takes.iter().find(|t| t.replay.round == round)?.replay;
+            Some((round, tick, cs2_analysis::win::engine().t_chance(replay, tick)))
+        }
+        _ => None,
+    };
+    let chances: Vec<_> = lines.iter().flat_map(|l| &l.claims).filter_map(chance).collect();
     serde_json::json!({
         "hero": m.hero, "map": replay.map, "tickrate": replay.tickrate, "units_per_metre": claim::UNITS_PER_METRE,
         "round_seconds": replay.timers.round_seconds, "bomb_seconds": replay.timers.bomb_seconds,
-        "lines": script::write(m).iter().map(line).collect::<Vec<_>>(),
+        "t_chances": chances,
+        "lines": lines.iter().map(line).collect::<Vec<_>>(),
     })
 }
 

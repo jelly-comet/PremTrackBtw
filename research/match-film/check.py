@@ -4,7 +4,8 @@
     python -I check.py DEMO SCRIPTS.json --maps ~/film/maps [--read] [--spoil]
     python -I check.py --all ~/film/demos ~/film/scripts --maps ~/film/maps [-j2]
 
-SCRIPTS.json comes from the `moments` example with `--json` (one film or a list).
+SCRIPTS.json comes from the `moments` example with `--json` (one film or a list), or it is the `film.json`
+the `film` example writes: then the positions it shows are held against the demo too.
 Needs demoparser2, numpy, pandas, pyarrow and numba. Players are printed as
 numbers, in the order of the demo's Steam IDs; nothing printed names anyone.
 
@@ -63,6 +64,7 @@ SAID = {
     "m p five": "mp5", "p ninety": "p90", "auto shotgun": "auto-shotgun", "mag seven": "mag-7", "sawed off": "sawed-off", "p two thousand": "p2000",
     "u s p": "usp", "p two fifty": "p250", "five seven": "five-seven", "teck nine": "tec-9", "c z": "cz",
 }
+SAID_WORDS = re.compile(r"\b(?:" + "|".join(sorted(SAID, key=len, reverse=True)) + r")\b")
 
 # What players call a place, and the map's own names that can be meant.
 PLACES = {
@@ -79,8 +81,119 @@ PLACES = {
 }
 PLACE = r"\b(" + "|".join(sorted(map(re.escape, PLACES), key=len, reverse=True)) + r")\b"
 
+# Whole sentences that say nothing about the match, each read by hand.
+SAYINGS = """
+good news first. then we need to talk.|first the one you'll want to show people. then the one you won't.|sit down. one of these is going to feel great.
+compliment first. enjoy it while it lasts.|i watched it twice. for work.|then i kept watching, unfortunately.|let's enjoy that before i ruin it.
+you never read my numbers.|no fireworks today. good. fireworks teach you nothing.|quiet game. those are the ones worth watching back.
+i had to dig for this one. it was worth the shovel.|nobody would blame you for hiding.|i had to look twice.|that's what it was worth.
+nobody claps for this. i do, quietly.|it's not much. it's honest work.|boring, useful, good. i like boring.
+that's a brick. houses are made of those.|my coffee went cold watching that. worth it.|that's the round your friends hear about. repeatedly.
+i'd stopped breathing. i'm told that's bad.|you make panic look like a plan.|calm hands. i'd bottle that and sell it.
+somebody on your team is already taking credit for this.|that's nerve. i can't coach nerve.|i wrote one word in my notes. it's yes.
+do that every week and i'll run out of jokes.|that's how it looks when you trust yourself.|clean. not much left for me to do here.
+remember how that felt. then do it again.|good round. i said it. it's on record.|print that one. put it on the fridge.
+that's worth an early night and no more queueing. you won't listen.|somebody taught you well. or nobody did. either way.|i've paid money to watch worse.
+that's a round with your name on it.|if it's always like that, i'm overpaid.|nice. i'll deny i said so.|you can stop smiling now. no? fair enough.
+that gets a nod. i don't nod much.|i've got nothing. honestly, nothing. next.|put the popcorn down.|now for the bill.|enough sunshine.|right, the other one.
+whoever just hit you knows exactly where you'll be. don't be there.
+the second round of a fight goes to the one who's ready. that's rarely the one who's hurt.|when time works for you, every peek is a present.
+the clock wins more rounds than any rifle. let it work.|with more players, a quiet round is a won round.
+when you're up, an even trade is fine. a free kill isn't.|die next to a friend and it's a trade. die alone and it's a donation.
+a teammate that far off can only watch. watching doesn't help.|you can win one duel. two at once is a lottery.
+you've only got one crosshair. give it one job.|a grenade in your pocket has never helped anyone.
+one flash turns a fair fight into an unfair one. i like unfair.|on that little health, any hit ends it. so let somebody else find out who's there.
+low health is still a gun. it's just not a shield.|a rifle on the run shoots wherever it likes. that's rarely where you're looking.
+half a second of standing still beats ten bullets of hoping.|drawing a gun takes about a second. you rarely get one.
+you run faster without the gun. you also lose faster.|a flash passes in a moment. being dead takes longer.|if you can't see them, assume they can see you.
+every degree you have to turn is time they spend shooting.|the best aim is the one that doesn't have to move.|some rounds just go wrong. that's allowed.
+yes, i'm being fussy. you'll thank me later.|it's a detail. good players are made of details.|i haven't forgotten.|credit where it's due.
+so it wasn't for nothing.|that softens it.|thank them.|i'll be gentle.|most people lose this one.|i'm only picking at how.|so, gently.
+i had my red pen ready. didn't need it.|no lecture today. i looked, believe me.|to be fair,
+i'd send flowers.|normally there's a second half, where i complain. i went looking. there's nothing in there worth your time.
+this is the bit where i pull you apart. i looked for a reason, and i'm annoyed to say i've none.|i like independence. just not there.|it's warmer.
+one round i'd frame. one i'd rather discuss.|not a highlight reel. but i'd build on it.|you won't frame it. i'd still keep it.
+i'd like to complain, but i'd have to make something up.|i'd have saved. i'd have been wrong.
+""".replace("\n", "|").strip("|").split("|")
+# How a film ends: advice and goodbyes, each read by hand. Anything else there is looked at like the rest.
+ENDINGS = {
+    'so, next time: hit once, move once. never the same fight from the same spot.',
+    'one thing for next time. somebody hurts you, change your angle before you go again.',
+    "homework. after you're hit, the next peek comes from somewhere else. or from someone else.",
+    'write this down. hurt means move. revenge can wait.',
+    "homework. when the clock's on your side, pick a corner, and stay in it.",
+    "so, next time the clock's yours, do nothing. do it really well.",
+    "next time you're up on players, hold your angle and make them take the risk.",
+    'one thing for next time. ahead on players? then stay with one of them.',
+    'one thing for next time. before you step out, find your nearest teammate. too far? wait.',
+    'so, next time, count to three and let a teammate catch up. then go together.',
+    'homework. stay close enough to a teammate that they could finish your fight.',
+    "next time, say it out loud: who's coming with me? if it's nobody, neither are you.",
+    'one thing for next time. look at the map before you look at the enemy.',
+    "so, next time you're that far out, turn around. boring, i know. works, too.",
+    "write this down. two together, always. you're allowed to be second.",
+    'next time, step out so only one of them can see you. then do the next one.',
+    'one thing for next time. one corner, one enemy, one fight.',
+    'homework. before you step out, ask who else can see that spot.',
+    'so, next time, take it in slices. the wall is your friend, lean on it.',
+    'homework. before you take the fight, throw something at it.',
+    'so, next time: grenade first, fight second.',
+    'write this down. if the round gets loud, your grenades should be gone already.',
+    'one thing for next time. pick one grenade at the start, and decide where it goes.',
+    "next time, don't save it for later. later is where grenades go to die.",
+    "so, next time you hear yourself think, i'll keep this one: throw it.",
+    "next time you're that low, be the second one out. let the healthy one go first.",
+    'one thing for next time. low on health? hold a corner, and let them come.',
+    'write this down. stop, then shoot. in that order.',
+    'so, next time: tap the opposite key, feel the stop, then fire.',
+    'homework. ten minutes of stopping before shooting. dull. worth it.',
+    'one thing for next time. feet first, trigger second.',
+    "next time, stand still for one bullet. just one. it's usually enough.",
+    'write this down. gun out before the corner, not after it.',
+    "so, next time: if someone could be there, the gun's already in your hands.",
+    "next time you're blind, step back behind something and count to two.",
+    'one thing for next time. blind means back, not forward.',
+    'one thing for next time. put your crosshair where a head will be, then step out.',
+    'so, next time: aim at the corner first, then go round it.',
+    'so nothing dramatic for next time. after every kill, move a step before you look again.',
+    "one small thing for next time. when a fight's done, reload behind something, then look.",
+    "and keep a note of what you did well. it's easier to repeat that way.",
+    'if you want homework: watch this one back, and count how often you stood still.',
+    'go on. queue up.',
+    "that's it. see you after the next one.",
+    "do that, and i'll have to find a new complaint.",
+    "that's all. good game.",
+    "one habit. i'll be watching.",
+    'simple. annoying, but simple.',
+    'off you go. make me proud, or at least less busy.',
+    'now drink some water. then queue.',
+    'try it once. then try it when it matters.',
+    "i'll be here. i'm always here.",
+    'class dismissed.',
+    "you've got this. i've got my notes.",
+    'until next time. bring a good round.',
+    "that's one thing. i had a list, i was being kind.",
+    'go and win something.',
+    'come back with a worse mistake. no, wait. a smaller one.',
+    'same time next match?',
+    'good talk. mostly me, but good.',
+    "send this to a teammate. they've got habits too.",
+    "fix that, and we'll argue about something smaller.",
+    'right. back to work, both of us.',
+    "and smile. it's a game.",
+    "i believe in you. it's in my contract.",
+    'end of lecture. go play.',
+    'one match at a time. see you soon.',
+    'if it works, it was my idea.',
+    "normally there's a second half, where i complain. i went looking. there's nothing in there worth your time.",
+    "this is the bit where i pull you apart. i looked for a reason, and i'm annoyed to say i've none.",
+    'so. one to keep, one to fix.',
+    "good round, bad round, same hands. that's the encouraging part.",
+    'keep the first one. learn from the second.',
+    "the good one's no accident. the other one's no disaster.",
+}
 # Sentences that say nothing a demo could contradict.
-OPINIONS = [re.compile(p) for p in (
+OPINIONS = [re.compile(re.escape(s)) for s in sorted(SAYINGS, key=len, reverse=True)] + [re.compile(p) for p in (
     r"\bi'd [^.?!]*[.?!]", r"\bi (?:may|tried|came|won't|looked|admire)\b[^.?!]*[.?!]", r"you've made that difficult\.", r"\. nothing\.$", r"don't get used to it\.",
     r"two rounds i liked\.", r"two rounds\. one made me smile\. one didn't\.", r"one round i'd frame\. one i'd rather discuss\.",
     r"i've got one round to praise, and one to talk about\.", r"most people would save\.", r"\bthe good one first\.", r"now the expensive one\.",
@@ -90,7 +203,7 @@ OPINIONS = [re.compile(p) for p in (
     r"and i still have a complaint\.", r"then there's the other round\.", r"it was never going to win this one\.", r"brave\.", r"very sporting\.", r"it doesn't shoot\.",
     r"now, i went looking for an expensive mistake, and found none worth your time\.", r"i've nothing good enough\.", r"same player,", r"my numbers were wrong\.",
     r"i'm picking on this one, and gently\.", r"this is the death i'd pick on, and i can't be too hard on you for it\.", r"it's just the one that stung\.",
-    r"that's a long way to run for a trade\.", r"remember that in a second\.", r"you did your part\.", r"what you did in it still counts\.", r"they need something to happen\.",
+    r"that's a long way to run for a trade\.", r"remember that in a second\.", r"you did your part\.", r"what you did in it still counts\.", r"they need something to happen\.", r"they had to come to you\.", r"they had to hurry, not you\.",
     r"one small thing\b[^.]*\.", r"(?<=[.] )now it's (?=[a-z]+ percent\?)", r"watch what you do here\.", r"have another one instead", r"that makes it",
 )]
 # Words that state something: left over, they were not understood.
@@ -117,6 +230,8 @@ class Claims:
 
     def __init__(self, facts, sight):
         self.f, self.sight = facts, sight
+        # The T side's chance by the app's engine, asked a second time: (round, tick) to 0..1.
+        self.chances = {}
 
     def check(self, claim):
         try:
@@ -206,6 +321,10 @@ class Claims:
         held = {short(self.f.get("weapon", c["tick"] - back, c["player"])) for back in (0, 1)}
         return short(c["weapon"]) in held, f"{held}"
 
+    def has_bomb(self, c):
+        items = self.f.bags.get((c["tick"], c["player"]))
+        return (UNKNOWN, "the bag was not read at that tick") if items is None else ("c4" in items, f"{'c4' in items}")
+
     def grenades(self, c):
         bag = self.f.grenades(c["tick"], c["player"])
         if bag is None:
@@ -275,10 +394,14 @@ class Claims:
         if c["tick"] >= r.end:
             won = (r.winner == "CT") == (self.f.side(r, c["player"]) == CT)
             return c["chance"] == float(won), f"decided: {float(won)}"
+        asked = self.chances.get((c["round"], c["tick"]))
+        if asked is not None:
+            asked = asked if self.f.side(r, c["player"]) == T else 1 - asked
+            return abs(asked - c["chance"]) < 0.002, f"the engine says {asked:.2f}"
         own, enemies = self.f.counts(c["tick"], c["player"])
         if not r.plant and ((own >= enemies + 2 and c["chance"] < 0.4) or (enemies >= own + 2 and c["chance"] > 0.6)):
             return False, f"{c['chance']:.2f} with {own} against {enemies}"
-        return UNKNOWN, "only our own engine knows"
+        return UNKNOWN, "only the app's engine knows"
 
 
 # ---------------------------------------------------------------- the sentence itself
@@ -336,7 +459,7 @@ class Sentence:
             self.say("round", self.text, False, f"the line is about a moment in round {self.r and self.r.number}")
         if self.r is None:
             return self
-        for step in (self.opinions, self.round_and_score, self.death_and_blame, self.kill_groups, self.single_kills, self.objectives, self.endings,
+        for step in (self.opinions, self.round_and_score, self.around_it, self.death_and_blame, self.kill_groups, self.single_kills, self.objectives, self.endings,
                      self.numbers, self.chances, self.wounds, self.weapons_places_metres):
             step()
         for m in re.finditer(FACTUAL, self.left):
@@ -344,9 +467,7 @@ class Sentence:
         return self
 
     def opinions(self):
-        if self.part == "Outro":
-            if m := re.search(rf"percent|metres|\bround {N}|{N} against {N}|{WEAPON} (?:gets|takes)", self.text):
-                self.say("unread", m, None, "a fact in the outro")
+        if self.text in ENDINGS:
             self.left = ""
         # "Now the expensive one" and the like claim that there is a mistake to come.
         for pattern in OPINIONS:
@@ -364,6 +485,49 @@ class Sentence:
             self.say("score", m, said == score and high > low, score, won(*said))
         for m in self.find(rf"\b{N} all\b"):
             self.say("score", m, (value(m[1]),) * 2 == score, score, won(value(m[1]), value(m[1])))
+
+    def around_it(self):
+        """What speaks for or against the player, beside the fight itself."""
+        f, h, d, r = self.f, self.hero, self.death, self.r
+        at = d["tick"] if d else self.t
+        for m in self.find(rf"you're on {N} health, too|^with {N} health\b"):
+            n, health = value(m[1] or m[2]), f.get("health", self.t, h)
+            self.say("health", m, health == n, health, lambda c: c["says"] == "health" and c["player"] == h and c["health"] == n)
+        for m in self.find(r"there's a flash still in your eyes, and you get one anyway|half blind, and you still find one"):
+            blind = f.blind(self.t, h)
+            left = blind and blind[2] - (self.t - blind[0]) / 64
+            self.say("blind", m, blind and left >= 0.75, f"{left:.1f} s left" if blind else "not blind", lambda c: c["says"] == "blind" and c["player"] == h)
+            self.say("kill", m, self.kill is not None, "no kill of the player's here", self.kill_claim(self.kill) if self.kill else lambda c: False)
+        if d is None:
+            return
+        side = f.side(r, h)
+        for m in self.find(r"they flash you first, and i can't blame you for a white screen|you're blind here, and it's their flash"):
+            blind = f.blind(at - 1, h)
+            left = blind and blind[2] - (at - blind[0]) / 64
+            self.say("blind", m, blind and left >= 0.75 and f.enemies(r, blind[1], h), f"{left:.1f} s left" if blind else "not blind", lambda c: c["says"] == "blind" and c["player"] == h)
+        bomb = lambda down: lambda c: c["says"] == "bomb_down" and (c["planted_at"] is not None) == down
+        plant = r.plant and r.plant[0] <= self.t
+        for m in self.find(r"the bomb was ticking, somebody had to go|the bomb's down, and it isn't yours\. you have to go"):
+            self.say("bomb down", m, plant and side == CT, "planted" if plant else "not planted", bomb(True))
+        for m in self.find(rf"there's {N} seconds? on the clock\. somebody had to go"):
+            self.say("no bomb down", m, not plant and side == T, "planted" if plant else "not planted", bomb(False))
+            self.clock(m, "round", value(m[1]))
+        for m in self.find(rf"you're the last one left, {N} against {N}|on your own, {N} against {N}"):
+            own, other = (value(g) for g in m.groups() if g)
+            there = f.counts(self.t, h)
+            self.say("alone", m, own == 1 and (own, other) == there, there, self.alive_claim(own, other, self.t))
+        for m in self.find(r"and the bomb drops with you|you had the bomb, too\. now it's on the floor"):
+            items = f.bags.get((at - 1, h))
+            self.say("bomb lost", m, items and "c4" in items and self.t == at, items and "c4" in items, lambda c: c["says"] == "has_bomb" and c["player"] == h)
+        mates = [x for x in r.deaths if x["victim"] == d["killer"] and x["killer"] != h and at - 8 <= x["tick"] <= at + 384 and f.side(r, x["killer"]) == side]
+        for m in self.find(rf"(?:a teammate gets them back|your team trades it) inside {N} seconds?|inside {N} seconds? a teammate evens it up"):
+            n = value(m[1] or m[2])
+            took = (mates[0]["tick"] - at) / 64 if mates else None
+            self.say("traded", m, took is not None and max(math.ceil(took), 1) == n, took, lambda c: mates and c["says"] == "killed" and c["tick"] == mates[0]["tick"] and c["victim"] == d["killer"])
+            self.say("within", m, took is not None and took <= n, took, self.within_claim(n))
+        mine = [k for k in f.kills(r, h) if at - 5.1 * 64 <= k["tick"] <= at]
+        for m in self.find(r"you'd just taken one of them down|you did get one first|one of theirs went just before you"):
+            self.say("got one", m, mine, f"{len(mine)} in the 5 s before", lambda c: c["says"] == "killed" and c["killer"] == h and any(k["tick"] == c["tick"] for k in mine))
 
     # What went wrong.
     def fight(self):
@@ -462,8 +626,9 @@ class Sentence:
             self.clock(m, "round", value(m[1] or m[2]))
         self.left = re.sub(r"(?:the clock is|time's) on your side", " ", self.left)
 
-        for m in self.find(rf"(?:you're ahead, |you were ahead, |while ahead, |you're |^){N} against {N}(?=\. you're up| up\b|\.(?: they|$))"):
-            own, other = value(m[1]), value(m[2])
+        self.left = re.sub(r"\b(?:you're|you were|while) ahead,(?= [a-z-]+ against [a-z-]+)", " up,", self.left)
+        for m in self.find(rf"(?: up, |you're |^){N} against {N}(?=\. you're up| up\b)|(?: up, ){N} against {N}"):
+            own, other = (value(g) for g in m.groups() if g)
             there = f.counts(self.t, h)
             self.say("numbers", m, (own, other) == there and own > other, there, self.alive_claim(own, other))
         self.left = re.sub(r"next time you're up on players|you're up\b", " ", self.left)
@@ -492,7 +657,8 @@ class Sentence:
                 said[x[3]] = 1 if x[1] == "a" else value(x[1])
             said = tuple(said.values())
             bag = self.f.grenades(d["tick"] - 1, self.hero)
-            thrown = self.f.thrown(self.hero, self.t, d["tick"])
+            # "Look at what you're carrying" is about all they had at that moment.
+            thrown = [] if re.search("never got thrown|all unused|still on you", self.text) else self.f.thrown(self.hero, self.t, d["tick"])
             self.say("grenades", m, None if bag is None else bag == said and not thrown, f"{bag}, {len(thrown)} thrown after this",
                      lambda c, said=said: c["says"] == "grenades" and c["player"] == self.hero and (c["flashes"], c["smokes"], c["hes"], c["fires"]) == said)
 
@@ -510,13 +676,13 @@ class Sentence:
                 self.say("first shot", m, shots and not before, f"{len(before)} shots in the 3 s before",
                          lambda c: c["says"] == "first_shot" and c["player"] == h and shots and abs(c["tick"] - shots[0][0]) <= 1)
         held = short(f.get("weapon", at - 1, h))
-        for kind, pattern in (("c4", r"it's the bomb in your hands, not a gun|that's the bomb"), ("knife", r"a knife\.|knife out|you meet this one knife in hand"),
-                              ("grenade", r"you're holding a grenade, not a gun|that's a grenade")):
+        for kind, pattern in (("c4", r"the bomb's still in your hands|it's the bomb in your hands, not a gun|that's the bomb"), ("knife", r"the knife's still out|a knife\.|knife out|you meet this one knife in hand"),
+                              ("grenade", r"you're still holding a grenade|you're holding a grenade, not a gun|that's a grenade")):
             for m in self.find(pattern):
                 right = held in ("flashbang", "smokegrenade", "hegrenade", "molotov", "incgrenade", "decoy") if kind == "grenade" else held == kind
                 self.say("in hand", m, right, held, lambda c: c["says"] == "holding" and c["player"] == h and short(c["weapon"]) == held and abs(c["tick"] - at) <= 1)
         own = self.find(r", and that's your own flash")
-        for m in self.find(r"you're blind(?:, and you keep moving anyway)?|white screen\. you can't see a thing, and you're still walking"):
+        for m in self.find(r"you walk on while you're blind|you're blind(?:, and you keep moving anyway)?|white screen\. you can't see a thing, and you're still walking"):
             blind = f.blind(at - 1, h)
             covers = lambda c: c["says"] == "blind" and c["player"] == h
             left = blind and blind[2] - (at - blind[0]) / 64
@@ -691,21 +857,34 @@ class Sentence:
 
     def chances(self):
         said = []
-        two = self.find(rf"(?:from )?{PERCENT} percent(?: (?:to|down to|turning into|before it\.|becomes)|\.? now it's| before it\.) {PERCENT}(?: after)?(?! percent)")
+        two = self.find(rf"(?:from )?{PERCENT} percent(?: (?:to|down to|turning into|before (?:it|that)[.,]|becomes)|\.? now it's) {PERCENT}(?: after)?(?! percent)")
         for m in two:
-            self.fell(m, (m[1], value(m[2])), (m[3], value(m[4])))
+            (self.fell if self.part == "Mistake" and self.death and self.t == self.death["tick"] else self.rose)(m, (m[1], value(m[2])), (m[3], value(m[4])))
         for m in self.find(rf"{PERCENT} percent"):
             said.append((m, m[1], value(m[2])))
         for m, word, n in said:
             top = self.t if self.part != "Hook" else self.r.end
-            covers = lambda c, w=word, n=n: c["says"] == "win_chance" and c["player"] == self.hero and c["round"] == self.r.number and percent(c["chance"]) == (w, n) and self.r.live - 4 <= c["tick"] <= top + 8
+            # "Your side's at" is about the moment shown.
+            low = self.t - 8 if re.search("give your side|your side's at|side is gone", self.text) else self.r.live - 4
+            covers = lambda c, w=word, n=n: c["says"] == "win_chance" and c["player"] == self.hero and c["round"] == self.r.number and percent(c["chance"]) == (w, n) and low <= c["tick"] <= top + 8
             self.say("chance", m, self.estimate(word, n), "not said as an estimate", covers)
+        self.left = re.sub(r"\bmy numbers go(?=\s+~)|(?:this|the) round was at(?=\s+~)|(?:that takes )?your side(?: goes)?(?=\s+~)|(?<=~ )percent\b", " ", self.left)
+
+    def rose(self, m, was, now):
+        """What a kill, or a few in a row told in one breath, did for the round."""
+        mine = [k["tick"] for k in self.kills if k["tick"] <= self.t]
+        done = [t for t in (self.r.plant and self.r.plant[1] == self.hero and self.r.plant[0],) if t]
+        if self.t not in mine + done:
+            self.say("chance", m, False, "the player did nothing here")
+            return
+        run = [t for t in mine + done if self.t - 12 * 64 <= t]
+        chance = lambda said, ticks: lambda c: c["says"] == "win_chance" and c["player"] == self.hero and percent(c["chance"]) == said and any(a <= c["tick"] <= b for a, b in ticks)
+        size = lambda said: said[1] + {"under ": -1, "over ": 1}.get(said[0], 0)
+        self.say("chance before", m, self.estimate(*was) and size(was) < size(now), "does not rise", chance(was, [(t - 8, t - 1) for t in run]))
+        self.say("chance after", m, self.estimate(*now), "not said as an estimate", chance(now, [(self.t, self.t + 8)]))
 
     def fell(self, m, was, now):
-        at = self.death and self.death["tick"]
-        if at is None or self.t != at:
-            self.say("chance", m, False, "there is no death here")
-            return
+        at = self.death["tick"]
         mine = lambda c, said: c["says"] == "win_chance" and c["player"] == self.hero and percent(c["chance"]) == said
         size = lambda said: said[1] + {"under ": -1, "over ": 1}.get(said[0], 0)
         self.say("chance before", m, self.estimate(*was) and size(was) > size(now), "does not fall",
@@ -723,7 +902,7 @@ class Sentence:
             self.notes.append(("cause", f"nobody can know this: {m[0]!r}"))
         if m := BANNED.search(self.text):
             self.notes.append(("cheating", m[0]))
-        if any(len(n) > 3 and re.search(rf"\b{re.escape(n.lower())}\b", self.text) for n in self.f.names):
+        if any(len(n) > 3 and re.search(rf"(?<!\w){re.escape(n.lower())}(?!\w)", self.text) for n in self.f.names):
             self.notes.append(("name", "a player's name is said"))
 
     def weapons_places_metres(self):
@@ -751,9 +930,7 @@ class Sentence:
 
 def said_as_written(line):
     """The voice gets the words of the caption, weapons spelled out."""
-    said = " " + re.sub(r"\s+", " ", line["spoken"].lower()) + " "
-    for spoken, written in SAID.items():
-        said = re.sub(rf"\b{spoken}\b", written, said)
+    said = SAID_WORDS.sub(lambda m: SAID[m[0]], re.sub(r"\s+", " ", line["spoken"].lower()))
     norm = lambda s: re.sub(r"[^a-z0-9 ]", "", s.replace("-", " ")).split()
     text = line["text"].lower()
     return norm(said) == norm(text)
@@ -765,27 +942,29 @@ def fairness(checker, film):
     """What a player would call unfair about the mistake, each with what the demo shows."""
     f, h = checker.f, film["hero"]
     lines = [l for l in film["lines"] if l["part"] == "Mistake"]
-    if not lines or not any(re.search(r"percent (?:becomes|turning|to|down|before)|now it's|round lost|down you go|gets you|takes you|you go down|you done|dead ", l["text"].lower()) for l in lines):
+    if not lines:
         return []
     r = f.rounds[lines[0]["round"]]
     d = f.death_of(r, h)
-    if d is None:
-        return [("no death", "the player lived")]
+    # Without a line about their death it is another good round.
+    if d is None or not any(l["about"] == d["tick"] for l in lines):
+        return []
     at, side, out = d["tick"], f.side(r, h), []
     text = " ".join(l["text"].lower() for l in lines)
-    gentle = re.search(r"can't be too hard|gently|won't call this a blunder", text)
+    gentle = re.search(r"can't be too hard|gently|gentle|won't call this a blunder|not going to shout|hard to be cross|somebody had to go|only picking|can't blame you", text)
     blamed = re.search(r"step(?:ping)? out|looking for them", text)
     fell = next((x for x in r.deaths if x["victim"] == d["killer"] and at - 8 <= x["tick"] <= at + 320 and f.side(r, x["killer"]) == side), None)
-    if fell and not gentle:
+    if fell and fell["killer"] != h and fell["tick"] > at and not re.search("trades it inside|teammate gets them back|teammate evens", text):
         out.append(("traded", f"a teammate killed the killer {(fell['tick'] - at) / 64:.1f} s later, and it is not said"))
     won = (r.winner == "CT") == (side == CT)
-    if won and not gentle:
-        out.append(("round won", "the player's side won the round"))
+    after = f.counts(at, h)
+    if won and not gentle and (after[0] > after[1] or not re.search("still won it|fix that|without you", text)):
+        out.append(("round won", f"the player's side won the round, {after[0]} against {after[1]} after the death"))
     mine = [k for k in f.kills(r, h) if at - 5 * 64 <= k["tick"] <= at]
-    if mine and not gentle:
+    if mine and not re.search("taken one of them down|did get one first|one of theirs went", text):
         out.append(("got a kill first", f"{len(mine)} kill(s) in the 5 s before the death, not said"))
     own, enemies = f.counts(at - 1, h)
-    if own == 1 and not gentle:
+    if own == 1 and enemies > 1 and not gentle:
         out.append(("last alive", f"one against {enemies}: nobody to wait for"))
     on, left = f.clock(at - 64)
     if blamed and not gentle:
@@ -823,10 +1002,32 @@ class Checker:
             self.known[key] = self.claims.check(claim)
         return self.known[key]
 
-    def check(self, film):
-        """Every finding of a film: `(line, sort, kind, verdict, words, what the demo shows)`."""
+    def positions(self, film):
+        """How far off the players a film shows are: units for each player and picture, and who is missing or too many."""
+        f, off, wrong = self.f, [], []
+        for shot in film.get("frames", ()):
+            tick = shot["tick"]
+            i = f.row(tick)
+            a, b = int(f.ticks[i]), int(f.ticks[min(i + 1, len(f.ticks) - 1)])
+            share = min(max((tick - a) / max(b - a, 1), 0.0), 1.0)
+            shown = {p["player"]: np.array(p["at"]) for p in shot["players"]}
+            # A row says how things are once its tick is over: whoever dies in it is no longer there.
+            living = {p for p in f.ids if f.team(a, p) in (T, CT) and f.get("alive", a, p)}
+            wrong.extend((tick, p) for p in living ^ set(shown))
+            for p in living & set(shown):
+                here, then = f.feet(a, p), f.feet(b, p) if f.get("alive", b, p) else None
+                there = here if then is None else here + (then - here) * share
+                off.append((float(np.linalg.norm(shown[p] - there)), tick, p))
+        return off, wrong
+
+    def check(self, film, only=None):
+        """Every finding of a film, or of some of its lines: `(line, sort, kind, verdict, words, what the demo shows)`."""
+        self.claims.chances.update({(r, t): chance for r, t, chance in film.get("t_chances", ())})
         out, before = [], []
         for i, line in enumerate(film["lines"]):
+            if only is not None and i not in only:
+                before.append(line)
+                continue
             for c in line["claims"]:
                 verdict, demo = self.claim(c)
                 out.append((i, "claim", c["says"], verdict, json.dumps({k: v for k, v in c.items() if k != "says"}), demo))
@@ -853,7 +1054,18 @@ def bad(findings):
 
 def films_of(path):
     films = json.loads(Path(path).read_text())
-    return films if isinstance(films, list) else [films]
+    return [as_told(f) for f in (films if isinstance(films, list) else [films])]
+
+
+def as_told(film):
+    """A `film.json` in the form the `moments` example has."""
+    if "plan" not in film:
+        return film
+    plan, rounds = film["plan"], {}
+    for scene in plan["scenes"]:
+        rounds[scene["take"]] = film["frames"][min(int((scene["start"] + scene["end"]) / 2 * film["fps"]), len(film["frames"]) - 1)]["round"]
+    lines = [{**l, "part": l["part_of"], "round": rounds[l["take"]]} for l in plan["lines"]]
+    return {"hero": plan["hero"], "map": plan["map"], "lines": lines, "frames": film["frames"]}
 
 
 def one(job):
@@ -872,6 +1084,12 @@ def one(job):
                 tally[f"  {sort}: {kind}"] += 1
                 hide = re.sub(r"\b7656\d{13}\b", lambda m: f"P{checker.f.column.get(int(m[0]), -2) + 1}", words)
                 lines.append(f"{name} P{player} line {i + 1} [{sort} {kind}] {film['lines'][i]['text']!r}: {hide!r}; demo: {demo_has}")
+        off, wrong = checker.positions(film)
+        if off:
+            far, tick, _ = max(off)
+            lines.append(f"{name} P{player}: {len(off)} players in {len(film['frames'])} pictures, at most {far:.3f} units off (tick {tick:.2f}), {len(wrong)} missing or too many")
+            tally["position false"] += sum(o[0] > 1 for o in off) + len(wrong)
+            tally["position true"] += sum(o[0] <= 1 for o in off)
         for kind, why in fairness(checker, film):
             tally[f"  unfair: {kind}"] += 1
             lines.append(f"{name} P{player} [unfair {kind}] {why}")
@@ -881,11 +1099,17 @@ def one(job):
         if spoil:
             import spoil as spoiler
 
+            for kind, spoiled in spoiler.moved(film) if off else ():
+                far, wrong = checker.positions(spoiled)
+                caught[kind, bool(wrong) or max(far)[0] > 1] += 1
             for kind, spoiled in spoiler.spoiled(film, checker.f):
-                found = bool(bad(checker.check(spoiled)) - bad(findings))
+                if kind.startswith("no claims") and not any(f[1] == "fact" and f[0] == spoiler.where(film, spoiled) for f in findings):
+                    continue  # An opinion needs none.
+                i = spoiler.where(film, spoiled)
+                found = bool(bad(checker.check(spoiled, (i, i + 1))) - bad(findings))
                 caught[kind, found] += 1
                 if not found:
-                    lines.append(f"MISSED {name} P{player} {kind}: {spoiler.difference(film, spoiled)}")
+                    lines.append(f"MISSED {name} P{player} {kind}" + ("" if kind == "names" else f": {spoiler.difference(film, spoiled)}"))
     return name, time.time() - started, lines, tally, caught
 
 
@@ -907,7 +1131,7 @@ def main():
     total, caught = collections.Counter(), collections.Counter()
     with ProcessPoolExecutor(args.j) as pool:
         for name, took, lines, tally, spoiled in pool.map(one, jobs):
-            print(*lines, sep="\n")
+            print(*lines, sep="\n", flush=True)
             print(f"== {name}: {tally['films']} films in {took:.0f} s", flush=True)
             total += tally
             caught += spoiled
