@@ -47,7 +47,8 @@ analysis on top.
 
 ## A look at the app
 
-The matches in these screenshots are real; the player names are made up.
+The matches in these screenshots are real; the player names are made up. Those
+of the Trainer show example matches and runs.
 
 ### Every match, with both scoreboards
 
@@ -103,7 +104,18 @@ number to see what it means, as a short animation, and the moments behind it.
 The **Trainer** has eight short aim drills, from spray control to
 counter-strafing, and recommends those for what your matches show. They run with
 the sensitivity and crosshair of your newest match, CS2's field of view and, if
-you like, your stretched 4:3. Charts show how each drill goes from run to run.
+you like, your stretched 4:3.
+
+![The Trainer page with recommended drills and two playlists](docs/screenshots/trainer.webp)
+
+| | |
+|---|---|
+| **Spray control**: follow the red dots, then see where your bullets went<br>![Spray control after a spray, with the bullets in the circle](docs/screenshots/trainer-spray.webp) | **Counter-strafing**: run out, stop, shoot; the bar is your speed<br>![Counter-strafing with a player beside the wall and the speed bar](docs/screenshots/trainer-strafe.webp) |
+| **Holding an angle**: wait at the edge for whoever swings out<br>![Holding an angle as a player comes out from behind the wall](docs/screenshots/trainer-angle.webp) | **Many heads**: clear six heads in any order<br>![Many heads with six heads to shoot](docs/screenshots/trainer-heads.webp) |
+
+Charts show how each drill goes from run to run.
+
+![Progress charts of the counter-strafing drill](docs/screenshots/trainer-progress.webp)
 
 ### Compare your spray with the recoil pattern
 
