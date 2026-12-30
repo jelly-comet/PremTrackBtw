@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 
-use awpy::{BombEvent, Damage, Kill, PlayerState, Round};
+use anyhow::Result;
+use awpy::{BombEvent, Damage, Kill, Parser, PlayerState, Round};
 use serde::{Deserialize, Serialize};
 
 use crate::angles::{Contact, Opened};
@@ -327,6 +328,25 @@ pub struct Inputs<'a> {
     pub places: &'a [String],
 }
 
+/// Every round of a demo. Read them here, not from the parser, so that all
+/// count them alike.
+pub fn rounds(parser: &Parser) -> Result<Vec<Round>> {
+    let mut rounds = parser.rounds()?;
+    only_early_knife_rounds(&mut rounds);
+    Ok(rounds)
+}
+
+/// awpy takes any round in which only knives killed for a knife round. Sides
+/// are only played for before the first round that counts, so a later one is
+/// a round like any other.
+pub(crate) fn only_early_knife_rounds(rounds: &mut [Round]) {
+    let mut played = false;
+    for round in rounds {
+        round.is_knife_round &= !played;
+        played |= !round.is_knife_round;
+    }
+}
+
 /// The tick a round goes live, when every connected player has a side and
 /// has finished buying.
 pub fn live_tick(r: &Round) -> i32 {
@@ -634,6 +654,42 @@ mod tests {
             weapon: "weapon_ak47".into(),
             ..Default::default()
         }
+    }
+
+    /// awpy's marks: a knife round for sides, then a round of guns, one that
+    /// only knives decided, and one of guns.
+    fn a_late_round_of_knives() -> [Round; 4] {
+        let round = |n: i32, is_knife_round| Round {
+            round_num: n,
+            start_tick: Some(n * 1000),
+            freeze_end_tick: Some(n * 1000 + 100),
+            end_tick: n * 1000 + 900,
+            is_knife_round,
+            ..Default::default()
+        };
+        let mut rounds = [round(1, true), round(2, false), round(3, true), round(4, false)];
+        only_early_knife_rounds(&mut rounds);
+        rounds
+    }
+
+    #[test]
+    fn a_late_round_of_knives_is_in_the_report() {
+        let rounds = a_late_round_of_knives();
+        assert_eq!(live_windows(&rounds), [(2100, 2900), (3100, 3900), (4100, 4900)]);
+        let kills = [1500, 2500, 3500, 4500].map(|tick| kill(tick, (1, T), (2, CT))).to_vec();
+        let events = awpy::datasets::EventDatasets { kills, ..Default::default() };
+        let counted = crate::stats::scored(&events, &rounds).kills;
+        assert_eq!(counted.iter().map(|k| k.tick).collect::<Vec<_>>(), [2500, 3500, 4500]);
+        let board = awpy::stats::player_stats(&events.kills, &[], &[], &[], &rounds, 320, true);
+        let me = board.iter().find(|p| p.steamid == 1).expect("they killed");
+        assert_eq!((me.kills, me.rounds_played), (3, 3));
+    }
+
+    #[test]
+    fn a_late_round_of_knives_can_be_replayed_under_its_number() {
+        let rounds = a_late_round_of_knives();
+        let live = |n| crate::replay::window(&rounds, n, 64.0).map(|w| w.0);
+        assert_eq!([1, 2, 3, 4].map(live), [Some(2100), Some(3100), Some(4100), None]);
     }
 
     #[test]

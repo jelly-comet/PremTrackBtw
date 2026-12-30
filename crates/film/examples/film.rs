@@ -89,7 +89,7 @@ fn main() -> Result<()> {
 }
 
 fn most_kills(demo: &std::path::Path) -> Result<u64> {
-    let demo = cs2_analysis::replay::Demo::open_as_scored(demo)?;
+    let demo = cs2_analysis::replay::Demo::open(demo)?;
     let mut kills = std::collections::BTreeMap::new();
     for killer in demo.events().kills.iter().filter_map(|k| k.attacker_steamid) {
         *kills.entry(killer).or_insert(0) += 1;

@@ -1,44 +1,35 @@
 # Where this stands
 
-30 December 2026, **paused at the owner's request**. It goes on after the aim trainer job, because that brings a real 3D engine into the app.
+30 December 2026, at work again. The goal: `crates/film` turns a match into a one-minute film in 3D with a coach's voice: the player's best round and their most costly mistake. On the player's own computer, without the game, nothing uploaded. 16:9 by default (the owner's wish: a desktop app), 9:16 as a choice.
 
-The goal: `crates/film` turns a match into a one-minute vertical film in 3D, with a coach's voice: the player's best round and their most costly mistake. On the player's own computer, without the game, nothing uploaded.
-
-## What there is
-The whole chain runs: a first film (55 s, Mirage, the public FACEIT match) was made with real rounds, script, camera, 3D pictures, captions and sound, **but with a stand-in instead of the voice**. All 66 tests of the crate pass. Nothing is in the app yet, and no stored report changed.
+The first whole 16:9 film with the voice is made (58 s, Mirage) and is on the owner's private page (`page/index.html` is its template).
 
 | Part | File | State |
 | --- | --- | --- |
-| Reading a round, choosing the moments | `take.rs`, `pick.rs` | Works. Uses the trained win-chance engine; `best_moments` in `crates/cli/src/review.rs` rests on the older formula |
-| Script and what it claims | `script.rs`, `claim.rs`, `words.rs` | Works. Praise and sign-offs repeat across ten films. No line on reloads or late rotations |
-| Edit and camera | `edit.rs`, `camera.rs` | First version checked on 18 Mirage films: 0 of 31,186 frames in a wall, hero hidden in 16. The second pass (other maps, air after the decisive kill) was cut off, its results not measured |
-| 3D pictures | `render/` | Works on an ordinary processor. The last small changes were never looked at |
-| Captions, score, encoder | `overlay.rs`, `encode.rs` | Work. H.264 by Cisco's own OpenH264 build, downloaded when needed; AAC by `ruaac` |
-| Sound and music | `sound/` | Works, all synthetic, -14 LUFS. Nobody has listened to it |
-| Voice | `voice.rs`, `voice/` | Written (Phonon 31m, Apache-2.0, by Gradium), compiles, **not yet used by `make.rs`** (`rough::speak` stands in there). Quality, speed and licences still to be confirmed |
-| Joining it all | `make.rs`, `examples/film.rs` | Works |
-| Checker for false sentences | `check.py`, `demo_facts.py`, `sight.py` here | Unfinished, never run over all scripts |
+| Reading a round, choosing the moments | `take.rs`, `pick.rs` | Works. A match without a clear mistake gets a second good round instead |
+| Script and what it claims | `script.rs`, `claim.rs`, `words.rs` | Works, 125 to 145 words |
+| Edit and camera | `edit.rs`, `camera.rs` | Made for each shape. The last changes were not measured on all maps |
+| 3D pictures | `render/` | Works on an ordinary processor |
+| The same on a graphics card | `crates/trainer/src/film/`, branch `film-engine` | Draws; the trainer's film mode is untested. wgpu, the layer under Bevy, with the processor as the fallback |
+| Captions, score, encoder | `overlay/`, `encode.rs` | Works. OpenH264 by Cisco, AAC by `ruaac` |
+| Sound, voice | `sound/`, `voice/`, `VOICE.md` | Works, -14 LUFS. The download at first use is untested. "Queue up" is misheard by a recogniser |
+| Checkers | `check.py`, `check_written.py`, `spoil.py` | Finished; catch all of 9,155 lies put in on purpose |
 
 ## Targets
 | What | Target | State |
 | --- | --- | --- |
-| Player positions against the demo | within 1 unit at every recorded tick shown | not measured |
-| Frames with the camera inside a wall | 0 | 0 on 18 development films, one map |
-| Spoken facts the match contradicts | 0 in 200 films | not measured |
-| Time for one film | under 5 minutes on 4 cores, no gaming card | not measured on a quiet machine |
+| Player positions against the demo | within 1 unit at every recorded tick shown | 0.000 units in 20 films |
+| Frames with the camera inside a wall | 0 | 0 on four maps, before the last camera changes |
+| Spoken facts the match contradicts | 0 in 200 films | 0 in 92 scripts of ten development demos |
+| Time for one film | under 5 minutes on 4 cores, no gaming card | 331 s in the cloud, of which 312 s drawing and encoding |
 | Cost, uploads | $0, none | by design |
 | Real viewers | 20 players, 60% prefer it to a kill clip, 70% agree with the mistake | needs the owner |
 
-## When it goes on
-1. **Decide who draws.** See what the aim trainer's engine can do: read awpy's map meshes, draw to a picture off screen, run on Windows and Linux without a gaming card. If it can, it takes the place of `render/`; the figures, colours and light there can move over. Everything else only needs `Renderer::draw`'s job done: a `Moment`, a `plan::Camera`, a `plan::Picture`. The renderer here can stay as the fallback, and it needs no graphics card.
-   **Shape of the picture:** the owner suggested 16:9 on 30 December 2026, because this is a desktop app. Plan: 16:9 (1920x1080) by default, 9:16 as a choice for TikTok. `plan::WIDTH` and `HEIGHT` are fixed at 1080x1920 now, and `camera.rs` (framing, what TikTok's buttons cover) and `overlay.rs` (where text goes) are laid out for that: make the shape a setting of the film, and film each shape anew instead of cropping.
-2. Put the voice into `make.rs`.
-3. Finish the checker, run it over every player of the development demos, fix what it finds.
-4. Second pass of the camera on Dust2, Inferno and Nuke; then speed.
-5. The owner's page (`page/index.html` is a draft with capitals where values go): films, a form for each, what is needed. Never published.
-6. The examiner's run on sealed matches, then the button in the app.
-
-Seen in the first film: the "YOU" arrow runs into the title; captions split "AK" into "A K"; the closing shot repeats the opening one.
+## Next
+1. The film mode of the trainer's program, and under 5 minutes without a card.
+2. Camera checks again on all maps; films from two more maps on the page.
+3. More development demos up to 200 films, then the examiner's run on sealed matches.
+4. The button in the app.
 
 ## Needed from the owner
 Ten or more of their own recent demos, help finding 20 viewers, their opinion of the first films, a test on a normal Windows PC.

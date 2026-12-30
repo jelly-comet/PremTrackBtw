@@ -466,7 +466,7 @@ pub fn read(path: &Path) -> Result<ThrowDump> {
     let (seats, events, rounds) = std::thread::scope(|scope| {
         let seats = scope.spawn(|| inputs::read(path));
         let events = scope.spawn(|| parser.events_shared());
-        let rounds = parser.rounds();
+        let rounds = crate::timeline::rounds(&parser);
         (seats.join(), events.join(), rounds)
     });
     let panicked = |_| anyhow::anyhow!("a pass over the demo panicked");
