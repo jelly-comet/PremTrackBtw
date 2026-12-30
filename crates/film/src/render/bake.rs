@@ -12,7 +12,7 @@ use crate::world::{V3, World, add, cross, dot, length, scale, sub, unit};
 
 /// Grow this when the light would come out differently, so that kept files
 /// are made anew.
-const VERSION: u32 = 5;
+const VERSION: u32 = 7;
 /// The size of a dot of baked light, in game units.
 const DOT: f32 = 8.0;
 /// The sun's shadow picture is this many dots wide and high.
@@ -73,11 +73,17 @@ pub struct Baked {
 }
 
 impl Baked {
-    /// The light a wall throws back from a point on it. Faces are in the
-    /// tree's order, so the triangle is looked up by `places`.
-    pub fn shine(&self, triangle: u32, at: V3, palette: &Palette) -> V3 {
+    /// The light a wall throws back from a point on it to someone who looks
+    /// along `way`. Faces are in the tree's order, so the triangle is looked
+    /// up by `places`.
+    pub fn shine(&self, triangle: u32, at: V3, way: V3, palette: &Palette) -> V3 {
         let face = &self.faces[self.places[triangle as usize] as usize];
         let chart = &self.charts[face.chart as usize];
+        if dot(face.normal, way) > 0.0 {
+            // From behind, as the outside of a roof from the room below it.
+            let colour = paler(chart.coat.colour);
+            return [0, 1, 2].map(|i| colour[i] * palette.indoors[i]);
+        }
         let [u, v] = across(at, chart.axis);
         let x = (((u - chart.from[0]) * chart.dots + 0.5).max(0.0) as u32).min(chart.wide - 1);
         let y = (((v - chart.from[1]) * chart.dots + 0.5).max(0.0) as u32).min(chart.high - 1);
@@ -701,31 +707,43 @@ impl Layout {
             .map(|(chart, spots)| {
                 let mut known = vec![false; (chart.wide * chart.high) as usize];
                 let mut light = vec![[0.0; 3]; known.len()];
-                for spot in spots {
+                // The light on a spot from the side of `normal`, unless more than
+                // `most` in ten ways end at the back of a wall: then it is inside one.
+                let look = |spot: &Spot, normal: V3, most: usize| -> Option<(usize, V3)> {
                     let i = (spot.dot - chart.first) as usize;
                     let (x, y) = (i as u32 % chart.wide, i as u32 / chart.wide);
                     let turn = TURNS[(y % 4 * 4 + x % 4) as usize];
-                    // Seen from the other side when the front is inside a wall.
-                    let sides = [spot.normal, scale(spot.normal, -1.0)];
-                    let Some((sum, open, backs)) = sides.into_iter().find_map(|normal| {
-                        let from = add(spot.at, scale(normal, 0.8));
-                        let (mut sum, mut open, mut backs) = ([0.0; 3], 0.0, 0);
-                        for r in 0..rays {
-                            let (l, o, back) = seen(over_dome(normal, r, rays, turn), from);
-                            sum = add(sum, l);
-                            open += o;
-                            backs += usize::from(back);
-                            if r == 4 && backs > 4 {
-                                return None;
-                            }
+                    let from = add(spot.at, scale(normal, 0.8));
+                    let (mut sum, mut open, mut backs) = ([0.0; 3], 0.0, 0);
+                    for r in 0..rays {
+                        let (l, o, back) = seen(over_dome(normal, r, rays, turn), from);
+                        sum = add(sum, l);
+                        open += o;
+                        backs += usize::from(back);
+                        if r == 4 && backs > 4 {
+                            return None;
                         }
-                        (backs * 2 <= rays).then_some((sum, open, backs))
-                    }) else {
-                        continue;
-                    };
+                    }
+                    if backs * 10 > rays * most {
+                        return None;
+                    }
                     let good = 1.0 / (rays - backs) as f32;
-                    light[i] = [0, 1, 2].map(|k| sum[k] * good + palette.indoors[k] * (open * good).powf(1.3));
-                    known[i] = true;
+                    Some((i, [0, 1, 2].map(|k| sum[k] * good + palette.indoors[k] * (open * good).powf(1.3))))
+                };
+                // A floor goes on below walls, and what is under it is not for
+                // it to see. Only a surface whose whole front is inside a wall
+                // is seen from its other side.
+                let mut found: Vec<(usize, V3)> = Vec::new();
+                for (side, most) in [(1.0, 3), (1.0, 6), (-1.0, 3)] {
+                    if found.len() * 5 < spots.len() {
+                        found.extend(spots.iter().filter_map(|s| look(s, scale(s.normal, side), most)));
+                    }
+                }
+                if found.is_empty() {
+                    light.fill(scale(palette.indoors, 0.6));
+                }
+                for (i, l) in found {
+                    (light[i], known[i]) = (l, true);
                 }
                 smooth(chart, &known, &mut light);
                 (known, light)
@@ -1008,7 +1026,7 @@ fn spread<T: Mean>(chart: &Chart, known: &[bool], out: &mut [T]) {
     if left.len() == known.len() {
         return;
     }
-    for _ in 0..6 {
+    for _ in 0..24 {
         if left.is_empty() {
             return;
         }

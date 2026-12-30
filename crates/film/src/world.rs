@@ -39,6 +39,15 @@ pub(crate) struct Node {
     pub count: u32,
 }
 
+/// Triangles that lie close together: a stretch of [`World::order`].
+#[derive(Debug, Clone, Copy)]
+pub struct Group {
+    pub first: u32,
+    pub count: u32,
+    pub low: V3,
+    pub high: V3,
+}
+
 /// Where a ray stops.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stop {
@@ -51,7 +60,8 @@ pub struct World {
     pub points: Vec<V3>,
     pub triangles: Vec<[u32; 3]>,
     pub(crate) nodes: Vec<Node>,
-    pub(crate) order: Vec<u32>,
+    /// The triangles sorted so that close ones are next to each other.
+    pub order: Vec<u32>,
     /// One corner and the two sides from it, in the same order as `order`:
     /// what a ray needs, side by side in memory.
     pub(crate) sides: Vec<[V3; 3]>,
@@ -104,6 +114,35 @@ impl World {
 
     pub fn corners(&self, triangle: u32) -> [V3; 3] {
         self.triangles[triangle as usize].map(|p| self.points[p as usize])
+    }
+
+    /// Groups of up to `most` triangles that lie close together, each a stretch
+    /// of `order` with the box around it.
+    pub fn groups(&self, most: u32) -> Vec<Group> {
+        let mut out = Vec::new();
+        let mut todo = if self.order.is_empty() { Vec::new() } else { vec![(0u32, self.order.len() as u32)] };
+        while let Some((n, count)) = todo.pop() {
+            let node = &self.nodes[n as usize];
+            if node.count == 0 && count > most {
+                let left = self.size(node.first);
+                todo.extend([(node.first, left), (node.first + 1, count - left)]);
+            } else {
+                out.push(Group { first: self.start(n), count, low: node.low, high: node.high });
+            }
+        }
+        out
+    }
+
+    /// How many triangles are inside a node's box.
+    fn size(&self, n: u32) -> u32 {
+        let node = &self.nodes[n as usize];
+        if node.count > 0 { node.count } else { self.size(node.first) + self.size(node.first + 1) }
+    }
+
+    /// Where a node's triangles start in `order`.
+    fn start(&self, n: u32) -> u32 {
+        let node = &self.nodes[n as usize];
+        if node.count > 0 { node.first } else { self.start(node.first) }
     }
 
     /// The first wall from `from` along `way` (of length 1), up to `most` away.
@@ -326,6 +365,20 @@ mod tests {
         assert_eq!(w.ray([50.0, 50.0, 50.0], [1.0, 0.0, 0.0], 40.0), None);
         assert!(!w.sees([50.0, 50.0, 50.0], [150.0, 50.0, 50.0]));
         assert!(w.sees([50.0, 50.0, 50.0], [90.0, 150.0, 5.0]));
+    }
+
+    #[test]
+    fn groups_hold_every_triangle_once_inside_their_box() {
+        let w = room();
+        let mut seen = vec![0; w.triangles.len()];
+        for g in w.groups(60) {
+            assert!(g.count <= 60);
+            for &t in &w.order[g.first as usize..(g.first + g.count) as usize] {
+                seen[t as usize] += 1;
+                assert!(w.corners(t).iter().all(|p| (0..3).all(|i| p[i] >= g.low[i] && p[i] <= g.high[i])));
+            }
+        }
+        assert!(seen.iter().all(|&n| n == 1));
     }
 
     #[test]

@@ -8,6 +8,9 @@ description = "The aim trainer the PremTrackBtw app opens, drawn with Bevy"
 [dependencies]
 cs2-analysis = { path = "../analysis" }
 cs2-drills = { path = "../drills" }
+# The match film, which this program draws on the graphics card.
+cs2-film = { path = "../film" }
+anyhow.workspace = true
 cs2-store = { path = "../store" }
 serde_json.workspace = true
 # The sounds of hits. Straight to PulseAudio or PipeWire where one runs, else to ALSA.
@@ -19,6 +22,13 @@ bevy = { version = "0.20", default-features = false, features = [
     # Bevy doesn't build without one of its zstd readers.
     "zstd_rust",
 ] }
+# What Bevy draws with, for the film's own passes: the very same copy, see film/card.
+wgpu = { version = "30", default-features = false }
+bytemuck = "1"
+
+[dev-dependencies]
+# Turns the film's shaders into what each kind of driver takes, to see that it can.
+naga = { version = "30", features = ["wgsl-in", "hlsl-out", "glsl-out", "spv-out"] }
 
 [build-dependencies]
 # The icon of the Windows program.

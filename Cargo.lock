@@ -8452,12 +8452,17 @@ dependencies = [
 name = "prem-track-trainer"
 version = "0.5.1"
 dependencies = [
+ "anyhow",
  "bevy",
+ "bytemuck",
  "cpal",
  "cs2-analysis",
  "cs2-drills",
+ "cs2-film",
  "cs2-store",
+ "naga 30.0.2",
  "serde_json",
+ "wgpu 30.0.2",
  "winresource",
 ]
 
