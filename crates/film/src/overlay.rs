@@ -424,27 +424,29 @@ fn captions(lines: &[Line]) -> Vec<Caption> {
     for line in lines {
         let words: Vec<&(f32, f32, String)> = line.words.iter().filter(|w| !w.2.trim().is_empty()).collect();
         let letters = |words: &[&(f32, f32, String)]| words.iter().map(|w| w.2.chars().count() + 1).sum::<usize>();
-        let mut groups: Vec<Vec<&(f32, f32, String)>> = vec![];
+        let mut groups: Vec<&[&(f32, f32, String)]> = vec![];
         for phrase in words.split_inclusive(|w| w.2.ends_with(['.', ',', '!', '?', ':', ';'])) {
-            // As many groups as it needs, all about as long.
-            let count = phrase.len().div_ceil(MOST_WORDS).max(letters(phrase).div_ceil(MOST_LETTERS));
-            let share = letters(phrase) as f32 / count as f32;
-            let (mut group, mut before): (Vec<&(f32, f32, String)>, usize) = (vec![], 0);
-            let mut ends = share;
-            for &word in phrase {
-                let long = word.2.chars().count() + 1;
-                let full = group.len() == MOST_WORDS || letters(&group) + long > MOST_LETTERS + 1;
-                if !group.is_empty() && (full || (before + long / 2) as f32 > ends) {
-                    groups.push(std::mem::take(&mut group));
-                    ends = before as f32 + share;
-                }
-                group.push(word);
-                before += long;
+            // How well a group reads: near two thirds full, and no word alone.
+            let cost = |group: &[&(f32, f32, String)]| {
+                let long = letters(group);
+                let over = long.saturating_sub(MOST_LETTERS + 1) * 100;
+                over + long.abs_diff(MOST_LETTERS * 2 / 3).pow(2) + if group.len() == 1 { 150 } else { 0 }
+            };
+            // The best way to split the first `n` words: its cost, and where
+            // its last group starts.
+            let mut best: Vec<(usize, usize)> = vec![(0, 0)];
+            for n in 1..=phrase.len() {
+                let last = (n.saturating_sub(MOST_WORDS)..n).map(|from| (best[from].0 + cost(&phrase[from..n]), from));
+                best.push(last.min().expect("a word is there"));
             }
-            groups.push(group);
+            let (mut end, first) = (phrase.len(), groups.len());
+            while end > 0 {
+                groups.insert(first, &phrase[best[end].1..end]);
+                end = best[end].1;
+            }
         }
         for group in groups.into_iter().filter(|g| !g.is_empty()) {
-            let key = group.iter().rposition(|w| w.2.chars().any(|c| c.is_ascii_digit())).or(group.iter().rposition(|w| is_key(&w.2)));
+            let key = group.iter().rposition(|w: &&(f32, f32, String)| w.2.chars().any(|c| c.is_ascii_digit())).or(group.iter().rposition(|w| is_key(&w.2)));
             let letters: usize = group.iter().map(|w| w.2.chars().count() + 1).sum();
             let mut rows: Vec<Vec<CaptionWord>> = vec![vec![]];
             let mut row = 0;
@@ -905,7 +907,7 @@ fn draw_caption(canvas: &mut Canvas, caption: &Caption, second: f32) {
             let left = x + (full - canvas.width(words)) / 2.0;
             if word.key && since >= 0.0 {
                 let high = size * 0.45 * zoom;
-                canvas.swipe([x - 11.0, y - high, x + full + 13.0, y + high], ease(since, 0.18), ACCENT, 1.0);
+                canvas.swipe([x - 11.0, y - high, x + full + 13.0, y + high], ease(since, 0.1), ACCENT, 1.0);
                 canvas.text(Words { ink: INK, edge: 0.0, ..words }, left, y);
             } else if since >= 0.0 {
                 canvas.text(Words { ink: if now { ACCENT } else { PAPER }, ..words }, left, y);
@@ -989,6 +991,14 @@ mod tests {
         let [x, _, _] = view.point([500.0, 100.0, 100.0]).unwrap();
         assert!(x < 540.0);
         assert!(view.point([-10.0, 0.0, 100.0]).is_none());
+    }
+
+    #[test]
+    fn no_word_of_a_phrase_is_left_over_alone() {
+        for text in ["And your nearest teammate is twenty-three metres off.", "The clock is on your side."] {
+            let all = captions(&[line(text)]);
+            assert!(all.iter().all(|c| c.rows.concat_text().contains(' ')), "{text}");
+        }
     }
 
     #[test]
