@@ -9,11 +9,12 @@ use cs2_analysis::rank::{Rank, Standing};
 use cs2_analysis::trends::{Better, Unit};
 use cs2_analysis::Verdict;
 use cs2_cli::skills::{Baseline, Report};
+use cs2_view::advice::drill_for;
 use cs2_view::data::{Summary};
 use cs2_view::format::{date, fmt, map_name, plural};
 use gpui_kit::component::tab::TabBar;
 
-use super::skills::{Page, focus_card};
+use super::skills::{Page, focus_card, train_button};
 use crate::prelude::*;
 use crate::state::{Event, Load, State, follow_last, load};
 use crate::ui::{self, Badge};
@@ -102,7 +103,9 @@ impl Overview {
             let state = self.state.clone();
             let open = ui::more(f.family.key, format!("More on {}", page.title()))
                 .on_click(move |_, _, cx| state.update(cx, |_, cx| cx.emit(Event::ShowTab(page.tab()))));
-            focus_card(f, report.baseline, cx).child(h_flex().justify_end().child(open)).into_any_element()
+            let train = drill_for(f).map(|drill| train_button(f.family.key, drill, &self.state));
+            let ways = h_flex().flex_wrap().gap_2().justify_between().child(div().children(train)).child(open);
+            focus_card(f, report.baseline, cx).child(ways).into_any_element()
         });
         let strengths: Vec<String> = report
             .families

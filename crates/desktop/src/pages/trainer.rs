@@ -7,9 +7,11 @@ use std::sync::Arc;
 use cs2_analysis::crosshair::Crosshair;
 use cs2_analysis::trends::Better;
 use cs2_analysis::weapons::display_name;
+use cs2_cli::skills::Report;
 use cs2_drills::finder::{self, Found, Verdict};
 use cs2_drills::{Drill, GUNS, Outcome, Playlist, Setup};
 use cs2_store::Training;
+use cs2_view::advice::{Advice, advice};
 use cs2_view::data;
 use cs2_view::format::{self, date, plural};
 use cs2_view::progress::{Progress, ROLLING, progress};
@@ -44,6 +46,8 @@ enum View {
 pub struct TrainerPage {
     state: Entity<State>,
     data: Load<Arc<data::Trainer>>,
+    /// The drills for what you are weak in, most important first.
+    advice: Vec<Advice>,
     view: View,
     gun: Picker<String>,
     /// Made anew when the resolution CS2 is played at is read.
@@ -77,6 +81,7 @@ impl TrainerPage {
         let mut page = TrainerPage {
             state,
             data: Load::Loading,
+            advice: Vec::new(),
             view: View::Drills,
             gun,
             resolution: None,
@@ -92,12 +97,16 @@ impl TrainerPage {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        let read = self.state.update(cx, |state, cx| {
+        let (read, skills) = self.state.update(cx, |state, cx| {
             let last = state.settings.last;
-            state.mine(cx, move |db, me| data::trainer(db, me, last))
+            (state.mine(cx, move |db, me| data::trainer(db, me, last)), state.skills(last, cx))
         });
+        // The drills are there without the skills too.
+        let read = async move { Ok((read.await?, skills.await.ok())) };
         self._load = load(cx, read, |page, read, cx| {
-            (page.data, page.resolution) = (read, None);
+            let advised = |d: &data::Trainer, skills: Option<&Report>| advice(&d.habits, skills.map_or(&[], |s| &s.families));
+            page.advice = if let Load::Ready((d, skills)) = &read { advised(d, skills.as_deref()) } else { Vec::new() };
+            (page.data, page.resolution) = (read.map(|(d, _)| d), None);
             page.make_charts(cx);
         });
     }
@@ -178,14 +187,25 @@ impl TrainerPage {
         start.on_click(cx.listener(move |page, _, _, cx| page.state.update(cx, |state, cx| state.train(setup.clone(), cx))))
     }
 
+    /// The drills for what you are weak in.
+    fn recommended(&self, d: &data::Trainer, cx: &mut Context<Self>) -> Option<Div> {
+        let row = |(i, a): (usize, &Advice)| {
+            let start = self.opens(("advised", i), self.setup(d, a.drill, cx), cx);
+            ui::row(a.drill.title(), Some(a.why.join(" · ").into()), if i == 0 { start.primary() } else { start }, cx)
+        };
+        let rows: Vec<_> = self.advice.iter().enumerate().map(row).collect();
+        let about = format!("For what your last {} show, the most important first.", super::matches(self.state.read(cx).settings.last));
+        (!rows.is_empty()).then(|| ui::group("Recommended for you", Some(about.into()), ui::boxed(rows, cx), cx))
+    }
+
     /// Drills one after the other.
     fn playlist(&self, d: &data::Trainer, list: Playlist, cx: &mut Context<Self>) -> AnyElement {
-        let habit = d.habit.map(|(drill, _)| drill);
-        let drills = list.drills(habit);
-        let about = match (list, habit) {
-            (Playlist::WarmUp, _) => "Before you play: from calm to quick, one of each.".to_string(),
-            (Playlist::Training, Some(habit)) => format!("Every drill, most of them twice, and {} twice more: that is what to train first.", habit.title()),
-            (Playlist::Training, None) => "Every drill, most of them twice.".to_string(),
+        let advised: Vec<Drill> = self.advice.iter().map(|a| a.drill).collect();
+        let drills = list.drills(&advised);
+        let about = match list {
+            Playlist::WarmUp => "Before you play: from calm to quick, one of each.",
+            Playlist::Training if advised.is_empty() => "Every drill, most of them twice.",
+            Playlist::Training => "Every drill, and more of those recommended for you.",
         };
         let setup = Setup { playlist: drills.clone(), ..self.setup(d, drills[0], cx) };
         ui::card(cx)
@@ -228,9 +248,7 @@ impl TrainerPage {
     fn drill(&self, d: &data::Trainer, drill: Drill, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
         let gun = (drill == Drill::Spray).then(|| state.settings.trainer.gun.clone());
-        let habit = d.habit.filter(|(trains, _)| *trains == drill);
         let start = self.start(d, drill, cx);
-        let start = if habit.is_some() { start.primary() } else { start };
         let last = d.runs.iter().find(|run| run.outcome.drill == drill && run.outcome.gun == gun);
         let numbers = match last {
             None => vec![ui::caption("No run yet", cx)],
@@ -240,11 +258,9 @@ impl TrainerPage {
                 .collect(),
         };
         ui::card(cx)
-            .when(habit.is_some(), |card| card.border_color(cx.theme().yellow))
             .child(div().font_semibold().child(drill.title()))
             .child(ui::dim(drill.task(), cx))
             .child(ui::caption(trains(drill), cx))
-            .children(habit.map(|(_, habit)| div().text_xs().text_color(cx.theme().yellow).child(format!("Train this first: {habit}"))))
             .child(div().flex_1())
             .child(v_flex().gap_1().children(numbers))
             .child(
@@ -273,6 +289,7 @@ impl TrainerPage {
         v_flex()
             .gap_4()
             .child(played_with(d, self.state.read(cx).settings.trainer.sensitivity, cx))
+            .children(self.recommended(d, cx))
             .child(v_flex().gap_2().child(ui::section_title("Playlists")).child(ui::grid(ui::fitting(width, px(280.), 2), playlists)))
             .child(v_flex().gap_2().child(ui::section_title("Drills")).child(ui::grid(columns(width, px(280.), cards.len()), cards)))
             .child(self.finder(d, cx))

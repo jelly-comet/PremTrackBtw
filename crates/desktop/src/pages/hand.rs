@@ -19,7 +19,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use super::lesson;
 use crate::assets::Lucide;
 use crate::prelude::*;
-use crate::state::{Event, Load, State, Watch, follow_last, load};
+use crate::state::{Load, State, Watch, follow_last, load};
 use crate::{ai, ui};
 
 /// How many moments show at first, and how many more with each press.
@@ -211,9 +211,7 @@ fn habit_card(habit: Option<(&'static Number, Standing)>, nearest: Option<(&'sta
             .child(ui::dim(compared(n, s), cx))
             .child(advice(n))
             .children(Drill::of_number(n.key).map(|drill| {
-                let state = state.clone();
-                let train = Button::new("train").small().icon(Lucide::Dumbbell).label(format!("Train it: {}", drill.title()));
-                h_flex().child(train.on_click(move |_, _, cx| state.update(cx, |_, cx| cx.emit(Event::ShowTab("trainer")))))
+                h_flex().child(super::skills::train_button("habit", drill, state))
             }));
     }
     if players.is_none() {

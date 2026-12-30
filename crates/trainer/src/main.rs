@@ -58,12 +58,19 @@ struct Trainer {
     stage: Stage,
     /// How long the run has been going, without its pauses.
     clock: f64,
+    /// Which triggers are down: the left button, and either Ctrl.
+    held: [bool; 3],
 }
+
+/// Where each trigger is in [`Trainer::held`].
+const MOUSE: usize = 0;
+const LEFT_CTRL: usize = 1;
+const RIGHT_CTRL: usize = 2;
 
 impl Trainer {
     fn new(mut setup: Setup) -> Self {
         setup.drill = setup.playlist.first().copied().unwrap_or(setup.drill);
-        Trainer { session: Session::new(setup.clone(), seed()), setup, place: 0, stage: Stage::Ready, clock: 0.0 }
+        Trainer { session: Session::new(setup.clone(), seed()), setup, place: 0, stage: Stage::Ready, clock: 0.0, held: [false; 3] }
     }
 
     /// The playlist's next drill, unless this was its last.
@@ -83,7 +90,18 @@ impl Trainer {
         self.stage == Stage::Running
     }
 
-    /// The left button goes down: a shot, or outside a run its start.
+    /// A trigger goes down or up. Two at once are one long press.
+    fn trigger(&mut self, which: usize, state: ButtonState, now: f64) {
+        let before = self.held.contains(&true);
+        self.held[which] = state.is_pressed();
+        match (before, self.held.contains(&true)) {
+            (false, true) => self.press(now),
+            (true, false) => self.release(),
+            _ => {}
+        }
+    }
+
+    /// The trigger goes down: a shot, or outside a run its start.
     fn press(&mut self, now: f64) {
         match &self.stage {
             Stage::Running => return self.session.press(self.clock),
@@ -166,10 +184,9 @@ fn play(mut trainer: ResMut<Trainer>, mut events: MessageReader<WindowEvent>, mu
     for event in events.read() {
         match event {
             WindowEvent::MouseMotion(moved) if trainer.running() => trainer.session.turn(moved.delta.x.into(), moved.delta.y.into()),
-            WindowEvent::MouseButtonInput(MouseButtonInput { button: MouseButton::Left, state, .. }) => match state {
-                ButtonState::Pressed => trainer.press(now),
-                ButtonState::Released => trainer.release(),
-            },
+            WindowEvent::MouseButtonInput(MouseButtonInput { button: MouseButton::Left, state, .. }) => trainer.trigger(MOUSE, *state, now),
+            WindowEvent::KeyboardInput(KeyboardInput { key_code: KeyCode::ControlLeft, state, .. }) => trainer.trigger(LEFT_CTRL, *state, now),
+            WindowEvent::KeyboardInput(KeyboardInput { key_code: KeyCode::ControlRight, state, .. }) => trainer.trigger(RIGHT_CTRL, *state, now),
             // By where they are on the keyboard, as in the game.
             WindowEvent::KeyboardInput(KeyboardInput { key_code: KeyCode::KeyA | KeyCode::ArrowLeft, state, .. }) => trainer.key(button::LEFT, *state),
             WindowEvent::KeyboardInput(KeyboardInput { key_code: KeyCode::KeyD | KeyCode::ArrowRight, state, .. }) => trainer.key(button::RIGHT, *state),
@@ -186,7 +203,11 @@ fn play(mut trainer: ResMut<Trainer>, mut events: MessageReader<WindowEvent>, mu
                 }
                 _ => {}
             },
-            WindowEvent::WindowFocused(focus) if !focus.focused => trainer.pause(),
+            WindowEvent::WindowFocused(focus) if !focus.focused => {
+                trainer.pause();
+                // Nobody says when they go up elsewhere.
+                trainer.held = [false; 3];
+            }
             _ => {}
         }
     }
@@ -247,6 +268,26 @@ mod tests {
         trainer.press(61.0);
         trainer.advance(61.0);
         assert!(trainer.running() && trainer.session.left() == 60.0);
+    }
+
+    #[test]
+    fn ctrl_shoots_like_the_left_button() {
+        use ButtonState::{Pressed, Released};
+        let mut trainer = Trainer::new(Setup::default());
+        trainer.trigger(LEFT_CTRL, Pressed, 0.0);
+        assert!(trainer.running(), "it starts a run");
+        trainer.trigger(LEFT_CTRL, Released, 0.0);
+        trainer.clock = 1.0;
+        trainer.trigger(LEFT_CTRL, Pressed, 1.0);
+        // A held key repeats, and the button beside it changes nothing.
+        trainer.trigger(LEFT_CTRL, Pressed, 1.0);
+        trainer.trigger(MOUSE, Pressed, 1.0);
+        trainer.trigger(MOUSE, Released, 1.0);
+        trainer.clock = 1.5;
+        trainer.advance(1.5);
+        assert!(trainer.session.is_spraying() && trainer.session.marks().len() == 6, "{}", trainer.session.marks().len());
+        trainer.trigger(LEFT_CTRL, Released, 1.5);
+        assert!(!trainer.session.is_spraying());
     }
 
     #[test]

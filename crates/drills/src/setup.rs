@@ -64,6 +64,19 @@ impl Drill {
             _ => None,
         }
     }
+
+    /// The drill that trains a skill area, by its key, if there is one. Most
+    /// of what isn't aim can't be trained in an empty room.
+    pub fn of_skill(key: &str) -> Option<Drill> {
+        match key {
+            "holding" | "reaction" => Some(Drill::Angles),
+            "peeking" | "counter_strafing" => Some(Drill::Strafes),
+            "headshots" | "flicks" => Some(Drill::Flicks),
+            "first_bullet" => Some(Drill::Fixes),
+            "spray" => Some(Drill::Spray),
+            _ => None,
+        }
+    }
 }
 
 /// Drills to play one after the other.
@@ -83,17 +96,18 @@ impl Playlist {
         }
     }
 
-    /// Its drills in order, with more of the one for the player's own `habit`.
-    pub fn drills(self, habit: Option<Drill>) -> Vec<Drill> {
+    /// Its drills in order, with more of those `advised` to the player, most
+    /// important first: two more of the first and one of each other.
+    pub fn drills(self, advised: &[Drill]) -> Vec<Drill> {
         use Drill::*;
         match self {
             // From a slow hand to quick ones, then with the keys.
             Playlist::WarmUp => vec![Track, Many, Fixes, Flicks, Strafes],
             Playlist::Training => {
                 let mut drills = vec![Track, Many, Fixes, Fixes, Flicks, Flicks, Moving, Moving, Angles, Angles, Strafes, Strafes, Spray, Spray];
-                if let Some(habit) = habit {
-                    let after = drills.iter().rposition(|d| *d == habit).map_or(drills.len(), |last| last + 1);
-                    drills.splice(after..after, [habit, habit]);
+                for (i, drill) in advised.iter().enumerate() {
+                    let after = drills.iter().rposition(|d| d == drill).map_or(drills.len(), |last| last + 1);
+                    drills.splice(after..after, std::iter::repeat_n(*drill, if i == 0 { 2 } else { 1 }));
                 }
                 drills
             }
@@ -169,13 +183,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn training_has_every_drill_and_more_of_the_habit() {
+    fn training_has_every_drill_and_more_of_those_advised() {
         let count = |list: &[Drill], drill| list.iter().filter(|d| **d == drill).count();
-        let plain = Playlist::Training.drills(None);
+        let plain = Playlist::Training.drills(&[]);
         assert!(Drill::ALL.iter().all(|d| plain.contains(d)) && !plain.contains(&Drill::Finder));
-        let own = Playlist::Training.drills(Some(Drill::Flicks));
-        assert_eq!((count(&plain, Drill::Flicks), count(&own, Drill::Flicks), own.len()), (2, 4, plain.len() + 2));
+        let own = Playlist::Training.drills(&[Drill::Flicks, Drill::Angles]);
+        assert_eq!((count(&plain, Drill::Flicks), count(&own, Drill::Flicks), own.len()), (2, 4, plain.len() + 3));
+        assert_eq!(count(&own, Drill::Angles), 3);
         assert!(own.windows(4).any(|w| w == [Drill::Flicks; 4]), "one after the other");
-        assert_eq!(Playlist::WarmUp.drills(Some(Drill::Spray)), Playlist::WarmUp.drills(None));
+        assert_eq!(Playlist::WarmUp.drills(&[Drill::Spray]), Playlist::WarmUp.drills(&[]));
     }
 }

@@ -234,7 +234,7 @@ fn ready(trainer: &Trainer) -> String {
         drills => format!("The first of {drills} drills, one after the other. Each is saved as it ends, so you can stop after any of them.\n\n"),
     };
     let (task, more) = (setup.drill.task(), about(setup));
-    format!("{list}{task}\n{more}Sensitivity {sensitivity}\n\nClick to start.   Esc closes the trainer, F11 leaves full screen.")
+    format!("{list}{task}\n{more}Sensitivity {sensitivity}\n\nClick to start.   Ctrl shoots like the left button. Esc closes the trainer, F11 leaves full screen.")
 }
 
 /// What else there is to know before a drill.

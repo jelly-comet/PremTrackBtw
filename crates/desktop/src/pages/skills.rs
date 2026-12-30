@@ -8,12 +8,17 @@ use std::sync::Arc;
 use cs2_analysis::Area;
 use cs2_analysis::trends::{Better, METRICS, Metric};
 use cs2_cli::skills::{Baseline, FamilyScore, Report, Score, verdict};
+use cs2_drills::Drill;
+use cs2_view::advice::drill_for;
 use cs2_view::data::{Group, MatchRow, ROLLING, Summary};
 use cs2_view::format::{date, fmt, map_name};
 
+use gpui_kit::component::button::Button;
+
+use crate::assets::Lucide;
 use crate::prelude::*;
 use crate::chart::{Point, Trend};
-use crate::state::{Load, State, follow_last, load};
+use crate::state::{Event, Load, State, follow_last, load};
 use crate::ui;
 
 /// A skill page. Positioning is part of Impact's and Movement of Aim's.
@@ -161,7 +166,10 @@ impl Render for Skills {
                 .families
                 .iter()
                 .filter(|f| Page::of(f.family.area) == self.page)
-                .map(|f| focus_card(f, r.baseline, cx).into_any_element())
+                .map(|f| {
+                    let train = drill_for(f).map(|drill| train_button(f.family.key, drill, &self.state));
+                    focus_card(f, r.baseline, cx).children(train.map(|train| h_flex().child(train))).into_any_element()
+                })
                 .collect();
             if !focus.is_empty() {
                 content = content
@@ -248,6 +256,13 @@ fn skill_card(s: &Score, baseline: Option<Baseline>, cx: &App) -> AnyElement {
         .child(ui::percentile_bar(s.metric.key, s.percentile, cx))
         .child(notes.children(moved.map(|m| ui::caption(m, cx))))
         .into_any_element()
+}
+
+/// Goes to the Trainer page, for `drill`. `id` tells it from others on the page.
+pub fn train_button(id: &'static str, drill: Drill, state: &Entity<State>) -> Button {
+    let state = state.clone();
+    let button = Button::new(format!("train-{id}")).small().icon(Lucide::Dumbbell).label(format!("Train it: {}", drill.title()));
+    button.on_click(move |_, _, cx| state.update(cx, |_, cx| cx.emit(Event::ShowTab("trainer"))))
 }
 
 /// `baseline` is what the report's "before" percentiles count.

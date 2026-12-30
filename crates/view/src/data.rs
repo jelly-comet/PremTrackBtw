@@ -427,13 +427,13 @@ pub struct Trainer {
     pub known: bool,
     /// The resolution they play CS2 at on this computer.
     pub game: Option<[u32; 2]>,
-    /// The habit to train first and the drill for it, if there is one.
-    pub habit: Option<(cs2_drills::Drill, &'static str)>,
+    /// The hand's numbers that are clearly behind, the one to train first first.
+    pub habits: Vec<&'static cs2_analysis::hand::coach::Number>,
     /// Newest first.
     pub runs: Vec<cs2_store::Training>,
 }
 
-/// The flicks and the habit are those of the last `last` matches.
+/// The flicks and the habits are those of the last `last` matches.
 pub fn trainer(db: &Path, steamid: u64, last: usize) -> Result<Trainer> {
     use cs2_analysis::hand::{HandStats, coach, turn};
     let store = open(db)?;
@@ -450,11 +450,11 @@ pub fn trainer(db: &Path, steamid: u64, last: usize) -> Result<Trainer> {
             flicks.extend(hand.flicks().copied());
         }
     }
-    let habit = coach::habit(&stats, rating_now(&matches)).and_then(|(n, _)| Some((cs2_drills::Drill::of_number(n.key)?, n.habit)));
+    let habits = coach::habits(&stats, rating_now(&matches)).into_iter().map(|(n, _)| n).collect();
     let crosshair = matches.iter().find_map(|m| m.report.crosshair.clone());
     let (sensitivity, m_yaw) = turned.unwrap_or((1.0, turn::UNIT));
     let setup = cs2_drills::Setup { sensitivity, m_yaw, crosshair, sizes: flick_sizes(&flicks), steamid, db: Some(db.into()), ..Default::default() };
-    Ok(Trainer { setup, known: turned.is_some(), game: cs2_cli::local::cs2_resolution(steamid), habit, runs: store.trainings(steamid)? })
+    Ok(Trainer { setup, known: turned.is_some(), game: cs2_cli::local::cs2_resolution(steamid), habits, runs: store.trainings(steamid)? })
 }
 
 /// How long the flicks to train are, in degrees: as long as the player's own,
@@ -1089,7 +1089,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cs2-view-trainer-{}", std::process::id()));
         let db = dir.join("matches.db");
         let read = trainer(&db, 7, 10).unwrap();
-        assert!(!read.known && read.runs.is_empty() && read.habit.is_none());
+        assert!(!read.known && read.runs.is_empty() && read.habits.is_empty());
         assert_eq!((read.setup.sensitivity, read.setup.m_yaw, read.setup.db.as_deref()), (1.0, 0.022, Some(db.as_path())));
         std::fs::remove_dir_all(dir).unwrap();
     }

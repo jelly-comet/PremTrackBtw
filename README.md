@@ -301,17 +301,20 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   heads**), clear six heads in any order (**Many heads**), or keep the crosshair
   on a running head (**Tracking**). Two playlists play drills one after the
   other: a **warm-up** of 5 minutes and a **training** of about 15, with more of
-  the drill for the habit that goes wrong most. Finished runs are saved with the
+  the drills recommended for you. Finished runs are saved with the
   numbers of the Hand page, counted the same way (so for sprays, the first ten
   bullets), and the share of bullets in the circle. **Your progress** charts
   each number of a drill from run to run, with the average of five runs, your
   best, and from ten runs on how you did in your first five; for sprays, each
-  gun by itself. If one of them is your habit to train, its drill is marked. The
+  gun by itself. **Recommended for you** lists the drills for what your matches
+  show: Hand numbers clearly behind better players, then aim skills in which you
+  beat fewer than 40% of the players in your matches. The
   **sensitivity finder** plays 15 rounds of 20 seconds at five sensitivities
   from 0.62 to 1.62 times yours, without saying which is which, and compares the
   time per head. It names a better one only if luck alone would hardly make the
   difference; runs add up until then. There is no sound.
-  Escape pauses and closes it, F11 leaves full screen.
+  Ctrl shoots like the left button. Escape pauses and closes it, F11 leaves
+  full screen.
   Under **Settings**: your newest match's sensitivity or a custom one, and the
   resolution (CS2's own by default, read from its
   settings on this computer), stretched or with black bars, smooth edges and
