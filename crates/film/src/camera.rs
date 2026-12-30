@@ -25,7 +25,7 @@ pub const CLOSEST: f32 = 8.0;
 pub const COVERED_TOP: f32 = 0.15;
 pub const COVERED_BOTTOM: f32 = 0.22;
 /// People are kept this far from the sides.
-const SIDE: f32 = 0.15;
+const SIDE: f32 = 0.08;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -812,7 +812,11 @@ struct Pair {
 /// Looks so that both are in the free part of the picture, as near as it can.
 fn pair(eye: V3, a: V3, b: V3) -> Pair {
     let body = [0.0, 0.0, -30.0];
-    let points = [add(a, [0.0, 0.0, 9.0]), add(a, body), add(b, [0.0, 0.0, 12.0]), add(b, scale(body, 1.6))].map(|p| unit(sub(p, eye)));
+    // Shoulders and heads, seen from the camera.
+    let (right, _) = across(unit(sub(a, eye)));
+    let side = |p: V3, by: f32| add(add(p, [0.0, 0.0, -14.0]), scale(right, by));
+    let top = |p: V3| add(p, [0.0, 0.0, 10.0]);
+    let points = [top(a), add(a, body), side(a, 15.0), side(a, -15.0), top(b), add(b, scale(body, 1.6)), side(b, 15.0), side(b, -15.0)].map(|p| unit(sub(p, eye)));
     let apart = dot(unit(sub(a, eye)), unit(sub(b, eye))).clamp(-1.0, 1.0).acos().to_degrees();
     let mut aim = unit(add(unit(sub(a, eye)), unit(sub(b, eye))));
     let mut fov = 60.0f32;
@@ -958,7 +962,7 @@ pub struct Checks {
     pub enemy_alone: usize,
     pub longest_hidden: usize,
     pub other_hidden: usize,
-    /// Frames on which they are outside the free part of the picture.
+    /// Frames on which their head is in sight but not in the free part of the picture.
     pub hero_outside: usize,
     pub other_outside: usize,
     pub cuts: usize,
@@ -1005,11 +1009,11 @@ pub fn check(plan: &Plan, takes: &[Take], world: &World, filmed: &Filmed) -> Che
             hidden = if sees { 0 } else { hidden + 1 };
             out.hero_hidden += usize::from(!sees);
             out.longest_hidden = out.longest_hidden.max(hidden);
-            out.hero_outside += usize::from(!inside);
+            out.hero_outside += usize::from(!inside && !waits && stage.alive[frame][usize::from(hero)]);
             if let Some(other) = shot.with.filter(|w| *w != hero).or((shot.on != hero).then_some(shot.on)) {
                 let (sees, inside) = subject(other).unwrap_or((true, true));
                 out.other_hidden += usize::from(!sees);
-                out.other_outside += usize::from(!inside);
+                out.other_outside += usize::from(sees && !inside);
             }
             for (p, pose) in stage.poses[frame].iter().enumerate() {
                 if let Some(pose) = pose.as_ref().filter(|_| stage.alive[frame][p]) {
