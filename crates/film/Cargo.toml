@@ -12,6 +12,12 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rayon = "1"
+# Only the interface: the library itself is Cisco's own build, see encode.rs.
+openh264 = { version = "0.9.10", default-features = false, features = ["libloading"] }
+ruaac = "0.2"
+bzip2 = "0.6.1"
+ureq = "3.6"
+ab_glyph = "0.2.33"
 
 [dev-dependencies]
 clap.workspace = true
