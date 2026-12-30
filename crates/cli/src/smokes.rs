@@ -256,7 +256,8 @@ fn risen() -> f64 {
 pub(crate) fn practice(feet: [f64; 3], pitch: f64, yaw: f64) -> String {
     let [x, y, z] = feet;
     let yaw = wrap(yaw);
-    format!("setpos_exact {x:.2} {y:.2} {z:.2}; setang_exact {pitch:.2} {yaw:.2} 0")
+    // Not setang_exact: that turns the body too, which leaves the player tilted.
+    format!("setpos_exact {x:.2} {y:.2} {z:.2}; setang {pitch:.2} {yaw:.2} 0")
 }
 
 /// The map's name for a place as players write it: "T Spawn" for the game's
@@ -628,6 +629,6 @@ mod tests {
 
     #[test]
     fn the_commands_put_a_player_there() {
-        assert_eq!(practice([1.0, -2.5, 3.0], -20.0, 270.0), "setpos_exact 1.00 -2.50 3.00; setang_exact -20.00 -90.00 0");
+        assert_eq!(practice([1.0, -2.5, 3.0], -20.0, 270.0), "setpos_exact 1.00 -2.50 3.00; setang -20.00 -90.00 0");
     }
 }
