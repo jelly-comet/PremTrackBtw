@@ -1,11 +1,11 @@
 //! Turns what each square of the picture sees into light.
 
-use super::bake::{BRIGHTEST, Baked};
+use super::bake::{BRIGHTEST, Baked, DARK, SUNNY};
 use super::figure::{Mesh, Paint};
-use super::palette::{Palette, Stuff};
+use super::palette::{Coat, Palette, Stuff};
 use super::texture::{CLOUDY, SPAN, Textures};
 use super::view::{PLACES, SAMPLES, SKY, TILE, Tile, View};
-use super::wide::{LANES, Mask, Wide, Wide3};
+use super::wide::{LANES, Mask, Wide, Wide3, Whole, half, whole};
 use crate::world::{V3, add, cross, dot, length, scale, sub, unit};
 
 /// Triangles from here on are people and things, not walls.
@@ -16,6 +16,8 @@ pub struct Silhouette {
     /// The middle, in the sun's directions right and up, and towards it.
     pub middle: V3,
     pub near: Vec<f32>,
+    /// The nearest in and around each block of 8 by 8 dots.
+    pub blocks: [f32; 256],
     /// Boxes around the air in their shadow.
     pub low: V3,
     pub high: V3,
@@ -34,13 +36,36 @@ impl Silhouette {
         self.near[y * Self::SIDE + x]
     }
 
+    /// The nearest to the sun in and around each block.
+    pub fn blocks(near: &[f32]) -> [f32; 256] {
+        let mut own = [f32::MIN; 256];
+        for (i, &z) in near.iter().enumerate() {
+            let b = &mut own[i / Self::SIDE / 8 * 16 + i % Self::SIDE / 8];
+            *b = b.max(z);
+        }
+        std::array::from_fn(|i| {
+            let (x, y) = (i % 16, i / 16);
+            let mut most = f32::MIN;
+            for y in y.saturating_sub(1)..(y + 2).min(16) {
+                for x in x.saturating_sub(1)..(x + 2).min(16) {
+                    most = most.max(own[y * 16 + x]);
+                }
+            }
+            most
+        })
+    }
+
     /// How much sun gets past them to a place given in the sun's directions.
     pub fn soft(&self, x: f32, y: f32, z: f32, slack: f32) -> f32 {
         let k = Self::SIDE as f32 / (2.0 * Self::HALF);
         let (px, py) = ((x - self.middle[0] + Self::HALF) * k, (y - self.middle[1] + Self::HALF) * k);
+        let block = (py.max(0.0) as usize / 8).min(15) * 16 + (px.max(0.0) as usize / 8).min(15);
+        if self.blocks[block] <= z + slack {
+            return 1.0;
+        }
         let away = (self.middle[2] - z).max(0.0);
         // Softer the farther it falls.
-        let wide = (0.7 + away * 0.016) * k;
+        let wide = ((0.7 + away * 0.016) * k).min(6.0);
         const TAPS: [[f32; 2]; 12] = [
             [0.2, 0.05], [-0.26, 0.24], [0.04, -0.45], [0.33, 0.43], [-0.6, -0.1], [0.57, -0.36],
             [-0.2, 0.71], [-0.36, -0.7], [0.78, 0.29], [-0.81, 0.38], [0.36, -0.86], [0.32, 0.93],
@@ -334,63 +359,50 @@ impl Stage<'_> {
         let (left, top) = (x.floor(), y.floor());
         let (fx, fy) = (x - left, y - top);
         let (column, row) = (left.whole(), top.whole());
-        let mut dots = [[[0.0f32; 4]; LANES]; 4];
+        let mut dots = [[[0u32; LANES]; 2]; 4];
         for i in 0..LANES {
             let c = charts[i];
             let first = (c.first + row[i] as u32 * c.wide + column[i] as u32) as usize;
             let below = first + c.wide as usize;
             let light = &self.baked.light;
-            dots[0][i] = light[first].map(f32::from);
-            dots[1][i] = light[first + 1].map(f32::from);
-            dots[2][i] = light[below].map(f32::from);
-            dots[3][i] = light[below + 1].map(f32::from);
-        }
-        let weights = [(Wide::of(1.0) - fx) * (Wide::of(1.0) - fy), fx * (Wide::of(1.0) - fy), (Wide::of(1.0) - fx) * fy, fx * fy];
-        let channel = |c: usize| {
-            let mut sum = Wide::of(0.0);
-            for k in 0..4 {
-                sum = sum + Wide::from(|i| dots[k][i][c]) * weights[k];
+            for (k, [a, b, c, d]) in [light[first], light[first + 1], light[below], light[below + 1]].into_iter().enumerate() {
+                dots[k][0][i] = u32::from(a) | u32::from(b) << 16;
+                dots[k][1][i] = u32::from(c) | u32::from(d) << 16;
             }
-            sum * (1.0 / 65535.0)
-        };
-        let unpack = |v: Wide| v * v * BRIGHTEST;
-        let baked = Wide3(unpack(channel(0)), unpack(channel(1)), unpack(channel(2)));
-        let facing = channel(3) * 2.0 - Wide::of(1.0);
+        }
+        let between = |f: &dyn Fn(&[Whole; 2]) -> Wide| f(&dots[0]).mix(f(&dots[1]), fx).mix(f(&dots[2]).mix(f(&dots[3]), fx), fy);
+        let unpack = |v: Wide| v * v * (BRIGHTEST / (65535.0 * 65535.0));
+        let baked = Wide3(unpack(between(&|d| half(&d[0], 0))), unpack(between(&|d| half(&d[0], 16))), unpack(between(&|d| half(&d[1], 0))));
+        let facing = between(&|d| half(&d[1], 18)) * (2.0 / 16383.0) - Wide::of(1.0);
+        // What the sun does at the four dots around: 1 means all in the sun.
+        let state: Whole = whole(|i| {
+            let all = [0, 1, 2, 3].map(|k| dots[k][1][i] >> 16 & 3);
+            if all[0] == all[1] && all[0] == all[2] && all[0] == all[3] { all[0] } else { 2 }
+        });
 
         // What the wall is made of here.
         let grazing = (slant.abs() / stretch).max(Wide::of(0.12));
         let size = t * view.pixel();
         let blur = size / grazing.sqrt();
-        let mut skin = [[0.0f32; 4]; LANES];
-        let mut slow = [0.0f32; LANES];
-        let (mut colour, mut worn) = ([[0.0f32; 3]; LANES], [[0.0f32; 3]; LANES]);
-        let mut ledge = [0.0f32; LANES];
-        for i in 0..LANES {
-            let c = charts[i];
-            let cloud = self.textures.at(CLOUDY, u.0[i] * (SPAN / 2400.0), v.0[i] * (SPAN / 2400.0), blur.0[i] * 0.1);
-            slow[i] = cloud[0];
-            let height = at.2.0[i] - c.foot;
-            let low = height < 38.0;
-            let coat = if low { &palette.skirting } else { &c.coat };
-            let (a, b) = if c.turned { (v.0[i], u.0[i]) } else { (u.0[i], v.0[i]) };
-            skin[i] = self.textures.at(coat.stuff as usize, a, b, blur.0[i]);
-            if coat.stuff == Stuff::Plaster {
-                // Plaster falls off low down and where the slow noise says so;
-                // the stones under it show.
-                let bare = ((cloud[1] - 0.62) * 9.0 + (60.0 - height.max(0.0)).max(0.0) * 0.012).clamp(0.0, 1.0) * skin[i][1];
-                skin[i][1] = skin[i][1] * 0.35 + bare * 0.65;
-            }
-            (colour[i], worn[i]) = (coat.colour, coat.worn);
-            // A thin ledge above the skirting, lit from above and dark below.
-            if (30.0..44.0).contains(&height) {
-                let soft = |edge: f32| ((height - edge) / blur.0[i].max(0.4) + 0.5).clamp(0.0, 1.0);
-                ledge[i] = 0.35 * (soft(36.2) - soft(38.0)) - 0.35 * (soft(34.6) - soft(36.2));
-            }
+        let far_off = Wide::of(SPAN / 2400.0);
+        let [slow, patches, _, _] = self.textures.at([CLOUDY as u32; LANES], u * far_off, v * far_off, blur * 0.1);
+        let height = at.2 - Wide::from(|i| charts[i].foot);
+        let coats: [&Coat; LANES] = std::array::from_fn(|i| if height.0[i] < 38.0 { &palette.skirting } else { &charts[i].coat });
+        let turned = Mask::from(|i| charts[i].turned);
+        let [tone, bare, lean_u, lean_v] = self.textures.at(whole(|i| coats[i].stuff as u32), turned.pick(v, u), turned.pick(u, v), blur);
+        // Plaster falls off low down and where the slow noise says so.
+        let plaster = Mask::from(|i| coats[i].stuff == Stuff::Plaster);
+        let fallen = ((patches - Wide::of(0.62)) * 9.0 + (Wide::of(60.0) - height.max(Wide::of(0.0))).max(Wide::of(0.0)) * 0.012).between(0.0, 1.0);
+        let bare = plaster.pick(bare * (Wide::of(0.30) + fallen * 0.70), bare);
+        // A thin ledge above the skirting, lit from above and dark below.
+        let mut ledge = Wide::of(0.0);
+        let near_ledge = height.over(Wide::of(30.0)) & Wide::of(44.0).over(height);
+        if near_ledge.any() {
+            let soft = |edge: f32| ((height - Wide::of(edge)) / blur.max(Wide::of(0.4)) + Wide::of(0.5)).between(0.0, 1.0);
+            ledge = near_ledge.pick((soft(36.2) - soft(38.0)) * 0.35 - (soft(34.6) - soft(36.2)) * 0.35, ledge);
         }
-        let skin = |c: usize| Wide::from(|i| skin[i][c]);
-        let (tone, bare, lean_u, lean_v) = (skin(0), skin(1), skin(2), skin(3));
-        let slow = Wide(slow);
-        let mut colour = Wide3::from(|i| colour[i]).mix(Wide3::from(|i| worn[i]), bare);
+        let (colour, worn) = (Wide3::from(|i| coats[i].colour), Wide3::from(|i| coats[i].worn));
+        let mut colour = colour.mix(worn, bare);
         colour = colour.times((Wide::of(1.0) + tone) * (Wide::of(1.0) + slow * 0.30));
 
         // The worn, bright rim where a wall ends.
@@ -405,7 +417,6 @@ impl Stage<'_> {
         // The sun.
         let sun_way = palette.sun_way;
         let (sun_u, sun_v) = (along_x.pick(Wide::of(sun_way[1]), Wide::of(sun_way[0])), along_z.pick(Wide::of(sun_way[1]), Wide::of(sun_way[2])));
-        let turned = Mask::from(|i| charts[i].turned);
         let (lean_u, lean_v) = (turned.pick(lean_v, lean_u), turned.pick(lean_u, lean_v));
         let flat = facing.max(Wide::of(0.0));
         let grain = (lean_u * sun_u + lean_v * sun_v) * 0.55;
@@ -413,8 +424,11 @@ impl Stage<'_> {
         let mut sun = [0.0f32; LANES];
         for i in 0..LANES {
             if facing.0[i] > 0.0 {
-                let from = add(at.lane(i), scale(faces[i].normal, 2.2));
-                sun[i] = self.baked.shadow.soft(from, 1.5);
+                sun[i] = match state[i] as u16 {
+                    DARK => 0.0,
+                    SUNNY => 1.0,
+                    _ => self.baked.shadow.soft(at.lane(i), faces[i].normal),
+                };
             }
         }
         let mut sun = Wide(sun) * fronting;
@@ -454,7 +468,7 @@ impl Stage<'_> {
                 open = open * (Wide::of(1.0) - (toward * (r * r) / d2).min(Wide::of(0.85)));
             }
         }
-        let relief = Wide::of(1.0) + along_z.pick(Wide::of(0.0), lean_v * 0.35) - bare * 0.12 + rim * 0.30 + Wide(ledge);
+        let relief = Wide::of(1.0) + along_z.pick(Wide::of(0.0), lean_v * 0.35) - bare * 0.12 + rim * 0.30 + ledge;
         let sky = baked.times(relief.max(Wide::of(0.0)) * open);
         let mut light = sky.add(Wide3::of(palette.sun).times(sun * std::f32::consts::FRAC_1_PI));
         for l in &desk.lamps {
@@ -503,12 +517,13 @@ impl Stage<'_> {
         let mut sky = palette.sky(way);
         let toward = dot(way, palette.sun_way);
         if way[2] > 0.015 {
+            let cloud = |x: f32, y: f32, blur: f32| self.textures.at([CLOUDY as u32; LANES], Wide::of(x), Wide::of(y), Wide::of(blur))[0].0[0];
             // Two layers of thin, drawn-out cloud.
             let k = 420.0 / (way[2] + 0.10);
             let (x, y) = (way[0] * k + self.second * 1.2, way[1] * k);
             let blur = 0.9 / (way[2] + 0.10);
-            let a = self.textures.at(CLOUDY, x * 0.42, y * 0.9, blur)[0];
-            let b = self.textures.at(CLOUDY, x * 1.3 + 90.0, y * 2.6 + 31.0, blur * 2.0)[0];
+            let a = cloud(x * 0.21, y * 0.45, blur * 0.5);
+            let b = cloud(x * 0.65 + 90.0, y * 1.3 + 31.0, blur);
             let thick = ((a + 0.35 * b + 0.02) * 4.2).clamp(0.0, 1.0);
             let thick = thick * thick * (3.0 - 2.0 * thick) * (way[2] * 7.0).min(1.0) * 0.62;
             let bright = 1.0 + 0.8 * toward.max(0.0).powi(4);
@@ -561,7 +576,7 @@ impl Stage<'_> {
         let wrapped = ((facing + 0.18) / 1.18).max(0.0);
         let mut sun = 0.0;
         if wrapped > 0.0 {
-            sun = shadow.soft(add(at, scale(normal, 2.0)), 1.5);
+            sun = shadow.soft(add(at, scale(palette.sun_way, 1.0)), palette.sun_way);
             if sun > 0.0 {
                 let place = [dot(at, shadow.right), dot(at, shadow.up), dot(at, shadow.way)];
                 for &p in &desk.shadows {
@@ -608,8 +623,8 @@ impl Stage<'_> {
         let hero = person.is_some_and(|p| p.hero);
         if hero {
             // The film's player has a bright outline of their own.
-            let line = ((edge - 0.52) / 0.36).clamp(0.0, 1.0);
-            shine = add(shine, scale(self.accent, line * line * 1.15 + 0.03));
+            let line = ((edge - 0.68) / 0.30).clamp(0.0, 1.0);
+            shine = add(shine, scale(self.accent, line * line * 0.80));
         }
         if triangle.paint == Paint::Mark {
             shine = add(shine, scale(colour, if hero { 0.9 } else { 0.30 }));

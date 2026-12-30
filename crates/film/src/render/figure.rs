@@ -549,8 +549,8 @@ pub fn build(mesh: &mut Mesh, f: &Figure, b: &Bones, owner: u32) {
         let thigh = unit(sub(b.knee[i], b.hip[i]));
         let front = sub(scale(thigh, 1.0), scale(shin, 1.0));
         let front = if length(front) > 0.15 { front } else { b.foot[i].front };
-        let pad = Frame::new(add(b.knee[i], scale(unit(front), 1.5)), scale(add(shin, thigh), -1.0), front);
-        mesh.ball(if ct { Band } else { Pouch }, &pad, 0.85, [3.3, 2.9, 3.9]);
+        let pad = Frame::new(add(b.knee[i], scale(unit(front), 2.1)), scale(add(shin, thigh), -1.0), front);
+        mesh.ball(if ct { Band } else { Pouch }, &pad, 0.85, [3.0, 2.0, 3.6]);
         mesh.piece(first, owner);
 
         let first = mesh.triangles.len();

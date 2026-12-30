@@ -10,6 +10,27 @@
 //! sun and shadows ([`shade`]), then lay smoke, fire and flashes over all
 //! ([`effects`]).
 
+/// Runs a function with the processor's wide instructions, where it has them.
+macro_rules! widely {
+    ($name:ident, $wide:ident, $body:ident, ($($arg:ident: $type:ty),*)) => {
+        #[allow(clippy::too_many_arguments)]
+        fn $name($($arg: $type),*) {
+            #[cfg(target_arch = "x86_64")]
+            if is_x86_feature_detected!("avx2") {
+                // SAFETY: the processor was just asked.
+                return unsafe { $wide($($arg),*) };
+            }
+            $body($($arg),*)
+        }
+        #[cfg(target_arch = "x86_64")]
+        #[target_feature(enable = "avx2")]
+        fn $wide($($arg: $type),*) {
+            $body($($arg),*)
+        }
+    };
+}
+use widely;
+
 mod bake;
 mod effects;
 pub mod figure;
@@ -59,11 +80,11 @@ fn paint(paint: Paint, side: Option<Side>, accent: V3) -> V3 {
     match paint {
         Paint::Skin => ink(0xd39a72),
         Paint::Shirt => two(CT[0], T[0]),
-        Paint::Trousers => two(0x3b4660, 0x6d5a40),
-        Paint::Vest => two(0x26334d, 0x4a3a2b),
-        Paint::Pouch => two(0x364766, 0x665038),
-        Paint::Boot => two(0x1d222c, 0x33271e),
-        Paint::Glove => two(0x222a38, 0x3a2c20),
+        Paint::Trousers => two(0x4a5a80, 0x7a6547),
+        Paint::Vest => two(0x2f4270, 0x54412f),
+        Paint::Pouch => two(0x42598a, 0x725a3e),
+        Paint::Boot => two(0x35415a, 0x4d3b2d),
+        Paint::Glove => two(0x2b364c, 0x443325),
         Paint::Helmet => two(0x3568b8, 0xd96a24),
         Paint::Band => two(0x1f2a40, 0x8a4a22),
         Paint::Lens => two(0x182a44, 0x202020),
@@ -73,25 +94,6 @@ fn paint(paint: Paint, side: Option<Side>, accent: V3) -> V3 {
         Paint::Mark => if side.is_some() { two(CT[1], T[1]) } else { accent },
         Paint::BombLight => ink(0xff3018),
     }
-}
-
-/// Runs a function with the processor's wide instructions, where it has them.
-macro_rules! widely {
-    ($name:ident, $wide:ident, $body:ident, ($($arg:ident: $type:ty),*)) => {
-        fn $name($($arg: $type),*) {
-            #[cfg(target_arch = "x86_64")]
-            if is_x86_feature_detected!("avx2") {
-                // SAFETY: the processor was just asked.
-                return unsafe { $wide($($arg),*) };
-            }
-            $body($($arg),*)
-        }
-        #[cfg(target_arch = "x86_64")]
-        #[target_feature(enable = "avx2")]
-        fn $wide($($arg: $type),*) {
-            $body($($arg),*)
-        }
-    };
 }
 
 /// One square: what is seen, then its light.
@@ -148,6 +150,7 @@ impl Renderer {
             self.light = Light { width, height, dots: vec![[0.0; 4]; width * height] };
         }
         let accent = ink(ACCENT);
+        let mut lap = Lap::new();
 
         // Bodies, weapons, things in the air.
         let mut mesh = std::mem::take(&mut self.mesh);
@@ -163,6 +166,7 @@ impl Renderer {
             figure::grenade(&mut mesh, t.at, scene.seconds * 11.0);
         }
         mesh.round_off();
+        lap.end("bodies");
         self.owners.clear();
         self.owners.resize(mesh.triangles.len(), u32::MAX);
         let mut boxes = vec![([f32::MAX; 3], [f32::MIN; 3]); scene.figures.len()];
@@ -175,6 +179,7 @@ impl Renderer {
         let people: Vec<Person> =
             scene.figures.par_iter().zip(&bones).enumerate().map(|(i, (f, b))| self.person(f, b, i as u32, &mesh, accent)).collect();
 
+        lap.end("people");
         let shots = self.shots(scene, &bones);
         let lamps = self.lamps(scene, &shots);
         let clouds: Vec<(V3, f32)> = scene.clouds.iter().map(|c| (add(c.at, [0.0, 0.0, 55.0]), 125.0 * c.grown * c.left.sqrt())).collect();
@@ -209,8 +214,11 @@ impl Renderer {
                 }
             },
         );
+        lap.end("squares");
         self.airy(scene, &view, &bones, &shots, &lamps, accent);
+        lap.end("airy");
         effects::finish(&self.light, &self.palette, out);
+        lap.end("finish");
         self.mesh = mesh;
     }
 
@@ -230,7 +238,7 @@ impl Renderer {
             }
         }
         // A floor of light, so that nobody disappears in a dark corner.
-        let least = scale(self.palette.indoors, 0.55);
+        let least = scale(self.palette.indoors, 0.9);
         [0, 1, 2].map(|k| [0, 1].map(|s| add(scale(sum[k][s], 1.0 / all[k][s].max(1e-6)), least)))
     }
 
@@ -275,13 +283,14 @@ impl Renderer {
         let end = add(middle, away);
         // Closeness darkens the ground: feet, hips and belly.
         let sole = |i: usize| add(b.ankle[i], add(scale(b.foot[i].up, -1.5), scale(b.foot[i].front, 1.5)));
-        let balls = [(sole(0), 4.4), (sole(1), 4.4), (b.hips.at, 8.5), (b.chest.at, 8.0)];
+        let balls = [(sole(0), 5.4), (sole(1), 5.4), (b.hips.at, 8.5), (b.chest.at, 8.0)];
         Person {
             around: self.around(add(b.chest.at, [0.0, 0.0, 2.0])),
             hero: f.hero && f.fallen.is_none(),
             balls,
             silhouette: Silhouette {
                 middle: place,
+                blocks: Silhouette::blocks(&near),
                 near,
                 low: [0, 1, 2].map(|i| middle[i].min(end[i]) - r),
                 high: [0, 1, 2].map(|i| middle[i].max(end[i]) + r),
@@ -316,7 +325,7 @@ impl Renderer {
         for (from, _, t) in shots {
             let k = (-t.age * 45.0).exp();
             if k > 0.05 {
-                lamps.push(Lamp { at: *from, colour: scale([5.0, 2.9, 1.1], k * 1.6), reach: 210.0 });
+                lamps.push(Lamp { at: *from, colour: scale([3.4, 2.1, 1.0], k), reach: 170.0 });
             }
         }
         for f in &scene.fires {
@@ -424,8 +433,8 @@ impl Renderer {
             let flash = (-t.age * 40.0).exp();
             if flash > 0.04 {
                 let ahead = i.map_or(way, |i| bones[i].gun.front);
-                effects::glow(light, view, add(*from, scale(ahead, 4.0)), 17.0, scale([4.2, 2.3, 0.8], flash), 5);
-                effects::glow(light, view, add(*from, scale(ahead, 2.0)), 6.5, scale([9.0, 7.0, 4.0], flash), 2);
+                effects::glow(light, view, add(*from, scale(ahead, 4.0)), 13.0, scale([2.6, 1.4, 0.5], flash), 5);
+                effects::glow(light, view, add(*from, scale(ahead, 2.0)), 4.5, scale([7.0, 5.0, 2.6], flash), 2);
                 effects::streak(light, view, *from, add(*from, scale(ahead, 19.0)), 2.3, [scale([8.0, 5.0, 2.0], flash), [0.0; 3]]);
                 for s in [-1.0, 1.0] {
                     let side = i.map_or([0.0; 3], |i| scale(bones[i].gun.right, s));
@@ -453,6 +462,20 @@ impl Renderer {
                 None => effects::glow(light, view, add(b.at, [2.0, 3.0, 4.6]), 22.0, scale([2.4, 0.10, 0.05], b.light), 4),
                 Some(age) => effects::glow(light, view, add(b.at, [0.0, 0.0, 140.0]), 900.0, scale([9.0, 4.4, 1.5], (-age * 2.6).exp()), 3),
             }
+        }
+    }
+}
+
+/// Tells how long each step takes, when `LOOK_TIMES` is set.
+struct Lap(Option<std::time::Instant>);
+impl Lap {
+    fn new() -> Lap {
+        Lap(std::env::var_os("LOOK_TIMES").map(|_| std::time::Instant::now()))
+    }
+    fn end(&mut self, step: &str) {
+        if let Some(start) = &mut self.0 {
+            eprint!("{step} {:.1} ms  ", start.elapsed().as_secs_f32() * 1000.0);
+            *start = std::time::Instant::now();
         }
     }
 }

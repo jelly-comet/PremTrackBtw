@@ -612,3 +612,87 @@ impl Track {
         foot
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use cs2_analysis::replay::{Player, Replay, Timers};
+
+    use super::*;
+    use crate::take::Instant;
+
+    /// One player who runs along x for two seconds, stands for one, and looks
+    /// ahead all the time.
+    fn run() -> Take {
+        let replay = Replay {
+            map: "de_test".into(),
+            tickrate: 64.0,
+            round: 1,
+            live_tick: 0,
+            timers: Timers::default(),
+            first_tick: 0,
+            last_tick: 192,
+            end_tick: 192,
+            winner: None,
+            players: vec![Player { steamid: 1, name: "a".into(), side: Side::Ct }],
+            frames: vec![],
+            shots: vec![],
+            kills: vec![],
+            grenades: vec![],
+            smokes: vec![],
+            fires: vec![],
+            bomb: vec![],
+        };
+        let instants = (0..192)
+            .map(|tick| {
+                let x = tick.min(128) as f32 * 250.0 / 64.0;
+                Instant { tick, poses: vec![Pose { at: [x, 0.0, 0.0], on_ground: true, health: 100, ..Pose::default() }] }
+            })
+            .collect();
+        Take { replay, instants, places: vec![], hits: vec![], blinded: vec![] }
+    }
+
+    fn at(tick: f64) -> Figure {
+        let take = run();
+        Stage::new(&take).moment(&take, tick, 0, 0.0).figures[0].clone()
+    }
+
+    #[test]
+    fn a_foot_on_the_ground_stays_where_it_is() {
+        let mut planted = 0;
+        for i in 40..220 {
+            let (a, b) = (at(f64::from(i) * 0.5), at(f64::from(i) * 0.5 + 0.5));
+            for (a, b) in a.feet.iter().zip(&b.feet) {
+                if a.at[2] == 0.0 && b.at[2] == 0.0 {
+                    planted += 1;
+                    assert!(length(sub(a.at, b.at)) < 0.01, "{a:?} {b:?}");
+                }
+            }
+        }
+        assert!(planted > 80, "{planted}");
+    }
+
+    #[test]
+    fn someone_standing_has_their_place_between_the_feet() {
+        let f = at(185.0);
+        let middle = scale(add(f.feet[0].at, f.feet[1].at), 0.5);
+        assert!(length(sub(middle, f.at)) < 0.01, "{:?} {:?}", f.feet, f.at);
+        assert_eq!(f.at, [500.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn someone_running_has_their_place_between_the_feet_on_average() {
+        let ticks: Vec<f64> = (0..400).map(|i| 30.0 + f64::from(i) * 0.2).collect();
+        let off: f32 = ticks.iter().map(|&t| at(t)).map(|f| (f.feet[0].at[0] + f.feet[1].at[0]) / 2.0 - f.at[0]).sum::<f32>() / 400.0;
+        assert!(off.abs() < 1.0, "{off}");
+    }
+
+    #[test]
+    fn weapons_are_told_apart() {
+        for (name, hold) in [
+            ("AK-47", Hold::Wooden), ("m4a1_silencer", Hold::Rifle), ("AWP", Hold::Sniper), ("weapon_usp_silencer", Hold::Pistol),
+            ("Smoke Grenade", Hold::Grenade), ("C4 Explosive", Hold::Bomb), ("MP9", Hold::Smg), ("knife_t", Hold::Knife), ("Flashbang", Hold::Grenade),
+        ] {
+            assert_eq!(Hold::of(Some(name)), hold, "{name}");
+        }
+    }
+}

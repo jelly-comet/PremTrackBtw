@@ -12,7 +12,7 @@ use crate::world::{V3, World, add, cross, dot, length, scale, sub, unit};
 
 /// Grow this when the light would come out differently, so that kept files
 /// are made anew.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 /// The size of a dot of baked light, in game units.
 const DOT: f32 = 8.0;
 /// The sun's shadow picture is this many dots wide and high.
@@ -52,9 +52,13 @@ pub struct Face {
     pub rims: [[f32; 3]; 3],
 }
 
-/// The sky's and the walls' light on a spot, and how much the surface faces
-/// the sun, each from 0 to 65535 after a square root.
+/// The sky's and the walls' light on a spot, each from 0 to 65535 after a
+/// square root; and how much the surface faces the sun, from 0 to 16383,
+/// times 4, plus what the sun does there: [`DARK`], [`SUNNY`] or [`MIXED`].
 pub type Dot = [u16; 4];
+pub const DARK: u16 = 0;
+pub const SUNNY: u16 = 1;
+pub const MIXED: u16 = 2;
 
 /// Light brighter than this is cut.
 pub const BRIGHTEST: f32 = 4.0;
@@ -81,7 +85,8 @@ impl Baked {
         let facing = dot(face.normal, self.shadow.way);
         let sun = if facing > 0.0 && self.shadow.lit(add(at, face.normal)) { facing / std::f32::consts::PI } else { 0.0 };
         let sky = [r, g, b].map(|v| (f32::from(v) / 65535.0).powi(2) * BRIGHTEST);
-        [0, 1, 2].map(|i| chart.coat.colour[i] * (sky[i] + palette.sun[i] * sun))
+        let colour = paler(chart.coat.colour);
+        [0, 1, 2].map(|i| colour[i] * (sky[i] + palette.sun[i] * sun))
     }
 }
 
@@ -178,12 +183,15 @@ impl Shadow {
         x >= SHADOW || y >= SHADOW || self.near[y * SHADOW + x] <= z + 4.0
     }
 
-    /// How much of the sun reaches a spot, from 0 to 1: sharp where the wall
-    /// that casts the shadow is near, soft where it is far.
+    /// How much of the sun reaches a spot on a wall that faces `normal`, from
+    /// 0 to 1: sharp where the wall that casts the shadow is near, soft where
+    /// it is far.
     #[inline(always)]
-    pub fn soft(&self, p: V3, slack: f32) -> f32 {
-        let [x, y, z] = self.place(p);
-        let z = z + slack;
+    pub fn soft(&self, p: V3, normal: V3) -> f32 {
+        let toward = dot(normal, self.way);
+        let normal = if toward < 0.0 { scale(normal, -1.0) } else { normal };
+        let [x, y, z] = self.place(add(p, scale(normal, 1.0)));
+        let z = z + 1.0;
         if !(x >= 0.0 && y >= 0.0 && x < SHADOW as f32 && y < SHADOW as f32) {
             return 1.0;
         }
@@ -191,15 +199,18 @@ impl Shadow {
         if high <= z {
             return 1.0;
         }
-        if low > z + 60.0 {
+        if low > z + 90.0 {
             return 0.0;
         }
-        self.edge(x, y, z)
+        self.edge(x, y, z, normal)
     }
 
     #[inline(never)]
-    fn edge(&self, x: f32, y: f32, z: f32) -> f32 {
-        const TAPS: usize = 20;
+    fn edge(&self, x: f32, y: f32, z: f32, normal: V3) -> f32 {
+        // The wall itself comes nearer to the sun on one side of the spot.
+        let lean = 1.0 / (dot(normal, self.way).abs().max(0.12) * self.dots);
+        let (lx, ly) = (-dot(normal, self.right) * lean, -dot(normal, self.up) * lean);
+        let slack = 0.35 * (lx.abs() + ly.abs());
         // How far away the walls in the way are.
         let (mut sum, mut count) = (0.0, 0.0);
         let at = |x: f32, y: f32| {
@@ -207,27 +218,30 @@ impl Shadow {
             y * SHADOW + x
         };
         for [dx, dy] in DISC.iter().step_by(2) {
-            let near = self.near[at(x + dx * 5.0, y + dy * 5.0)];
-            if near > z {
-                sum += near - z;
+            let (dx, dy) = (dx * 5.0, dy * 5.0);
+            let far = self.near[at(x + dx, y + dy)] - (z + dx * lx + dy * ly + 2.0 * slack);
+            if far > 0.0 {
+                sum += far;
                 count += 1.0;
             }
         }
         if count == 0.0 {
             return 1.0;
         }
-        let wide = (sum / count * 0.022 * self.dots).clamp(0.9, 7.0);
+        let wide = (sum / count * 0.020 * self.dots).clamp(0.9, 7.0);
         let mut lit = 0.0;
         for [dx, dy] in DISC {
-            let (px, py) = (x + dx * wide - 0.5, y + dy * wide - 0.5);
+            let (dx, dy) = (dx * wide, dy * wide);
+            let (px, py) = (x + dx - 0.5, y + dy - 0.5);
             let n = at(px, py);
             let (u, v) = (px - px.floor(), py - py.floor());
+            let z = z + dx * lx + dy * ly + slack;
             let is = |n: usize| if self.near[n] <= z { 1.0 } else { 0.0 };
             let top = is(n) * (1.0 - u) + is(n + 1) * u;
             let bottom = is(n + SHADOW) * (1.0 - u) + is(n + SHADOW + 1) * u;
             lit += top * (1.0 - v) + bottom * v;
         }
-        lit / TAPS as f32
+        lit / DISC.len() as f32
     }
 }
 
@@ -312,13 +326,20 @@ pub fn bake(world: &World, palette: &Palette, map: &str, kept: &Path) -> Baked {
     Baked { charts: plan.charts, faces, places, light, shadow }
 }
 
+/// A wall's colour as it shows on other walls: a street of one colour would
+/// otherwise glow in it.
+fn paler(c: V3) -> V3 {
+    let grey = dot(c, [0.3, 0.55, 0.15]);
+    c.map(|v| v * 0.55 + grey * 0.45)
+}
+
 /// A number that changes when the map or its look does.
 fn mark(world: &World, palette: &Palette) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64 ^ u64::from(VERSION);
     let mut eat = |v: u32| h = (h ^ u64::from(v)).wrapping_mul(0x0100_0000_01b3);
     world.points.iter().flatten().for_each(|v| eat(v.to_bits()));
     let coats = palette.walls.iter().chain(&palette.props).chain([
-        &palette.skirting, &palette.floor, &palette.wild, &palette.flat_roof, &palette.roof, &palette.ceiling,
+        &palette.thin, &palette.skirting, &palette.floor, &palette.wild, &palette.flat_roof, &palette.roof, &palette.ceiling,
     ]);
     let colours = coats.map(|c| c.colour).chain([palette.sun_way, palette.sun, palette.zenith, palette.horizon, palette.glow, palette.indoors]);
     colours.flatten().for_each(|v| eat(v.to_bits()));
@@ -343,7 +364,7 @@ fn write(file: &Path, mark: u64, light: &[Dot], flips: &[bool]) -> std::io::Resu
 fn read(file: &Path, mark: u64, dots: usize) -> Option<(Vec<Dot>, Vec<bool>)> {
     let data = std::fs::read(file).ok()?;
     let word = |i: usize| Some(u64::from_le_bytes(data.get(i..i + 8)?.try_into().ok()?));
-    if word(0)? != mark || word(8)? != dots as u64 {
+    if (word(0)? != mark && std::env::var_os("LOOK_STALE").is_none()) || word(8)? != dots as u64 {
         return None;
     }
     let (light, flips) = data[16..].split_at_checked(dots * 8)?;
@@ -464,7 +485,9 @@ impl Layout {
             let middle = scale(middle, 1.0 / area.max(1e-6));
             let (u, v) = (across(low, axis_), across(high, axis_));
             let size = (v[0] - u[0]).max(v[1] - u[1]);
-            let dot_size = if size > 3200.0 { DOT * 2.0 } else { DOT };
+            // Roofs and the plains around a map are seen from afar, and tiny
+            // things need no more than their four corners.
+            let dot_size = if !(14.0..3200.0).contains(&size) || (size > 200.0 && ground.above(middle) > 300.0) { DOT * 2.0 } else { DOT };
             // Dots lie on the same grid all over the map, so light goes on
             // over the seam between two charts of one wall.
             let from = u.map(|v| (v / dot_size - 0.5).floor() * dot_size + 0.5 * dot_size);
@@ -573,12 +596,12 @@ impl Layout {
     fn light(&self, world: &World, palette: &Palette, shadow: &Shadow) -> Vec<Dot> {
         let spots: Vec<Vec<Spot>> = (0..self.charts.len()).into_par_iter().map(|c| self.spots(world, c)).collect();
         let used: usize = spots.iter().map(Vec::len).sum();
-        let rays = (60_000_000 / used.max(1)).clamp(16, 48);
+        let rays = (56_000_000 / used.max(1)).clamp(10, 32);
         if std::env::var_os("LOOK_TIMES").is_some() { eprintln!("{} charts, {} dots, {} spots, {} rays", self.charts.len(), self.dots, used, rays); }
-        let first = self.gather(world, palette, shadow, &spots, 8, None);
+        let first = self.gather(world, palette, shadow, &spots, rays.min(16) / 2, None);
         self.gather(world, palette, shadow, &spots, rays, Some(&first))
             .into_iter()
-            .zip(self.facing(&spots, palette.sun_way))
+            .zip(self.facing(&spots, shadow))
             .map(|(l, sun)| {
                 let pack = |v: f32| ((v / BRIGHTEST).clamp(0.0, 1.0).sqrt() * 65535.0) as u16;
                 [pack(l[0]), pack(l[1]), pack(l[2]), sun]
@@ -586,15 +609,55 @@ impl Layout {
             .collect()
     }
 
-    /// How much each spot faces the sun.
-    fn facing(&self, spots: &[Vec<Spot>], way: V3) -> Vec<u16> {
-        let mut out = vec![0; self.dots];
-        for s in spots.iter().flatten() {
-            out[s.dot as usize] = ((dot(s.normal, way) * 0.5 + 0.5).clamp(0.0, 1.0) * 65535.0) as u16;
-        }
-        for (chart, spots) in self.charts.iter().zip(spots) {
-            let known: Vec<bool> = self.known(chart, spots);
-            spread(chart, &known, &mut out);
+    /// How much each spot faces the sun, and whether all of its surroundings
+    /// are in the sun or in the shade, as the last part of a [`Dot`].
+    fn facing(&self, spots: &[Vec<Spot>], shadow: &Shadow) -> Vec<u16> {
+        let mut out = vec![1 << 15 | MIXED; self.dots];
+        let each: Vec<Vec<u16>> = self
+            .charts
+            .par_iter()
+            .zip(spots)
+            .map(|(chart, spots)| {
+                let half = 0.5 / chart.dots;
+                spots
+                    .iter()
+                    .map(|s| {
+                        let facing = dot(s.normal, shadow.way);
+                        let n = s.normal;
+                        let k = chart.axis as usize;
+                        let mut lit = 0;
+                        for i in 0..9 {
+                            // A step along the wall, by its two coordinates.
+                            let step = [(i % 3 - 1) as f32 * half, (i / 3 - 1) as f32 * half];
+                            let mut p = match k {
+                                0 => [0.0, step[0], step[1]],
+                                1 => [step[0], 0.0, step[1]],
+                                _ => [step[0], step[1], 0.0],
+                            };
+                            p[k] = -dot(p, n) / if n[k].abs() < 0.2 { 0.2f32.copysign(n[k]) } else { n[k] };
+                            let sun = if facing > -0.05 { shadow.soft(add(s.at, p), n) } else { 0.0 };
+                            lit += if sun >= 0.999 { 1 } else if sun <= 0.001 { 0 } else { 100 };
+                        }
+                        let state = match lit {
+                            0 => DARK,
+                            9 => SUNNY,
+                            _ => MIXED,
+                        };
+                        ((facing * 0.5 + 0.5).clamp(0.0, 1.0) * 16383.0) as u16 * 4 + state
+                    })
+                    .collect()
+            })
+            .collect();
+        for ((chart, spots), each) in self.charts.iter().zip(spots).zip(each) {
+            spots.iter().zip(each).for_each(|(s, v)| out[s.dot as usize] = v);
+            let known = self.known(chart, spots);
+            // Beside the wall: as much facing as the nearest dots, sun unknown.
+            let mut only: Vec<u16> = out[chart.first as usize..][..known.len()].iter().map(|v| v & !3).collect();
+            spread(&Chart { first: 0, ..chart.clone() }, &known, &mut only);
+            for (i, known) in known.iter().enumerate().filter(|k| !k.1) {
+                let _ = known;
+                out[chart.first as usize + i] = only[i] & !3 | MIXED;
+            }
         }
         out
     }
@@ -626,7 +689,8 @@ impl Layout {
                 }
                 None => scale(palette.zenith, 0.25),
             };
-            let shine = [0, 1, 2].map(|i| chart.coat.colour[i] * (palette.sun[i] * sun / std::f32::consts::PI + other[i]));
+            let colour = paler(chart.coat.colour);
+            let shine = [0, 1, 2].map(|i| colour[i] * (palette.sun[i] * sun / std::f32::consts::PI + other[i]));
             (shine, (stop.distance / 220.0).min(1.0), false)
         };
         let mut out = vec![[0.0f32; 3]; self.dots];
@@ -641,21 +705,24 @@ impl Layout {
                     let i = (spot.dot - chart.first) as usize;
                     let (x, y) = (i as u32 % chart.wide, i as u32 / chart.wide);
                     let turn = TURNS[(y % 4 * 4 + x % 4) as usize];
-                    let from = add(spot.at, scale(spot.normal, 0.8));
-                    let (mut sum, mut open, mut backs, mut r_stopped) = ([0.0; 3], 0.0, 0, false);
-                    for r in 0..rays {
-                        let (l, o, back) = seen(over_dome(spot.normal, r, rays, turn), from);
-                        sum = add(sum, l);
-                        open += o;
-                        backs += usize::from(back);
-                        if r == 7 && backs > 6 {
-                            r_stopped = true;
-                            break;
+                    // Seen from the other side when the front is inside a wall.
+                    let sides = [spot.normal, scale(spot.normal, -1.0)];
+                    let Some((sum, open, backs)) = sides.into_iter().find_map(|normal| {
+                        let from = add(spot.at, scale(normal, 0.8));
+                        let (mut sum, mut open, mut backs) = ([0.0; 3], 0.0, 0);
+                        for r in 0..rays {
+                            let (l, o, back) = seen(over_dome(normal, r, rays, turn), from);
+                            sum = add(sum, l);
+                            open += o;
+                            backs += usize::from(back);
+                            if r == 4 && backs > 4 {
+                                return None;
+                            }
                         }
-                    }
-                    if backs * 2 > rays || backs > 6 && r_stopped {
+                        (backs * 2 <= rays).then_some((sum, open, backs))
+                    }) else {
                         continue;
-                    }
+                    };
                     let good = 1.0 / (rays - backs) as f32;
                     light[i] = [0, 1, 2].map(|k| sum[k] * good + palette.indoors[k] * (open * good).powf(1.3));
                     known[i] = true;
@@ -798,7 +865,7 @@ fn dress(palette: &Palette, ground: &Ground, face: V3, middle: V3, (low, high): 
         let n = pick(body.0[0], body.0[1], body.0[2], 1);
         // Thin things are pipes, rails and lamps: metal.
         let thin = { let mut s = size; s.sort_by(f32::total_cmp); s[1] < 14.0 };
-        let coat = if thin { palette.props[2] } else { palette.props[(n % 7).min(3) as usize] };
+        let coat = if thin { palette.thin } else { palette.props[(n % 7).min(3) as usize] };
         return (tone(coat, n / 7), NO_FOOT);
     }
     let above = ground.above(middle);
@@ -814,6 +881,10 @@ fn dress(palette: &Palette, ground: &Ground, face: V3, middle: V3, (low, high): 
     }
     if face[2] < -0.6 {
         return (palette.ceiling, NO_FOOT);
+    }
+    // Kerbs and steps are part of the ground.
+    if high[2] - low[2] < 22.0 && above < 90.0 {
+        return (Coat { colour: scale(palette.floor.colour, 0.92), ..palette.flat_roof }, NO_FOOT);
     }
     // Houses: walls near each other share a colour, up to a point where
     // the next one starts.
