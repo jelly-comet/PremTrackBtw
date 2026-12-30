@@ -35,12 +35,21 @@ pub struct Puff {
     pub seed: f32,
 }
 
-/// Noise in space that repeats every `CELLS` cells.
-pub struct Haze {
-    dots: Vec<f32>,
+/// Something thin that shines.
+#[derive(Debug, Clone, Copy)]
+pub enum Spark {
+    /// A round glow, `size` units across its half, tighter with `sharp`.
+    Glow { at: V3, size: f32, colour: V3, sharp: i32 },
+    /// A line, `size` units thick, from one colour to the other.
+    Streak { from: V3, to: V3, size: f32, colours: [V3; 2] },
 }
 
-const CELLS: usize = 32;
+/// Noise in space that repeats every `CELLS` cells.
+pub struct Haze {
+    pub dots: Vec<f32>,
+}
+
+pub const CELLS: usize = 32;
 /// Smoke is worked out for every fourth pixel each way.
 const COARSE: usize = 4;
 
@@ -382,7 +391,7 @@ fn mean(out: &mut [V3], count: usize, reach: usize, get: impl Fn(usize) -> V3) {
 
 /// From light to a picture: spill, exposure, a film's soft shoulder, the
 /// map's grade and a darker rim.
-pub fn finish(light: &Light, palette: &Palette, out: &mut Picture) {
+pub fn finish(light: &Light, palette: &Palette, exposure: f32, out: &mut Picture) {
     let (wide, high, small) = spill(light);
     let width = light.width;
     out.pixels.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
@@ -390,13 +399,13 @@ pub fn finish(light: &Light, palette: &Palette, out: &mut Picture) {
         let fy = ((y as f32 + 0.5) / 4.0 - 0.5).clamp(0.0, high as f32 - 1.001);
         let (sy, ty) = (fy as usize, fy.fract());
         let (above, below) = (&small[sy * wide..][..wide], &small[(sy + 1) * wide..][..wide]);
-        develop(light_row, above, below, ty, palette, y, light.height, row);
+        develop(light_row, above, below, ty, palette, exposure, y, light.height, row);
     });
 }
 
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn develop_body(light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette: &Palette, y: usize, height: usize, out: &mut [[u8; 4]]) {
+fn develop_body(light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette: &Palette, exposure: f32, y: usize, height: usize, out: &mut [[u8; 4]]) {
     let width = out.len();
     let dy = (y as f32 + 0.5) / height as f32 - 0.5;
     for x0 in (0..width).step_by(LANES) {
@@ -413,7 +422,7 @@ fn develop_body(light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette
         let bright = get(above, 0).mix(get(above, 1), tx).mix(get(below, 0).mix(get(below, 1), tx), Wide::of(ty));
         let dx = Wide::from(|i| (n(i) as f32 + 0.5) / width as f32 - 0.5);
         let rim = Wide::of(1.0) - (dx * dx * 0.9 + Wide::of(dy * dy * 0.75)).min(Wide::of(0.5));
-        c = c.add(bright.times(Wide::of(0.55))).times(rim * (palette.exposure * 0.62));
+        c = c.add(bright.times(Wide::of(0.55))).times(rim * (palette.exposure * exposure * 0.62));
         let grade = |v: Wide, i: usize| {
             let v = v.max(Wide::of(0.0));
             let film = (v * (v * 2.51 + Wide::of(0.03))) / (v * (v * 2.43 + Wide::of(0.59)) + Wide::of(0.14));
@@ -440,7 +449,7 @@ fn develop_body(light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette
     }
 }
 
-super::widely!(develop, develop_wide, develop_body, (light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette: &Palette, y: usize, height: usize, out: &mut [[u8; 4]]));
+super::widely!(develop, develop_wide, develop_body, (light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette: &Palette, exposure: f32, y: usize, height: usize, out: &mut [[u8; 4]]));
 
 /// Which way a direction points on average with some spread; for rays in
 /// all directions.

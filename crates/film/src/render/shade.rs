@@ -1,6 +1,6 @@
 //! Turns what each square of the picture sees into light.
 
-use super::bake::{BRIGHTEST, Baked, DARK, SUNNY};
+use super::bake::{BRIGHTEST, Baked, DARK, SUNNY, Shadow};
 use super::figure::{Mesh, Paint};
 use super::palette::{Coat, Palette, Stuff};
 use super::texture::{CLOUDY, SPAN, Textures};
@@ -34,6 +34,32 @@ impl Silhouette {
     fn at(&self, x: f32, y: f32) -> f32 {
         let (x, y) = ((x.max(0.0) as usize).min(Self::SIDE - 1), (y.max(0.0) as usize).min(Self::SIDE - 1));
         self.near[y * Self::SIDE + x]
+    }
+
+    /// Someone's shadow picture, around `middle`.
+    pub fn new(middle: V3, owner: u32, mesh: &Mesh, shadow: &Shadow) -> Silhouette {
+        let place = [dot(middle, shadow.right), dot(middle, shadow.up), dot(middle, shadow.way)];
+        let mut near = vec![f32::MIN; Self::SIDE * Self::SIDE];
+        let k = Self::SIDE as f32 / (2.0 * Self::HALF);
+        for piece in mesh.pieces.iter().filter(|p| p.owner == owner) {
+            for t in &mesh.triangles[piece.first as usize..(piece.first + piece.count) as usize] {
+                let corners = t.corners.map(|c| {
+                    let p = mesh.points[c as usize];
+                    [(dot(p, shadow.right) - place[0] + Self::HALF) * k, (dot(p, shadow.up) - place[1] + Self::HALF) * k, dot(p, shadow.way)]
+                });
+                super::bake::cast(&mut near, Self::SIDE, Self::SIDE, 0.0, corners);
+            }
+        }
+        // The air their shadow falls through.
+        let end = add(middle, scale(shadow.way, -Self::REACH));
+        let r = 42.0;
+        Silhouette {
+            middle: place,
+            blocks: Self::blocks(&near),
+            near,
+            low: [0, 1, 2].map(|i| middle[i].min(end[i]) - r),
+            high: [0, 1, 2].map(|i| middle[i].max(end[i]) + r),
+        }
     }
 
     /// The nearest to the sun in and around each block.
@@ -90,7 +116,8 @@ pub struct Person {
     pub hero: bool,
     /// Round shapes that keep the sky from the ground near them: middle and size.
     pub balls: [(V3, f32); 4],
-    pub silhouette: Silhouette,
+    /// Between hips and chest.
+    pub middle: V3,
     /// The colours of [`Paint`], in its order.
     pub paints: [V3; 15],
     pub hurt: f32,
@@ -115,6 +142,7 @@ pub struct Stage<'a> {
     /// Which piece each moving triangle belongs to is found by its owner.
     pub owners: &'a [u32],
     pub people: &'a [Person],
+    pub silhouettes: &'a [Silhouette],
     pub lamps: &'a [Lamp],
     /// Smoke clouds, which throw a shadow: middle and half their size.
     pub clouds: &'a [(V3, f32)],
@@ -301,8 +329,8 @@ impl Stage<'_> {
         if desk.walls.count == 0 && desk.moving.count == 0 {
             return;
         }
-        for (i, p) in self.people.iter().enumerate() {
-            if tile.sees(self.view, p.silhouette.low, p.silhouette.high) {
+        for (i, (p, s)) in self.people.iter().zip(self.silhouettes).enumerate() {
+            if tile.sees(self.view, s.low, s.high) {
                 desk.shadows.push(i);
             }
             let around = |k: f32| p.balls.iter().fold(if k < 0.0 { [f32::MAX; 3] } else { [f32::MIN; 3] }, |a, b| {
@@ -445,7 +473,7 @@ impl Stage<'_> {
         let mut sun = Wide(sun) * fronting;
         let shadow = &self.baked.shadow;
         for &p in &desk.shadows {
-            let s = &self.people[p].silhouette;
+            let s = &self.silhouettes[p];
             let x = at.dot(Wide3::of(shadow.right)) - s.middle[0];
             let y = at.dot(Wide3::of(shadow.up)) - s.middle[1];
             let z = at.dot(Wide3::of(shadow.way));
@@ -594,9 +622,9 @@ impl Stage<'_> {
             if sun > 0.0 {
                 let place = [dot(at, shadow.right), dot(at, shadow.up), dot(at, shadow.way)];
                 for &p in &desk.shadows {
-                    let s = &self.people[p].silhouette;
+                    let s = &self.silhouettes[p];
                     if (place[0] - s.middle[0]).abs() < Silhouette::HALF && (place[1] - s.middle[1]).abs() < Silhouette::HALF && place[2] < s.middle[2] + 40.0 {
-                        let own = std::ptr::eq(s, person.map_or(std::ptr::null(), |p| &p.silhouette));
+                        let own = self.owners[index] as usize == p;
                         sun *= s.soft(place[0], place[1], place[2], if own { 2.2 } else { 1.0 });
                     }
                 }
@@ -647,7 +675,7 @@ impl Stage<'_> {
             shine = add(shine, scale([3.0, 0.12, 0.05], self.bomb_light));
         }
         if let Some(p) = person.filter(|p| p.hurt > 0.02) {
-            shine = add(shine, scale([1.0, 0.12, 0.06], p.hurt * (0.25 + edge2)));
+            shine = add(shine, scale([1.0, 0.12, 0.06], p.hurt * (0.07 + 0.5 * edge2)));
         }
         let gone = 1.0 - (-(distance - 250.0).max(0.0) / palette.sight).exp();
         let shine = add(scale(shine, 1.0 - gone * 0.8), scale(palette.haze, gone * 0.8));

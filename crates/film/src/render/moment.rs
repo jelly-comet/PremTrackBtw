@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use cs2_analysis::replay::{BombAction, GrenadeKind, Side};
 
 use crate::take::{Pose, Take};
-use crate::world::{V3, add, length, scale, sub};
+use crate::world::{V3, add, dot, length, scale, sub};
 
 /// What is held, as far as it shows from outside.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -602,9 +602,13 @@ impl Track {
         let mut settled = mix3(foot.at, still.at, rest);
         settled[2] += 10.0 * rest * (1.0 - rest) * (length(sub(foot.at, still.at)) / 12.0).min(1.0);
         foot = Foot { at: settled, yaw: foot.yaw + turn(foot.yaw, still.yaw) * rest, heel: mix(foot.heel, still.heel, rest) };
+        // Someone who turns on the spot or changes sides steps after it: no
+        // leg reaches farther to the side, or across the other, than legs do.
+        let hips = self.beats[n].hips;
+        let aside = dot(sub(foot.at, at), left_of(hips)) * sign;
+        foot.at = add(foot.at, scale(left_of(hips), sign * (aside.clamp(-4.0, 13.0) - aside)));
         if air > 0.0 {
             // In the air the legs hang from the body, one ahead of the other.
-            let hips = self.beats[n].hips;
             let mut hang = add(at, add(scale(left_of(hips), sign * 4.6), scale(ahead(hips), if side == 0 { 7.0 } else { -8.0 } * fast.max(0.35))));
             hang[2] += if side == 0 { 7.0 } else { 3.0 };
             foot = Foot { at: mix3(foot.at, hang, air), yaw: foot.yaw + turn(foot.yaw, hips) * air, heel: mix(foot.heel, if side == 0 { 12.0 } else { 40.0 }, air) };

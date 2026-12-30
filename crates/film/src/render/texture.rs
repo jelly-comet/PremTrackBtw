@@ -7,8 +7,8 @@ use super::wide::{Whole, Wide, byte, whole};
 /// A picture that repeats: `SIDE` dots cover [`SPAN`] game units.
 pub const SIDE: usize = 512;
 pub const SPAN: f32 = 128.0;
-const LEVELS: usize = 9;
-const KINDS: usize = 9;
+pub const LEVELS: usize = 9;
+pub const KINDS: usize = 9;
 /// The slow noise that keeps large areas from looking the same everywhere.
 pub const CLOUDY: usize = 8;
 
@@ -165,6 +165,13 @@ impl Textures {
             }
         });
         Textures { dots: dots.into_iter().map(u32::from_le_bytes).collect(), kind }
+    }
+
+    /// One kind's picture at a size: `SIDE` dots wide at level 0, half as many
+    /// at each next one.
+    pub fn level(&self, kind: usize, level: usize) -> &[u32] {
+        let side = SIDE >> level;
+        &self.dots[kind * self.kind + (SIDE * SIDE - side * side) / 3 * 4..][..side * side]
     }
 
     /// The surface at eight places in game units, smoothed over `blur` units:

@@ -32,6 +32,12 @@ pub enum Paint {
     BombLight,
 }
 
+/// Every [`Paint`], in its order.
+pub const PAINTS: [Paint; 15] = {
+    use Paint::*;
+    [Skin, Shirt, Trousers, Vest, Pouch, Boot, Glove, Helmet, Band, Lens, Gun, GunLight, Wood, Mark, BombLight]
+};
+
 pub struct Triangle {
     pub corners: [u32; 3],
     pub paint: Paint,
@@ -120,14 +126,6 @@ struct Ring {
 }
 
 impl Mesh {
-    pub fn clear(&mut self) {
-        self.points.clear();
-        self.normals.clear();
-        self.open.clear();
-        self.triangles.clear();
-        self.pieces.clear();
-    }
-
     /// A closed shape through rings.
     fn loft(&mut self, shape: Cut, paint: Paint, rings: &[Ring]) {
         let around = cut(shape);
