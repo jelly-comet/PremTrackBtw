@@ -1,4 +1,4 @@
-//! Edits and films every player of a demo with made-up words, prints what a
+//! Edits and films every player of a demo with the words it would get, prints what a
 //! program finds wrong with the cameras, and draws quick contact sheets:
 //! `preview <demo> <map.mesh> [--sheets <folder>] [--player <n>]`.
 
@@ -9,8 +9,10 @@ use anyhow::Result;
 use clap::Parser;
 use cs2_analysis::replay::Demo;
 use cs2_film::camera::{self, Filmed};
-use cs2_film::edit::{self, Stretch};
-use cs2_film::plan::{Camera, Line, Part, Plan};
+use cs2_film::edit;
+use cs2_film::pick;
+use cs2_film::plan::{Camera, Line, Plan};
+use cs2_film::script;
 use cs2_film::take::Take;
 use cs2_film::world::{V3, World, add, cross, dot, sub, unit};
 use rayon::prelude::*;
@@ -41,26 +43,30 @@ fn main() -> Result<()> {
     let args = Args::parse();
     let world = World::read(&args.map)?;
     let demo = Demo::open(&args.demo)?;
-    let rounds: Vec<i32> = (1..=demo.rounds() as i32).collect();
-    let takes = Take::read_rounds(&demo, &rounds)?;
-    let mut heroes: Vec<u64> = takes.iter().flat_map(|t| t.replay.players.iter().map(|p| p.steamid)).collect();
-    heroes.sort_unstable();
-    heroes.dedup();
+    let heroes: Vec<u64> = demo.round(1)?.players.iter().map(|p| p.steamid).collect();
     for (n, &hero) in heroes.iter().enumerate().filter(|(n, _)| args.player.is_none_or(|p| p == *n)) {
+        let moments = match pick::moments(&demo, Some(&world), hero) {
+            Ok(moments) => moments,
+            Err(why) => {
+                println!("player {n}: {why:#}");
+                continue;
+            }
+        };
+        let takes = &moments.takes;
+        let lines: Vec<Line> = script::write(&moments).into_iter().map(spoken).collect();
         let started = std::time::Instant::now();
-        let Some((stretches, lines)) = made_up(hero, &takes) else { continue };
-        let plan = edit::plan(hero, demo.map(), &takes, &stretches, lines);
+        let plan = edit::plan(hero, demo.map(), takes, &edit::stretches(&moments), lines);
         let edited = started.elapsed();
-        let filmed = camera::film(&plan, &takes, &world);
+        let filmed = camera::film(&plan, takes, &world);
         let took = started.elapsed() - edited;
-        let checks = camera::check(&plan, &takes, &world, &filmed);
-        println!("player {n}: {:.1} s, {} scenes, {} shots, silence {:.1} s, filmed in {took:.1?}", plan.seconds, plan.scenes.len(), filmed.shots.len(), edit::dead_air(&plan, &takes));
+        let checks = camera::check(&plan, takes, &world, &filmed);
+        println!("player {n}: {:.1} s, {} scenes, {} shots, silence {:.1} s, filmed in {took:.1?}", plan.seconds, plan.scenes.len(), filmed.shots.len(), edit::dead_air(&plan, takes));
         println!("  {checks:?}");
         if args.player.is_some() {
             tell(&plan, &filmed);
         }
         if let Some(folder) = &args.sheets {
-            sheet(&args, &folder.join(format!("sheet{n}.ppm")), &plan, &takes, &world, &filmed)?;
+            sheet(&args, &folder.join(format!("sheet{n}.ppm")), &plan, takes, &world, &filmed)?;
         }
     }
     Ok(())
@@ -71,43 +77,23 @@ fn tell(plan: &Plan, filmed: &Filmed) {
         println!("  scene {:?} take {} {:.1}-{:.1} ticks {:.0}-{:.0}", s.part, s.take, s.start, s.end, s.time[0].1, s.time[s.time.len() - 1].1);
     }
     for l in &plan.lines {
-        println!("  line {:.1}-{:.1} about {:?}, shown {:.0}", l.start, l.end, l.about, plan.at(l.start).map_or(0.0, |a| a.1));
+        println!("  line {:?} {:.1}-{:.1} about {:?}, shown {:.0}: {}", l.part_of, l.start, l.end, l.about, plan.at(l.start).map_or(0.0, |a| a.1), l.text);
     }
     for s in &filmed.shots {
         println!("  shot {:.1}-{:.1} {:?} on {} with {:?}{}", s.frames.start as f32 / 30.0, s.frames.end as f32 / 30.0, s.view, s.on, s.with, if s.cut { ", cut" } else { "" });
     }
 }
 
-/// A simple stand-in for the choice of moments and the script: the round with
-/// the most kills, and a death in another one.
-fn made_up(hero: u64, takes: &[Take]) -> Option<(Vec<Stretch>, Vec<Line>)> {
-    let kills = |t: &Take| {
-        let me = t.replay.player_index(hero);
-        t.replay.kills.iter().filter(|k| k.killer == me && me.is_some() && Some(k.victim) != me).map(|k| k.tick).collect::<Vec<_>>()
-    };
-    let best = (0..takes.len()).max_by_key(|&i| kills(&takes[i]).len())?;
-    let keys = kills(&takes[best]);
-    let death = |t: &Take| {
-        let me = t.replay.player_index(hero)?;
-        t.replay.kills.iter().find(|k| k.victim == me && k.killer.is_some_and(|k| k != me)).map(|k| k.tick)
-    };
-    let (worst, died) = (0..takes.len()).filter(|&i| i != best).find_map(|i| Some((i, death(&takes[i])?)))?;
-    let line = |part, take, about, seconds: f32| Line { part_of: Some(part), take, about, end: seconds, ..Line::default() };
-    let (first, last) = (*keys.first()?, *keys.last()?);
-    let mut lines = vec![line(Part::Hook, best, Some(last), 2.4), line(Part::Best, best, None, 3.2)];
-    lines.extend(keys.iter().map(|&k| line(Part::Best, best, Some(k), 3.0)));
-    lines.push(line(Part::Best, best, None, 2.5));
-    let choice = died - 160;
-    lines.extend([
-        line(Part::Mistake, worst, None, 2.8),
-        line(Part::Mistake, worst, Some(choice), 4.5),
-        line(Part::Mistake, worst, Some(died), 3.5),
-        line(Part::Mistake, worst, Some(choice), 5.0),
-        line(Part::Mistake, worst, None, 3.5),
-        line(Part::Outro, best, None, 2.6),
-    ]);
-    let stretch = |part, take, from: i32, to: i32, keys| Stretch { part, take, from, to, keys };
-    Some((vec![stretch(Part::Best, best, first - 640, last + 160, keys), stretch(Part::Mistake, worst, died - 512, died + 160, vec![died])], lines))
+/// How long the voice would take, roughly.
+fn spoken(line: Line) -> Line {
+    let seconds = |word: &str| 0.1 + 0.055 * word.len() as f32 + if word.ends_with(['.', ',', '?', '!']) { 0.22 } else { 0.0 };
+    let mut at = 0.0;
+    let mut words = vec![];
+    for word in line.text.split_whitespace() {
+        words.push((at, at + seconds(word), word.to_string()));
+        at += seconds(word);
+    }
+    Line { words, end: at, ..line }
 }
 
 fn sheet(args: &Args, path: &Path, plan: &Plan, takes: &[Take], world: &World, filmed: &Filmed) -> Result<()> {
