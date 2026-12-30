@@ -1,5 +1,5 @@
 //! The text and marks on the pictures, as a coach would put them there with a
-//! marker: white words, one yellow for the player and what matters, one red for
+//! marker: white words, one bright green-yellow for the player and what matters, one red for
 //! danger, and rings and lines drawn by hand.
 //!
 //! Everything keeps out of what TikTok covers: the top 200 pixels, the bottom
@@ -24,7 +24,8 @@ const PAPER: Rgb = [250, 246, 236];
 const INK: Rgb = [16, 18, 24];
 /// Words that are still to be said.
 const LATER: Rgb = [146, 146, 148];
-const YELLOW: Rgb = [255, 217, 61];
+/// As the player glows in the pictures.
+const ACCENT: Rgb = [214, 255, 58];
 const RED: Rgb = [255, 77, 61];
 const T: Rgb = [240, 166, 74];
 const CT: Rgb = [104, 178, 240];
@@ -617,7 +618,7 @@ impl<'a> Overlay<'a> {
         let hero = self.hero(take);
         let ink = if side(player) == Side::T { T } else { CT };
         if hero == Some(player) {
-            return ("YOU".into(), YELLOW);
+            return ("YOU".into(), ACCENT);
         }
         let number = (0..=player).filter(|&p| side(p) == side(player) && hero != Some(p)).count();
         let what = if side(player) == self.hero_side(take) { "TEAMMATE" } else { "ENEMY" };
@@ -693,9 +694,9 @@ impl<'a> Overlay<'a> {
             // Not over the board.
             let alpha = ((y - 390.0) / 30.0).clamp(0.0, 1.0);
             chevron(canvas, [x, y], size + 7.0, INK, 0.8 * alpha);
-            chevron(canvas, [x, y], size, YELLOW, alpha);
+            chevron(canvas, [x, y], size, ACCENT, alpha);
             if y > 470.0 {
-                canvas.centred(Words::new("YOU", Face::Heavy, 42.0, YELLOW).edged(), x, y - size - 26.0);
+                canvas.centred(Words::new("YOU", Face::Heavy, 42.0, ACCENT).edged(), x, y - size - 26.0);
             }
         }
     }
@@ -744,7 +745,7 @@ impl<'a> Overlay<'a> {
         let (top, bottom) = (306.0, 324.0);
         let edge = LEFT + (RIGHT - LEFT) * chance.clamp(0.02, 0.98);
         canvas.slab([LEFT, top, RIGHT, bottom], 8.0, INK, 0.78 * alpha);
-        canvas.slab([LEFT, top, edge, bottom], 8.0, if chance < 0.35 { RED } else { YELLOW }, alpha);
+        canvas.slab([LEFT, top, edge, bottom], 8.0, if chance < 0.35 { RED } else { ACCENT }, alpha);
         let text = format!("{:.0}% TO WIN", chance * 100.0);
         let words = Words::new(&text, Face::Heavy, 36.0, PAPER).edged().alpha(alpha);
         let width = canvas.width(words);
@@ -770,7 +771,7 @@ impl<'a> Overlay<'a> {
             let mut x = LEFT - 26.0 * (1.0 - ease(since, 0.2));
             canvas.slab([x, y - 26.0, x + width, y + 26.0], 10.0, INK, 0.78 * alpha);
             if notice.killer.is_some() && notice.killer == self.hero(take) || Some(notice.victim) == self.hero(take) {
-                let ink = if Some(notice.victim) == self.hero(take) { RED } else { YELLOW };
+                let ink = if Some(notice.victim) == self.hero(take) { RED } else { ACCENT };
                 canvas.slab([x, y - 26.0, x + 8.0, y + 26.0], 4.0, ink, alpha);
             }
             x += 22.0;
@@ -821,7 +822,7 @@ impl<'a> Overlay<'a> {
             if i == 1 {
                 let width = canvas.width(words);
                 let high = size * 0.44;
-                let ink = if danger { RED } else { YELLOW };
+                let ink = if danger { RED } else { ACCENT };
                 canvas.swipe([x - 10.0, y - high, x + width + 14.0, y + high], ease(since, 0.3), ink, alpha);
                 canvas.text(Words { ink: INK, edge: 0.0, ..words }, x, y);
             } else {
@@ -904,10 +905,10 @@ fn draw_caption(canvas: &mut Canvas, caption: &Caption, second: f32) {
             let left = x + (full - canvas.width(words)) / 2.0;
             if word.key && since >= 0.0 {
                 let high = size * 0.45 * zoom;
-                canvas.swipe([x - 11.0, y - high, x + full + 13.0, y + high], ease(since, 0.18), YELLOW, 1.0);
+                canvas.swipe([x - 11.0, y - high, x + full + 13.0, y + high], ease(since, 0.18), ACCENT, 1.0);
                 canvas.text(Words { ink: INK, edge: 0.0, ..words }, left, y);
             } else if since >= 0.0 {
-                canvas.text(Words { ink: if now { YELLOW } else { PAPER }, ..words }, left, y);
+                canvas.text(Words { ink: if now { ACCENT } else { PAPER }, ..words }, left, y);
             } else {
                 canvas.text(Words { ink: LATER, ..words }, left, y);
             }
@@ -945,7 +946,7 @@ fn draw_swing(canvas: &mut Canvas, swing: &Swing, second: f32) {
     }
     x += 100.0;
     let width = canvas.width(right);
-    canvas.swipe([x - 14.0, y - 68.0, x + width + 16.0, y + 68.0], ease(second - swing.turn, 0.25), if fell { RED } else { YELLOW }, alpha);
+    canvas.swipe([x - 14.0, y - 68.0, x + width + 16.0, y + 68.0], ease(second - swing.turn, 0.25), if fell { RED } else { ACCENT }, alpha);
     canvas.text(right, x, y);
 }
 
