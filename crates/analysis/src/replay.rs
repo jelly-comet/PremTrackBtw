@@ -461,7 +461,7 @@ impl Demo {
             let rounds = scope.spawn(|| parser.rounds());
             let convars = scope.spawn(|| parser.convars());
             let events = scope.spawn(|| {
-                let selection = EventDatasetSelection { kills: true, shots: true, bomb: true, ..Default::default() };
+                let selection = EventDatasetSelection { kills: true, shots: true, bomb: true, damages: true, blinds: true, ..Default::default() };
                 parser.event_datasets_selected(selection)
             });
             // The whole demo's: the parser takes nearly as long for one round's.
@@ -482,8 +482,18 @@ impl Demo {
         Ok(Demo { parser, map, tickrate, rounds, timers: Timers::of(&convars), events, thrown, positions })
     }
 
-    pub(crate) fn parser(&self) -> &Parser {
+    pub fn parser(&self) -> &Parser {
         &self.parser
+    }
+
+    /// The whole match's kills, shots, bomb actions, damage and blinds.
+    pub fn events(&self) -> &EventDatasets {
+        &self.events
+    }
+
+    /// The first and last tick [`Demo::round`] shows of round `round`.
+    pub fn window(&self, round: i32) -> Option<(i32, i32)> {
+        window(&self.rounds, round, self.tickrate)
     }
 
     /// The map's name, as in `de_inferno`.
