@@ -1,0 +1,17 @@
+[package]
+name = "cs2-film"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Turns a CS2 demo into a one-minute vertical film, without the game"
+
+[dependencies]
+cs2-analysis = { path = "../analysis" }
+awpy.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rayon = "1"
+
+[dev-dependencies]
+clap.workspace = true

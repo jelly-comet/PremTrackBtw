@@ -1614,6 +1614,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cs2-film"
+version = "0.5.1"
+dependencies = [
+ "anyhow",
+ "awpy",
+ "clap",
+ "cs2-analysis",
+ "rayon",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cs2-store"
 version = "0.5.1"
 dependencies = [
