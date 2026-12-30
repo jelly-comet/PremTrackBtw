@@ -16,6 +16,9 @@ struct Args {
     /// Holds maps, the voice and what is downloaded once. Default: ~/film.
     #[arg(long)]
     data: Option<PathBuf>,
+    /// Half the detail in a quarter of the time.
+    #[arg(long)]
+    draft: bool,
     /// Only draws the pictures at these seconds, as `OUT-SECOND.ppm`.
     #[arg(long, value_delimiter = ',')]
     stills: Vec<f32>,
@@ -34,6 +37,7 @@ fn main() -> Result<()> {
         voice_dir: data.join("voice"),
         cache_dir: data.join("openh264"),
         out: args.out.clone(),
+        draft: args.draft,
         progress: Box::new(move |what, _| {
             let mut last = last.lock().expect("no one panics here");
             if *last != what {

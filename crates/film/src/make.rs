@@ -31,6 +31,8 @@ pub struct Options {
     pub cache_dir: PathBuf,
     /// The film's file, an mp4.
     pub out: PathBuf,
+    /// Draws the pictures at half the size and blows them up: a quick look.
+    pub draft: bool,
     /// Called with what is being done, and how much of the whole is, 0 to 1.
     pub progress: Box<dyn Fn(&str, f32) + Send + Sync>,
 }
@@ -153,6 +155,7 @@ pub fn make(demo: &std::path::Path, hero: u64, options: &Options) -> Result<Made
 pub struct Painter<'a> {
     film: &'a Made,
     renderer: Renderer,
+    draft: bool,
     /// One for each take.
     stages: Vec<Stage>,
 }
@@ -166,10 +169,23 @@ impl Painter<'_> {
         let take = &film.takes[scene.take];
         let hero = take.replay.player_index(film.plan.hero)?;
         let moment = self.stages[scene.take].moment(take, tick, hero, second);
-        let mut picture = Picture::new(WIDTH, HEIGHT);
+        let part = if self.draft { 2 } else { 1 };
+        let mut picture = Picture::new(WIDTH / part, HEIGHT / part);
         self.renderer.draw(&moment, film.cameras.get(frame)?, &mut picture);
-        Some(picture)
+        Some(if self.draft { twice(&picture) } else { picture })
     }
+}
+
+/// The picture at double the size.
+fn twice(small: &Picture) -> Picture {
+    let mut large = Picture::new(small.width * 2, small.height * 2);
+    let at = |x: usize, y: usize| small.pixels[y.min(small.height - 1) * small.width + x.min(small.width - 1)];
+    for (i, pixel) in large.pixels.iter_mut().enumerate() {
+        let (x, y) = (i % (small.width * 2), i / (small.width * 2));
+        let four = [at(x / 2, y / 2), at(x.div_ceil(2), y / 2), at(x / 2, y.div_ceil(2)), at(x.div_ceil(2), y.div_ceil(2))];
+        *pixel = [0, 1, 2, 3].map(|c| (four.iter().map(|p| u16::from(p[c])).sum::<u16>() / 4) as u8);
+    }
+    large
 }
 
 /// One player as drawn in one picture.
@@ -200,6 +216,7 @@ impl Made {
         Painter {
             film: self,
             renderer: Renderer::new(&self.world, &self.plan.map, &options.cache_dir),
+            draft: options.draft,
             stages: self.takes.iter().map(Stage::new).collect(),
         }
     }
