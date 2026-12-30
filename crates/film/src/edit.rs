@@ -63,7 +63,8 @@ struct Pace {
 /// Fits the film together. The lines come as the voice spoke them: `start`
 /// is 0, `end` how long they last, and `words` count from the line's start.
 /// Lines that name no part belong to the one before them. If the words don't
-/// fit into a minute, lines that are about no tick are left out.
+/// fit into a minute, lines that are about no tick or else that
+/// repeat a moment, are left out.
 pub fn plan(hero: u64, map: &str, takes: &[Take], stretches: &[Stretch], mut lines: Vec<Line>) -> Plan {
     let mut part = Part::Hook;
     for line in &mut lines {
@@ -82,10 +83,13 @@ pub fn plan(hero: u64, map: &str, takes: &[Take], stretches: &[Stretch], mut lin
             }
             shortest = Some(plan);
         }
-        // Too many words: the first to go is the longest that shows nothing.
-        let spare = (0..lines.len())
-            .filter(|&i| lines[i].about.is_none() && lines[i].part_of != Some(Part::Hook))
-            .max_by(|&a, &b| lines[a].end.total_cmp(&lines[b].end));
+        // Too many words: the first to go is the longest that shows nothing,
+        // or else one of several about the same moment.
+        let long = |i: &usize| lines[*i].end;
+        let silent = |i: &usize| lines[*i].about.is_none() && lines[*i].part_of != Some(Part::Hook);
+        let doubled = |i: &usize| *i > 0 && lines[*i].part_of != Some(Part::Outro) && lines[*i].part_of == lines[i - 1].part_of && lines[*i].about == lines[i - 1].about;
+        let spare = (0..lines.len()).filter(silent).max_by(|a, b| long(a).total_cmp(&long(b)));
+        let spare = spare.or((0..lines.len()).filter(doubled).min_by(|a, b| long(a).total_cmp(&long(b))));
         match (spare, shortest) {
             (Some(i), _) => drop(lines.remove(i)),
             (None, Some(plan)) => return plan,
@@ -164,6 +168,7 @@ impl Cutter<'_> {
         let Some(take) = self.takes.get(stretch.take) else { return };
         let rate = f64::from(take.replay.tickrate);
         let ends = ends(take);
+        let speech = |lines: &[Line]| lines.iter().map(|l| f64::from(l.end)).sum::<f64>();
         let (from, to) = (stretch.from.max(ends.start), stretch.to.min(ends.end));
         let mut opening: Vec<Line> = vec![];
         let mut passes: Vec<Vec<Said>> = vec![vec![]];
@@ -184,12 +189,24 @@ impl Cutter<'_> {
                 _ => pass.push(Said { at: about, fight, lines: vec![line] }),
             }
         }
-        let (roomy, count) = (self.pace, passes.len());
+        // Long talk about a death that has been shown: watch it once more.
+        let last = passes.last_mut().and_then(|p| p.last_mut()).filter(|s| s.fight && s.lines.len() > 1);
+        let again = last.filter(|s| stretch.part == Part::Mistake && speech(&s.lines) > 7.0).map(|s| {
+            let keep = (1..s.lines.len()).find(|&n| speech(&s.lines[..n]) > 3.0).unwrap_or(1);
+            (s.at, s.lines.split_off(keep))
+        });
+        let again = again.filter(|(_, lines)| !lines.is_empty());
+        let (roomy, count) = (self.pace, passes.len() + usize::from(again.is_some()));
         for (i, pass) in passes.into_iter().enumerate() {
             // Going back over the same ticks is one thought: no pause for it.
             self.pace.lead = if i == 0 { roomy.lead } else { 0.2 };
             self.pace.tail = if i + 1 == count { roomy.tail } else { 0.1 };
             self.pass(stretch, from..to, std::mem::take(&mut opening), pass);
+        }
+        if let Some((at, lines)) = again {
+            (self.pace.lead, self.pace.tail) = (0.2, roomy.tail);
+            let from = at - ((speech(&lines) as f32 * 0.55).min(4.5) * take.replay.tickrate) as i32;
+            self.pass(stretch, from.max(ends.start)..to, lines, vec![Said { at, fight: true, lines: vec![] }]);
         }
         self.pace = roomy;
     }
@@ -222,6 +239,20 @@ impl Cutter<'_> {
         }
         // The end: a key that comes while the last words are said, or as long as
         // there are words.
+        // Words about a place may begin on the way there, if that evens out the
+        // speed: the picture arrives before the first of them ends.
+        let mut early = vec![0.0; said.len()];
+        for i in 0..said.len() {
+            let after = marks.get(i + 2).map_or(0.0, |m| f64::from(m.0 - marks[i + 1].0));
+            let before = f64::from(marks[i + 1].0 - marks[i].0);
+            if said[i].fight || after + before <= 0.0 || after == 0.0 {
+                continue;
+            }
+            let even = (marks[i + 1].1 * before - marks[i].1 * after) / (after + before);
+            early[i] = even.clamp(0.0, 0.75 * said[i].lines.first().map_or(0.0, |l| f64::from(l.end)));
+            marks[i].1 += early[i];
+            marks[i + 1].1 -= early[i];
+        }
         let needs = marks.last().expect("not empty").1;
         let keys = stretch.keys.iter().filter(|k| **k > last && **k <= (last + game(needs)).min(ticks.end)).max();
         let end = keys.map_or(last, |k| k + game(0.5)).max(last + game(needs.min(1.6))).min(ends(take).end);
@@ -257,8 +288,8 @@ impl Cutter<'_> {
         self.scene(stretch.part, stretch.take, run_from, &run);
 
         self.speak(opening, f64::from(opened) + self.pace.lead * 0.35);
-        for s in said {
-            let at = starts.iter().find(|p| p.0 == s.at).map_or(f64::from(opened), |p| p.1);
+        for (s, early) in said.into_iter().zip(early) {
+            let at = starts.iter().find(|p| p.0 == s.at).map_or(f64::from(opened), |p| p.1) - early;
             self.speak(s.lines, at + if s.fight { AFTER_KILL } else { 0.0 });
         }
         self.close();
@@ -570,9 +601,12 @@ pub(crate) mod tests {
         for line in &plan.lines[1..] {
             assert!((line.words[0].0 - line.start).abs() < 1e-3 && line.end <= plan.seconds);
             if let Some(about) = line.about {
+                // A place may be reached while the line is said; a kill is there at once.
                 let (scene, tick) = plan.at(line.start).unwrap();
                 assert_eq!(scene.take, line.take);
-                assert!((tick - f64::from(about)).abs() < 32.0, "at {tick}, not {about}");
+                assert!(tick - f64::from(about) < 32.0, "at {tick}, not {about}");
+                let until = plan.at(line.end - 0.2).unwrap().1;
+                assert!(until > f64::from(about) - 2.0, "only at {until}, not {about}");
             }
         }
         assert!(dead_air(&plan, &takes) <= SILENCE, "{}", dead_air(&plan, &takes));

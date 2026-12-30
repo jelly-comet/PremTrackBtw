@@ -26,6 +26,7 @@ pub fn counted(n: usize, what: &str) -> String {
 /// A chance from 0 to 1 in percent, to the nearest five: "about thirty-five".
 pub fn percent(chance: f64) -> String {
     match (chance * 20.0).round() as usize * 5 {
+        _ if chance <= 0.0 => "zero".to_string(),
         0 => "under five".to_string(),
         100 => "over ninety-five".to_string(),
         n => format!("about {}", number(n)),
@@ -95,7 +96,7 @@ pub fn place(map: &str, name: &str) -> Option<String> {
         ("de_mirage", "Snipers Nest") => "in window",
         ("de_mirage", "TRamp") => "on A ramp",
         ("de_mirage", "Shop") => "in market",
-        ("de_mirage", "House") => "in T apartments",
+        ("de_mirage", "House") => "in the house",
         ("de_mirage", "Catwalk") => "on catwalk",
         ("de_mirage", "Truck") => "by the truck",
         ("de_inferno", "Ruins" | "Deck" | "Bridge" | "Upstairs" | "Kitchen") => return None,

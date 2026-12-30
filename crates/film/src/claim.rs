@@ -6,6 +6,11 @@
 //! - A state "at a tick" is the last one recorded at or before it. Who is
 //!   alive "just before" an event at tick t is the state at t - 1.
 //! - Lengths are in game units; a metre is [`UNITS_PER_METRE`] of them.
+//! - A clear line is a ray through the map's collision mesh (awpy's `.mesh`)
+//!   from one player's eyes, 64 units above their feet and 18 less when fully
+//!   crouched, to the other's eyes or chest (0.7 of that height). A smoke
+//!   blocks it like a ball of radius 140 around 60 above where it went off.
+//! - On someone's screen is within 53 degrees to the side and 37 up or down.
 //! - Sentences round: a win chance to 5 percentage points, metres and seconds
 //!   to whole ones, health, damage and counts not at all.
 
@@ -59,7 +64,8 @@ pub enum Claim {
     /// walls and the smokes, after at least a second without one. `stepped_out`:
     /// the player moved across the enemy's view, and faster so than the enemy.
     LineOpened { tick: i32, player: u64, enemy: u64, stepped_out: bool },
-    /// The living enemies with a clear line to the player at a tick.
+    /// The living enemies with a clear line to the player at a tick, and the
+    /// player on their screen.
     SeenBy { tick: i32, player: u64, enemies: Vec<u64> },
     /// Angle between the player's view and the enemy's head.
     CrosshairOff { tick: i32, player: u64, enemy: u64, degrees: f32 },
@@ -70,6 +76,6 @@ pub enum Claim {
     /// Rounds won before this one by the player's team and by the other.
     Score { round: i32, player: u64, own: usize, other: usize },
     /// How likely the player's side is to win the round, from 0 to 1, by the
-    /// app's own win-chance engine: `prem-track-btw`'s cs2-engine.
+    /// app's own win-chance engine (cs2-engine), and 0 or 1 once it is decided.
     WinChance { round: i32, tick: i32, player: u64, chance: f64 },
 }
