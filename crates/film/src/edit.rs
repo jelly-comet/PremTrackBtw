@@ -47,6 +47,8 @@ pub const SILENCE: f32 = 1.5;
 const FASTEST: f64 = 1.0 / 2.2;
 const SLOW: f64 = 1.0 / 0.35;
 const SLOWEST: f64 = 1.0 / 0.22;
+/// The first kill of the film lands after this long, in film seconds.
+const BEFORE_HOOK: f64 = 0.7;
 /// The ticks between two points of a scene's time.
 const STEP: i32 = 2;
 
@@ -136,8 +138,9 @@ fn fit(hero: u64, map: &str, takes: &[Take], stretches: &[Stretch], lines: &[Lin
 }
 
 impl Cutter<'_> {
-    /// Opens on the shots of the kill the first line is about: the kill lands
-    /// within the first second, then time slows for the rest of the words.
+    /// Opens on the kill the first line is about, in slow motion: it lands
+    /// within the first second, hits at full speed, and time slows again for
+    /// the rest of the words.
     fn hook(&mut self, stretch: &Stretch, all: &[Stretch], lines: Vec<Line>) {
         let about = lines.iter().find_map(|l| l.about.map(|tick| (l.take, tick)));
         let own = stretch.keys.last().map(|&k| (stretch.take, k));
@@ -149,10 +152,11 @@ impl Cutter<'_> {
         let seconds = (0.1 + words + 0.15).max(2.2);
         let rate = f64::from(self.takes[take].replay.tickrate);
         let ends = ends(&self.takes[take]);
-        let start = (key - (0.8 * rate) as i32).max(ends.start);
-        let ramp = 0.1;
-        let slow = (seconds - f64::from(key - start) / rate - ramp).max(0.3);
-        let mut weights = vec![1.0; ((key - start) / STEP) as usize];
+        let start = (key - (BEFORE_HOOK / SLOW * rate) as i32).max(ends.start);
+        let start = start - (start - key).rem_euclid(STEP);
+        let ramp = 0.2;
+        let mut weights = vec![SLOW; ((key - start) / STEP) as usize];
+        let slow = (seconds - f64::from(key - start) / rate * SLOW - ramp).max(0.3);
         weights.extend(vec![1.0; (ramp * rate) as usize / STEP as usize]);
         let left = f64::from(ends.end - key) / rate - ramp;
         let shown = (slow / SLOW).min(left).max(0.05);
@@ -315,21 +319,27 @@ impl Cutter<'_> {
         f64::from(self.plan.seconds) + run.iter().sum::<f64>() * f64::from(STEP) / rate
     }
 
-    /// The last words, over the moments right before the hook's first
-    /// picture: the film starts again without a jump.
+    /// The last words, over what the film hasn't shown of the best round: the
+    /// player after their last kill, or else on the way there.
     fn outro(&mut self, best: Option<&Stretch>, lines: Vec<Line>) {
-        if lines.is_empty() {
-            return;
-        }
-        let hook = self.plan.scenes.first().filter(|s| s.part == Part::Hook).map(|s| (s.take, s.time[0].1 as i32));
-        let Some((take, until)) = hook.or(best.map(|s| (s.take, s.to))) else { return };
+        let Some(best) = best.filter(|_| !lines.is_empty()) else { return };
+        let take = &self.takes[best.take];
         let words: f64 = lines.iter().map(|l| f64::from(l.end) + self.pace.breath).sum();
         let seconds = 0.2 + words + self.pace.tail * 0.5;
-        let rate = f64::from(self.takes[take].replay.tickrate);
-        let from = (until - (seconds / 1.6 * rate) as i32).max(ends(&self.takes[take]).start);
+        let rate = f64::from(take.replay.tickrate);
+        let own = self.plan.scenes.iter().filter(|s| s.part == Part::Best && s.take == best.take);
+        let shown: Vec<i32> = own.flat_map(|s| [s.time[0].1 as i32, s.time[s.time.len() - 1].1 as i32]).collect();
+        let first = shown.iter().min().copied().unwrap_or(best.from);
+        let last = shown.iter().max().copied().unwrap_or(best.to);
+        let me = take.replay.player_index(self.hero);
+        let death = take.replay.kills.iter().find(|k| Some(k.victim) == me).map_or(i32::MAX, |k| k.tick - 8);
+        // Calm, but not standing still.
+        let wish = (seconds / 1.4 * rate) as i32;
+        let left = ends(take).end.min(death) - last;
+        let from = if left * 2 >= wish { last } else { (first - wish).max(ends(take).start) };
+        let until = if left * 2 >= wish { last + left.min(wish) } else { first };
         let steps = ((until - from) / STEP).max(1);
-        let from = until - steps * STEP;
-        self.scene(Part::Outro, take, from, &vec![seconds / (f64::from(steps * STEP) / rate); steps as usize]);
+        self.scene(Part::Outro, best.take, from, &vec![seconds / (f64::from(steps * STEP) / rate); steps as usize]);
         self.speak(lines, f64::from(self.plan.seconds) - seconds + 0.2);
         self.close();
     }
@@ -383,7 +393,7 @@ impl Cutter<'_> {
 /// Words about a kill start this long after it, in film seconds.
 const AFTER_KILL: f64 = 0.15;
 /// The kill that decides, or the hero's death, has the sound for itself first.
-const AFTER_DECISIVE: f64 = 0.55;
+const AFTER_DECISIVE: f64 = 0.62;
 
 /// The shots before a kill that should be heard without a voice over them.
 fn room(take: &Take, hero: u64, said: &Said) -> f64 {
@@ -512,6 +522,24 @@ fn eased(weights: &[f64]) -> Vec<f64> {
         for d in -reach..=reach {
             let share = f64::from(reach + 1 - d.abs()) / f64::from((reach + 1) * (reach + 1));
             out[(i + d).clamp(0, n - 1) as usize] += weights[i as usize] * share;
+        }
+    }
+    out
+}
+
+/// How long the voice is silent after each decisive kill and each death of
+/// the hero in their part of the film, in seconds; less than 0 when it speaks
+/// over it.
+pub fn air(plan: &Plan, takes: &[Take], stretches: &[Stretch]) -> Vec<f32> {
+    let mut out = vec![];
+    for stretch in stretches {
+        let killed = |key: &&i32| takes[stretch.take].replay.kills.iter().any(|k| (k.tick - **key).abs() <= 4);
+        let Some(&key) = stretch.keys.iter().rev().find(killed) else { continue };
+        let scenes = plan.scenes.iter().filter(|s| s.part == stretch.part);
+        let rate = takes[stretch.take].replay.tickrate;
+        for (at, _) in scenes.filter_map(|s| crate::sound::story::shown(s, f64::from(key), rate)) {
+            let spoken = plan.lines.iter().find(|l| l.end > at + 0.02);
+            out.push(spoken.map_or(9.0, |l| l.start - at));
         }
     }
     out
