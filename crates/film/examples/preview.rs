@@ -11,7 +11,8 @@ use cs2_analysis::replay::Demo;
 use cs2_film::camera::{self, Filmed};
 use cs2_film::edit;
 use cs2_film::pick;
-use cs2_film::plan::{Camera, Line, Plan};
+use cs2_film::plan::{Camera, Line, Picture, Plan};
+use cs2_film::render::{Renderer, Stage};
 use cs2_film::script;
 use cs2_film::take::Take;
 use cs2_film::world::{V3, World, add, cross, dot, sub, unit};
@@ -21,12 +22,18 @@ use rayon::prelude::*;
 struct Args {
     demo: PathBuf,
     map: PathBuf,
+    /// Print one JSON object a player instead of words.
+    #[arg(long)]
+    json: bool,
     /// Draw a contact sheet of each film into this folder.
     #[arg(long)]
     sheets: Option<PathBuf>,
     /// Only this player, from 0.
     #[arg(long)]
     player: Option<usize>,
+    /// Draw them as the film would look, keeping the map's light in this folder.
+    #[arg(long)]
+    look: Option<PathBuf>,
     /// Pictures a second in the sheets, and the seconds to draw.
     #[arg(long, default_value_t = 1.0)]
     rate: f32,
@@ -48,22 +55,34 @@ fn main() -> Result<()> {
         let moments = match pick::moments(&demo, Some(&world), hero) {
             Ok(moments) => moments,
             Err(why) => {
-                println!("player {n}: {why:#}");
+                eprintln!("player {n}: {why:#}");
                 continue;
             }
         };
         let takes = &moments.takes;
         let lines: Vec<Line> = script::write(&moments).into_iter().map(spoken).collect();
         let started = std::time::Instant::now();
-        let plan = edit::plan(hero, demo.map(), takes, &edit::stretches(&moments), lines);
+        let (plan, dropped) = edit::plan_and_dropped(hero, demo.map(), takes, &edit::stretches(&moments), lines);
         let edited = started.elapsed();
         let filmed = camera::film(&plan, takes, &world);
         let took = started.elapsed() - edited;
         let checks = camera::check(&plan, takes, &world, &filmed);
-        println!("player {n}: {:.1} s, {} scenes, {} shots, silence {:.1} s, filmed in {took:.1?}", plan.seconds, plan.scenes.len(), filmed.shots.len(), edit::dead_air(&plan, takes));
-        println!("  {checks:?}");
-        if args.player.is_some() {
-            tell(&plan, &filmed);
+        if args.json {
+            let said = |l: &Line| serde_json::json!({ "part": l.part_of, "text": l.text, "spare": l.spare, "opinion": l.claims.is_empty() });
+            let report = serde_json::json!({
+                "player": n, "map": plan.map, "seconds": plan.seconds, "silence": edit::dead_air(&plan, takes),
+                "overlapping_lines": plan.lines.windows(2).filter(|w| w[1].start < w[0].end).count(),
+                "dropped": dropped.iter().map(said).collect::<Vec<_>>(),
+                "camera_seconds": took.as_secs_f32(), "checks": checks, "shots": filmed.shots,
+            });
+            println!("{report}");
+        } else {
+            println!("player {n}: {:.1} s, {} scenes, {} shots, silence {:.1} s, filmed in {took:.1?}", plan.seconds, plan.scenes.len(), filmed.shots.len(), edit::dead_air(&plan, takes));
+            println!("  {checks:?}");
+            dropped.iter().for_each(|line| println!("  left out: {}", line.text));
+            if args.player.is_some() {
+                tell(&plan, &filmed);
+            }
         }
         if let Some(folder) = &args.sheets {
             sheet(&args, &folder.join(format!("sheet{n}.ppm")), &plan, takes, &world, &filmed)?;
@@ -101,13 +120,13 @@ fn sheet(args: &Args, path: &Path, plan: &Plan, takes: &[Take], world: &World, f
     let to = args.to.min(plan.seconds);
     let count = ((to - args.from) * args.rate) as usize;
     let across = (2160 / wide).min(count.max(1));
-    let pictures: Vec<Vec<[u8; 3]>> = (0..count)
+    let at = |i: usize| (((args.from + i as f32 / args.rate) * 30.0) as usize).min(filmed.cameras.len() - 1);
+    let pictures: Vec<Vec<[u8; 3]>> = if let Some(kept) = &args.look { look(wide, high, &(0..count).map(at).collect::<Vec<_>>(), plan, takes, world, filmed, kept) } else { (0..count)
         .into_par_iter()
         .map(|i| {
-            let frame = (((args.from + i as f32 / args.rate) * 30.0) as usize).min(filmed.cameras.len() - 1);
-            draw(wide, high, frame, plan, takes, world, filmed)
+            draw(wide, high, at(i), plan, takes, world, filmed)
         })
-        .collect();
+        .collect() };
     let rows = count.div_ceil(across);
     let mut out = vec![[0u8; 3]; (wide + 4) * across * (high + 4) * rows];
     for (i, picture) in pictures.iter().enumerate() {
@@ -121,6 +140,23 @@ fn sheet(args: &Args, path: &Path, plan: &Plan, takes: &[Take], world: &World, f
     write!(file, "P6 {} {} 255\n", (wide + 4) * across, (high + 4) * rows)?;
     file.write_all(out.as_flattened())?;
     Ok(())
+}
+
+/// Pictures by the film's own renderer.
+#[allow(clippy::too_many_arguments)]
+fn look(wide: usize, high: usize, frames: &[usize], plan: &Plan, takes: &[Take], world: &World, filmed: &Filmed, kept: &Path) -> Vec<Vec<[u8; 3]>> {
+    let mut renderer = Renderer::new(world, &plan.map, kept);
+    let stages: Vec<Stage> = takes.iter().map(Stage::new).collect();
+    let mut picture = Picture::new(wide, high);
+    let mut draw = |frame: usize| {
+        let second = frame as f32 / 30.0;
+        let (scene, tick) = plan.at(second).expect("a frame of the film");
+        let take = &takes[scene.take];
+        let hero = take.replay.player_index(plan.hero).unwrap_or(0);
+        renderer.draw(&stages[scene.take].moment(take, tick, hero, second), &filmed.cameras[frame], &mut picture);
+        picture.pixels.iter().map(|p| [p[0], p[1], p[2]]).collect()
+    };
+    frames.iter().map(|&f| draw(f)).collect()
 }
 
 /// One picture, flat and quick: walls grey, the hero yellow, enemies red,
