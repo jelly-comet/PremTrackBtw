@@ -152,7 +152,7 @@ fn speak(lines: &mut [Line], options: &Options) -> Result<Vec<Mono>> {
     let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
     let speeches = Voice::load(&options.voice_dir)?.say_all(&texts)?;
     let heard = |(line, Speech { sound, words }): (&mut Line, Speech)| {
-        (line.start, line.end, line.words) = (0.0, sound.samples.len() as f32 / sound.rate as f32, words);
+        (line.start, line.end, line.words) = (0.0, sound.seconds(), words);
         sound
     };
     Ok(lines.iter_mut().zip(speeches).map(heard).collect())

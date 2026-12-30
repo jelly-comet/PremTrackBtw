@@ -19,10 +19,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, bail};
 use ptts::flow_lm::{NormalRng, StepInput};
-use ptts::plan::{EosPolicy, frame_budget, seq_budget};
+use ptts::plan::{EosPolicy, FadeIn, frame_budget, seq_budget};
 use ptts::tts_model::{TTSConfig, TTSModel};
-use xn::quantized::Q80F32;
-use xn::{CPU, CpuDevice, Tensor};
+use xn::{CPU, CpuDevice, Tensor, Unquantized};
 
 use crate::plan::Mono;
 pub use files::{fetch, installed};
@@ -30,6 +29,9 @@ use pronounce::Word;
 use timing::Reader;
 
 type Numbers = Tensor<f32, CpuDevice>;
+/// The weights are stored in 8 bits and used in 32: for 8, `xn` is only fast
+/// in a program built for new processors, and ours runs on old ones as well.
+type Weights = Unquantized<f32, CpuDevice>;
 
 /// How many tokens are said in one breath. Longer text is cut at a sentence's
 /// end: the voice was taught on about this much at a time.
@@ -38,6 +40,8 @@ const BREATH_TOKENS: usize = 60;
 const BREATH_PAUSE: f32 = 0.28;
 /// How lively: the model's own choice. Higher is more varied, and slips more.
 const TEMPERATURE: f32 = 0.8;
+/// How much slower than by itself: 0 is some 200 words a minute, a rush; 0.4 some 175.
+const PACE: &str = "0.4";
 /// How many times a line is tried when a word was swallowed.
 const TAKES: u64 = 4;
 /// How sure a take has to be of its least sure word.
@@ -52,7 +56,7 @@ pub struct Speech {
 }
 
 pub struct Voice {
-    model: TTSModel<Q80F32>,
+    model: TTSModel<Weights>,
     tokenizer: tokenizers::Tokenizer,
     reader: Reader,
     /// The coach's voice, as the model's prompt.
@@ -91,8 +95,9 @@ impl Voice {
         }
         let config = std::fs::read(dir.join(files::CONFIG)).context("reading the voice's settings")?;
         let config: TTSConfig = serde_json::from_slice(&config).context("reading the voice's settings")?;
-        let weights = ptts::loader::load_weights::<Q80F32>(&dir.join(files::WEIGHTS), &CPU)?;
-        let model = TTSModel::load(&weights, Box::new(NoTokenizer), &config, &HashMap::new())?;
+        let weights = ptts::loader::load_weights::<Weights>(&dir.join(files::WEIGHTS), &CPU)?;
+        let manner = HashMap::from([("duration_delta".to_string(), PACE.to_string())]);
+        let model = TTSModel::load(&weights, Box::new(NoTokenizer), &config, &manner)?;
         let ending = config.embeddings_ext.as_deref();
         let prompt = ptts::loader::load_voice_emb(&dir.join(files::COACH), ending, model.speaker_proj(), &CPU)?;
         let tokenizer = tokenizers::Tokenizer::from_file(dir.join(files::TOKENIZER))
@@ -210,11 +215,12 @@ impl Voice {
             }
         }
         let take = best.context("no take")?;
-        let samples = self.model.decode_latent(&take.codes, &mut self.model.init_mimi_state(1)?)?.to_vec()?;
+        let mut samples = self.model.decode_latent(&take.codes, &mut self.model.init_mimi_state(1)?)?.to_vec()?;
+        // The decoder starts with a click.
+        FadeIn::new(self.model.sample_rate()).apply(&mut samples);
         let sound = Mono { rate: self.model.sample_rate() as u32, samples };
-        let paused = |w: &Word| w.said.ends_with(['.', ',', '!', '?']);
-        let marks: Vec<bool> = words.iter().map(paused).collect();
-        let times = timing::settle(&take.starts, &marks, &level::loudness(&sound));
+        let said: Vec<&str> = words.iter().map(|w| w.said.as_str()).collect();
+        let times = timing::settle(&take.starts, &said, &level::loudness(&sound));
         let words = times.into_iter().zip(words).map(|(at, w)| (at.0, at.1, w.written.clone())).collect();
         Ok(level::finish(Speech { sound, words }))
     }
