@@ -21,7 +21,7 @@ struct Args {
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let demo = Demo::open_as_scored(&args.demo)?;
+    let demo = Demo::open(&args.demo)?;
     let world = World::read(&args.maps.join(format!("{}.mesh", demo.map()))).ok();
     let everyone = || demo.round(1).map(|r| r.players.iter().map(|p| p.steamid).collect());
     let heroes: Vec<u64> = args.steamid.map_or_else(everyone, |id| Ok(vec![id]))?;

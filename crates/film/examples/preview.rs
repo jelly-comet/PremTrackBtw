@@ -55,7 +55,7 @@ struct Args {
 fn main() -> Result<()> {
     let args = Args::parse();
     let world = World::read(&args.map)?;
-    let demo = Demo::open_as_scored(&args.demo)?;
+    let demo = Demo::open(&args.demo)?;
     let heroes: Vec<u64> = demo.round(1)?.players.iter().map(|p| p.steamid).collect();
     for (n, &hero) in heroes.iter().enumerate().filter(|(n, _)| args.player.is_none_or(|p| p == *n)) {
         let moments = match pick::moments(&demo, Some(&world), hero) {

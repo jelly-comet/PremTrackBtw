@@ -178,7 +178,7 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
         let inputs = scope.spawn(|| inputs::read(path));
         // The grenades, and their throwers as they let go of them.
         let throws = scope.spawn(|| thrown::read(&parser));
-        let rounds = scope.spawn(|| parser.rounds());
+        let rounds = scope.spawn(|| timeline::rounds(&parser));
         // The raw event stream, for smokes and the recoil each hit reports.
         let raw_events = scope.spawn(|| parser.events_shared());
         // The server settings, for how long the round clock and the bomb timer run.
