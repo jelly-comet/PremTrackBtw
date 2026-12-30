@@ -38,11 +38,12 @@ fn main() -> Result<()> {
         cache_dir: data.join("openh264"),
         out: args.out.clone(),
         draft: args.draft,
-        progress: Box::new(move |what, _| {
+        progress: Box::new(move |what, share| {
+            let now = format!("{:3.0}%  {what}", (share * 20.0).floor() * 5.0);
             let mut last = last.lock().expect("no one panics here");
-            if *last != what {
-                eprintln!("{what}");
-                *last = what.into();
+            if *last != now {
+                eprintln!("{now}");
+                *last = now;
             }
         }),
     };

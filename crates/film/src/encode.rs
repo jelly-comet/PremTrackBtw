@@ -463,6 +463,25 @@ mod tests {
     }
 
     #[test]
+    fn the_index_comes_first_and_says_where_everything_is() {
+        let samples = |mark: u8, count: usize| (0..count).map(|i| Sample { data: vec![mark; 40 + i], key: i % 60 == 0 }).collect::<Vec<_>>();
+        let video = Video { samples: samples(b'V', 100), sps: vec![0x67, 100, 0, 42, 1], pps: vec![0x68, 1] };
+        let audio = Audio { samples: samples(b'A', 160), config: vec![0x11, 0x90], lead: 1024, length: 160_000, rate: 48_000 };
+        let mut file = Vec::new();
+        mp4(&mut file, (1080, 1920), 30, &video, &audio).unwrap();
+        let find = |name: &[u8]| file.windows(4).enumerate().filter(|(_, w)| *w == name).map(|(i, _)| i).collect::<Vec<_>>();
+        let word = |at: usize| u32::from_be_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+        assert!(find(b"moov")[0] < find(b"mdat")[0]);
+        for (table, mark) in find(b"stco").into_iter().zip([b'V', b'A']) {
+            for i in 0..word(table + 8) {
+                let at = word(table + 12 + 4 * i);
+                assert_eq!(file[at], mark, "chunk {i} starts with its own sample");
+                assert_ne!(file[at - 1], mark, "chunk {i} starts where it starts");
+            }
+        }
+    }
+
+    #[test]
     fn a_box_knows_its_size() {
         assert_eq!(boxed(b"free", &[b"ab", b"c"]), b"\0\0\0\x0bfreeabc");
     }
