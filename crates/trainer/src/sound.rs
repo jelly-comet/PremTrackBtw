@@ -30,7 +30,7 @@ impl Tone {
         let rise = |seconds: f32| (t / seconds).min(1.0);
         let ring = |pitch: f32, fades: f32| (TAU * pitch * t).sin() * (-t / fades).exp();
         match self {
-            Tone::Tick => rise(0.002) * 0.35 * ring(1150.0, 0.012),
+            Tone::Tick => rise(0.003) * 0.14 * ring(1150.0, 0.012),
             // A fifth, the higher note shorter and only just there.
             Tone::Chime => rise(0.01) * (0.11 * ring(880.0, 0.06) + 0.02 * ring(1320.0, 0.035)),
         }
