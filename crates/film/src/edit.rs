@@ -80,11 +80,11 @@ pub fn plan_and_dropped(hero: u64, map: &str, takes: &[Take], stretches: &[Stret
     lines.sort_by_key(|l| l.part_of.and_then(order));
     loop {
         let mut shortest = None;
-        for roomy in [1.0, 0.75, 0.5, 0.25, 0.0] {
+        for roomy in [1.0, 0.75, 0.5, 0.25, 0.0, -0.3] {
             let pace = Pace { breath: 0.18 + 0.3 * roomy, lead: 0.4 + 0.4 * roomy, tail: 0.4 + 0.4 * roomy };
             let plan = fit(hero, map, takes, stretches, &lines, pace);
             let fits = plan.seconds <= LONGEST - 0.5;
-            if fits && (roomy == 0.0 || dead_air(&plan, takes) <= SILENCE - 0.1) {
+            if fits && (roomy <= 0.0 || dead_air(&plan, takes) <= SILENCE - 0.1) {
                 return (plan, dropped);
             }
             shortest = Some(plan);
