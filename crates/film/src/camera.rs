@@ -16,6 +16,7 @@ use rayon::prelude::*;
 
 use serde::Serialize;
 
+use crate::sound::{music::Score, story::Story};
 use crate::plan::{Camera, FPS, HEIGHT, Line, Part, Plan, WIDTH};
 use crate::take::{Pose, Take};
 use crate::world::{V3, World, add, cross, dot, length, scale, sub, unit};
@@ -73,6 +74,7 @@ pub fn cameras(plan: &Plan, takes: &[Take], world: &World) -> Vec<Camera> {
 pub fn film(plan: &Plan, takes: &[Take], world: &World) -> Filmed {
     let stage = Stage::new(plan, takes);
     let mut shots = shots(plan, takes, world, &stage);
+    on_the_beat(&mut shots, &Score::write(&Story::of(plan, takes, &[])).beats());
     let set = Set { plan, takes, world, stage: &stage };
     let hero = |shot: &Shot| takes[shot.take].replay.player_index(plan.hero).unwrap_or(0);
     let chase = |shot: &Shot| Shot { view: View::Chase, on: hero(shot), with: None, ..shot.clone() };
@@ -132,6 +134,18 @@ pub fn film(plan: &Plan, takes: &[Take], world: &World) -> Filmed {
         i += n;
     }
     filmed
+}
+
+/// Moves changes of view within a scene onto the nearest beat of the music.
+fn on_the_beat(shots: &mut [Shot], beats: &[f32]) {
+    for i in 1..shots.len() {
+        let (before, after) = (shots[i - 1].frames.clone(), shots[i].frames.clone());
+        let nearest = beats.iter().map(|b| (b * FPS as f32).round() as usize).min_by_key(|b| b.abs_diff(after.start));
+        let room = |at: &usize| at.abs_diff(after.start) <= 6 && *at >= before.start + seconds(0.8) && at + seconds(0.8) <= after.end;
+        if let Some(at) = nearest.filter(room).filter(|_| !shots[i].cut) {
+            (shots[i - 1].frames.end, shots[i].frames.start) = (at, at);
+        }
+    }
 }
 
 /// Whether one shot can run into the next.
@@ -682,7 +696,7 @@ impl Set<'_> {
         for instant in self.takes[shot.take].instants.iter().step_by(24) {
             for pose in &instant.poses {
                 let spot = add(pose.at, [0.0, 0.0, 58.0]);
-                if (110.0..900.0).contains(&near(spot)) && spots.iter().all(|s| length(sub(*s, spot)) > 40.0) {
+                if (85.0..900.0).contains(&near(spot)) && spots.iter().all(|s| length(sub(*s, spot)) > 40.0) {
                     spots.push(spot);
                 }
             }
@@ -776,12 +790,12 @@ impl Set<'_> {
                 let first = shot.cut && frame == shot.frames.start;
                 let mut weight = 0.0;
                 if self.bad(shot.on, frame, &row.cameras, i, first) {
-                    weight += 1.0;
+                    weight += 2.0;
                 }
                 if self.stage.alive[frame][usize::from(hero)] {
                     let at = self.head(frame, hero);
                     if self.world.sees(row.cameras[i].eye, at) && !free(on_screen(&row.cameras[i], at)) {
-                        weight += 1.0;
+                        weight += 0.4;
                     }
                 }
                 let killed = self.stage.fights.iter().find(|f| f.won && f.frame == frame + 1);
@@ -803,10 +817,11 @@ impl Set<'_> {
     /// Where a row of shots has faults that filming it differently can't
     /// mend, shows that moment some other way.
     fn improved(&self, mut row: Row, again: Option<Hold>) -> Row {
+        let part_take = |frame: usize| self.plan.scenes[self.stage.scenes[frame]].take;
         let sum = |faults: &[(usize, f32)]| faults.iter().map(|f| f.1).sum::<f32>();
         let (start, end) = (row.shots[0].frames.start, row.shots[row.shots.len() - 1].frames.end);
         let mut mended: Vec<usize> = vec![];
-        for _ in 0..5 {
+        for _ in 0..8 {
             let faults = self.faults(&row);
             let worst = faults.iter().filter(|f| mended.iter().all(|m| m.abs_diff(f.0) > 10)).max_by(|a, b| a.1.total_cmp(&b.1));
             let Some(&(at, weight)) = worst else { break };
@@ -827,7 +842,9 @@ impl Set<'_> {
             let Some(shot) = row.shots.iter().find(|s| s.frames.contains(&at)) else { break };
             let hero = self.takes[shot.take].replay.player_index(self.plan.hero).unwrap_or(0);
             let near = self.stage.fights.iter().filter(|f| self.stage.scenes[f.frame] == self.stage.scenes[at]);
-            let enemy = near.min_by_key(|f| f.frame.abs_diff(at)).map(|f| f.other);
+            let later = self.stage.fights.iter().find(|f| f.frame > at && part_take(f.frame) == part_take(at));
+            let enemy = near.min_by_key(|f| f.frame.abs_diff(at)).or(later).map(|f| f.other);
+            let enemy = enemy.filter(|e| self.stage.pose(at, *e).is_some());
             let shot = Shot { frames: from..to, cut: true, ..shot.clone() };
             let mut ways = vec![
                 Shot { view: View::Portrait, on: hero, with: None, ..shot.clone() },
@@ -845,11 +862,11 @@ impl Set<'_> {
             let now = sum(&faults);
             let tried = ways.into_iter().map(|new| {
                 let row = self.row(&spliced(&row.shots, new), again);
-                (sum(&self.faults(&row)) + 4.0, row)
+                (sum(&self.faults(&row)) + 1.0, row)
             });
             if let Some((better, mended)) = tried.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|t| t.0 < now) {
                 row = mended;
-                if better <= 4.0 {
+                if better <= 1.0 {
                     break;
                 }
             }
