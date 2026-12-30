@@ -67,18 +67,27 @@ pub fn stems(plan: &Plan, takes: &[Take], cameras: &[Camera], speeches: &[Mono])
     // The decisive kill may land under a line: there the music gives less way.
     let bold = per_frame(plan, |second| f32::from(score.mood(second) == Some(Mood::Drop)));
     let bold = master::spread(&bold, samples(1.0 / FPS as f32), long);
-    master::step_back(&mut music, &presence, |i| 7.0 - 3.0 * bold[i], 5.0);
+    // Its first moment is let through nearly whole, or it would not be felt.
+    let mut landing = vec![0.0f32; long];
+    for span in score.spans.iter().filter(|s| s.mood == Mood::Drop) {
+        for (i, l) in landing.iter_mut().skip(samples(span.start)).take(samples(0.8)).enumerate() {
+            *l = 1.0 - (i as f32 / samples(0.8) as f32).powi(2);
+        }
+    }
+    master::step_back(&mut music, &presence, |i| 7.0 - 3.0 * bold[i] - 3.0 * landing[i], 5.0);
     master::step_back(&mut effects, &presence, |_| 5.0, 3.0);
     // The music gives way first and most, so that a shot stays a shot even
     // under words. Turning down smoothly misses a little the first time.
+    let most: Vec<f32> = landing.iter().map(|l| 20.0 - 16.0 * l).collect();
+    let (mut music_left, mut effects_left) = (most.clone(), most);
     for _ in 0..2 {
         let more = master::still_to_clear(&voice, &music, |i| 13.0 - 4.0 * bold[i]);
-        master::turn_down(&mut music, &more);
+        master::turn_down(&mut music, &more, &mut music_left);
         let mut others = music.clone();
         others.add(0, &effects, 1.0);
         let more = master::still_to_clear(&voice, &others, |_| 7.0);
-        master::turn_down(&mut music, &more);
-        master::turn_down(&mut effects, &more);
+        master::turn_down(&mut music, &more, &mut music_left);
+        master::turn_down(&mut effects, &more, &mut effects_left);
     }
     Stems { voice: Stereo { rate: dsp::RATE, right: voice.clone(), left: voice }, effects, music }
 }
