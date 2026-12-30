@@ -27,12 +27,12 @@ impl Tone {
     /// How loud it is `t` seconds after its start, from -1 to 1.
     fn at(self, t: f32) -> f32 {
         // A soft start: anything sudden clicks.
-        let rise = (t / 0.002).min(1.0);
+        let rise = |seconds: f32| (t / seconds).min(1.0);
         let ring = |pitch: f32, fades: f32| (TAU * pitch * t).sin() * (-t / fades).exp();
         match self {
-            Tone::Tick => rise * 0.35 * ring(1150.0, 0.012),
-            // A fifth, the higher note shorter.
-            Tone::Chime => rise * (0.4 * ring(880.0, 0.06) + 0.2 * ring(1320.0, 0.035)),
+            Tone::Tick => rise(0.002) * 0.35 * ring(1150.0, 0.012),
+            // A fifth, the higher note shorter and only just there.
+            Tone::Chime => rise(0.006) * (0.2 * ring(880.0, 0.06) + 0.06 * ring(1320.0, 0.035)),
         }
     }
 
