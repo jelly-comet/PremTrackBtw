@@ -1,10 +1,11 @@
 //! How a run went.
 
-use cs2_analysis::hand::sprays;
+use cs2_analysis::hand::{keys, sprays};
 use cs2_analysis::trends::{Better, Unit};
 use serde::{Deserialize, Serialize};
 
 use crate::Drill;
+use crate::finder::Round;
 
 /// One finished run, in sums, as it is saved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -35,6 +36,12 @@ pub struct Outcome {
     pub low: u32,
     #[serde(default)]
     pub sprays: sprays::Sums,
+    /// The first shots at each player after running out.
+    #[serde(default)]
+    pub keys: keys::Sums,
+    /// The rounds of [`Drill::Finder`], in the order they were played.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rounds: Vec<Round>,
 }
 
 /// The number for all of a spray's bullets. The others about sprays are for
@@ -56,6 +63,7 @@ impl Number {
         match self.unit {
             Unit::Percent => format!("{:.0}%", self.value),
             Unit::Degrees => format!("{:.2}°", self.value),
+            Unit::Millis => format!("{:.0} ms", self.value),
             _ => format!("{:.0}", self.value),
         }
     }
@@ -71,7 +79,7 @@ impl Number {
 
 impl Outcome {
     pub fn new(drill: Drill, gun: Option<String>, sensitivity: f64) -> Self {
-        Outcome { drill, gun, sensitivity, shots: 0, hits: 0, cleared: 0, firsts: 0, miss: 0.0, flicks: 0, low: 0, sprays: Default::default() }
+        Outcome { drill, gun, sensitivity, shots: 0, hits: 0, cleared: 0, firsts: 0, miss: 0.0, flicks: 0, low: 0, sprays: Default::default(), keys: Default::default(), rounds: Vec::new() }
     }
 
     /// Its numbers, the one it is about first. Those of the Hand page are
@@ -93,6 +101,19 @@ impl Outcome {
             ],
             Drill::Fixes => vec![miss, cleared, hit],
             Drill::Flicks => vec![miss, number("Flicks that end low", share(self.low, self.flicks), Unit::Percent, lower), cleared, hit],
+            // What it is about is no number to get better at (see `finder::find`).
+            Drill::Finder => vec![cleared, hit],
+            Drill::Strafes => {
+                let k = &self.keys;
+                vec![
+                    number("Fired before slowing down", share(k.fast, k.shots), Unit::Percent, lower),
+                    number("Fired right after stopping", share(k.prompt, k.shots), Unit::Percent, Better::Higher),
+                    number("Wait from stop to shot", (k.waits > 0).then(|| k.wait_ms / f64::from(k.waits)), Unit::Millis, lower),
+                    number("Opposite key came late", share(k.late, k.counters), Unit::Percent, lower),
+                    cleared,
+                    hit,
+                ]
+            }
         };
         all.into_iter().flatten().collect()
     }
@@ -128,6 +149,18 @@ mod tests {
         let run = |shots| Outcome { shots, hits: 60, sprays: sprays::Sums { sprays: 10, steps: 90, up: 1.0, down: 0.5 }, ..Outcome::new(Drill::Spray, None, 1.0) };
         assert_eq!(run(200).numbers().last().map(|n| (n.title, n.text())), Some((IN_CIRCLE, "30%".into())));
         assert!(run(100).numbers().iter().all(|n| n.title != IN_CIRCLE));
+    }
+
+    #[test]
+    fn stops_have_the_numbers_and_names_of_the_hand_page() {
+        let keys = keys::Sums { shots: 20, fast: 5, prompt: 10, waits: 16, wait_ms: 800.0, counters: 20, late: 4 };
+        let numbers = Outcome { shots: 30, hits: 18, cleared: 18, keys, ..Outcome::new(Drill::Strafes, None, 1.0) }.numbers();
+        assert_eq!(numbers.iter().map(Number::text).collect::<Vec<_>>(), ["25%", "50%", "50 ms", "20%", "18", "60%"]);
+        for (number, key) in numbers.iter().zip(["fast", "prompt", "wait", "late"]) {
+            let hand = cs2_analysis::hand::coach::NUMBERS.iter().find(|n| n.key == key).unwrap();
+            assert_eq!((number.title, number.better == Better::Lower), (hand.title, hand.lower_is_better));
+            assert_eq!(Drill::of_number(key), Some(Drill::Strafes));
+        }
     }
 
     #[test]

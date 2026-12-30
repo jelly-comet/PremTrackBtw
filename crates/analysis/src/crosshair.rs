@@ -151,7 +151,7 @@ impl Drawing {
         // closes the cross. Of an even thickness the centre is the line
         // between two pixels, and the hole `2 × gap` wide. A negative gap only
         // shortens the arms.
-        let pixel = if c.thickness % 2 == 0 { 0.0 } else { 0.5 };
+        let pixel = if c.thickness.is_multiple_of(2) { 0.0 } else { 0.5 };
         let reach = ((c.gap as f64 - pixel + c.length as f64) * px).max(0.0);
         let gap = ((c.gap as f64 - pixel) * px).clamp(0.0, reach);
         let length = reach - gap;

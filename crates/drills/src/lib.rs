@@ -5,7 +5,9 @@
 //! sensitivity, distances are in game units, and a run is measured with the
 //! code that reads the same numbers from a match ([`cs2_analysis::hand`]).
 
+pub mod finder;
 mod outcome;
+pub mod peek;
 mod session;
 mod setup;
 mod view;

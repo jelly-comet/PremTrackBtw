@@ -11,16 +11,21 @@ pub enum Drill {
     Spray,
     Fixes,
     Flicks,
+    Strafes,
+    /// Not a drill of its own ([`ALL`](Self::ALL)): flicks at several sensitivities, to find the best.
+    Finder,
 }
 
 impl Drill {
-    pub const ALL: [Drill; 3] = [Drill::Spray, Drill::Fixes, Drill::Flicks];
+    pub const ALL: [Drill; 4] = [Drill::Spray, Drill::Fixes, Drill::Flicks, Drill::Strafes];
 
     pub fn title(self) -> &'static str {
         match self {
             Drill::Spray => "Spray control",
             Drill::Fixes => "Small fixes",
             Drill::Flicks => "Head-height flicks",
+            Drill::Strafes => "Counter-strafing",
+            Drill::Finder => "Sensitivity finder",
         }
     }
 
@@ -30,6 +35,8 @@ impl Drill {
             Drill::Spray => "Hold the trigger until the magazine is empty and pull against the recoil, so that every bullet lands where the first did.",
             Drill::Fixes => "Hit each head three times, then go on to the next one close by.",
             Drill::Flicks => "Flick to each player's head and shoot once you are on it.",
+            Drill::Strafes => "Run out from behind the wall with A or D, stop with the opposite key, and shoot the head as you come to a stand.",
+            Drill::Finder => "Shoot each player's head as fast as you can without missing, in short rounds at five sensitivities around yours.",
         }
     }
 
@@ -40,6 +47,7 @@ impl Drill {
             "uneven" | "climb" => Some(Drill::Spray),
             "miss" => Some(Drill::Fixes),
             "low" => Some(Drill::Flicks),
+            "fast" | "prompt" | "wait" | "late" => Some(Drill::Strafes),
             _ => None,
         }
     }

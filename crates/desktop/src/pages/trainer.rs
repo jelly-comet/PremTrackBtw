@@ -7,6 +7,7 @@ use std::sync::Arc;
 use cs2_analysis::crosshair::Crosshair;
 use cs2_analysis::trends::Better;
 use cs2_analysis::weapons::display_name;
+use cs2_drills::finder::{self, Found, Verdict};
 use cs2_drills::{Drill, GUNS, Outcome, Setup};
 use cs2_store::Training;
 use cs2_view::data;
@@ -15,6 +16,7 @@ use cs2_view::progress::{Progress, ROLLING, progress};
 use cs2_view::settings::{self, RESOLUTIONS, Resolution, resolution_name};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{InputEvent, InputState, NumberInput};
 use gpui_kit::component::select::{Select, SelectEvent};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::TabBar;
@@ -25,8 +27,13 @@ use crate::prelude::*;
 use crate::state::{Load, State, follow_last, load};
 use crate::ui::{self, Choice, Choices, Picker};
 
+use super::gear;
+
 /// How many runs show at first, and how many more with each press.
 const RUNS: usize = 8;
+
+/// As far as the game lets it go.
+const SENSITIVITY: gear::Field = gear::field("Custom sensitivity", "", (0.01, 8.0, 0.05), 3);
 
 #[derive(Clone, Copy, PartialEq)]
 enum View {
@@ -41,6 +48,8 @@ pub struct TrainerPage {
     gun: Picker<String>,
     /// Made anew when the resolution CS2 is played at is read.
     resolution: Option<(Picker<Resolution>, Subscription)>,
+    /// To type a sensitivity of one's own. Made anew when it changes elsewhere.
+    sensitivity: Option<(Entity<InputState>, Subscription)>,
     /// The drill whose progress shows, else that of the newest run; and its charts.
     followed: Option<Drill>,
     charts: Vec<(Progress, Entity<Trend>)>,
@@ -71,6 +80,7 @@ impl TrainerPage {
             view: View::Drills,
             gun,
             resolution: None,
+            sensitivity: None,
             followed: None,
             charts: Vec::new(),
             shown: RUNS,
@@ -95,7 +105,7 @@ impl TrainerPage {
     /// The drill whose progress shows.
     fn following(&self) -> Drill {
         let newest = match &self.data {
-            Load::Ready(d) => d.runs.first().map(|run| run.outcome.drill),
+            Load::Ready(d) => d.runs.iter().map(|run| run.outcome.drill).find(|drill| Drill::ALL.contains(drill)),
             _ => None,
         };
         self.followed.or(newest).unwrap_or(Drill::Spray)
@@ -140,11 +150,7 @@ impl TrainerPage {
             ),
         };
         let cards = self.charts.iter().map(|(p, chart)| progress_card(p, chart, cx)).collect::<Vec<_>>();
-        // Four in rows of three would leave one alone.
-        let columns = match ui::fitting(width, px(300.), 3) {
-            3 if cards.len() == 4 => 2,
-            columns => columns,
-        };
+        let columns = columns(width, px(300.), cards.len());
         v_flex()
             .gap_2()
             .child(h_flex().flex_wrap().items_end().gap_2().justify_between().child(ui::section_title("Your progress")).child(drills))
@@ -157,16 +163,54 @@ impl TrainerPage {
         cx.notify();
     }
 
+    /// What to start a drill with, but for the gun.
+    fn setup(&self, d: &data::Trainer, drill: Drill, cx: &App) -> Setup {
+        let settings = &self.state.read(cx).settings.trainer;
+        let sensitivity = settings.sensitivity.unwrap_or(d.setup.sensitivity);
+        Setup { drill, gun: settings.gun.clone(), graphics: settings.graphics(d.game), sensitivity, ..d.setup.clone() }
+    }
+
+    /// The button that opens the trainer.
+    fn start(&self, d: &data::Trainer, drill: Drill, cx: &mut Context<Self>) -> Button {
+        let setup = self.setup(d, drill, cx);
+        let start = Button::new(("start", drill as usize)).label("Start").icon(Lucide::Play).small().disabled(self.state.read(cx).training);
+        start.on_click(cx.listener(move |page, _, _, cx| page.state.update(cx, |state, cx| state.train(setup.clone(), cx))))
+    }
+
+    /// What the finder is, and what it found.
+    fn finder(&self, d: &data::Trainer, cx: &mut Context<Self>) -> Div {
+        let used = self.setup(d, Drill::Finder, cx).sensitivity;
+        let found = finder::find(d.runs.iter().map(|run| (run.outcome.sensitivity, run.outcome.rounds.as_slice())));
+        let best = found.as_ref().and_then(|found| match found.verdict {
+            Verdict::Try { best, .. } => Some((best * 100.0).round() / 100.0),
+            _ => None,
+        });
+        let train = best.filter(|best| (best - used).abs() > 1e-6).map(|best| {
+            Button::new("train-with").label(format!("Train with {}", finder::short(best))).small().on_click(cx.listener(move |page, _, _, cx| {
+                page.sensitivity = None;
+                page.change(|trainer| trainer.sensitivity = Some(best), cx);
+            }))
+        });
+        let about = format!(
+            "Heads near and far in {} short rounds, at five sensitivities from {} to {}. You aren't told which one a round has. It takes 6 minutes.",
+            finder::ROUNDS,
+            finder::short(used * finder::LEAST.exp2()),
+            finder::short(used * finder::MOST.exp2()),
+        );
+        ui::card(cx)
+            .child(div().font_semibold().child(Drill::Finder.title()))
+            .child(ui::dim(about, cx))
+            .children(found.map(|found| found_box(&found, cx)))
+            .child(h_flex().gap_2().child(self.start(d, Drill::Finder, cx)).children(train))
+    }
+
     /// One drill: what it trains, how your last run went, and its start.
     fn drill(&self, d: &data::Trainer, drill: Drill, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
-        let (settings, open) = (&state.settings.trainer, state.training);
-        let gun = (drill == Drill::Spray).then(|| settings.gun.clone());
-        let setup = Setup { drill, gun: settings.gun.clone(), graphics: settings.graphics(d.game), ..d.setup.clone() };
+        let gun = (drill == Drill::Spray).then(|| state.settings.trainer.gun.clone());
         let habit = d.habit.filter(|(trains, _)| *trains == drill);
-        let start = Button::new(("start", drill as usize)).label("Start").icon(Lucide::Play).small().disabled(open);
+        let start = self.start(d, drill, cx);
         let start = if habit.is_some() { start.primary() } else { start };
-        let start = start.on_click(cx.listener(move |page, _, _, cx| page.state.update(cx, |state, cx| state.train(setup.clone(), cx))));
         let last = d.runs.iter().find(|run| run.outcome.drill == drill && run.outcome.gun == gun);
         let numbers = match last {
             None => vec![ui::caption("No run yet", cx)],
@@ -207,8 +251,9 @@ impl TrainerPage {
         };
         v_flex()
             .gap_4()
-            .child(played_with(d, cx))
-            .child(ui::grid(ui::fitting(width, px(280.), 3), cards))
+            .child(played_with(d, self.state.read(cx).settings.trainer.sensitivity, cx))
+            .child(ui::grid(columns(width, px(280.), cards.len()), cards))
+            .child(self.finder(d, cx))
             .child(self.progress(width, cx))
             .child(v_flex().gap_2().child(ui::section_title("Your runs")).child(ui::boxed(runs, cx)).children(more.map(|more| h_flex().child(more))))
             .child(ui::caption(
@@ -234,7 +279,43 @@ impl TrainerPage {
         self.resolution = Some((picker, pick));
     }
 
-    fn settings(&self, game: Option<[u32; 2]>, cx: &mut Context<Self>) -> Div {
+    fn make_sensitivity_input(&mut self, d: &data::Trainer, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.state.read(cx).settings.trainer.sensitivity.unwrap_or(d.setup.sensitivity);
+        let value = SENSITIVITY.read(&value.to_string()).unwrap_or(1.0);
+        let input = cx.new(|cx| gear::number_input(&SENSITIVITY, value, window, cx));
+        let typed = cx.subscribe_in(&input, window, |page, input, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                input.update(cx, |input, cx| gear::point_for_comma(input, window, cx));
+                // Until a number is there, the last one stays.
+                if let Some(typed) = SENSITIVITY.read(&input.read(cx).value()) {
+                    page.change(|trainer| trainer.sensitivity = trainer.sensitivity.and(Some(typed)), cx);
+                }
+            }
+        });
+        self.sensitivity = Some((input, typed));
+    }
+
+    /// Which sensitivity to train with.
+    fn mouse(&self, d: &data::Trainer, cx: &mut Context<Self>) -> Div {
+        let own = self.state.read(cx).settings.trainer.sensitivity;
+        let newest = if d.known { format!("Newest match: {}", format::sensitivity(d.setup.sensitivity)) } else { "Newest match".into() };
+        let which = TabBar::new("sensitivity").segmented().small().selected_index(usize::from(own.is_some())).children([newest, "Custom".to_string()]);
+        let which = which.on_click(cx.listener(|page, i: &usize, _, cx| {
+            let typed = page.sensitivity.as_ref().and_then(|(input, _)| SENSITIVITY.read(&input.read(cx).value()));
+            page.change(|trainer| trainer.sensitivity = typed.filter(|_| *i == 1), cx);
+        }));
+        let input = self.sensitivity.as_ref().filter(|_| own.is_some());
+        let input = input.map(|(input, _)| div().w(px(130.)).child(NumberInput::new(input).small().accessibility_label(SENSITIVITY.title)));
+        let about = match (own, d.known) {
+            (Some(_), _) => "Used by all drills until you go back to your newest match's.",
+            (None, true) => "Changes by itself when you change it in CS2 and play a match.",
+            (None, false) => "No match shows yours yet, so the trainer turns as at 1.",
+        };
+        let row = ui::row("Sensitivity", Some(about.into()), h_flex().gap_2().children(input).child(which), cx);
+        ui::group("Mouse", None, ui::boxed([row], cx), cx)
+    }
+
+    fn graphics(&self, game: Option<[u32; 2]>, cx: &mut Context<Self>) -> Div {
         let trainer = self.state.read(cx).settings.trainer.clone();
         let resolution = self.resolution.as_ref().map(|(picker, _)| div().w(px(280.)).child(Select::new(picker).small().accessibility_label("Resolution")));
         let format = TabBar::new("format")
@@ -259,8 +340,8 @@ impl TrainerPage {
             ui::row("V-Sync", Some("No torn pictures, but the view follows your mouse a little later.".into()), vsync, cx),
             ui::row(
                 "Field of view",
-                Some("Always as in CS2, so a flick is as long here as there: 90° across at 4:3, 106° at 16:9.".into()),
-                ui::dim("As in CS2", cx),
+                Some("Always CS2's 90, which is the width at 4:3. 16:9 is as high and shows more to the sides, 106° across, in CS2 as here.".into()),
+                ui::dim("90, as in CS2", cx),
                 cx,
             ),
         ];
@@ -277,6 +358,9 @@ impl Render for TrainerPage {
         if self.resolution.is_none() {
             self.make_resolution_picker(d.game, window, cx);
         }
+        if self.sensitivity.is_none() {
+            self.make_sensitivity_input(&d, window, cx);
+        }
         let width = ui::content_width(window, super::WIDTH);
         let views = TabBar::new("views")
             .segmented()
@@ -291,9 +375,17 @@ impl Render for TrainerPage {
         let content = v_flex().gap_4().child(super::heading("Trainer", about, views, cx));
         let content = match self.view {
             View::Drills => content.child(self.drills(&d, width, cx)),
-            View::Settings => content.child(self.settings(d.game, cx)),
+            View::Settings => content.child(self.mouse(&d, cx)).child(self.graphics(d.game, cx)),
         };
         ui::page("trainer", super::WIDTH, content)
+    }
+}
+
+/// How many cards go side by side: four in rows of three would leave one alone.
+fn columns(width: Pixels, least: Pixels, cards: usize) -> usize {
+    match ui::fitting(width, least, 3) {
+        3 if cards == 4 => 2,
+        columns => columns,
     }
 }
 
@@ -303,13 +395,16 @@ fn trains(drill: Drill) -> &'static str {
         Drill::Spray => "Trains spray jumps, and climb or sink, per bullet.",
         Drill::Fixes => "Trains the distance from the head at your shots.",
         Drill::Flicks => "Trains flicks that end low, and the distance from the head.",
+        Drill::Strafes => "Trains shots fired too fast, the wait after a stop, and a late opposite key.",
+        Drill::Finder => "",
     }
 }
 
 /// The sensitivity and crosshair the drills are played with.
-fn played_with(d: &data::Trainer, cx: &App) -> Div {
+fn played_with(d: &data::Trainer, own: Option<f64>, cx: &App) -> Div {
     let crosshair = d.setup.crosshair.as_deref().and_then(Crosshair::decode);
     let about = match (d.known, &crosshair) {
+        _ if own.is_some() => "The sensitivity is the one you set under Settings, the crosshair that of your newest match.",
         (true, Some(_)) => "Both are from your newest matches.",
         (true, None) => "Your sensitivity is from your newest match. No crosshair was found, so the trainer draws a plain green one.",
         (false, Some(_)) => "Your crosshair is from your newest match. No sensitivity was found yet, so the trainer turns as at 1. Sync a match first to train with yours.",
@@ -319,11 +414,28 @@ fn played_with(d: &data::Trainer, cx: &App) -> Div {
         .flex_1()
         .min_w_0()
         .child(ui::caption("Sensitivity", cx))
-        .child(ui::digits(if d.known { format::sensitivity(d.setup.sensitivity) } else { "–".into() }).text_2xl().font_bold())
+        .child(ui::digits(own.or(d.known.then_some(d.setup.sensitivity)).map_or("–".into(), format::sensitivity)).text_2xl().font_bold())
         .child(ui::caption(about, cx));
     ui::card(cx).child(h_flex().gap_4().child(words).children(
         crosshair.map(|crosshair| div().flex_none().w(px(180.)).child(super::crosshair::preview(Some(crosshair), px(80.), 1.5, cx))),
     ))
+}
+
+/// The sensitivities tried, the fastest one marked, and what they come to.
+fn found_box(found: &Found, cx: &App) -> Div {
+    let fastest = found.tried.iter().map(|t| t.1).fold(f64::INFINITY, f64::min);
+    let tried = found.tried.iter().map(|&(sensitivity, seconds)| {
+        let color = if seconds == fastest { cx.theme().green } else { cx.theme().foreground };
+        let own = if (sensitivity / found.own - 1.0).abs() < 1e-3 { " (yours)" } else { "" };
+        v_flex()
+            .child(ui::caption(format!("{}{own}", finder::short(sensitivity)), cx))
+            .child(ui::digits(format!("{seconds:.2} s")).font_semibold().text_color(color))
+    });
+    v_flex()
+        .gap_2()
+        .child(ui::caption("Time per head, by sensitivity", cx))
+        .child(h_flex().flex_wrap().gap_6().children(tried))
+        .child(div().text_sm().child(found.text()))
 }
 
 /// One number's chart, under what it is now and was at first.
@@ -376,6 +488,10 @@ fn short(title: &'static str) -> &'static str {
         "Distance from the head" => "Distance",
         "Flicks that end low" => "End low",
         "Shots that hit" => "Hits",
+        "Fired before slowing down" => "Too fast",
+        "Fired right after stopping" => "On stop",
+        "Wait from stop to shot" => "Wait",
+        "Opposite key came late" => "Late key",
         "Bullets in the circle" => "In circle",
         other => other,
     }
@@ -390,7 +506,8 @@ mod tests {
     #[test]
     fn every_number_fits_its_column() {
         for drill in Drill::ALL {
-            let outcome = Outcome { shots: 1, firsts: 1, flicks: 1, ..Outcome::new(drill, None, 1.0) };
+            let keys = cs2_analysis::hand::keys::Sums { shots: 1, waits: 1, counters: 1, ..Default::default() };
+            let outcome = Outcome { shots: 1, firsts: 1, flicks: 1, keys, ..Outcome::new(drill, None, 1.0) };
             assert!(outcome.numbers().iter().all(|n| short(n.title).len() <= 10), "{drill:?}");
         }
     }

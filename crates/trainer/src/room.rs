@@ -2,7 +2,7 @@
 
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
-use cs2_drills::{Drill, EYE, Figure, HEAD_RADIUS, Kind, Point, TARGET, View};
+use cs2_drills::{Drill, EYE, Figure, HEAD_RADIUS, Kind, Point, TARGET, View, peek};
 
 use crate::{Stage, Trainer};
 
@@ -14,6 +14,8 @@ const FAR: f32 = 1400.0;
 const HIGH: f32 = 480.0;
 /// How far away the wall behind the target of a spray is, all of whose guide is on it.
 const BEHIND: f32 = 400.0;
+/// How high the wall is that players stand behind.
+const SCREEN: f32 = 160.0;
 /// A game unit in the engine's, metres.
 const UNIT: f32 = 1.0 / 52.0;
 /// How far apart the lines on the floor are, in game units.
@@ -62,6 +64,8 @@ pub struct Look {
     hit: Handle<StandardMaterial>,
     missed: Handle<StandardMaterial>,
     guide: Handle<StandardMaterial>,
+    /// The bright edge of the wall that somebody stands behind.
+    edge: (Handle<Mesh>, Handle<StandardMaterial>),
     /// The rings of a round target, from the outer one in: mesh, colour and size.
     target: [(Handle<Mesh>, Handle<StandardMaterial>, f32); 3],
 }
@@ -90,11 +94,12 @@ pub fn build(trainer: Res<Trainer>, mut commands: Commands, mut meshes: ResMut<A
     commands.spawn((DirectionalLight { illuminance: 3200.0, shadow_maps_enabled: false, ..default() }, sun));
 
     let mut plain = |color| materials.add(StandardMaterial { base_color: color, perceptual_roughness: 1.0, reflectance: 0.0, ..default() });
-    let (wall, side, floor, line) = (
+    let (wall, side, floor, line, screen) = (
         plain(Color::srgb_u8(0x70, 0x78, 0x84)),
         plain(Color::srgb_u8(0x62, 0x69, 0x74)),
         plain(Color::srgb_u8(0x58, 0x54, 0x4c)),
         plain(Color::srgb_u8(0x4a, 0x47, 0x41)),
+        plain(Color::srgb_u8(0x8a, 0x7a, 0x62)),
     );
     // Each part: its size and its middle, across, up and ahead, in game units.
     let mut part = |size: [f32; 3], middle: [f32; 3], material: &Handle<StandardMaterial>| {
@@ -109,6 +114,10 @@ pub fn build(trainer: Res<Trainer>, mut commands: Commands, mut meshes: ResMut<A
     }
     if trainer.setup.drill == Drill::Spray {
         part([across, HIGH, 2.0], [0.0, HIGH / 2.0, -BEHIND], &wall);
+    }
+    if trainer.setup.drill == Drill::Strafes {
+        // Its front is what hides them, and it is too thin to do so any longer.
+        part([2.0 * peek::HALF as f32, SCREEN, 2.0], [0.0, SCREEN / 2.0, -peek::AHEAD as f32 - 1.0], &screen);
     }
     for i in 1..(across / TILE) as i32 {
         let at = i as f32 * TILE - FAR;
@@ -127,6 +136,7 @@ pub fn build(trainer: Res<Trainer>, mut commands: Commands, mut meshes: ResMut<A
         (ring, bright(Color::srgb_u8(0x4f, 0xa3, 0x5c)), 1.0),
         (disc, bright(Color::srgb_u8(0x4c, 0x62, 0xe0)), 0.4),
     ];
+    let edge = (meshes.add(Cuboid::new(5.0, SCREEN, 1.0)), bright(Color::srgb_u8(0x5c, 0xd0, 0xff)));
     let mut plain = |color| materials.add(StandardMaterial { base_color: color, perceptual_roughness: 0.8, ..default() });
     commands.insert_resource(Look {
         ball: meshes.add(Sphere::new(1.0).mesh().uv(32, 18)),
@@ -137,11 +147,13 @@ pub fn build(trainer: Res<Trainer>, mut commands: Commands, mut meshes: ResMut<A
         hit,
         missed,
         guide,
+        edge,
         target,
     });
 }
 
 pub fn look(trainer: Res<Trainer>, mut camera: Single<&mut Transform, With<Camera3d>>) {
+    camera.translation = place(trainer.session.eye());
     camera.rotation = turn(trainer.session.camera());
 }
 
@@ -162,6 +174,9 @@ pub fn show(trainer: Res<Trainer>, look: Res<Look>, shown: Query<Entity, With<Sh
     let mut draw = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, transform: Transform| {
         commands.spawn((Shown, Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), transform));
     };
+    if session.resting() {
+        return;
+    }
     let figure = session.figure();
     let left = (figure.left as usize).clamp(1, look.head.len());
     if figure.kind == Kind::Target {
@@ -179,11 +194,16 @@ pub fn show(trainer: Res<Trainer>, look: Res<Look>, shown: Query<Entity, With<Sh
             draw(mesh, if i < LEGS { &look.clothes } else { &look.trousers }, at);
         }
     }
+    if session.side() != 0.0 {
+        // Just in front of it.
+        let at = place([peek::AHEAD - 1.0, session.side() * (peek::HALF - 2.5), f64::from(SCREEN) / 2.0]);
+        draw(&look.edge.0, &look.edge.1, Transform::from_translation(at).with_scale(Vec3::splat(UNIT)));
+    }
     for view in session.guide() {
         draw(&look.ball, &look.guide, seen(view, DOT, NEAR));
     }
     for mark in session.marks() {
-        draw(&look.ball, if mark.hit { &look.hit } else { &look.missed }, seen(mark.towards, HOLE, NEAR));
+        draw(&look.ball, if mark.hit { &look.hit } else { &look.missed }, hole(mark.at));
     }
 }
 
@@ -209,6 +229,12 @@ fn body(figure: &Figure) -> [Transform; BODY.len()] {
             .with_rotation(facing)
             .with_scale(Vec3::new(UNIT, UNIT * short, UNIT))
     })
+}
+
+/// A bullet hole there, as large from the start wherever it is.
+fn hole(at: Point) -> Transform {
+    let away = (0..3).map(|k| (at[k] - EYE[k]).powi(2)).sum::<f64>().sqrt() as f32;
+    Transform::from_translation(place(at)).with_scale(Vec3::splat(HOLE.to_radians().tan() * away * UNIT))
 }
 
 /// Something round seen this way and this far away, reaching this many degrees from its middle.

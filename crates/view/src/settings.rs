@@ -57,6 +57,8 @@ impl Default for Settings {
 pub struct Trainer {
     /// The gun to spray with (short name).
     pub gun: String,
+    /// The sensitivity to train with, instead of that of the newest match.
+    pub sensitivity: Option<f64>,
     pub resolution: Resolution,
     /// As in [`Graphics`].
     pub black_bars: bool,
@@ -86,7 +88,7 @@ pub const RESOLUTIONS: [[u32; 2]; 21] = [
 impl Default for Trainer {
     fn default() -> Self {
         let Graphics { black_bars, smooth, vsync, .. } = Graphics::default();
-        Trainer { gun: cs2_drills::GUNS[0].into(), resolution: Resolution::Game, black_bars, smooth, vsync }
+        Trainer { gun: cs2_drills::GUNS[0].into(), sensitivity: None, resolution: Resolution::Game, black_bars, smooth, vsync }
     }
 }
 
@@ -162,6 +164,8 @@ mod tests {
         assert_eq!(trainer.graphics(None).resolution, None);
         trainer.resolution = Resolution::Screen;
         assert_eq!(trainer.graphics(game).resolution, None);
+        assert_eq!(trainer.sensitivity, None, "that of the newest match");
+        trainer.sensitivity = Some(0.85);
         (trainer.resolution, trainer.black_bars) = (Resolution::Fixed([1024, 768]), true);
         let saved = serde_json::to_string(&Settings { trainer: trainer.clone(), ..Default::default() }).unwrap();
         assert_eq!(Settings::parse(&saved).unwrap().trainer, trainer);

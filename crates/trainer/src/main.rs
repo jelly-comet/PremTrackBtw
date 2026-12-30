@@ -19,6 +19,7 @@ use bevy::input::mouse::MouseButtonInput;
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, WindowEvent, WindowMode, WindowResolution};
 use bevy::winit::{UpdateMode, WinitSettings};
+use cs2_analysis::inputs::button;
 use cs2_drills::{Session, Setup};
 use cs2_store::{Store, Training};
 
@@ -86,6 +87,12 @@ impl Trainer {
         }
     }
 
+    fn key(&mut self, key: u64, state: ButtonState) {
+        if self.running() {
+            self.session.key(self.clock, key, state.is_pressed());
+        }
+    }
+
     /// The frame ends, and with it perhaps the run.
     fn advance(&mut self, now: f64) {
         if self.running() {
@@ -98,7 +105,7 @@ impl Trainer {
 
     fn pause(&mut self) {
         if self.running() {
-            self.session.release(self.clock);
+            self.session.let_go(self.clock);
             self.stage = Stage::Paused;
         }
     }
@@ -132,7 +139,7 @@ fn main() {
         .add_plugins(plugins)
         .insert_resource(Trainer::new(setup))
         .add_systems(Startup, (screen::build, (screen::show, room::build, hud::build)).chain())
-        .add_systems(Update, (play, mouse::hold, rest, screen::fit, room::look, room::show, room::lead, hud::crosshair, hud::text).chain())
+        .add_systems(Update, (play, mouse::hold, rest, screen::fit, room::look, room::show, room::lead, hud::crosshair, hud::speed, hud::text).chain())
         .run();
 }
 
@@ -150,6 +157,9 @@ fn play(mut trainer: ResMut<Trainer>, mut events: MessageReader<WindowEvent>, mu
                 ButtonState::Pressed => trainer.press(now),
                 ButtonState::Released => trainer.release(),
             },
+            // By where they are on the keyboard, as in the game.
+            WindowEvent::KeyboardInput(KeyboardInput { key_code: KeyCode::KeyA | KeyCode::ArrowLeft, state, .. }) => trainer.key(button::LEFT, *state),
+            WindowEvent::KeyboardInput(KeyboardInput { key_code: KeyCode::KeyD | KeyCode::ArrowRight, state, .. }) => trainer.key(button::RIGHT, *state),
             WindowEvent::KeyboardInput(KeyboardInput { key_code, state: ButtonState::Pressed, repeat: false, .. }) => match key_code {
                 KeyCode::Escape if trainer.running() => trainer.pause(),
                 KeyCode::Escape => {
