@@ -28,13 +28,15 @@ pub fn unit(a: V3) -> V3 {
     scale(a, 1.0 / length(a).max(1e-9))
 }
 
-struct Node {
-    low: V3,
-    high: V3,
+/// A box around some triangles, and the two boxes inside it.
+#[derive(Clone)]
+pub(crate) struct Node {
+    pub low: V3,
     /// A leaf's first triangle in `order`, else the left child; the right one follows it.
-    first: u32,
+    pub first: u32,
+    pub high: V3,
     /// How many triangles a leaf has; 0 for a branch.
-    count: u32,
+    pub count: u32,
 }
 
 /// Where a ray stops.
@@ -44,11 +46,15 @@ pub struct Stop {
     pub triangle: u32,
 }
 
+#[derive(Clone)]
 pub struct World {
     pub points: Vec<V3>,
     pub triangles: Vec<[u32; 3]>,
-    nodes: Vec<Node>,
-    order: Vec<u32>,
+    pub(crate) nodes: Vec<Node>,
+    pub(crate) order: Vec<u32>,
+    /// One corner and the two sides from it, in the same order as `order`:
+    /// what a ray needs, side by side in memory.
+    pub(crate) sides: Vec<[V3; 3]>,
 }
 
 impl World {
@@ -69,39 +75,22 @@ impl World {
     }
 
     pub fn new(points: Vec<V3>, triangles: Vec<[u32; 3]>) -> World {
-        let mut world = World { points, order: (0..triangles.len() as u32).collect(), triangles, nodes: Vec::new() };
-        let middles: Vec<V3> = (0..world.triangles.len() as u32)
+        let count = triangles.len() as u32;
+        let mut world = World { points, order: (0..count).collect(), triangles, nodes: Vec::new(), sides: Vec::new() };
+        let boxes: Vec<(V3, V3)> = (0..count)
             .map(|t| {
                 let [a, b, c] = world.corners(t);
-                scale(add(add(a, b), c), 1.0 / 3.0)
+                ([0, 1, 2].map(|i| a[i].min(b[i]).min(c[i])), [0, 1, 2].map(|i| a[i].max(b[i]).max(c[i])))
             })
             .collect();
-        world.nodes.push(Node { low: [0.0; 3], high: [0.0; 3], first: 0, count: world.order.len() as u32 });
+        world.nodes.push(Node { low: [0.0; 3], high: [0.0; 3], first: 0, count });
         let mut todo = vec![0usize];
         while let Some(n) = todo.pop() {
             let (first, count) = (world.nodes[n].first as usize, world.nodes[n].count as usize);
-            let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
-            let (mut near, mut far) = (low, high);
-            for &t in &world.order[first..first + count] {
-                for p in world.corners(t) {
-                    for i in 0..3 {
-                        low[i] = low[i].min(p[i]);
-                        high[i] = high[i].max(p[i]);
-                    }
-                }
-                for i in 0..3 {
-                    near[i] = near[i].min(middles[t as usize][i]);
-                    far[i] = far[i].max(middles[t as usize][i]);
-                }
-            }
+            let inside = &mut world.order[first..first + count];
+            let (low, high) = inside.iter().fold(NOTHING, |b, &t| around(b, boxes[t as usize]));
             (world.nodes[n].low, world.nodes[n].high) = (low, high);
-            if count <= 4 {
-                continue;
-            }
-            let axis = (0..3).max_by(|&a, &b| (far[a] - near[a]).total_cmp(&(far[b] - near[b]))).expect("three axes");
-            let half = count / 2;
-            world.order[first..first + count]
-                .select_nth_unstable_by(half, |&a, &b| middles[a as usize][axis].total_cmp(&middles[b as usize][axis]));
+            let Some(half) = split(inside, &boxes) else { continue };
             let left = world.nodes.len();
             for (first, count) in [(first, half), (first + half, count - half)] {
                 world.nodes.push(Node { low, high, first: first as u32, count: count as u32 });
@@ -109,6 +98,7 @@ impl World {
             (world.nodes[n].first, world.nodes[n].count) = (left as u32, 0);
             todo.extend([left, left + 1]);
         }
+        world.sides = world.order.iter().map(|&t| world.corners(t)).map(|[a, b, c]| [a, sub(b, a), sub(c, a)]).collect();
         world
     }
 
@@ -123,31 +113,42 @@ impl World {
             return None;
         }
         let over = way.map(|d| 1.0 / if d.abs() < 1e-12 { 1e-12f32.copysign(d) } else { d });
-        let mut best: Option<Stop> = None;
-        let mut stack = [0u32; 64];
-        let mut top = 1;
-        while top > 0 {
-            top -= 1;
-            let node = &self.nodes[stack[top] as usize];
-            let (mut enter, mut leave) = (0.0f32, best.map_or(most, |b| b.distance));
+        // Where the ray enters a box, if it does before `most`. A little
+        // slack, for walls that lie flat in their box.
+        let enters = |node: &Node, most: f32| {
+            let (mut enter, mut leave) = (0.0f32, most);
             for i in 0..3 {
                 let (a, b) = ((node.low[i] - from[i]) * over[i], (node.high[i] - from[i]) * over[i]);
                 enter = enter.max(a.min(b));
                 leave = leave.min(a.max(b));
             }
-            // A little slack, for walls that lie flat in their box.
-            if enter > leave + 1e-3 {
+            (enter <= leave + 1e-3).then_some(enter)
+        };
+        let mut best: Option<Stop> = None;
+        let mut stack = [(0u32, 0.0f32); 96];
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let (n, enter) = stack[top];
+            if enter > best.map_or(most, |b| b.distance) + 1e-3 {
                 continue;
             }
+            let node = &self.nodes[n as usize];
             if node.count == 0 {
-                stack[top] = node.first;
-                stack[top + 1] = node.first + 1;
-                top += 2;
+                let far = best.map_or(most, |b| b.distance);
+                let near = [node.first, node.first + 1].map(|n| (n, enters(&self.nodes[n as usize], far)));
+                // The nearer box last, so it is looked into first.
+                let order = if near[0].1 <= near[1].1 { [near[1], near[0]] } else { near };
+                for (n, enter) in order {
+                    if let Some(enter) = enter {
+                        stack[top] = (n, enter);
+                        top += 1;
+                    }
+                }
                 continue;
             }
-            for &t in &self.order[node.first as usize..(node.first + node.count) as usize] {
-                let [a, b, c] = self.corners(t);
-                let (e1, e2) = (sub(b, a), sub(c, a));
+            for i in node.first as usize..(node.first + node.count) as usize {
+                let [a, e1, e2] = self.sides[i];
                 let p = cross(way, e2);
                 let det = dot(e1, p);
                 if det.abs() < 1e-9 {
@@ -159,7 +160,7 @@ impl World {
                 let v = dot(way, q);
                 let distance = dot(e2, q);
                 if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && distance > 0.0 && distance <= best.map_or(most, |b| b.distance) {
-                    best = Some(Stop { distance, triangle: t });
+                    best = Some(Stop { distance, triangle: self.order[i] });
                 }
             }
         }
@@ -194,6 +195,70 @@ impl World {
         }
         best.sqrt()
     }
+}
+
+/// A box around no point at all.
+const NOTHING: (V3, V3) = ([f32::MAX; 3], [f32::MIN; 3]);
+
+/// The box around two boxes.
+fn around(a: (V3, V3), b: (V3, V3)) -> (V3, V3) {
+    ([0, 1, 2].map(|i| a.0[i].min(b.0[i])), [0, 1, 2].map(|i| a.1[i].max(b.1[i])))
+}
+
+/// How likely a ray is to cross a box.
+fn surface((low, high): (V3, V3)) -> f32 {
+    let [x, y, z] = [0, 1, 2].map(|i| (high[i] - low[i]).max(0.0));
+    x * y + y * z + z * x
+}
+
+/// Sorts triangles into two groups that a ray rarely crosses both of, and
+/// says how many are in the first; `None` when they are few enough to stay
+/// together.
+fn split(inside: &mut [u32], boxes: &[(V3, V3)]) -> Option<usize> {
+    const BINS: usize = 16;
+    if inside.len() <= 4 {
+        return None;
+    }
+    let middle = |t: u32, i: usize| boxes[t as usize].0[i] + boxes[t as usize].1[i];
+    let (mut near, mut far) = NOTHING;
+    for &t in inside.iter() {
+        for i in 0..3 {
+            near[i] = near[i].min(middle(t, i));
+            far[i] = far[i].max(middle(t, i));
+        }
+    }
+    let bin = |t: u32, i: usize| (((middle(t, i) - near[i]) / (far[i] - near[i]) * BINS as f32) as usize).min(BINS - 1);
+    let mut best: Option<(f32, usize, usize)> = None;
+    for axis in (0..3).filter(|&i| far[i] > near[i]) {
+        let mut bins = [(0usize, NOTHING); BINS];
+        for &t in inside.iter() {
+            let b = &mut bins[bin(t, axis)];
+            *b = (b.0 + 1, around(b.1, boxes[t as usize]));
+        }
+        let mut right = [0.0; BINS];
+        let mut sum = (0, NOTHING);
+        for i in (1..BINS).rev() {
+            sum = (sum.0 + bins[i].0, around(sum.1, bins[i].1));
+            right[i] = if sum.0 > 0 { surface(sum.1) * sum.0 as f32 } else { f32::MAX };
+        }
+        let mut sum = (0, NOTHING);
+        for i in 1..BINS {
+            sum = (sum.0 + bins[i - 1].0, around(sum.1, bins[i - 1].1));
+            let cost = surface(sum.1) * sum.0 as f32 + right[i];
+            if sum.0 > 0 && right[i] < f32::MAX && best.is_none_or(|b| cost < b.0) {
+                best = Some((cost, axis, i));
+            }
+        }
+    }
+    let Some((_, axis, at)) = best else { return Some(inside.len() / 2) };
+    let mut half = 0;
+    for i in 0..inside.len() {
+        if bin(inside[i], axis) < at {
+            inside.swap(i, half);
+            half += 1;
+        }
+    }
+    Some(half)
 }
 
 /// The point of a triangle nearest to `p`.
