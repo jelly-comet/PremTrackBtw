@@ -3,6 +3,7 @@
 
 pub mod data;
 pub mod format;
+pub mod progress;
 pub mod settings;
 pub mod steam;
 pub mod sync;

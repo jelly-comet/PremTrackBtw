@@ -11,6 +11,7 @@ use cs2_analysis::hand::coach::{self, NUMBERS, Number, Standing, Verdict};
 use cs2_analysis::trends::Unit;
 use cs2_cli::cs2::LEAD_IN_SECONDS;
 use cs2_coach::Rewatch;
+use cs2_drills::Drill;
 use cs2_view::data::{self, HandMoment};
 use cs2_view::format::{date, fmt_to, map_name, plural};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -18,7 +19,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use super::lesson;
 use crate::assets::Lucide;
 use crate::prelude::*;
-use crate::state::{Load, State, Watch, follow_last, load};
+use crate::state::{Event, Load, State, Watch, follow_last, load};
 use crate::{ai, ui};
 
 /// How many moments show at first, and how many more with each press.
@@ -165,7 +166,7 @@ impl Render for HandPage {
             (None, _) => "You have no Premier rating this season yet, so there is nobody to compare you with.".to_string(),
         };
         let content = content
-            .child(habit_card(habit, nearest, d.rating, players.as_deref(), cx))
+            .child(habit_card(habit, nearest, d.rating, players.as_deref(), &self.state, cx))
             .child(v_flex().gap_1().child(ui::section_title(players.map_or("Your numbers".into(), |p| format!("Next to {p}")))).child(ui::dim(format!("{against} Pick a number to see what it means and its moments."), cx)))
             .child(self.numbers(&d, picked, width, cx))
             .child(self.moments(&NUMBERS[picked], &d.moments[picked], cx))
@@ -191,7 +192,7 @@ fn notes(d: &data::Hand, cx: &App) -> Vec<Div> {
 }
 
 /// The habit to train, or that none stands out, with what comes nearest to one.
-fn habit_card(habit: Option<(&'static Number, Standing)>, nearest: Option<(&'static Number, Standing)>, rating: Option<i32>, players: Option<&str>, cx: &App) -> Div {
+fn habit_card(habit: Option<(&'static Number, Standing)>, nearest: Option<(&'static Number, Standing)>, rating: Option<i32>, players: Option<&str>, state: &Entity<State>, cx: &App) -> Div {
     let headline = |text: &'static str| div().text_xl().font_bold().child(text);
     let higher_up = players.unwrap_or("players higher up");
     let compared = |n: &Number, s: Standing| {
@@ -208,7 +209,12 @@ fn habit_card(habit: Option<(&'static Number, Standing)>, nearest: Option<(&'sta
             .child(ui::caption("Train this first", cx))
             .child(headline(n.habit))
             .child(ui::dim(compared(n, s), cx))
-            .child(advice(n));
+            .child(advice(n))
+            .children(Drill::of_number(n.key).map(|drill| {
+                let state = state.clone();
+                let train = Button::new("train").small().icon(Lucide::Dumbbell).label(format!("Train it: {}", drill.title()));
+                h_flex().child(train.on_click(move |_, _, cx| state.update(cx, |_, cx| cx.emit(Event::ShowTab("trainer")))))
+            }));
     }
     if players.is_none() {
         let (title, about) = match rating {

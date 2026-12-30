@@ -1,0 +1,251 @@
+//! PremTrackBtw's aim trainer: a first-person room drawn with Bevy, where the
+//! mouse turns the view as it does in CS2. The app starts it with a [`Setup`]
+//! as its one argument, and finds a finished run in the match database. It is
+//! a program of its own because GPUI can't lock the mouse to a window.
+
+// No console window beside the trainer's own on Windows.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod hud;
+mod mouse;
+mod room;
+mod screen;
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use bevy::input::ButtonState;
+use bevy::input::keyboard::KeyboardInput;
+use bevy::input::mouse::MouseButtonInput;
+use bevy::prelude::*;
+use bevy::window::{MonitorSelection, WindowEvent, WindowMode, WindowResolution};
+use bevy::winit::{UpdateMode, WinitSettings};
+use cs2_drills::{Session, Setup};
+use cs2_store::{Store, Training};
+
+/// The app's, so that the desktop shows its icon.
+const APP_ID: &str = "io.github.PremTrackBtw";
+/// How long clicks do nothing after a run, in seconds: they were shots.
+const STRAY: f64 = 0.8;
+
+/// Where the trainer is.
+#[derive(Debug, Clone, PartialEq)]
+enum Stage {
+    /// Says what to do, until a click.
+    Ready,
+    Running,
+    Paused,
+    Over(Ended),
+}
+
+/// A run that ended.
+#[derive(Debug, Clone, PartialEq)]
+struct Ended {
+    /// When, in seconds since the program started.
+    at: f64,
+    /// The runs of the same drill before it, newest first.
+    before: Vec<Training>,
+    /// Why it isn't saved, if it isn't.
+    unsaved: Option<String>,
+}
+
+#[derive(Resource)]
+struct Trainer {
+    setup: Setup,
+    session: Session,
+    stage: Stage,
+    /// How long the run has been going, without its pauses.
+    clock: f64,
+}
+
+impl Trainer {
+    fn new(setup: Setup) -> Self {
+        Trainer { session: Session::new(setup.clone(), seed()), setup, stage: Stage::Ready, clock: 0.0 }
+    }
+
+    fn running(&self) -> bool {
+        self.stage == Stage::Running
+    }
+
+    /// The left button goes down: a shot, or outside a run its start.
+    fn press(&mut self, now: f64) {
+        match &self.stage {
+            Stage::Running => return self.session.press(self.clock),
+            Stage::Over(ended) if now < ended.at + STRAY => return,
+            Stage::Over(_) => {
+                self.session = Session::new(self.setup.clone(), seed());
+                self.clock = 0.0;
+            }
+            Stage::Ready | Stage::Paused => {}
+        }
+        self.stage = Stage::Running;
+    }
+
+    fn release(&mut self) {
+        if self.running() {
+            self.session.release(self.clock);
+        }
+    }
+
+    /// The frame ends, and with it perhaps the run.
+    fn advance(&mut self, now: f64) {
+        if self.running() {
+            self.session.advance(self.clock);
+            if self.session.over() {
+                self.stage = Stage::Over(end(&self.setup, &self.session, now));
+            }
+        }
+    }
+
+    fn pause(&mut self) {
+        if self.running() {
+            self.session.release(self.clock);
+            self.stage = Stage::Paused;
+        }
+    }
+}
+
+fn main() {
+    let argument = std::env::args().nth(1);
+    if argument.as_deref() == Some("--version") {
+        println!("prem-track-trainer {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    let setup = match argument.map(|json| serde_json::from_str::<Setup>(&json)) {
+        None => Setup::default(),
+        Some(Ok(setup)) => setup,
+        Some(Err(e)) => {
+            eprintln!("prem-track-trainer: can't read what the app says to train: {e}");
+            std::process::exit(2);
+        }
+    };
+    let window = Window {
+        title: format!("PremTrackBtw: {}", setup.drill.title()),
+        name: Some(APP_ID.into()),
+        mode: WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+        // The screen's own pixels, as the game draws its crosshair.
+        resolution: WindowResolution::new(1280, 720).with_scale_factor_override(1.0),
+        present_mode: screen::present_mode(&setup.graphics),
+        ..default()
+    };
+    let plugins = DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() });
+    App::new()
+        .add_plugins(plugins)
+        .insert_resource(Trainer::new(setup))
+        .add_systems(Startup, (screen::build, (screen::show, room::build, hud::build)).chain())
+        .add_systems(Update, (play, mouse::hold, rest, screen::fit, room::look, room::show, hud::crosshair, hud::text).chain())
+        .run();
+}
+
+/// What the mouse and the keys did since the last frame, in order, so that a
+/// shot goes where the mouse was as the button went down.
+fn play(mut trainer: ResMut<Trainer>, mut events: MessageReader<WindowEvent>, mut window: Single<&mut Window>, time: Res<Time<Real>>, mut exit: MessageWriter<AppExit>) {
+    let now = time.elapsed_secs_f64();
+    if trainer.running() {
+        trainer.clock += time.delta_secs_f64();
+    }
+    for event in events.read() {
+        match event {
+            WindowEvent::MouseMotion(moved) if trainer.running() => trainer.session.turn(moved.delta.x.into(), moved.delta.y.into()),
+            WindowEvent::MouseButtonInput(MouseButtonInput { button: MouseButton::Left, state, .. }) => match state {
+                ButtonState::Pressed => trainer.press(now),
+                ButtonState::Released => trainer.release(),
+            },
+            WindowEvent::KeyboardInput(KeyboardInput { key_code, state: ButtonState::Pressed, repeat: false, .. }) => match key_code {
+                KeyCode::Escape if trainer.running() => trainer.pause(),
+                KeyCode::Escape => {
+                    exit.write(AppExit::Success);
+                }
+                KeyCode::F11 => {
+                    window.mode = match window.mode {
+                        WindowMode::Windowed => WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+                        _ => WindowMode::Windowed,
+                    }
+                }
+                _ => {}
+            },
+            WindowEvent::WindowFocused(focus) if !focus.focused => trainer.pause(),
+            _ => {}
+        }
+    }
+    trainer.advance(now);
+}
+
+/// Save a finished run, and find those before it.
+fn end(setup: &Setup, session: &Session, at: f64) -> Ended {
+    let Some(db) = &setup.db else {
+        return Ended { at, before: Vec::new(), unsaved: Some("Not saved: open the trainer from the app to keep your runs.".into()) };
+    };
+    let outcome = session.outcome();
+    if outcome.shots == 0 {
+        return Ended { at, before: Vec::new(), unsaved: Some("Not saved: there was no shot.".into()) };
+    }
+    let saved = Store::open(db).and_then(|store| {
+        let same = |t: &Training| (t.outcome.drill, &t.outcome.gun) == (outcome.drill, &outcome.gun);
+        let before = store.trainings(setup.steamid)?.into_iter().filter(same).collect();
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        store.save_training(setup.steamid, &Training { at, outcome: outcome.clone() })?;
+        Ok(before)
+    });
+    match saved {
+        Ok(before) => Ended { at, before, unsaved: None },
+        Err(e) => {
+            eprintln!("prem-track-trainer: {e:#}");
+            Ended { at, before: Vec::new(), unsaved: Some(format!("Not saved: {e:#}")) }
+        }
+    }
+}
+
+/// Draw as often as the graphics card can during a run, and seldom otherwise.
+fn rest(trainer: Res<Trainer>, mut winit: ResMut<WinitSettings>) {
+    let seldom = UpdateMode::reactive_low_power(Duration::from_millis(100));
+    let focused = if trainer.running() { UpdateMode::Continuous } else { seldom };
+    if winit.focused_mode != focused {
+        *winit = WinitSettings { focused_mode: focused, unfocused_mode: seldom };
+    }
+}
+
+/// Other heads each time.
+fn seed() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cs2_drills::Drill;
+
+    #[test]
+    fn a_click_right_after_a_run_doesn_t_start_another() {
+        let mut trainer = Trainer::new(Setup { drill: Drill::Fixes, ..default() });
+        trainer.stage = Stage::Over(Ended { at: 60.0, before: Vec::new(), unsaved: None });
+        trainer.clock = 60.0;
+        trainer.press(60.1);
+        assert!(!trainer.running());
+        // The next one starts anew, and doesn't end with the frame it starts in.
+        trainer.press(61.0);
+        trainer.advance(61.0);
+        assert!(trainer.running() && trainer.session.left() == 60.0);
+    }
+
+    #[test]
+    fn a_run_is_saved_and_the_next_one_finds_it() {
+        let dir = std::env::temp_dir().join(format!("prem-track-trainer-{}", std::process::id()));
+        let setup = Setup { steamid: 7, db: Some(dir.join("matches.db")), ..default() };
+        let played = |setup: &Setup| {
+            let mut session = Session::new(setup.clone(), 1);
+            session.press(0.1);
+            session.advance(2.0);
+            session
+        };
+        let session = played(&setup);
+        let first = end(&setup, &session, 10.0);
+        assert_eq!((first.before, first.unsaved), (vec![], None));
+        let second = end(&setup, &session, 20.0);
+        assert_eq!(second.before.iter().map(|t| &t.outcome).collect::<Vec<_>>(), [session.outcome()]);
+        // Another gun's sprays are no comparison.
+        let famas = Setup { gun: "famas".into(), ..setup };
+        assert_eq!(end(&famas, &played(&famas), 30.0).before, []);
+        assert!(end(&famas, &Session::new(famas.clone(), 1), 30.0).unsaved.is_some(), "nothing to save");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

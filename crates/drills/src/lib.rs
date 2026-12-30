@@ -1,0 +1,16 @@
+//! The trainer's drills, without the engine that draws them: what there is to
+//! aim at, how the mouse turns the view, where bullets go, and how a run went.
+//!
+//! Angles and lengths are the game's: the view turns by the player's own
+//! sensitivity, distances are in game units, and a run is measured with the
+//! code that reads the same numbers from a match ([`cs2_analysis::hand`]).
+
+mod outcome;
+mod session;
+mod setup;
+mod view;
+
+pub use outcome::{Number, Outcome};
+pub use session::{EYE, Figure, HEAD_RADIUS, Mark, SPRAYS, Session};
+pub use setup::{Drill, GUNS, Graphics, Setup};
+pub use view::{Point, View};

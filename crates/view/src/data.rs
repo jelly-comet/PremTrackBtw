@@ -418,6 +418,55 @@ pub fn hand(db: &Path, steamid: u64, last: usize) -> Result<Hand> {
     Ok(out)
 }
 
+/// What the trainer needs to know of a player, and how their runs went.
+pub struct Trainer {
+    /// Their sensitivity and crosshair, and the flicks to train; what to
+    /// train is still to be picked.
+    pub setup: cs2_drills::Setup,
+    /// Whether a match shows their sensitivity.
+    pub known: bool,
+    /// The resolution they play CS2 at on this computer.
+    pub game: Option<[u32; 2]>,
+    /// The habit to train first and the drill for it, if there is one.
+    pub habit: Option<(cs2_drills::Drill, &'static str)>,
+    /// Newest first.
+    pub runs: Vec<cs2_store::Training>,
+}
+
+/// The flicks and the habit are those of the last `last` matches.
+pub fn trainer(db: &Path, steamid: u64, last: usize) -> Result<Trainer> {
+    use cs2_analysis::hand::{HandStats, coach, turn};
+    let store = open(db)?;
+    let matches = store.player_matches(steamid, None)?;
+    let (mut stats, mut flicks, mut turned) = (HandStats::default(), Vec::new(), None);
+    for (i, m) in matches.iter().enumerate() {
+        if i >= last && turned.is_some() {
+            break;
+        }
+        let Some(hand) = read_hand(&store, m.match_id, steamid)? else { continue };
+        turned = turned.or(hand.sensitivity().map(|s| (s, hand.m_yaw().unwrap_or(turn::UNIT))));
+        if i < last {
+            stats += hand.stats();
+            flicks.extend(hand.flicks().copied());
+        }
+    }
+    let habit = coach::habit(&stats, rating_now(&matches)).and_then(|(n, _)| Some((cs2_drills::Drill::of_number(n.key)?, n.habit)));
+    let crosshair = matches.iter().find_map(|m| m.report.crosshair.clone());
+    let (sensitivity, m_yaw) = turned.unwrap_or((1.0, turn::UNIT));
+    let setup = cs2_drills::Setup { sensitivity, m_yaw, crosshair, sizes: flick_sizes(&flicks), steamid, db: Some(db.into()), ..Default::default() };
+    Ok(Trainer { setup, known: turned.is_some(), game: cs2_cli::local::cs2_resolution(steamid), habit, runs: store.trainings(steamid)? })
+}
+
+/// How long the flicks to train are, in degrees: as long as the player's own,
+/// newest first, those that went wrong twice.
+fn flick_sizes(flicks: &[cs2_analysis::hand::flicks::Flick]) -> Vec<f32> {
+    use cs2_analysis::hand::flicks::{FAR, LOW};
+    /// More say nothing new.
+    const MOST: usize = 200;
+    let wrong = flicks.iter().filter(|f| f.below > LOW || f.miss >= FAR);
+    flicks.iter().take(MOST).chain(wrong.take(MOST)).map(|f| (f.size * 10.0).round() / 10.0).collect()
+}
+
 /// Whether a stored match's demo file is still there to replay.
 pub fn has_demo(db: &Path, match_id: i64) -> bool {
     let path = open(db).and_then(|store| store.demo_path(match_id));
@@ -1026,6 +1075,23 @@ mod tests {
         assert_eq!(rating_now(&[ranked(3, 0, 2, false), ranked(2, 0, 1, false), last_season.clone()]), None, "still in placement");
         assert_eq!(rating_now(&[ranked(3, 15_000, 12, false), last_season]), Some(15_000));
         assert_eq!(rating_now(&[]), None);
+    }
+
+    #[test]
+    fn flicks_that_went_wrong_are_trained_twice() {
+        let flick = |size, below, miss| cs2_analysis::hand::flicks::Flick { tick: 0, target: 0, size, past: 0.0, below, miss, after: 0.0 };
+        assert_eq!(flick_sizes(&[flick(5.04, 0.2, 0.5), flick(12.0, 1.4, 0.5), flick(8.0, 0.0, 3.5)]), [5.0, 12.0, 8.0, 12.0, 8.0]);
+        assert!(flick_sizes(&vec![flick(5.0, 2.0, 0.0); 5000]).len() == 400, "it has to fit in an argument");
+    }
+
+    #[test]
+    fn a_player_without_matches_can_still_train() {
+        let dir = std::env::temp_dir().join(format!("cs2-view-trainer-{}", std::process::id()));
+        let db = dir.join("matches.db");
+        let read = trainer(&db, 7, 10).unwrap();
+        assert!(!read.known && read.runs.is_empty() && read.habit.is_none());
+        assert_eq!((read.setup.sensitivity, read.setup.m_yaw, read.setup.db.as_deref()), (1.0, 0.022, Some(db.as_path())));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

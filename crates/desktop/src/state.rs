@@ -125,6 +125,8 @@ pub struct State {
     /// The graphics card, if there is one; `None` until it was looked up.
     pub gpu: Option<Option<Gpu>>,
     pub sync: Syncing,
+    /// The trainer is open.
+    pub training: bool,
     /// The app wrote to the database itself since the last check.
     own_write: bool,
     _watch: Task<()>,
@@ -167,6 +169,7 @@ impl State {
             downloads: HashMap::new(),
             gpu: None,
             sync: Syncing::default(),
+            training: false,
             own_write: false,
             _watch: cx.spawn(async move |this, cx| watch_database(this, cx).await),
         }

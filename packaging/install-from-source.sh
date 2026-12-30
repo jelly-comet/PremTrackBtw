@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install (or update) the prem-track-btw CLI and the prem-track-gui desktop app from this checkout.
+# Install (or update) the prem-track-btw CLI and the prem-track-gui desktop app, with its trainer, from this checkout.
 #
 #   install-from-source.sh            CLI and desktop app
 #   install-from-source.sh --cli      CLI only
@@ -50,7 +50,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-# Both crates take the same features; vulkan (their default) and ai compile
+# The command and the app take the same features; vulkan (their default) and ai compile
 # llama.cpp into them.
 case "$features" in
   vulkan) feature_args=() ;;
@@ -60,7 +60,7 @@ case "$features" in
 esac
 
 if [ "$mode" = uninstall ]; then
-  for pkg in prem-track-gui prem-track-btw; do
+  for pkg in prem-track-gui prem-track-trainer prem-track-btw; do
     cargo uninstall "$pkg" 2>/dev/null && echo "removed $pkg" || echo "$pkg was not installed"
   done
   remove_old
@@ -90,6 +90,7 @@ if [ "$mode" != cli ]; then
     lib xkbcommon libxkbcommon libxkbcommon-devel libxkbcommon-dev
     lib xkbcommon-x11 libxkbcommon-x11 libxkbcommon-x11-devel libxkbcommon-x11-dev
     lib fontconfig fontconfig fontconfig-devel libfontconfig-dev
+    lib wayland-client wayland wayland-devel libwayland-dev
   fi
 fi
 if [ "$features" != none ]; then
@@ -119,17 +120,18 @@ cd "$repo"
 # keep an older build of the same version.
 # --target-dir: cargo install otherwise builds in a new temporary folder each
 # time, compiling everything (llama.cpp too, for minutes) from scratch, and
-# for each of the two programs. In the repo's own target/ both share one
+# for each of the programs. In the repo's own target/ they share one
 # build, and the next install only rebuilds what changed.
-install_args=(--locked --force --target-dir "$repo/target" "${feature_args[@]}")
-cargo install "${install_args[@]}" --path crates/cli
+install_args=(--locked --force --target-dir "$repo/target")
+cargo install "${install_args[@]}" "${feature_args[@]}" --path crates/cli
 # The new programs move the old data and settings folders on their first run.
 if [ "$mode" = cli ]; then
   remove_old
   echo "Installed: $cargo_bin/prem-track-btw"
   exit 0
 fi
-cargo install "${install_args[@]}" --path crates/desktop
+cargo install "${install_args[@]}" "${feature_args[@]}" --path crates/desktop
+cargo install "${install_args[@]}" --path crates/trainer
 remove_old
 
 # The desktop session often has no ~/.cargo/bin on its PATH, so point the
@@ -153,7 +155,7 @@ fi
 command -v update-desktop-database >/dev/null && update-desktop-database "$apps_dir" || true
 
 echo
-echo "Installed: $cargo_bin/prem-track-btw, $cargo_bin/prem-track-gui"
+echo "Installed: $cargo_bin/prem-track-btw, $cargo_bin/prem-track-gui, $cargo_bin/prem-track-trainer"
 echo "Launcher:  $desktop (search for \"PremTrackBtw\" in Activities)"
 case ":$PATH:" in
   *":$cargo_bin:"*) ;;

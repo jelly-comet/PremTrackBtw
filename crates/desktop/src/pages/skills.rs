@@ -116,7 +116,7 @@ fn trend(shown: &[MatchRow], metric: &'static Metric, reference: Option<&Group>,
         .map(|m| Point {
             value: m.values.get(metric),
             average: if metric.is_standing() { m.values.get(metric) } else { m.rolling.get(metric) },
-            result: m.m.report.result,
+            result: Some(m.m.report.result),
             label: format!("{} · {}", date(m.m.played_at), map_name(&m.m.map)),
         })
         .collect();

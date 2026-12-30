@@ -15,6 +15,11 @@ URL:            https://github.com/jelly-comet/PremTrackBtw
 Requires:       libEGL.so.1()(64bit)
 Requires:       libwayland-client.so.0()(64bit)
 Requires:       libwayland-egl.so.1()(64bit)
+Requires:       libX11.so.6()(64bit)
+Requires:       libX11-xcb.so.1()(64bit)
+Requires:       libXcursor.so.1()(64bit)
+Requires:       libXi.so.6()(64bit)
+Requires:       libxkbcommon.so.0()(64bit)
 Recommends:     mesa-vulkan-drivers
 Recommends:     mesa-dri-drivers
 Recommends:     xdg-desktop-portal
@@ -32,6 +37,7 @@ cp -a %{stage}/. %{buildroot}/usr/
 %defattr(-,root,root,-)
 /usr/bin/prem-track-btw
 /usr/bin/prem-track-gui
+/usr/bin/prem-track-trainer
 /usr/share/applications/io.github.PremTrackBtw.desktop
 /usr/share/icons/hicolor/scalable/apps/io.github.PremTrackBtw.svg
 /usr/share/icons/hicolor/symbolic/apps/io.github.PremTrackBtw-symbolic.svg

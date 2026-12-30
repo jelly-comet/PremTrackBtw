@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use cs2_drills::Graphics;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -24,6 +25,7 @@ pub struct Settings {
     pub maps_map: Option<String>,
     /// Weapons: the guns whose sprays are shown (short names).
     pub weapons_sprays: Vec<String>,
+    pub trainer: Trainer,
     /// The note about leftover FACEIT demos has been shown.
     pub told_about_faceit_demos: bool,
     /// The setup was finished, or there were matches already: it isn't
@@ -42,10 +44,70 @@ impl Default for Settings {
             compare_last: 10,
             maps_map: None,
             weapons_sprays: Vec::new(),
+            trainer: Trainer::default(),
             told_about_faceit_demos: false,
             setup_done: false,
         }
     }
+}
+
+/// The trainer's settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Trainer {
+    /// The gun to spray with (short name).
+    pub gun: String,
+    pub resolution: Resolution,
+    /// As in [`Graphics`].
+    pub black_bars: bool,
+    pub smooth: bool,
+    pub vsync: bool,
+}
+
+/// The resolution to train at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Resolution {
+    /// The one CS2 is played at; the screen's where that isn't known.
+    Game,
+    Screen,
+    Fixed([u32; 2]),
+}
+
+/// The resolutions to pick from: 4:3 and 5:4 first, which are played
+/// stretched, then 16:10 and 16:9.
+pub const RESOLUTIONS: [[u32; 2]; 21] = [
+    [640, 480], [800, 600], [1024, 768], [1152, 864], [1280, 960], [1440, 1080], [1600, 1200], [1920, 1440],
+    [1280, 1024], [1350, 1080],
+    [1280, 800], [1440, 900], [1680, 1050], [1728, 1080], [1920, 1200], [2560, 1600],
+    [1280, 720], [1600, 900], [1920, 1080], [2560, 1440], [3840, 2160],
+];
+
+impl Default for Trainer {
+    fn default() -> Self {
+        let Graphics { black_bars, smooth, vsync, .. } = Graphics::default();
+        Trainer { gun: cs2_drills::GUNS[0].into(), resolution: Resolution::Game, black_bars, smooth, vsync }
+    }
+}
+
+impl Trainer {
+    /// What the trainer draws with, given the resolution CS2 is played at.
+    pub fn graphics(&self, game: Option<[u32; 2]>) -> Graphics {
+        let resolution = match self.resolution {
+            Resolution::Game => game,
+            Resolution::Screen => None,
+            Resolution::Fixed(size) => Some(size),
+        };
+        Graphics { resolution, black_bars: self.black_bars, smooth: self.smooth, vsync: self.vsync }
+    }
+}
+
+/// "1280 × 960 (4:3)", with the name of its format if it has one.
+pub fn resolution_name([width, height]: [u32; 2]) -> String {
+    let shape = f64::from(width) / f64::from(height.max(1));
+    let formats = [("4:3", 4.0 / 3.0), ("5:4", 5.0 / 4.0), ("16:10", 1.6), ("16:9", 16.0 / 9.0), ("21:9", 64.0 / 27.0)];
+    let format = formats.iter().find(|(_, of)| (shape / of - 1.0).abs() < 0.01);
+    format.map_or(format!("{width} × {height}"), |(name, _)| format!("{width} × {height} ({name})"))
 }
 
 fn path() -> Option<PathBuf> {
@@ -90,6 +152,29 @@ mod tests {
         let settings: Settings = serde_json::from_str(old).unwrap();
         assert_eq!((settings.player, settings.tab.as_str()), (Some(76561198000000001), "matches"));
         assert!(!serde_json::to_string(&settings).unwrap().contains("player"), "gone with the next save");
+    }
+
+    #[test]
+    fn the_trainer_is_drawn_as_the_game_is_unless_told_otherwise() {
+        let game = Some([1280, 960]);
+        let mut trainer = Settings::parse("{}").unwrap().trainer;
+        assert_eq!(trainer.graphics(game), Graphics { resolution: game, ..Default::default() });
+        assert_eq!(trainer.graphics(None).resolution, None);
+        trainer.resolution = Resolution::Screen;
+        assert_eq!(trainer.graphics(game).resolution, None);
+        (trainer.resolution, trainer.black_bars) = (Resolution::Fixed([1024, 768]), true);
+        let saved = serde_json::to_string(&Settings { trainer: trainer.clone(), ..Default::default() }).unwrap();
+        assert_eq!(Settings::parse(&saved).unwrap().trainer, trainer);
+        assert_eq!(trainer.graphics(game).resolution, Some([1024, 768]));
+    }
+
+    #[test]
+    fn resolutions_are_named_with_their_format() {
+        assert_eq!(resolution_name([1280, 960]), "1280 × 960 (4:3)");
+        assert_eq!(resolution_name([1350, 1080]), "1350 × 1080 (5:4)");
+        assert_eq!(resolution_name([3440, 1440]), "3440 × 1440 (21:9)");
+        assert_eq!(resolution_name([1000, 1000]), "1000 × 1000");
+        assert!(RESOLUTIONS.iter().all(|r| resolution_name(*r).ends_with(')')));
     }
 
     #[test]

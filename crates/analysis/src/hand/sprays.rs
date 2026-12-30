@@ -23,11 +23,11 @@ use crate::inputs::Moment;
 use crate::weapons;
 
 /// Shorter sprays aren't followed: recoil has barely started.
-const MIN_BULLETS: usize = 5;
+pub const MIN_BULLETS: usize = 5;
 /// The bullets followed. Few sprays are longer.
-const MAX_BULLETS: usize = 10;
+pub const MAX_BULLETS: usize = 10;
 /// The seconds without a shot after which the recoil is back at its start (48 ticks).
-const REST_SECONDS: f32 = 0.75;
+pub const REST_SECONDS: f32 = 0.75;
 /// The seconds between where the server has an enemy and where the shooter
 /// sees them (7 ticks): with this, hits line up best with the enemy.
 const LAG_SECONDS: f32 = 7.0 / 64.0;
@@ -55,7 +55,7 @@ pub fn recoil(gun: &str) -> Option<[[f32; 2]; MAX_BULLETS]> {
 }
 
 /// The seconds between two bullets of held fire.
-fn cycle(gun: &str) -> f64 {
+pub fn cycle(gun: &str) -> f64 {
     match gun {
         "ak47" | "m4a1_silencer" => 0.1,
         _ => 0.09,

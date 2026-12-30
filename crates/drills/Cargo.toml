@@ -1,0 +1,13 @@
+[package]
+name = "cs2-drills"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "The trainer's drills without an engine: what to aim at, how the view turns, and how a run went"
+
+[dependencies]
+cs2-analysis = { path = "../analysis" }
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

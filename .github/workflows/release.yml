@@ -49,12 +49,12 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates curl git rustup g++ cmake make pkg-config libclang-dev \
-            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libvulkan-dev spirv-headers glslc \
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libfontconfig-dev libwayland-dev libvulkan-dev spirv-headers glslc \
             zip dpkg-dev rpm patchelf squashfs-tools file binutils librsvg2-common \
             flatpak appstream appstream-compose
           rustup default stable
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: cargo build --release --locked -p prem-track-btw -p prem-track-gui
+      - run: cargo build --release --locked -p prem-track-btw -p prem-track-gui -p prem-track-trainer
       - run: packaging/linux/package.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -90,7 +90,7 @@ jobs:
           # GPUI compiles its shaders with the Windows SDK's compiler.
           fxc="$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/fxc.exe | sort -V | tail -1)"
           export GPUI_FXC_PATH="$(cygpath -m "$fxc")"
-          cargo build --release --locked -p prem-track-btw -p prem-track-gui
+          cargo build --release --locked -p prem-track-btw -p prem-track-gui -p prem-track-trainer
       - run: BIN_DIR=/c/t/release packaging/windows/bundle.sh
       - name: Make the setup
         shell: pwsh
@@ -98,7 +98,7 @@ jobs:
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"$').Matches[0].Groups[1].Value
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" packaging\windows\installer.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Install it and start both programs
+      - name: Install it and start the programs
         shell: pwsh
         run: |
           $setup = Get-Item dist\*-setup.exe
@@ -107,6 +107,8 @@ jobs:
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           & C:\PremTrackBtw\bin\prem-track-btw.exe --version
           if ($LASTEXITCODE) { throw "prem-track-btw does not run ($LASTEXITCODE)" }
+          $trainer = Start-Process C:\PremTrackBtw\bin\prem-track-trainer.exe -ArgumentList '--version' -PassThru -Wait
+          if ($trainer.ExitCode) { throw "the trainer does not run ($($trainer.ExitCode))" }
           $app = Start-Process C:\PremTrackBtw\bin\prem-track-gui.exe -PassThru
           if ($app.WaitForExit(15000)) { throw "the app stopped by itself ($($app.ExitCode))" }
           # An error dialog, say of a missing DLL, keeps it open too. The app
@@ -150,7 +152,7 @@ jobs:
         working-directory: dist
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: repo }
-      - run: repo/packaging/smoke-test.sh prem-track-btw prem-track-gui
+      - run: repo/packaging/smoke-test.sh prem-track-btw prem-track-gui prem-track-trainer
 
   # The AppImage and the Flatpak, on a system older than the packages are for.
   try-bundles:

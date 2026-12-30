@@ -3,7 +3,7 @@
 #
 #   package.sh [zip] [deb] [rpm] [appimage] [flatpak]     all of them by default
 #
-# Build them first: cargo build --release --locked -p prem-track-btw -p prem-track-gui
+# Build them first: cargo build --release --locked -p prem-track-btw -p prem-track-gui -p prem-track-trainer
 # The packages run on systems with the build machine's glibc or newer, so
 # releases are built on Debian 13 (see .github/workflows/release.yml).
 set -euo pipefail
@@ -30,6 +30,7 @@ make_stage() {
   rm -rf "${work:?}/stage"
   install -Dm755 "$bin_dir/prem-track-btw" "$stage/bin/prem-track-btw"
   install -Dm755 "$bin_dir/prem-track-gui" "$stage/bin/prem-track-gui"
+  install -Dm755 "$bin_dir/prem-track-trainer" "$stage/bin/prem-track-trainer"
   strip "$stage/bin/"*
   install -Dm644 "$here/$app_id.desktop" "$stage/share/applications/$app_id.desktop"
   install -Dm644 "$app/app.svg" "$stage/$icons/scalable/apps/$app_id.svg"
@@ -63,16 +64,16 @@ pack_deb() {
   rm -r "${root:?}/usr/share/licenses"
   # dpkg-shlibdeps finds the libraries' packages and the versions needed; it
   # wants to run beside a debian/control. The app opens EGL and Wayland's
-  # libraries only as it runs, so those are named below.
+  # libraries only as it runs and the trainer those of X11, so they are named below.
   printf 'Source: %s\n\nPackage: %s\nArchitecture: amd64\n' "$name" "$name" > "$work/deb/debian/control"
-  depends="$(cd "$work/deb" && dpkg-shlibdeps -O -e root/usr/bin/prem-track-btw -e root/usr/bin/prem-track-gui)"
+  depends="$(cd "$work/deb" && dpkg-shlibdeps -O -e root/usr/bin/prem-track-btw -e root/usr/bin/prem-track-gui -e root/usr/bin/prem-track-trainer)"
   cat > "$root/DEBIAN/control" <<CONTROL
 Package: $name
 Version: $version
 Architecture: amd64
 Maintainer: jelly-comet <jelly-comet@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: ${depends#shlibs:Depends=}, libegl1, libwayland-client0, libwayland-egl1
+Depends: ${depends#shlibs:Depends=}, libegl1, libwayland-client0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0
 Recommends: mesa-vulkan-drivers, libgl1-mesa-dri, xdg-desktop-portal
 Section: games
 Priority: optional

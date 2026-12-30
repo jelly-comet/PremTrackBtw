@@ -98,6 +98,13 @@ number to see what it means, as a short animation, and the moments behind it.
 
 ![The Hand page with the habit to train first and an explained number](docs/screenshots/hand.webp)
 
+### Train what it finds
+
+The **Trainer** opens short aim drills for those habits: spray control, small
+fixes and head-height flicks. They run with the sensitivity and crosshair of
+your newest match, CS2's field of view and, if you like, your stretched 4:3.
+Charts show how each drill goes from run to run.
+
 ### Compare your spray with the recoil pattern
 
 Your average spray, bullet by bullet, over the movement that would cancel the
@@ -275,6 +282,24 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   without grenades or saving while your team bought.
 - **Compare:** your recent matches next to the other players in your
   matches, with a dot for each on every row.
+- **Trainer**, under Coaching: three drills in a window of their own, with the
+  sensitivity (and `m_yaw`) and the crosshair of your newest matches. **Spray
+  control** is ten sprays of ten bullets with the AK-47, M4A4, M4A1-S, Galil AR
+  or FAMAS; after each you see where your bullets went, where they would have
+  gone without a pull, and which one was furthest off. **Small fixes** is a
+  minute of heads 1° to 4° from each other, three hits each. **Head-height
+  flicks** is a minute of players at different distances, as far apart as your
+  own flicks were, those that went wrong more often. Finished runs are saved
+  with the numbers of the Hand page, counted the same way. **Your progress**
+  charts each number of a drill from run to run, with the average of five runs,
+  your best, and from ten runs on how you did in your first five; for sprays,
+  each gun by itself. If one of them is your habit to train, its drill is
+  marked. The spray drill shows where bullets go, but doesn't shake your view
+  as the game does, and there is no sound.
+  Escape pauses and closes it, F11 leaves full screen.
+  Under **Settings**: the resolution (CS2's own by default, read from its
+  settings on this computer), stretched or with black bars, smooth edges and
+  V-Sync. The field of view is always CS2's: 90° across at 4:3, 106° at 16:9.
 - **Report, Ask, Profile**, under Coaching: the coach's report with your
   goals (**Track** makes a priority one), questions about your matches, and
   your profile, which full reviews read. Rounds the coach names open in the
@@ -332,16 +357,17 @@ files with this build's llama.cpp, adds model files from anywhere, and picks
 the default model and the context size. It also shows the models folder and
 moves it elsewhere. A download carries on when the preferences are closed.
 
-To build both programs yourself:
+To build the programs yourself:
 
 ```bash
 cargo install --path crates/cli       # the `prem-track-btw` command
 cargo install --path crates/desktop   # the app, `prem-track-gui`
+cargo install --path crates/trainer   # the trainer the app opens, `prem-track-trainer`
 ```
 
-On Linux, `packaging/install-from-source.sh` does both and adds a launcher. Run it
+On Linux, `packaging/install-from-source.sh` does all three and adds a launcher. Run it
 again to update; `--uninstall` removes them. The build needs the development
-packages of libxcb, libxkbcommon, fontconfig and Vulkan;
+packages of libxcb, libxkbcommon, fontconfig, Wayland and Vulkan;
 [the release workflow](.github/workflows/release.yml) lists them for Debian and for Windows.
 
 ## Fetching your demos
@@ -821,8 +847,10 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 | `crates/fetch` | share codes, Steam Web API, Game Coordinator login and requests, demo download and unpacking |
 | `crates/cli` | `prem-track-btw` binary: analyze, fetch, import, history, trends, compare, maps; its modules double as a library for the app |
 | `crates/coach` | what the AI coach reads and writes: prompts, reviews and running the model |
+| `crates/drills` | the trainer's drills without an engine: what to aim at, how the view turns, how a run went |
 | `crates/view` | what the app shows, without its toolkit: reading the database, settings, wording and grades |
 | `crates/desktop` | `prem-track-gui`: the desktop app, made with GPUI (pages in `src/pages`, charts in `src/chart.rs`) |
+| `crates/trainer` | `prem-track-trainer`: the window the drills run in, made with [Bevy](https://bevy.org), which the app opens |
 
 Examples in `crates/analysis/examples` help when adding or checking a metric:
 `probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`

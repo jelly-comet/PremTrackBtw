@@ -17,6 +17,7 @@ mod setup;
 mod shell;
 mod state;
 mod sync;
+mod training;
 mod ui;
 
 use std::path::PathBuf;

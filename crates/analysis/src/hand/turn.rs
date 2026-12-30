@@ -20,7 +20,7 @@ use super::{Player, wrap};
 use crate::inputs::{Command, Moment, button};
 
 /// The degrees a count turns the view at sensitivity 1, unless the player changed `m_yaw` or `m_pitch`.
-const UNIT: f64 = 0.022;
+pub const UNIT: f64 = 0.022;
 /// How far a turn can be off a whole number of steps, in degrees: what the angles lose as `f32`.
 const NEAR: f64 = 5e-4;
 /// Turns looked at for the step, taken evenly from all of them.
@@ -66,6 +66,13 @@ pub struct Turn {
     /// The share of the turns without a turn key that are whole counts.
     pub whole: f32,
     pub verdict: Verdict,
+}
+
+impl Turn {
+    /// The player's `m_yaw`: what `yaw` is at sensitivity 1.
+    pub fn m_yaw(&self) -> Option<f64> {
+        self.sensitivity.map(|sensitivity| self.yaw / sensitivity)
+    }
 }
 
 /// A command in which the view turned, from the one before it.
@@ -327,6 +334,7 @@ mod tests {
     fn a_changed_m_yaw_leaves_the_sensitivity_alone() {
         let turn = explain(&turns(hand(4000), 1.5 * 0.0165, 1.5 * UNIT));
         assert!((turn.sensitivity.unwrap() - 1.5).abs() < 1e-4 && (turn.yaw - 1.5 * 0.0165).abs() < 1e-6, "{turn:?}");
+        assert!((turn.m_yaw().unwrap() - 0.0165).abs() < 1e-6, "{turn:?}");
     }
 
     #[test]

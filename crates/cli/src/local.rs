@@ -36,6 +36,23 @@ pub fn cs2_game_dir() -> Option<PathBuf> {
     Some(cs2_game_dir_in(&steam_dir()?))
 }
 
+/// The resolution (width and height) an account last played CS2 at on this
+/// computer, from the video settings the game keeps for it.
+pub fn cs2_resolution(steamid: u64) -> Option<[u32; 2]> {
+    // Steam names the folder by the lower half of the SteamID64.
+    let settings = format!("userdata/{}/730/local/cfg/cs2_video.txt", steamid as u32);
+    resolution_in_vdf(&std::fs::read_to_string(steam_dir()?.join(settings)).ok()?)
+}
+
+fn resolution_in_vdf(text: &str) -> Option<[u32; 2]> {
+    let setting = |name: &str| {
+        let value = |line: &str| line.trim().strip_prefix(name)?.trim().trim_matches('"').parse().ok();
+        // What no screen has would be another setting than it seems.
+        text.lines().find_map(value).filter(|n| (400..=16_000).contains(n))
+    };
+    Some([setting("\"setting.defaultres\"")?, setting("\"setting.defaultresheight\"")?])
+}
+
 /// CS2's folder in the Steam library it is installed in, which can be on
 /// another drive; in Steam's own folder if no library has it.
 fn cs2_game_dir_in(steam: &Path) -> PathBuf {
@@ -526,6 +543,14 @@ mod tests {
         assert_eq!(folder_size(&dir.join("missing")), 0);
         std::fs::remove_dir_all(dir)?;
         Ok(())
+    }
+
+    #[test]
+    fn reads_the_resolution_from_cs2_s_video_settings() {
+        let settings = "\"video.cfg\"\n{\n\t\"Version\"\t\t\"16\"\n\t\"setting.defaultres\"\t\t\"1280\"\n\t\"setting.defaultresheight\"\t\t\"960\"\n\t\"setting.fullscreen\"\t\t\"1\"\n}\n";
+        assert_eq!(resolution_in_vdf(settings), Some([1280, 960]));
+        assert_eq!(resolution_in_vdf(&settings.replace("960", "0")), None);
+        assert_eq!(resolution_in_vdf("\"video.cfg\"\n{\n}\n"), None);
     }
 
     #[test]
