@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Match film</title>
-<meta name="claude:search" content="Progress page for PremTrackBtw's match film: one-minute vertical 3D films made from Counter-Strike 2 matches, with a coach's voice. Watch the films, rate each one, and see what is measured and what is still needed. Dark page with bold yellow and red titles.">
+<meta name="claude:search" content="Progress page for PremTrackBtw's match film: one-minute 3D films made from Counter-Strike 2 matches, with a coach's voice. Watch the films, rate each one, and see what is measured and what is still needed. Dark page with bold yellow and red titles.">
 <meta name="viewport" content="width=device-width">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap">
 <style>
@@ -12,10 +12,10 @@ body{margin:0;background:var(--bg);color:var(--ink);color-scheme:dark;font:17px/
 h1,h2,h3{font-family:"Barlow Condensed",Impact,sans-serif;font-weight:800;line-height:1.05;margin:0 0 .4em}
 h1{font-size:clamp(38px,6vw,60px)}h2{font-size:34px}h3{font-size:24px}
 p{margin:0 0 1em;max-width:66ch}
-.top{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:clamp(24px,5vw,64px);align-items:center}
-video{display:block;width:100%;aspect-ratio:9/16;background:#000;border-radius:14px}
+.top{display:grid;gap:clamp(20px,3vw,36px)}
+video{display:block;width:100%;aspect-ratio:16/9;background:#000;border-radius:14px}
 .asks{background:var(--gold);color:#1b1408}.asks li{margin:0 0 .7em;max-width:66ch}
-.films{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:36px 28px}
+.films{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr));gap:36px 28px}
 form{display:grid;gap:10px;margin-top:14px}
 fieldset{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:8px}legend{padding:0;margin-bottom:6px;font-weight:600}
 label.pick{flex:1;min-height:44px;display:grid;place-items:center;border:2px solid #5a4d3f;border-radius:10px;cursor:pointer}
@@ -27,23 +27,31 @@ button{min-height:44px;border:0;border-radius:10px;background:var(--ink);color:#
 .said{color:var(--dim);font-size:15px;min-height:1.5em;margin:0}
 table{border-collapse:collapse;width:100%}td,th{text-align:start;padding:12px 14px 12px 0;border-bottom:1px solid #43382d;vertical-align:top}th{color:var(--dim);font-weight:600}
 .yes{color:var(--gold);font-weight:600}.no{color:#ff8b7f;font-weight:600}
-@media(max-width:640px){.top{grid-template-columns:minmax(0,1fr)}.top video{max-width:300px}table{font-size:14px}}
+@media(max-width:640px){table{font-size:14px}}
 </style></head><body>
 <section class="band"><div class="top">
-<video src="FILM0.mp4" poster="FILM0.jpg" controls playsinline preload="metadata"></video>
-<div><h1>HEAD</h1>LEAD</div></div></section>
+<div><h1>HEAD</h1>LEAD</div>
+<div id="first"></div></div></section>
+<section class="band" id="more"><h2>More films to judge</h2><div class="films" id="films"></div></section>
 <section class="band asks"><h2>What I need from you</h2><ol>ASKS</ol></section>
-<section class="band"><h2>Films to judge</h2><p>Your answers are saved here and I read them before the next version.</p><div class="films" id="films"></div></section>
 <section class="band" style="background:var(--soft)"><h2>How far it is</h2><table><thead><tr><th>Goal</th><th>Now</th></tr></thead><tbody>ROWS</tbody></table><p style="margin-top:1.4em;color:var(--dim)">UPDATED</p></section>
 <script>{
 const films=FILMS;
 const q=[["share","Would you post it?",["Yes","Maybe","No"]],["mistake","Was the mistake real and did it matter?",["Yes","Not sure","No"]],["voice","The voice",["Good","Okay","Bad"]]];
-document.getElementById('films').innerHTML=films.map((f,i)=>`<article><h3>${f.title}</h3><p class="said">${f.note}</p><video src="${f.file}.mp4" poster="${f.file}.jpg" controls playsinline preload="none" aria-label="${f.title}"></video>
+const html=films.map((f,i)=>`<article><h3>${f.title}</h3><p class="said">${f.note}</p><video src="${f.file}.mp4" poster="${f.file}.jpg" controls playsinline preload="none" aria-label="${f.title}"></video>
 <form id="f-${f.file}">${q.map(([k,t,o])=>`<fieldset><legend>${t}</legend>${o.map(v=>`<label class="pick"><input type="radio" name="${k}" id="${f.file}-${k}-${v.replace(' ','')}" value="${v}">${v}</label>`).join('')}</fieldset>`).join('')}
-<textarea id="${f.file}-note" name="note" aria-label="Anything else about this film" placeholder="What looked or sounded wrong?"></textarea><button>Save</button><p class="said" role="status"></p></form></article>`).join('');
+<textarea id="${f.file}-note" name="note" aria-label="Anything else about this film" placeholder="What looked or sounded wrong?"></textarea><button>Save</button><p class="said" role="status"></p></form></article>`);
+document.getElementById('first').innerHTML=html[0];document.getElementById('films').innerHTML=html.slice(1).join('');document.getElementById('more').hidden=films.length<2;
 const ready=window.claude?.use?window.claude.use('db'):Promise.resolve(null);
 for(const f of films){const form=document.getElementById('f-'+f.file),said=form.querySelector('[role=status]');
  ready.then(async db=>{if(!db)return;const s=await db.doc('films/'+f.file).get();if(s.exists){const d=s.data();for(const[k]of q)if(d[k]){const e=[...form.elements[k]].find(e=>e.value===d[k]);if(e&&![...form.elements[k]].some(e=>e.checked))e.checked=true}if(!form.note.value)form.note.value=d.note||'';said.textContent='Your saved answer'}}).catch(()=>{});
  form.onsubmit=async e=>{e.preventDefault();said.textContent='Saving';try{const db=await ready;if(!db)throw 0;const d={note:form.note.value,at:new Date().toISOString()};for(const[k]of q)d[k]=form.elements[k].value||'';await db.doc('films/'+f.file).set(d);said.textContent='Saved'}catch{said.textContent='Could not save. Please tell me in the chat.'}}}
+// Answers begun but not saved outlive a new version of the page.
+const begun=new Set();
+document.addEventListener('input',e=>{if(e.target.form)begun.add(e.target.form.id)});
+document.addEventListener('submit',e=>begun.delete(e.target.id),true);
+const hot=window.claude?.hot;
+hot?.snapshot?.(()=>[...begun].map(id=>[id,Object.fromEntries(new FormData(document.getElementById(id)))]));
+hot?.ready?.(was=>{if(Array.isArray(was))for(const[id,d]of was){const form=document.getElementById(id);if(!form)continue;begun.add(id);for(const[k,v]of Object.entries(d))if(form.elements[k])form.elements[k].value=v}});
 }</script>
 </body></html>
