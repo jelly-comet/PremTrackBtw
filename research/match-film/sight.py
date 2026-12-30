@@ -2,6 +2,7 @@
 
 No tree: the triangles near a stretch of play are picked once, then every one is tried.
 """
+import functools
 from pathlib import Path
 
 import numpy as np
@@ -47,6 +48,10 @@ class Sight:
         self.mesh = vertices[corners]
         self.low, self.high = self.mesh.min(1), self.mesh.max(1)
         self.near, self.box = None, None
+        # The slow questions are asked of the same moments again and again.
+        self.seen_by = functools.lru_cache(100_000)(self.seen_by)
+        self.opened = functools.lru_cache(10_000)(self.opened)
+        self.line = functools.lru_cache(200_000)(self.line)
 
     def _triangles(self, a, b):
         """Those that could be between two points, kept for the next rays nearby."""

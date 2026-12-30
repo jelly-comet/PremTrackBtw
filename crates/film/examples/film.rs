@@ -23,6 +23,9 @@ struct Args {
     /// Half the detail in a quarter of the time.
     #[arg(long)]
     draft: bool,
+    /// Decides everything and writes `film.json`, without drawing.
+    #[arg(long)]
+    plan: bool,
     /// Only draws the pictures at these seconds, as `OUT-SECOND.ppm`.
     #[arg(long, value_delimiter = ',')]
     stills: Vec<f32>,
@@ -71,6 +74,11 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
+    if args.plan {
+        let made = prepare(&args.demo, hero, &options)?;
+        std::fs::write(args.out.with_extension("json"), serde_json::to_string(&made.record()?)?)?;
+        return Ok(());
+    }
     let made = make(&args.demo, hero, &options)?;
     for (what, seconds) in &made.timings {
         println!("{seconds:7.2} s  {what}");
@@ -81,7 +89,7 @@ fn main() -> Result<()> {
 }
 
 fn most_kills(demo: &std::path::Path) -> Result<u64> {
-    let demo = cs2_analysis::replay::Demo::open(demo)?;
+    let demo = cs2_analysis::replay::Demo::open_as_scored(demo)?;
     let mut kills = std::collections::BTreeMap::new();
     for killer in demo.events().kills.iter().filter_map(|k| k.attacker_steamid) {
         *kills.entry(killer).or_insert(0) += 1;

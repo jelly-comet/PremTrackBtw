@@ -112,7 +112,7 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     let progress = &options.progress;
 
     progress("Reading the match", 0.0);
-    let demo = Demo::open(demo)?;
+    let demo = Demo::open_as_scored(demo)?;
     let world = World::read(&options.maps_dir.join(format!("{}.mesh", demo.map())))?;
     timer.done("read the demo and the map");
 

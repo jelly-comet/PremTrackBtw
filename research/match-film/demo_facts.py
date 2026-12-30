@@ -3,6 +3,7 @@
 Shares nothing with the Rust it checks. `Facts(demo, cache)` parses once and
 keeps the arrays in `cache`; everything is indexed by tick and player.
 """
+import functools
 import hashlib
 import pickle
 import re
@@ -124,7 +125,11 @@ class Facts:
         self.column = {steamid: i for i, steamid in enumerate(self.ids)}
         self.rate = 64.0
         self.deaths = [self._death(e) for e in self.events["player_death"]]
+        # Asked for every sentence.
+        for asked in ("round_at", "side", "counts", "score", "kills", "clock"):
+            setattr(self, asked, functools.lru_cache(None)(getattr(self, asked)))
         self.rounds = self._rounds()
+        self.round_at.cache_clear()
         self.hurts = self._hurts()
 
     def _death(self, e):
