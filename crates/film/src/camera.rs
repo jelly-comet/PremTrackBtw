@@ -85,7 +85,7 @@ pub fn film(plan: &Plan, takes: &[Take], world: &World) -> Filmed {
         if shot.view == View::Reveal && stage.alive[shot.frames.start][usize::from(hero(shot))] {
             let frames = || shot.frames.clone().step_by(5);
             let met = frames().filter(|&f| shot.with.is_some_and(|w| meet(world, &stage, f, shot.on, w))).count();
-            if met * 5 < frames().count() * 2 {
+            if met * 2 < frames().count() {
                 *shot = chase(shot);
             }
         }
@@ -533,7 +533,7 @@ impl Set<'_> {
         let arm = self.reach(from, pointing(hold.turn, hold.up), hold.arm);
         let eye = add(from, scale(pointing(hold.turn, hold.up), arm));
         // A long arm shows more; one shorter than a step only shows a neck.
-        let mut score = (arm / hold.arm).min(1.0) * 0.5 - ((110.0 - arm) / 60.0).clamp(0.0, 1.0) * 0.7;
+        let mut score = (arm / hold.arm).min(1.0) * 0.5 - ((115.0 - arm) / 60.0).clamp(0.0, 1.0) * 1.3;
         score -= (off - if shot.view == View::Portrait { 60.0 } else { 30.0 }).max(0.0) * 0.004;
         score -= 0.0025 * (hold.up - 14.0).abs();
         let near = self.stage.poses[frame].iter().enumerate().filter(|(p, _)| self.stage.alive[frame][*p] && *p != usize::from(shot.on));
