@@ -19,14 +19,3 @@ pub fn speak(line: &mut Line) -> Mono {
     Mono { rate: 48000, samples: (0..(t * 48000.0) as usize).map(tone).collect() }
 }
 
-pub fn mix(plan: &Plan, voices: &[(f32, Mono)]) -> crate::sound::Stereo {
-    let mut left = vec![0.0f32; (plan.seconds * 48000.0) as usize];
-    for (start, v) in voices {
-        for (i, s) in v.samples.iter().enumerate() {
-            if let Some(o) = left.get_mut((start * 48000.0) as usize + i) {
-                *o += s;
-            }
-        }
-    }
-    crate::sound::Stereo { rate: 48000, right: left.clone(), left }
-}
