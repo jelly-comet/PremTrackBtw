@@ -48,7 +48,9 @@ fn main() -> Result<()> {
         let overlay = made.overlay();
         println!("{:.1} s of film, ready after {:.1} s", made.plan.seconds, start.elapsed().as_secs_f32());
         for second in args.stills {
+            let start = std::time::Instant::now();
             let picture = made.picture(&overlay, (second * 30.0) as usize)?;
+            println!("{second} s: drawn in {:.0} ms", start.elapsed().as_secs_f32() * 1000.0);
             let rgb: Vec<u8> = picture.pixels.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
             let head = format!("P6 {} {} 255\n", picture.width, picture.height);
             std::fs::write(args.out.with_extension(format!("{second:05.2}.ppm")), [head.as_bytes(), &rgb].concat())?;

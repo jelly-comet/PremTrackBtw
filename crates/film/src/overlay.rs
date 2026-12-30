@@ -21,6 +21,8 @@ use crate::world::{V3, World, add, cross, dot, length, scale, sub, unit};
 type Rgb = [u8; 3];
 const PAPER: Rgb = [250, 246, 236];
 const INK: Rgb = [16, 18, 24];
+/// Words that are still to be said.
+const LATER: Rgb = [146, 146, 148];
 const YELLOW: Rgb = [255, 217, 61];
 const RED: Rgb = [255, 77, 61];
 const T: Rgb = [240, 166, 74];
@@ -398,7 +400,7 @@ struct CaptionWord {
 /// Words worth the marker. Numbers always are.
 const KEY_WORDS: &[&str] = &[
     "ace", "alone", "bomb", "clutch", "dead", "deadly", "defuse", "defused", "exposed", "flash", "gone", "headshot", "lost", "mistake",
-    "never", "nobody", "opening", "planted", "round", "smoke", "stop", "trade", "traded", "wait", "win", "won",
+    "never", "nobody", "opening", "planted", "smoke", "stop", "trade", "traded", "wait", "win", "won",
 ];
 
 fn is_key(word: &str) -> bool {
@@ -412,16 +414,26 @@ fn captions(lines: &[Line]) -> Vec<Caption> {
     const ROW: usize = 13;
     let mut all: Vec<Caption> = Vec::new();
     for line in lines {
-        let mut groups: Vec<Vec<&(f32, f32, String)>> = vec![vec![]];
-        for word in line.words.iter().filter(|w| !w.2.trim().is_empty()) {
-            let group = groups.last_mut().expect("starts with one");
-            let letters: usize = group.iter().map(|w| w.2.chars().count() + 1).sum();
-            let stop = group.last().is_some_and(|w| w.2.ends_with(['.', ',', '!', '?', ':', ';']));
-            if stop || group.len() == MOST_WORDS || (!group.is_empty() && letters + word.2.chars().count() > MOST_LETTERS) {
-                groups.push(vec![word]);
-            } else {
+        let words: Vec<&(f32, f32, String)> = line.words.iter().filter(|w| !w.2.trim().is_empty()).collect();
+        let letters = |words: &[&(f32, f32, String)]| words.iter().map(|w| w.2.chars().count() + 1).sum::<usize>();
+        let mut groups: Vec<Vec<&(f32, f32, String)>> = vec![];
+        for phrase in words.split_inclusive(|w| w.2.ends_with(['.', ',', '!', '?', ':', ';'])) {
+            // As many groups as it needs, all about as long.
+            let count = phrase.len().div_ceil(MOST_WORDS).max(letters(phrase).div_ceil(MOST_LETTERS));
+            let share = letters(phrase) as f32 / count as f32;
+            let (mut group, mut before): (Vec<&(f32, f32, String)>, usize) = (vec![], 0);
+            let mut ends = share;
+            for &word in phrase {
+                let long = word.2.chars().count() + 1;
+                let full = group.len() == MOST_WORDS || letters(&group) + long > MOST_LETTERS + 1;
+                if !group.is_empty() && (full || (before + long / 2) as f32 > ends) {
+                    groups.push(std::mem::take(&mut group));
+                    ends = before as f32 + share;
+                }
                 group.push(word);
+                before += long;
             }
+            groups.push(group);
         }
         for group in groups.into_iter().filter(|g| !g.is_empty()) {
             let key = group.iter().rposition(|w| w.2.chars().any(|c| c.is_ascii_digit())).or(group.iter().rposition(|w| is_key(&w.2)));
@@ -750,6 +762,7 @@ impl<'a> Overlay<'a> {
         let map = self.plan.map.trim_start_matches("de_").trim_start_matches("cs_").to_uppercase();
         let round = format!("{map}  ·  ROUND {}", self.takes[scene.take].replay.round);
         let (small, rows, stay) = match scene.part {
+            Part::Hook if !self.plan.scenes.iter().any(|s| s.part == Part::Mistake) => (map, ["YOUR", "BEST ROUND"], 2.6),
             Part::Hook => (map, ["YOUR BEST ROUND", "YOUR WORST MISTAKE"], 2.6),
             Part::Best => (round, ["YOUR BEST", "ROUND"], 2.0),
             Part::Mistake => (round, ["THE MISTAKE THAT", "COST YOU"], 2.2),
@@ -764,7 +777,7 @@ impl<'a> Overlay<'a> {
         canvas.text(Words::new(&small, Face::Plain, 46.0, PAPER).edged().alpha(alpha), LEFT + 6.0, y);
         for (i, row) in rows.iter().enumerate() {
             let since = since - 0.1 * i as f32;
-            let danger = scene.part != Part::Best && i == 1;
+            let danger = rows[1].contains("MISTAKE") || scene.part == Part::Mistake;
             let size = if scene.part == Part::Hook { 118.0 } else { 140.0 };
             let y = y + 100.0 + size * 0.96 * i as f32;
             let words = Words::new(row, Face::Heavy, size, PAPER).edged().alpha(alpha * ease(since, 0.12));
@@ -781,7 +794,7 @@ impl<'a> Overlay<'a> {
         }
     }
 
-    /// Small, at the very end.
+    /// Small, at the very end, where the board was.
     fn end_card(&self, canvas: &mut Canvas, second: f32) {
         let alpha = ease(second - (self.plan.seconds - 2.4), 0.4);
         if second < self.plan.seconds - 2.4 {
@@ -790,8 +803,8 @@ impl<'a> Overlay<'a> {
         let (made, name) = (Words::new("Made with", Face::Plain, 40.0, PAPER).edged(), Words::new("PremTrackBtw", Face::Heavy, 44.0, PAPER).edged());
         let width = canvas.width(made) + 12.0 + canvas.width(name);
         let x = WIDE / 2.0 - width / 2.0;
-        let after = x + canvas.text(made.alpha(alpha * 0.9), x, 1492.0) + 12.0;
-        canvas.text(name.alpha(alpha), after, 1492.0);
+        let after = x + canvas.text(made.alpha(alpha * 0.9), x, 262.0) + 12.0;
+        canvas.text(name.alpha(alpha), after, 262.0);
     }
 }
 
@@ -860,7 +873,7 @@ fn draw_caption(canvas: &mut Canvas, caption: &Caption, second: f32) {
             } else if since >= 0.0 {
                 canvas.text(Words { ink: if now { YELLOW } else { PAPER }, ..words }, left, y);
             } else {
-                canvas.text(words.alpha(0.5), left, y);
+                canvas.text(Words { ink: LATER, ..words }, left, y);
             }
             x += full + space * zoom;
         }

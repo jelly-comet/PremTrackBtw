@@ -91,7 +91,7 @@ pub fn cameras(plan: &Plan, takes: &[Take], world: &World) -> Vec<Camera> {
 }
 
 pub fn render(world: &World, take: &Take, tick: f64, camera: &Camera, out: &mut Picture) {
-    const S: usize = 4;
+    const S: usize = 10;
     let (w, h) = (out.width / S, out.height / S);
     let f = unit(sub(camera.target, camera.eye));
     let r = unit(cross(f, [0.0, 0.0, 1.0]));

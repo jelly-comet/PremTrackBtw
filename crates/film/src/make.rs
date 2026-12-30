@@ -150,7 +150,9 @@ impl Made {
         let camera = &self.cameras[frame];
         let mut picture = Picture::new(WIDTH, HEIGHT);
         rough::render(&self.world, &self.takes[scene.take], tick, camera, &mut picture);
+        let t = Instant::now();
         overlay.draw(&mut picture, second, camera);
+        if std::env::var("T").is_ok() { eprintln!("overlay {:?}", t.elapsed()) }
         Ok(picture)
     }
 
