@@ -1,11 +1,11 @@
 //! Makes the whole film: runs the parts in order and hands each what it needs.
 
 use std::path::PathBuf;
+use std::sync::mpsc::sync_channel;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
 use cs2_analysis::replay::Demo;
-use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::encode::{self, Encoder};
@@ -14,10 +14,12 @@ use crate::plan::{Camera, FPS, HEIGHT, Part, Picture, Plan, WIDTH};
 use crate::sound::Stereo;
 use crate::take::Take;
 use crate::world::World;
-use crate::{edit, rough};
+use crate::pick::{self, Best, Moments};
+use crate::edit::{self, Stretch};
+use crate::{camera, rough, script};
 
-/// Pictures drawn at the same time.
-const TOGETHER: usize = 8;
+/// Pictures drawn and waiting for their text, at 8 MB each.
+const AHEAD: usize = 3;
 
 pub struct Options {
     /// Holds the map meshes, `de_mirage.mesh`.
@@ -38,6 +40,8 @@ pub struct Made {
     pub takes: Vec<Take>,
     pub cameras: Vec<Camera>,
     pub world: World,
+    /// There was no mistake to show, but a second good round.
+    pub encore: bool,
     pub sound: Stereo,
     /// What took how many seconds.
     pub timings: Vec<(&'static str, f32)>,
@@ -68,31 +72,43 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     timer.done("read the demo and the map");
 
     progress("Choosing the moments", 0.08);
-    let moments = rough::pick(&demo, hero)?;
-    let takes = Take::read_rounds(&demo, &[moments.best.0, moments.mistake.0])?;
+    let moments = pick::moments(&demo, Some(&world), hero)?;
     timer.done("choose");
 
     progress("Finding the words", 0.12);
-    let mut lines = rough::lines(&takes, &moments);
+    let mut lines = script::write(&moments);
     let voices: Vec<_> = lines.iter_mut().map(rough::speak).collect();
     // The edit sorts and drops lines: the words are how a voice finds its line.
     let voices: Vec<_> = lines.iter().map(|l| l.spoken.clone()).zip(voices).collect();
     timer.done("write and speak");
 
-    let stretch = |part, take: usize, (_, from, to): (i32, i32, i32)| {
-        let keys = takes[take].replay.kills.iter().map(|k| k.tick).filter(|t| (from..=to).contains(t));
-        edit::Stretch { part, take, from, to, keys: keys.collect() }
-    };
-    let stretches = [stretch(Part::Best, 0, moments.best), stretch(Part::Mistake, 1, moments.mistake)];
+    let stretches = stretches(&moments);
+    let encore = moments.mistake.is_none();
+    let takes = moments.takes;
     let plan = edit::plan(hero, demo.map(), &takes, &stretches, lines);
-    let cameras = rough::cameras(&plan, &takes, &world);
+    let cameras = camera::cameras(&plan, &takes, &world);
     timer.done("edit and camera");
 
     let said: Vec<_> = plan.lines.iter().filter_map(|l| Some((l.start, voices.iter().find(|v| v.0 == l.spoken)?.1.clone()))).collect();
     let sound = rough::mix(&plan, &said);
     timer.done("sound");
 
-    Ok(Made { plan, takes, cameras, world, sound, timings: timer.timings })
+    Ok(Made { plan, takes, cameras, world, encore, sound, timings: timer.timings })
+}
+
+/// What of each round may be shown.
+fn stretches(moments: &Moments) -> Vec<Stretch> {
+    let best = |part, best: &Best| {
+        let keys = best.beats.iter().map(|b| b.tick).collect();
+        Stretch { part, take: best.take, from: best.from, to: best.to, keys }
+    };
+    let mut all = vec![best(Part::Best, &moments.best)];
+    if let Some(m) = &moments.mistake {
+        all.push(Stretch { part: Part::Mistake, take: m.take, from: m.from, to: m.to, keys: vec![m.death] });
+    } else if let Some(encore) = &moments.encore {
+        all.push(best(Part::Mistake, encore));
+    }
+    all
 }
 
 /// Films one player's match.
@@ -103,12 +119,24 @@ pub fn make(demo: &std::path::Path, hero: u64, options: &Options) -> Result<Made
     let mut encoder = Encoder::create(&options.out, &codec, WIDTH, HEIGHT, FPS)?;
     let overlay = made.overlay();
     let frames = made.plan.frames();
-    for start in (0..frames).step_by(TOGETHER) {
-        (options.progress)("Filming", 0.2 + 0.78 * start as f32 / frames as f32);
-        let now = start..frames.min(start + TOGETHER);
-        let batch: Vec<Picture> = now.into_par_iter().map(|i| made.picture(&overlay, i)).collect::<Result<_>>()?;
-        batch.iter().try_for_each(|picture| encoder.frame(picture))?;
-    }
+    // One draws, one writes on it, and one encodes, each a picture ahead of
+    // the next.
+    std::thread::scope(|scope| -> Result<()> {
+        let (send, drawn) = sync_channel(AHEAD);
+        let made = &made;
+        scope.spawn(move || {
+            let mut painter = made.painter(options);
+            // A closed channel means the other end failed, and says why itself.
+            (0..frames).map(|i| painter.draw(i)).take_while(|picture| picture.is_some()).try_for_each(|picture| send.send(picture))
+        });
+        for i in 0..frames {
+            (options.progress)("Filming", 0.2 + 0.78 * i as f32 / frames as f32);
+            let mut picture = drawn.recv().ok().flatten().context("a picture is missing")?;
+            overlay.draw(&mut picture, i as f32 / FPS as f32, &made.cameras[i]);
+            encoder.frame(&picture)?;
+        }
+        Ok(())
+    })?;
     drop(overlay);
     timer.done("draw and encode");
     (options.progress)("Writing the film", 0.98);
@@ -117,6 +145,22 @@ pub fn make(demo: &std::path::Path, hero: u64, options: &Options) -> Result<Made
     (options.progress)("Done", 1.0);
     made.timings = timer.timings;
     Ok(made)
+}
+
+/// Draws the film's pictures, still without text.
+pub struct Painter<'a> {
+    film: &'a Made,
+}
+
+impl Painter<'_> {
+    /// `None` past the film's end.
+    pub fn draw(&mut self, frame: usize) -> Option<Picture> {
+        let film = self.film;
+        let (scene, tick) = film.plan.at(frame as f32 / FPS as f32)?;
+        let mut picture = Picture::new(WIDTH, HEIGHT);
+        rough::render(&film.world, &film.takes[scene.take], tick, film.cameras.get(frame)?, &mut picture);
+        Some(picture)
+    }
 }
 
 /// One player as drawn in one picture.
@@ -140,20 +184,18 @@ struct Shot {
 
 impl Made {
     pub fn overlay(&self) -> Overlay<'_> {
-        Overlay::new(&self.plan, &self.takes, Some(&self.world))
+        Overlay::new(&self.plan, &self.takes, Some(&self.world), self.encore)
+    }
+
+    pub fn painter(&self, _options: &Options) -> Painter<'_> {
+        Painter { film: self }
     }
 
     /// One picture of the film, finished.
-    pub fn picture(&self, overlay: &Overlay, frame: usize) -> Result<Picture> {
-        let second = frame as f32 / FPS as f32;
-        let (scene, tick) = self.plan.at(second).context("a film without scenes")?;
-        let camera = &self.cameras[frame];
-        let mut picture = Picture::new(WIDTH, HEIGHT);
-        rough::render(&self.world, &self.takes[scene.take], tick, camera, &mut picture);
-        let t = Instant::now();
-        overlay.draw(&mut picture, second, camera);
-        if std::env::var("T").is_ok() { eprintln!("overlay {:?}", t.elapsed()) }
-        Ok(picture)
+    pub fn picture(&self, painter: &mut Painter, overlay: &Overlay, frame: usize) -> Option<Picture> {
+        let mut picture = painter.draw(frame)?;
+        overlay.draw(&mut picture, frame as f32 / FPS as f32, self.cameras.get(frame)?);
+        Some(picture)
     }
 
     /// Everything a checker needs to hold the film against the demo. It has

@@ -14,6 +14,7 @@ use cs2_analysis::replay::{BombAction, Clock, Side};
 use cs2_analysis::weapons::display_name;
 use cs2_analysis::win::{Curve, engine};
 
+use crate::claim::Claim;
 use crate::plan::{Camera, Line, Part, Picture, Plan, Scene};
 use crate::take::{Pose, Take};
 use crate::world::{V3, World, add, cross, dot, length, scale, sub, unit};
@@ -403,9 +404,15 @@ const KEY_WORDS: &[&str] = &[
     "never", "nobody", "opening", "planted", "smoke", "stop", "trade", "traded", "wait", "win", "won",
 ];
 
+const NUMBERS: &[&str] = &[
+    "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
+    "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred",
+];
+
 fn is_key(word: &str) -> bool {
     let bare: String = word.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
-    bare.chars().any(|c| c.is_ascii_digit()) || KEY_WORDS.contains(&bare.as_str())
+    let number = |part: &str| NUMBERS.contains(&part);
+    bare.chars().any(|c| c.is_ascii_digit()) || word.to_lowercase().split(|c: char| !c.is_alphabetic()).any(number) || KEY_WORDS.contains(&bare.as_str())
 }
 
 fn captions(lines: &[Line]) -> Vec<Caption> {
@@ -460,6 +467,8 @@ fn captions(lines: &[Line]) -> Vec<Caption> {
 /// The win chance moving by a lot, shown as it happens.
 struct Swing {
     start: f32,
+    /// When the second number starts to run.
+    turn: f32,
     before: f64,
     after: f64,
 }
@@ -472,12 +481,6 @@ struct Notice {
     headshot: bool,
 }
 
-/// What is known of a scene before drawing.
-struct Shown {
-    notices: Vec<Notice>,
-    swing: Option<Swing>,
-}
-
 /// An enemy with the hero in view, from the first to the last tick.
 struct Seen {
     by: u8,
@@ -486,12 +489,15 @@ struct Seen {
 }
 
 pub struct Overlay<'a> {
+    /// The second round shown is a good one too: there was no mistake to show.
+    encore: bool,
     plan: &'a Plan,
     takes: &'a [Take],
     captions: Vec<Caption>,
     curves: Vec<Curve>,
+    swings: Vec<Swing>,
     /// Per scene, and per take.
-    scenes: Vec<Shown>,
+    notices: Vec<Vec<Notice>>,
     seen: Vec<Vec<Seen>>,
 }
 
@@ -503,11 +509,13 @@ fn second_of(scene: &Scene, tick: f64) -> Option<f32> {
 }
 
 impl<'a> Overlay<'a> {
-    /// `world` is the round's map, to know who sees the hero.
-    pub fn new(plan: &'a Plan, takes: &'a [Take], world: Option<&World>) -> Overlay<'a> {
+    /// `world` is the round's map, to know who sees the hero. `encore`: the
+    /// second round is no mistake.
+    pub fn new(plan: &'a Plan, takes: &'a [Take], world: Option<&World>, encore: bool) -> Overlay<'a> {
         let curves: Vec<Curve> = takes.iter().map(|t| Curve::of(&t.replay, engine())).collect();
-        let mut overlay = Overlay { plan, takes, captions: captions(&plan.lines), curves, scenes: vec![], seen: vec![] };
-        overlay.scenes = plan.scenes.iter().map(|scene| overlay.scene(scene)).collect();
+        let mut overlay = Overlay { encore, plan, takes, captions: captions(&plan.lines), curves, swings: vec![], notices: vec![], seen: vec![] };
+        overlay.notices = plan.scenes.iter().map(|scene| overlay.kills(scene)).collect();
+        overlay.swings = overlay.swings();
         overlay.seen = takes.iter().map(|take| overlay.watchers(take, world)).collect();
         overlay
     }
@@ -526,20 +534,42 @@ impl<'a> Overlay<'a> {
         if self.hero_side(&self.takes[take]) == Side::T { t } else { 1.0 - t }
     }
 
-    fn scene(&self, scene: &Scene) -> Shown {
-        let take = &self.takes[scene.take];
-        let notices = take.replay.kills.iter().filter_map(|k| {
+    fn kills(&self, scene: &Scene) -> Vec<Notice> {
+        let kills = self.takes[scene.take].replay.kills.iter().filter_map(|k| {
             let second = second_of(scene, k.tick.into())?;
             Some(Notice { second, killer: k.killer, victim: k.victim, weapon: display_name(&k.weapon), headshot: k.headshot })
         });
-        Shown { notices: notices.collect(), swing: self.swing(scene) }
+        kills.collect()
+    }
+
+    /// One change of the win chance for each part: as it is said, or else as it
+    /// happens.
+    fn swings(&self) -> Vec<Swing> {
+        let mut all = Vec::new();
+        for part in [Part::Best, Part::Mistake] {
+            let said = self.plan.lines.iter().filter(|l| l.part_of == Some(part)).filter_map(|line| {
+                let mut chances = line.claims.iter().filter_map(|c| match c {
+                    Claim::WinChance { tick, chance, .. } => Some((*tick, *chance)),
+                    _ => None,
+                });
+                let (before, after) = (chances.next()?, chances.next()?);
+                let moved = after.0 > before.0 && (after.1 - before.1).abs() > 0.1;
+                moved.then(|| Swing { start: line.start, turn: (line.start + line.end) / 2.0, before: before.1, after: after.1 })
+            });
+            let happens = || {
+                let scenes = self.plan.scenes.iter().filter(|s| s.part == part).filter_map(|s| self.swing(s));
+                scenes.max_by(|a, b| (a.after - a.before).abs().total_cmp(&(b.after - b.before).abs()))
+            };
+            all.extend(said.last().or_else(happens));
+        }
+        all
     }
 
     /// The biggest rise in the best round, the biggest fall in the mistake.
     fn swing(&self, scene: &Scene) -> Option<Swing> {
         let way = match scene.part {
-            Part::Best => 1.0,
-            Part::Mistake => -1.0,
+            Part::Mistake if !self.encore => -1.0,
+            Part::Best | Part::Mistake => 1.0,
             Part::Hook | Part::Outro => return None,
         };
         let (first, last) = (scene.time.first()?.1, scene.time.last()?.1);
@@ -551,8 +581,9 @@ impl<'a> Overlay<'a> {
             let gain = |p: &(usize, usize)| (chances[p.1] - chances[p.0]) * way - 0.002 * (p.1 - p.0) as f64;
             gain(a).total_cmp(&gain(b))
         })?;
-        let start = second_of(scene, first + (i + 1) as f64 * step)?;
-        ((chances[j] - chances[i]) * way > 0.15).then(|| Swing { start, before: chances[i], after: chances[j] })
+        let steepest = (i + 1..=j).max_by(|&a, &b| ((chances[a] - chances[a - 1]) * way).total_cmp(&((chances[b] - chances[b - 1]) * way)))?;
+        let start = second_of(scene, first + steepest as f64 * step)?;
+        ((chances[j] - chances[i]) * way > 0.15).then(|| Swing { start, turn: start + 0.15, before: chances[i], after: chances[j] })
     }
 
     /// When which enemy could see the hero: in front of them, and no wall between.
@@ -604,11 +635,9 @@ impl<'a> Overlay<'a> {
         let ending = scene.part == Part::Outro;
         if !ending {
             self.board(&mut canvas, scene, second, tick);
-            self.notices(&mut canvas, scene, &self.scenes[index].notices, second);
+            self.notices(&mut canvas, scene, &self.notices[index], second);
         }
-        if let Some(swing) = &self.scenes[index].swing {
-            draw_swing(&mut canvas, swing, second);
-        }
+        self.swings.iter().for_each(|swing| draw_swing(&mut canvas, swing, second));
         self.title(&mut canvas, index, second);
         if let Some(caption) = self.captions.iter().find(|c| second >= c.start && second < c.end) {
             draw_caption(&mut canvas, caption, second);
@@ -649,6 +678,8 @@ impl<'a> Overlay<'a> {
             let middle = [(head[0] + feet[0]) / 2.0, (head[1] + feet[1]) / 2.0];
             let tall = ((head[0] - feet[0]).hypot(head[1] - feet[1]) / 2.0).clamp(10.0, 700.0);
             let width = (tall * 0.09).clamp(5.0, 13.0);
+            // Someone who fills the picture needs no pointing at.
+            let alpha = alpha * ((420.0 - tall) / 60.0).clamp(0.0, 1.0);
             canvas.ring(middle, [tall * 0.78 + 14.0, tall * 1.15 + 14.0], ease(since as f32, 0.4), width + 5.0, INK, alpha * 0.45);
             canvas.ring(middle, [tall * 0.78 + 14.0, tall * 1.15 + 14.0], ease(since as f32, 0.4), width, RED, alpha);
         }
@@ -659,9 +690,13 @@ impl<'a> Overlay<'a> {
         {
             let size = (view.zoom * 16.0 / far).clamp(20.0, 46.0);
             let y = y - size * 0.5 - 4.0 * (second * 4.0).sin();
-            chevron(canvas, [x, y], size + 7.0, INK, 0.8);
-            chevron(canvas, [x, y], size, YELLOW, 1.0);
-            canvas.centred(Words::new("YOU", Face::Heavy, 42.0, YELLOW).edged(), x, y - size - 26.0);
+            // Not over the board.
+            let alpha = ((y - 390.0) / 30.0).clamp(0.0, 1.0);
+            chevron(canvas, [x, y], size + 7.0, INK, 0.8 * alpha);
+            chevron(canvas, [x, y], size, YELLOW, alpha);
+            if y > 470.0 {
+                canvas.centred(Words::new("YOU", Face::Heavy, 42.0, YELLOW).edged(), x, y - size - 26.0);
+            }
         }
     }
 
@@ -762,9 +797,10 @@ impl<'a> Overlay<'a> {
         let map = self.plan.map.trim_start_matches("de_").trim_start_matches("cs_").to_uppercase();
         let round = format!("{map}  ·  ROUND {}", self.takes[scene.take].replay.round);
         let (small, rows, stay) = match scene.part {
-            Part::Hook if !self.plan.scenes.iter().any(|s| s.part == Part::Mistake) => (map, ["YOUR", "BEST ROUND"], 2.6),
+            Part::Hook if self.encore || !self.plan.scenes.iter().any(|s| s.part == Part::Mistake) => (map, ["YOUR", "BEST ROUND"], 2.6),
             Part::Hook => (map, ["YOUR BEST ROUND", "YOUR WORST MISTAKE"], 2.6),
             Part::Best => (round, ["YOUR BEST", "ROUND"], 2.0),
+            Part::Mistake if self.encore => (round, ["ANOTHER", "GOOD ONE"], 2.0),
             Part::Mistake => (round, ["THE MISTAKE THAT", "COST YOU"], 2.2),
             Part::Outro => return,
         };
@@ -777,7 +813,7 @@ impl<'a> Overlay<'a> {
         canvas.text(Words::new(&small, Face::Plain, 46.0, PAPER).edged().alpha(alpha), LEFT + 6.0, y);
         for (i, row) in rows.iter().enumerate() {
             let since = since - 0.1 * i as f32;
-            let danger = rows[1].contains("MISTAKE") || scene.part == Part::Mistake;
+            let danger = !self.encore && (rows[1].contains("MISTAKE") || scene.part == Part::Mistake);
             let size = if scene.part == Part::Hook { 118.0 } else { 140.0 };
             let y = y + 100.0 + size * 0.96 * i as f32;
             let words = Words::new(row, Face::Heavy, size, PAPER).edged().alpha(alpha * ease(since, 0.12));
@@ -882,13 +918,13 @@ fn draw_caption(canvas: &mut Canvas, caption: &Caption, second: f32) {
 
 /// "81% → 24%", the second number running to its end.
 fn draw_swing(canvas: &mut Canvas, swing: &Swing, second: f32) {
-    const STAY: f32 = 3.0;
+    const STAY: f32 = 2.8;
     let since = second - swing.start;
-    let alpha = shown(second, swing.start, swing.start + STAY);
+    let alpha = shown(second, swing.start, swing.turn + STAY);
     if alpha <= 0.0 {
         return;
     }
-    let run = f64::from(ease(since - 0.15, 0.7));
+    let run = f64::from(ease(second - swing.turn, 0.7));
     let now = swing.before + (swing.after - swing.before) * run;
     let fell = swing.after < swing.before;
     let (before, after) = (format!("{:.0}%", swing.before * 100.0), format!("{:.0}%", now * 100.0));
@@ -904,9 +940,12 @@ fn draw_swing(canvas: &mut Canvas, swing: &Swing, second: f32) {
         canvas.stroke([end[0] - 20.0, y - 18.0], end, width, ink, alpha * a);
         canvas.stroke([end[0] - 20.0, y + 18.0], end, width, ink, alpha * a);
     }
+    if second < swing.turn {
+        return;
+    }
     x += 100.0;
     let width = canvas.width(right);
-    canvas.swipe([x - 14.0, y - 68.0, x + width + 16.0, y + 68.0], ease(since, 0.25), if fell { RED } else { YELLOW }, alpha);
+    canvas.swipe([x - 14.0, y - 68.0, x + width + 16.0, y + 68.0], ease(second - swing.turn, 0.25), if fell { RED } else { YELLOW }, alpha);
     canvas.text(right, x, y);
 }
 
