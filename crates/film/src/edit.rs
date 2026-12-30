@@ -60,6 +60,9 @@ struct Pace {
     /// Before the first line of a part, and after its last one.
     lead: f64,
     tail: f64,
+    /// The kill that decides, or the hero's death, has the sound for itself
+    /// this long.
+    landing: f64,
 }
 
 /// Fits the film together. The lines come as the voice spoke them: `start`
@@ -83,7 +86,7 @@ pub fn plan_and_dropped(hero: u64, map: &str, takes: &[Take], stretches: &[Stret
     loop {
         let mut shortest = None;
         for roomy in [1.0, 0.75, 0.5, 0.25, 0.0, -0.3] {
-            let pace = Pace { breath: 0.18 + 0.3 * roomy, lead: 0.4 + 0.4 * roomy, tail: 0.4 + 0.4 * roomy };
+            let pace = Pace { breath: 0.18 + 0.3 * roomy, lead: 0.4 + 0.4 * roomy, tail: 0.4 + 0.4 * roomy, landing: if roomy < 0.0 { 0.62 } else { 0.66 } };
             let plan = fit(hero, map, takes, stretches, &lines, pace);
             let fits = plan.seconds <= LONGEST - 0.5;
             if fits && (roomy <= 0.0 || dead_air(&plan, takes) <= SILENCE - 0.1) {
@@ -188,11 +191,16 @@ impl Cutter<'_> {
                 }
                 continue;
             };
-            let fight = take.replay.kills.iter().any(|k| (k.tick - about).abs() <= 4);
             let me = take.replay.player_index(self.hero);
+            // Words about a fight are about the kill in it, the hero's death before all.
+            let there = take.replay.kills.iter().filter(|k| (k.tick - about).abs() <= SAME);
+            let kill = there.min_by_key(|k| (Some(k.victim) != me, (k.tick - about).abs())).map(|k| k.tick.clamp(from, to));
+            let (about, fight) = (kill.unwrap_or(about), kill.is_some());
             let death = take.replay.kills.iter().any(|k| Some(k.victim) == me && (k.tick - about).abs() <= 4);
-            let decides = death || stretch.keys.last().is_some_and(|k| (k - about).abs() <= 4);
-            let pause = if !fight { 0.0 } else if decides { AFTER_DECISIVE } else { AFTER_KILL };
+            let killed = |tick: i32| take.replay.kills.iter().any(|k| (k.tick - tick).abs() <= 4);
+            let ends = |k: &i32| (k - about).abs() <= 4;
+            let decides = death || stretch.keys.last().is_some_and(ends) || stretch.keys.iter().rev().find(|k| killed(**k)).is_some_and(ends);
+            let pause = if !fight { 0.0 } else if decides { self.pace.landing } else { AFTER_KILL };
             let before = pass.last().map(|s| s.at);
             match before {
                 Some(before) if f64::from(before - about) > rate => passes.push(vec![Said { at: about, fight, pause, lines: vec![line] }]),
@@ -205,7 +213,7 @@ impl Cutter<'_> {
         if let (Some(at), Some(pass)) = (decisive, passes.first_mut().filter(|p| !p.is_empty())) {
             if pass.iter().all(|s| (s.at - at).abs() > 8) {
                 let place = pass.partition_point(|s| s.at < at);
-                pass.insert(place, Said { at, fight: true, pause: AFTER_DECISIVE, lines: vec![] });
+                pass.insert(place, Said { at, fight: true, pause: self.pace.landing, lines: vec![] });
             }
         }
         // Long talk about a death that has been shown: watch it once more.
@@ -390,10 +398,10 @@ impl Cutter<'_> {
     }
 }
 
+/// Ticks this near to each other are the same moment.
+const SAME: i32 = 12;
 /// Words about a kill start this long after it, in film seconds.
 const AFTER_KILL: f64 = 0.15;
-/// The kill that decides, or the hero's death, has the sound for itself first.
-const AFTER_DECISIVE: f64 = 0.62;
 
 /// The shots before a kill that should be heard without a voice over them.
 fn room(take: &Take, hero: u64, said: &Said) -> f64 {
