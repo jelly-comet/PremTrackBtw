@@ -1621,6 +1621,7 @@ dependencies = [
  "awpy",
  "clap",
  "cs2-analysis",
+ "png",
  "rayon",
  "serde",
  "serde_json",
