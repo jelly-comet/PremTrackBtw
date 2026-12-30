@@ -1,6 +1,6 @@
 //! Writes every effect and a full mix as WAV files, and measures the mix.
 //!
-//! `cargo run --release -p cs2-film --example sound -- --out DIR [--voice WAV] [--demo DEMO --map MESH --player N]`
+//! `cargo run --release -p cs2-film --example sound -- --out DIR [--voice WAV] [--demo DEMO --map MESH --player N [--coach DIR]]`
 
 #[path = "made_up/mod.rs"]
 mod made_up;
@@ -14,6 +14,7 @@ use cs2_analysis::replay::Demo;
 use cs2_film::plan::{Camera, Mono, Plan};
 use cs2_film::sound::{self, Stereo, dsp, master, music::Score, story::Story};
 use cs2_film::take::Take;
+use cs2_film::voice::Voice;
 use cs2_film::world::World;
 use cs2_film::{camera, edit, pick, script};
 
@@ -32,12 +33,17 @@ struct Args {
     /// Whose film, from 0.
     #[arg(long, default_value_t = 0)]
     player: usize,
+    /// Holds the coach's voice, to have the real one in a real match's film.
+    #[arg(long, requires = "demo")]
+    coach: Option<PathBuf>,
 }
 
 struct Film {
     plan: Plan,
     takes: Vec<Take>,
     cameras: Vec<Camera>,
+    /// What the coach says, a piece for every line. Empty without him.
+    speeches: Vec<Mono>,
 }
 
 fn main() -> Result<()> {
@@ -48,15 +54,15 @@ fn main() -> Result<()> {
     }
     let spoken = args.voice.as_deref().map(sentences).transpose()?.unwrap_or_default();
     let film = match (&args.demo, &args.map) {
-        (Some(demo), Some(map)) => real(demo, map, args.player, &spoken)?,
+        (Some(demo), Some(map)) => real(demo, map, args.player, &spoken, args.coach.as_deref())?,
         _ => {
             let (plan, takes) = (made_up::plan(), made_up::takes());
-            Film { cameras: made_up::cameras(&plan, &takes), plan, takes }
+            Film { cameras: made_up::cameras(&plan, &takes), plan, takes, speeches: vec![] }
         }
     };
-    let Film { plan, takes, cameras } = film;
-    // A sentence for every line, cut to the time the line has.
-    let speeches: Vec<Mono> = plan
+    let Film { plan, takes, cameras, speeches } = film;
+    // Or a sentence for every line, cut to the time the line has.
+    let sentences = plan
         .lines
         .iter()
         .enumerate()
@@ -64,8 +70,8 @@ fn main() -> Result<()> {
             let said = spoken.get(i % spoken.len().max(1)).cloned().unwrap_or_default();
             let long = ((line.end - line.start) * said.rate as f32) as usize;
             Mono { rate: said.rate.max(1), samples: said.samples.into_iter().take(long).collect() }
-        })
-        .collect();
+        });
+    let speeches: Vec<Mono> = if speeches.is_empty() { sentences.collect() } else { speeches };
     let start = Instant::now();
     let mix = sound::mix(&plan, &takes, &cameras, &speeches);
     println!("mixed {:.1} s in {:.2} s", plan.seconds, start.elapsed().as_secs_f32());
@@ -110,7 +116,7 @@ fn clearness(plan: &Plan, stems: &sound::Stems) {
 }
 
 /// The film of a real match's player, with lines as long as the sentences given.
-fn real(demo: &Path, map: &Path, player: usize, spoken: &[Mono]) -> Result<Film> {
+fn real(demo: &Path, map: &Path, player: usize, spoken: &[Mono], coach: Option<&Path>) -> Result<Film> {
     let (demo, world) = (Demo::open(demo)?, World::read(map)?);
     let hero = demo.round(1)?.players.get(player).context("no such player")?.steamid;
     let moments = pick::moments(&demo, Some(&world), hero)?;
@@ -118,9 +124,18 @@ fn real(demo: &Path, map: &Path, player: usize, spoken: &[Mono]) -> Result<Film>
     for (i, line) in lines.iter_mut().enumerate() {
         line.end = spoken.get(i % spoken.len().max(1)).map_or(3.0, |s| s.samples.len() as f32 / s.rate as f32);
     }
+    let mut said = std::collections::HashMap::new();
+    if let Some(dir) = coach {
+        let texts: Vec<String> = lines.iter().map(|l| l.text.clone()).collect();
+        for (line, speech) in lines.iter_mut().zip(Voice::load(dir)?.say_all(&texts)?) {
+            (line.end, line.words) = (speech.sound.seconds(), speech.words);
+            said.insert(line.text.clone(), speech.sound);
+        }
+    }
     let plan = edit::plan(hero, demo.map(), &moments.takes, &edit::stretches(&moments), lines);
+    let speeches = plan.lines.iter().filter_map(|l| said.remove(&l.text)).collect();
     let cameras = camera::cameras(&plan, &moments.takes, &world);
-    Ok(Film { plan, takes: moments.takes, cameras })
+    Ok(Film { plan, takes: moments.takes, cameras, speeches })
 }
 
 /// Cuts a recording at its pauses, into pieces of one to six seconds.

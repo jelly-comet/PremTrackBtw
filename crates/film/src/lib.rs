@@ -18,7 +18,6 @@ pub mod overlay;
 pub mod pick;
 pub mod plan;
 pub mod render;
-mod rough;
 pub mod script;
 pub mod sound;
 pub mod take;
