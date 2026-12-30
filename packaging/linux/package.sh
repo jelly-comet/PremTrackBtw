@@ -161,7 +161,7 @@ METADATA
   # sandbox: the only way to see that CS2 is running (syncing then could drop
   # you from a match) and which NVIDIA card there is.
   flatpak build-finish "$app" --command=prem-track-gui \
-    --share=network --share=ipc --socket=wayland --socket=fallback-x11 --device=dri \
+    --share=network --share=ipc --socket=wayland --socket=fallback-x11 --socket=pulseaudio --device=dri \
     --filesystem=~/.local/share/Steam:ro --filesystem=~/.steam:ro \
     --filesystem=/mnt:ro --filesystem=/media:ro --filesystem=/run/media:ro \
     --talk-name=org.freedesktop.Flatpak

@@ -10,6 +10,7 @@ mod hud;
 mod mouse;
 mod room;
 mod screen;
+mod sound;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -168,9 +169,10 @@ fn main() {
     let plugins = DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() });
     App::new()
         .add_plugins(plugins)
+        .insert_resource(sound::Sound::open(setup.volume))
         .insert_resource(Trainer::new(setup))
         .add_systems(Startup, (screen::build, (screen::show, room::build, hud::build)).chain())
-        .add_systems(Update, (play, mouse::hold, rest, screen::fit, room::look, room::show, room::follow, room::lead, hud::crosshair, hud::speed, hud::text).chain())
+        .add_systems(Update, (play, sound::play, mouse::hold, rest, screen::fit, room::look, room::show, room::follow, room::lead, hud::crosshair, hud::speed, hud::text).chain())
         .run();
 }
 

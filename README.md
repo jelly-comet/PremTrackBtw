@@ -100,10 +100,10 @@ number to see what it means, as a short animation, and the moments behind it.
 
 ### Train what it finds
 
-The **Trainer** opens short aim drills for those habits: spray control, small
-fixes and head-height flicks. They run with the sensitivity and crosshair of
-your newest match, CS2's field of view and, if you like, your stretched 4:3.
-Charts show how each drill goes from run to run.
+The **Trainer** has eight short aim drills, from spray control to
+counter-strafing, and recommends those for what your matches show. They run with
+the sensitivity and crosshair of your newest match, CS2's field of view and, if
+you like, your stretched 4:3. Charts show how each drill goes from run to run.
 
 ### Compare your spray with the recoil pattern
 
@@ -301,24 +301,24 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   heads**), clear six heads in any order (**Many heads**), or keep the crosshair
   on a running head (**Tracking**). Two playlists play drills one after the
   other: a **warm-up** of 5 minutes and a **training** of about 15, with more of
-  the drills recommended for you. Finished runs are saved with the
-  numbers of the Hand page, counted the same way (so for sprays, the first ten
-  bullets), and the share of bullets in the circle. **Your progress** charts
-  each number of a drill from run to run, with the average of five runs, your
-  best, and from ten runs on how you did in your first five; for sprays, each
-  gun by itself. **Recommended for you** lists the drills for what your matches
-  show: Hand numbers clearly behind better players, then aim skills in which you
-  beat fewer than 40% of the players in your matches. The
-  **sensitivity finder** plays 15 rounds of 20 seconds at five sensitivities
-  from 0.62 to 1.62 times yours, without saying which is which, and compares the
-  time per head. It names a better one only if luck alone would hardly make the
-  difference; runs add up until then. There is no sound.
-  Ctrl shoots like the left button. Escape pauses and closes it, F11 leaves
-  full screen.
-  Under **Settings**: your newest match's sensitivity or a custom one, and the
-  resolution (CS2's own by default, read from its
-  settings on this computer), stretched or with black bars, smooth edges and
-  V-Sync. The field of view is always CS2's: 90° across at 4:3, 106° at 16:9.
+  the drills recommended for you. Finished runs are saved with the numbers of
+  the Hand page, counted the same way (so for sprays, the first ten bullets),
+  and the share of bullets in the circle. **Your progress** charts each number
+  of a drill from run to run, with the average of five runs, your best, and from
+  ten runs on how you did in your first five; for sprays, each gun by itself.
+  **Recommended for you** lists the drills for what your matches show: Hand
+  numbers clearly behind better players, then aim skills in which you beat fewer
+  than 40% of the players in your matches. The **sensitivity finder** plays 15
+  rounds of 20 seconds at five sensitivities from 0.62 to 1.62 times yours,
+  without saying which is which, and compares the time per head. It names a
+  better one only if luck alone would hardly make the difference; runs add up
+  until then. A soft tick sounds for each hit, a chime for the last one at a
+  head. Ctrl shoots like the left button. Escape pauses and closes it, F11
+  leaves full screen.
+  Under **Settings**: your newest match's sensitivity or a custom one, how loud
+  hits sound, and the resolution (CS2's own by default, read from its settings
+  on this computer), stretched or with black bars, smooth edges and V-Sync. The
+  field of view is always CS2's: 90° across at 4:3, 106° at 16:9.
 - **Report, Ask, Profile**, under Coaching: the coach's report with your
   goals (**Track** makes a priority one), questions about your matches, and
   your profile, which full reviews read. Rounds the coach names open in the

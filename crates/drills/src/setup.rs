@@ -139,6 +139,30 @@ impl Default for Graphics {
     }
 }
 
+/// How loud hits sound.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Volume {
+    Off,
+    Quiet,
+    #[default]
+    Medium,
+    Loud,
+}
+
+impl Volume {
+    pub const ALL: [Volume; 4] = [Volume::Off, Volume::Quiet, Volume::Medium, Volume::Loud];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Volume::Off => "Off",
+            Volume::Quiet => "Quiet",
+            Volume::Medium => "Medium",
+            Volume::Loud => "Loud",
+        }
+    }
+}
+
 /// What the app tells the trainer, as its one argument (JSON).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -154,6 +178,7 @@ pub struct Setup {
     /// The player's crosshair code.
     pub crosshair: Option<String>,
     pub graphics: Graphics,
+    pub volume: Volume,
     /// The lengths of flicks to train, in degrees. Without any, all are.
     pub sizes: Vec<f32>,
     /// Whose run it is, and the database it is saved in. It isn't without one.
@@ -171,6 +196,7 @@ impl Default for Setup {
             m_yaw: turn::UNIT,
             crosshair: None,
             graphics: Graphics::default(),
+            volume: Volume::default(),
             sizes: Vec::new(),
             steamid: 0,
             db: None,

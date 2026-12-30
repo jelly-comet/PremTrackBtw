@@ -9,7 +9,7 @@ use cs2_analysis::trends::Better;
 use cs2_analysis::weapons::display_name;
 use cs2_cli::skills::Report;
 use cs2_drills::finder::{self, Found, Verdict};
-use cs2_drills::{Drill, GUNS, Outcome, Playlist, Setup};
+use cs2_drills::{Drill, GUNS, Outcome, Playlist, Setup, Volume};
 use cs2_store::Training;
 use cs2_view::advice::{Advice, advice};
 use cs2_view::data;
@@ -174,7 +174,7 @@ impl TrainerPage {
     fn setup(&self, d: &data::Trainer, drill: Drill, cx: &App) -> Setup {
         let settings = &self.state.read(cx).settings.trainer;
         let sensitivity = settings.sensitivity.unwrap_or(d.setup.sensitivity);
-        Setup { drill, gun: settings.gun.clone(), graphics: settings.graphics(d.game), sensitivity, ..d.setup.clone() }
+        Setup { drill, gun: settings.gun.clone(), graphics: settings.graphics(d.game), volume: settings.volume, sensitivity, ..d.setup.clone() }
     }
 
     /// The button that opens the trainer.
@@ -354,6 +354,18 @@ impl TrainerPage {
         ui::group("Mouse", None, ui::boxed([row], cx), cx)
     }
 
+    fn sound(&self, cx: &mut Context<Self>) -> Div {
+        let volume = self.state.read(cx).settings.trainer.volume;
+        let volumes = TabBar::new("volume")
+            .segmented()
+            .small()
+            .selected_index(Volume::ALL.iter().position(|v| *v == volume).unwrap_or(0))
+            .children(Volume::ALL.map(Volume::title))
+            .on_click(cx.listener(|page, i: &usize, _, cx| page.change(|trainer| trainer.volume = Volume::ALL[*i], cx)));
+        let about = "A soft tick for each bullet that hits, and a small chime for the last one at a head.";
+        ui::group("Sound", None, ui::boxed([ui::row("Hits", Some(about.into()), volumes, cx)], cx), cx)
+    }
+
     fn graphics(&self, game: Option<[u32; 2]>, cx: &mut Context<Self>) -> Div {
         let trainer = self.state.read(cx).settings.trainer.clone();
         let resolution = self.resolution.as_ref().map(|(picker, _)| div().w(px(280.)).child(Select::new(picker).small().accessibility_label("Resolution")));
@@ -414,7 +426,7 @@ impl Render for TrainerPage {
         let content = v_flex().gap_4().child(super::heading("Trainer", about, views, cx));
         let content = match self.view {
             View::Drills => content.child(self.drills(&d, width, cx)),
-            View::Settings => content.child(self.mouse(&d, cx)).child(self.graphics(d.game, cx)),
+            View::Settings => content.child(self.mouse(&d, cx)).child(self.sound(cx)).child(self.graphics(d.game, cx)),
         };
         ui::page("trainer", super::WIDTH, content)
     }

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use cs2_drills::Graphics;
+use cs2_drills::{Graphics, Volume};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,6 +64,8 @@ pub struct Trainer {
     pub black_bars: bool,
     pub smooth: bool,
     pub vsync: bool,
+    /// How loud hits sound.
+    pub volume: Volume,
 }
 
 /// The resolution to train at.
@@ -88,7 +90,7 @@ pub const RESOLUTIONS: [[u32; 2]; 21] = [
 impl Default for Trainer {
     fn default() -> Self {
         let Graphics { black_bars, smooth, vsync, .. } = Graphics::default();
-        Trainer { gun: cs2_drills::GUNS[0].into(), sensitivity: None, resolution: Resolution::Game, black_bars, smooth, vsync }
+        Trainer { gun: cs2_drills::GUNS[0].into(), sensitivity: None, resolution: Resolution::Game, black_bars, smooth, vsync, volume: Volume::default() }
     }
 }
 

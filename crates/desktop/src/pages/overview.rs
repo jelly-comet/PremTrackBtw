@@ -104,7 +104,7 @@ impl Overview {
             let open = ui::more(f.family.key, format!("More on {}", page.title()))
                 .on_click(move |_, _, cx| state.update(cx, |_, cx| cx.emit(Event::ShowTab(page.tab()))));
             let train = drill_for(f).map(|drill| train_button(f.family.key, drill, &self.state));
-            let ways = h_flex().flex_wrap().gap_2().justify_between().child(div().children(train)).child(open);
+            let ways = h_flex().flex_wrap().gap_2().children(train).child(div().ml_auto().child(open));
             focus_card(f, report.baseline, cx).child(ways).into_any_element()
         });
         let strengths: Vec<String> = report

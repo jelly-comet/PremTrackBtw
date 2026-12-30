@@ -125,6 +125,8 @@ pub struct Session {
     /// The view by time.
     views: Vec<(f64, [f64; 2])>,
     figure: Figure,
+    /// How many bullets hit, those of a spray that is going on included.
+    landed: u32,
     /// The other heads of [`Drill::Many`].
     others: Vec<Figure>,
     /// What moves the figure, if it moves.
@@ -183,6 +185,7 @@ impl Session {
             now: 0.0,
             views: vec![(0.0, [0.0; 2])],
             figure,
+            landed: 0,
             others: Vec::new(),
             runner: None,
             sighted: None,
@@ -249,6 +252,16 @@ impl Session {
     /// The milliseconds between two frames, on average: keys are timed no finer.
     pub fn frame_ms(&self) -> f64 {
         1000.0 * self.now / f64::from(self.frames.max(1))
+    }
+
+    /// How many bullets hit so far, as they do.
+    pub fn landed(&self) -> u32 {
+        self.landed
+    }
+
+    /// Whether the crosshair is on the head to track.
+    pub fn on_head(&self) -> bool {
+        self.figure.is_hit(EYE, self.view)
     }
 
     /// The other figures there are.
@@ -514,7 +527,9 @@ impl Session {
             spray.views.push(View { yaw, pitch });
             let [up, left] = self.recoil[bullet].map(f64::from);
             let towards = View { yaw: yaw + left, pitch: pitch + up };
-            self.marks.push(Mark { towards, hit: self.figure.is_hit(EYE, towards), at: along(EYE, towards, HOLES) });
+            let hit = self.figure.is_hit(EYE, towards);
+            self.landed += u32::from(hit);
+            self.marks.push(Mark { towards, hit, at: along(EYE, towards, HOLES) });
             self.rested = due + f64::from(REST_SECONDS);
             self.changes += 1;
         }
@@ -556,6 +571,7 @@ impl Session {
         let hit = off <= self.figure.size(eye) && !blocked(self.view) && !(strafes && speed > ACCURATE_SHARE);
         self.outcome.shots += 1;
         self.outcome.hits += u32::from(hit);
+        self.landed += u32::from(hit);
         let away = match self.setup.drill {
             _ if blocked(self.view) => peek::AHEAD - 12.0,
             Drill::Strafes | Drill::Angles => self.figure.head[0] - 15.0,
@@ -830,7 +846,7 @@ mod tests {
         assert_eq!((sums.sprays, sums.steps), (1, 9));
         assert!(sums.uneven().unwrap() < 0.03, "{sums:?}");
         assert!(s.marks().iter().all(|m| m.hit && m.towards.pitch.abs() < 0.05), "{:?}", s.marks());
-        assert_eq!((s.outcome().shots, s.outcome().hits, s.left()), (30, 30, 9.0));
+        assert_eq!((s.outcome().shots, s.outcome().hits, s.landed(), s.left()), (30, 30, 30, 9.0));
     }
 
     #[test]

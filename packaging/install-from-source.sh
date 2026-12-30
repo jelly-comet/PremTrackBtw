@@ -91,6 +91,7 @@ if [ "$mode" != cli ]; then
     lib xkbcommon-x11 libxkbcommon-x11 libxkbcommon-x11-devel libxkbcommon-x11-dev
     lib fontconfig fontconfig fontconfig-devel libfontconfig-dev
     lib wayland-client wayland wayland-devel libwayland-dev
+    lib alsa alsa-lib alsa-lib-devel libasound2-dev
   fi
 fi
 if [ "$features" != none ]; then

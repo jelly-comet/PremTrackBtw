@@ -15,5 +15,5 @@ mod view;
 
 pub use outcome::{Number, Outcome};
 pub use session::{EYE, Figure, HEAD_RADIUS, Kind, Mark, SPRAYS, Session, TARGET};
-pub use setup::{Drill, GUNS, Graphics, Playlist, Setup};
+pub use setup::{Drill, GUNS, Graphics, Playlist, Setup, Volume};
 pub use view::{Point, View};

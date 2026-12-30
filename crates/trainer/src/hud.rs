@@ -264,7 +264,7 @@ fn about(setup: &Setup) -> String {
             .into(),
         Drill::Moving => "One minute. Wait for the moment they turn, or shoot as they run into your crosshair.\n\n".into(),
         Drill::Many => "One minute. The gun has no recoil here.\n\n".into(),
-        Drill::Track => "One minute, with another player every ten seconds. The first moment of each is yours to find them.\n\n".into(),
+        Drill::Track => "One minute, with another player every ten seconds. The first moment of each is yours to find them. If you hold the trigger, it ticks while you are on the head.\n\n".into(),
     }
 }
 
