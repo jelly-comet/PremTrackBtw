@@ -1,0 +1,218 @@
+"""What no single claim gives away: does a sentence fit what the film shows and what happens next?
+
+Every sentence can be true by its own claims and the film still wrong: praise while the player is lying
+dead on the screen, "round won" half a minute early, a knife that was out for a blink. All of it is judged
+from the demo alone, whatever the claims say; only the size of a drop in the win chance has to come
+from the app's engine, because the demo has none.
+"""
+import re
+
+from demo_facts import CT, T, short
+from said import N, plain, value
+
+SECOND = 64
+AFTER_KILL = 4 * SECOND  # A death this soon after the last kill told belongs to that moment.
+JUST_NOW = SECOND  # "That's the round" is true for as long as this before it is.
+JUST_FIRED = 3 * SECOND // 2
+KNIFE_OUT = SECOND // 2
+CHEAP = 0.10
+STILL = 1.5  # Seconds of film.
+SNAPSHOT = 2  # Ticks between two pictures of a demo: within one of them nothing new is seen.
+
+ENCORE = re.compile(r"went looking for an expensive mistake|usually complain|red pen|no lecture today|instead\b")
+UNRESERVED = re.compile(
+    r"\bno notes\b|to moan about\. nothing|(?:clean\. )?not much left for me to do|i've got nothing\b|i'd like to complain, but|one word in my notes"
+    r"|nothing to (?:add|fix|complain about)|\bflawless\b|\bspotless\b")
+# The player's own death, told in whatever words.
+DIES = re.compile(
+    r"\b(?:gets?|got|takes?|took|kills?|killed|drops?|dropped) you\b(?! (?:to|a|the))|\byou(?:'re| are| were)? (?:die[ds]?|dead|go down|went down|fall|fell|drop|got killed)\b"
+    r"|\byou don't (?:walk away|get to enjoy|see the end|live|make it|survive)|\byou didn't (?:walk away|see the end|live|make it|survive)|your turn to go down"
+    r"|down you go|that's you (?:done|dead)|\bwithout you\b|\byour (?:own )?death\b|\bdying\b|\bbefore they get you\b|cost you your life")
+DECIDED = re.compile(r"that's the round\b(?! (?:you|your|that|they|i|people)\b)|\bround to you\b|\bround (?:won|yours|lost)\b|\bthe round's (?:yours|won)\b|\bkills?, and the round\b|\bthat's (?:it|that) for the round\b")
+# These say themselves that the end came later, or what brought it.
+LATER = re.compile(
+    r"\blater\b(?!,? (?:another|one more|you get))|takes another|still work|before the end|end of it|more from you|you add|takes a while|in the end|eventually|the rest takes"
+    r"|(?:bomb|clock) does the rest|bomb goes off|gets to the bomb in time|run out of time|round was at|still ends up")
+SAVING = re.compile(r"\b(?:most (?:people|players)|anyone else|i)(?: would|'d)(?: have)? saved?\b")
+KNIFE = re.compile(r"knife(?:'s)?(?: is)?(?: still)? (?:out|in (?:your )?hand)|\ba knife\.|very sporting|holding a knife|knife out")
+FIRES = re.compile(r"\b(?:(molotov)s?|(incendiar)(?:y|ies))\b")
+FAR_OFF = re.compile(
+    r"nearest teammate|turn around|that far out|the gap\b|catch up\b|waited for company|taken a friend|stayed near the others|who's coming with me|two together, always"
+    r"|find your nearest|close enough to a teammate|like independence")
+EXPENSIVE = re.compile(r"\bexpensive one\b|\bfor the bill\b|\bhere's the bill\b|\bcomes the bill\b|\bcostly one\b")
+
+
+class Story:
+    """One film against its demo. `findings()` gives `(line, kind, true or None, words, what the demo has)`."""
+
+    def __init__(self, facts, film):
+        self.f, self.film, self.hero = facts, film, film["hero"]
+        self.lines = [(i, line, plain(line["text"])) for i, line in enumerate(film["lines"])]
+        mistake = self.part("Mistake")
+        self.encore = any(ENCORE.search(text) for _, _, text in mistake)
+        self.death = None
+        if mistake and not self.encore:
+            r = facts.rounds.get(mistake[0][1]["round"])
+            self.death = r and facts.death_of(r, self.hero)
+        self.round = r if self.death else None
+
+    def part(self, name):
+        return [x for x in self.lines if x[1]["part"] == name]
+
+    def findings(self):
+        for lines in [self.part("Best")] + ([self.part("Mistake")] if self.encore else []):
+            if lines and (r := self.f.rounds.get(lines[0][1]["round"])):
+                yield from self.over_a_death(lines, r)
+                yield from self.not_yet_decided(lines, r)
+        yield from self.saving()
+        yield from self.fires()
+        if self.death:
+            yield from self.knife()
+            yield from self.on_their_site()
+            yield from self.expensive()
+
+    # The good round.
+    def last_told(self, lines, r):
+        """The last kill of the player's that a sentence is about, several in one breath counted."""
+        kills, last = [k["tick"] for k in self.f.kills(r, self.hero)], None
+        for _, line, text in lines:
+            on = [t for t in kills if t >= line["about"]]
+            if not on or on[0] != line["about"]:
+                continue
+            group = re.search(rf"\b{N} (?:kills?|down|in a row|fall|of them|left, and you take)\b|\bthe last {N}\b", text)
+            many = value(group[1] or group[2]) if group else 1
+            last = max(last or 0, on[min(max(many, 1), len(on)) - 1])
+        return last
+
+    def over_a_death(self, lines, r):
+        death = self.f.death_of(r, self.hero)
+        if death is None:
+            return
+        at, part = death["tick"], lines[0][1]["part"]
+        shown = [t for name, number, t in self.film.get("shown", ()) if name == part and number == r.number] or [line["about"] for _, line, _ in lines]
+        until = max(shown)
+        praise = lines[-1]
+        if min(shown) <= at <= until and not any(DIES.search(text) for _, _, text in lines):
+            yield praise[0], "praise over a death", False, praise[2], f"the player dies {(until - at) / SECOND:.1f} s before the end of what is shown, and nothing says so"
+        last = self.last_told(lines, r)
+        for i, _, text in lines:
+            if (m := UNRESERVED.search(text)) and last is not None and at - last <= AFTER_KILL:
+                yield i, "unreserved praise", False, m[0], f"the player dies {(at - last) / SECOND:.1f} s after the last kill told"
+
+    def not_yet_decided(self, lines, r):
+        for i, line, text in lines:
+            left = (r.end - line["about"]) / SECOND
+            if m := DECIDED.search(text):
+                if not LATER.search(text) and left * SECOND > JUST_NOW:
+                    yield i, "round not decided yet", False, m[0], f"it is decided {left:.1f} s later"
+
+    def saving(self):
+        for i, line, text in self.lines:
+            r = self.f.rounds.get(line["round"])
+            if (m := SAVING.search(text)) and r and r.plant and self.f.side(r, self.hero) == T:
+                # Saving was a choice when they were left alone.
+                then = self.f.left_alone(r, self.hero) or line["about"]
+                if r.plant[0] <= then:
+                    yield i, "saving with the bomb down", False, m[0], f"their own bomb was planted {(then - r.plant[0]) / SECOND:.1f} s before"
+
+    def fires(self):
+        """What burns: attackers buy one, defenders the other, and both can be picked up."""
+        for i, line, text in self.lines:
+            r = self.f.rounds.get(line["round"])
+            for m in FIRES.finditer(text) if r and line["part"] != "Outro" else ():
+                own = self.death and line["part"] == "Mistake"
+                has = self.f.bags.get((self.death["tick"] - 1, self.hero), []) if own else [w for _, w in self.f.thrown(self.hero, r.live, line["about"])]
+                has = {w for w in has if w in ("molotov", "incgrenade")}
+                said = "molotov" if m[1] else "incgrenade"
+                yield i, "molotov or incendiary", said in has if has else None, m[0], f"it is {' and '.join(sorted(has)) or 'not known'}"
+
+    # The mistake.
+    def knife(self):
+        at = self.death["tick"]
+        for i, _, text in self.part("Mistake"):
+            if not (m := KNIFE.search(text)):
+                continue
+            shots = self.f.shots(self.hero, at - JUST_FIRED, at)
+            if shots:
+                yield i, "knife remark", False, m[0], f"a gun was fired {(at - shots[-1][0]) / SECOND:.1f} s before the death"
+            since = at
+            while since > at - KNIFE_OUT and short(self.f.get("weapon", since - 1, self.hero)) == "knife":
+                since -= 1
+            if at - since < KNIFE_OUT:
+                yield i, "knife remark", False, m[0], f"the knife was out for {(at - since) / SECOND:.2f} s"
+
+    def on_their_site(self):
+        r, at = self.round, self.death["tick"]
+        if self.f.side(r, self.hero) != CT or r.plant and r.plant[0] < at:
+            return
+        told = [x for x in self.part("Mistake") if FAR_OFF.search(x[2])]
+        for i, line, text in told + [x for x in self.part("Outro") if FAR_OFF.search(x[2])]:
+            # Advice at the end is about the moment that was told.
+            tick = min((line if line["part"] == "Mistake" else told[0][1] if told else {"about": at})["about"], at - 1)
+            place = self.f.get("place", tick, self.hero) or ""
+            if place.startswith("Bombsite"):
+                yield i, "alone on their own site", False, FAR_OFF.search(text)[0], f"a defender at {place}, no bomb down"
+
+    def expensive(self):
+        r, at = self.round, self.death["tick"]
+        said = [(i, m[0]) for i, line, text in self.lines if line["part"] == "Mistake" and (m := EXPENSIVE.search(text))]
+        if not said:
+            return
+        won = (r.winner == "CT") == (self.f.side(r, self.hero) == CT)
+        fell = self.fell_by()
+        for i, words in said:
+            if won:
+                yield i, "not expensive", False, words, "the round was won all the same"
+            elif at >= r.end:
+                yield i, "not expensive", False, words, "the round was over already"
+            else:
+                yield i, "not expensive", None if fell is None else fell >= CHEAP, words, "no win chance to go by" if fell is None else f"it moved the win chance by {fell:.2f}"
+
+    def fell_by(self):
+        """How far the player's chance fell with the death, by the app's engine: asked for the checker, or else as the claims have it."""
+        at, side = self.death["tick"], self.f.side(self.round, self.hero)
+        asked = {t: c if side == T else 1 - c for n, t, c in self.film.get("t_chances", ()) if n == self.round.number}
+        claimed = {c["tick"]: c["chance"] for line in self.film["lines"] for c in line["claims"] if c["says"] == "win_chance" and c["player"] == self.hero}
+        for chances in (asked, claimed):
+            before = [t for t in chances if at - 16 <= t < at]
+            after = [t for t in chances if at <= t <= at + 16]
+            if before and after:
+                return chances[max(before)] - chances[min(after)]
+        return None
+
+
+def standing_still(film, last_tick):
+    """`(second, seconds, tick)` wherever the picture stops for too long. After the demo's last tick nothing moves either."""
+    shots, fps, first, out = film.get("frames", ()), film["fps"] if film.get("frames") else 1, 0, []
+    tick = lambda i: min(shots[i]["tick"], last_tick)
+    longest = None
+    for i in range(1, len(shots) + 1):
+        # The longest stretch without news that ends here.
+        while first < i - 1 and (abs(tick(i - 1) - tick(first)) >= SNAPSHOT or shots[i - 1]["round"] != shots[first]["round"]):
+            first += 1
+        stretch = (i - first) / fps
+        if stretch > STILL:
+            if longest and longest[0] + longest[1] >= first / fps:
+                longest = longest[0], i / fps - longest[0], longest[2]
+            else:
+                out += [longest] if longest else []
+                longest = first / fps, stretch, tick(first)
+    return out + ([longest] if longest else [])
+
+
+def dead_drawn_alive(facts, film):
+    """`(picture, tick, player)` for everyone who still stands there after their own death."""
+    out = []
+    for i, shot in enumerate(film.get("frames", ())):
+        r = facts.rounds.get(shot["round"]) if "round" in shot else facts.round_at(int(shot["tick"]))
+        fell = {d["victim"] for d in r.deaths if d["tick"] <= shot["tick"]} if r else set()
+        out += [(i, shot["tick"], p["player"]) for p in shot["players"] if p["player"] in fell and not p.get("dead")]
+    return out
+
+
+def pictures(facts, film):
+    """Both of the above in words: `(kind, how many pictures or places, about the first)`."""
+    for second, seconds, tick in standing_still(film, int(facts.ticks[-1])):
+        yield "stands still", 1, f"for {seconds:.1f} s from {second:.1f} s on, at tick {tick:.0f}"
+    if dead := dead_drawn_alive(facts, film):
+        yield "dead drawn alive", len(dead), f"{len(dead)} times in {len({d[0] for d in dead})} pictures, first at {dead[0][0] / film['fps']:.1f} s, tick {dead[0][1]:.1f}"

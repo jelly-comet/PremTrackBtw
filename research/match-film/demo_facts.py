@@ -225,6 +225,11 @@ class Facts:
     def death_of(self, r, who):
         return next((d for d in r.deaths if d["victim"] == who), None)
 
+    def left_alone(self, r, who):
+        """The tick at which a player's last teammate fell, if they were left alone in a round."""
+        mates = [d["tick"] for d in r.deaths if d["victim"] != who and self.side(r, d["victim"]) == self.side(r, who)]
+        return next((t for t in mates if self.counts(t, who)[0] == 1 and self.lives(t, who)), None)
+
     def distance(self, tick, a, b):
         a, b = self.feet(tick, a), self.feet(tick, b)
         return None if a is None or b is None else float(np.linalg.norm(a - b))

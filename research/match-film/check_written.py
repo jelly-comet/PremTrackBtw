@@ -1,18 +1,23 @@
 """Holds what is written on a film's pictures against its demo, read by another parser (demo_facts.py).
 
-    python check_written.py DEMO FILM.json --cache FOLDER
+    python -I check_written.py DEMO FILM.json --cache FOLDER
 
 FILM.json is what `Made::record` writes. "written" lists each change of the overlay's page
 with the frame it comes at, "frames" the tick each picture shows. Checked for every picture:
-who is alive, the score, the clock, every death, and that captions are the script's own words.
+who is alive, the score, the clock, every death, and that captions are the script's own words; that the
+picture never stands still for long, and that nobody is drawn on their feet after their death.
 Win chances are only our own engine's: here just that they are asked at most half a second before.
 """
 import argparse
 import collections
 import json
 import re
+import sys
+from pathlib import Path
 
-from demo_facts import CT, T, Facts
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from demo_facts import CT, T, Facts  # noqa: E402
+from story import pictures  # noqa: E402
 
 SIDES = {"CT": CT, "T": T}
 
@@ -96,6 +101,8 @@ def main():
             kinds.setdefault(what, (frame, tick))
         for what, (frame, tick) in list(kinds.items())[:12]:
             print(f"  from {frame / film['fps']:.1f} s, tick {tick}: {what}")
+        for kind, _, what in pictures(facts, film):
+            print(f"  {kind}: {what}")
 
 
 if __name__ == "__main__":
