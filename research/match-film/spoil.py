@@ -2,7 +2,7 @@
 
 Each corruption comes twice where that makes sense: `words` changes only what is said, as a slip in a
 template would; `words and claims` changes the attached claims with it, as a bug in reading the demo would,
-so that only the demo itself can give it away.
+so that only the demo itself can give it away. A kind called `story: ...` must be caught by the check of that name.
 """
 import copy
 import random
@@ -10,6 +10,7 @@ import re
 
 import check
 from check import METRE, N, NUMBERS, PLACE, PLACES, SAID, WEAPON, WEAPONS, value
+from demo_facts import CT, T
 
 WORDS = {}
 for word, n in NUMBERS.items():
@@ -216,6 +217,61 @@ def stories(film, i, rng, facts):
         yield sentence(film, i, "unknown words", line["text"] + " Your fourth smoke broke a window.")
 
 
+def untimely(film, facts):
+    """Sentences that are fine by themselves, said where the demo makes them wrong."""
+    hero = film["hero"]
+    best = [i for i, line in enumerate(film["lines"]) if line["part"] == "Best"]
+    mistake = [i for i, line in enumerate(film["lines"]) if line["part"] == "Mistake"]
+    r = facts.rounds.get(film["lines"][best[0]]["round"]) if best else None
+    if r:
+        i, line = best[-1], film["lines"][best[-1]]
+        kills, death = facts.kills(r, hero), facts.death_of(r, hero)
+        won = (r.winner == "CT") == (facts.side(r, hero) == CT)
+        early = next((k["tick"] for k in reversed(kills) if r.end - k["tick"] > 80), None)
+        if won and early:
+            result = [{"says": "round_won", "round": r.number, "winner": r.winner, "player": hero, "won": True}]
+            for text in ("Round to you.", "And that's the round.", "Round won."):
+                yield sentence(film, i, "story: round not decided yet", text, early, result)
+            took = (r.end - early) / 64
+            late = number(round(took) + 4)
+            if late:
+                claims = result + [{"says": "seconds", "from": early, "to": r.end, "seconds": took + 4}]
+                yield sentence(film, i, "decided later: another time", f"Your side closes it out {late} seconds later.", early, claims)
+        if death and kills and len(best) > 1 and 0 < death["tick"] - kills[-1]["tick"] < 250:
+            # The last kill is told in a sentence of its own, and then this.
+            lines = copy.deepcopy(film["lines"])
+            lines[best[-1] - 1].update(text="You take one down.", spoken="You take one down.", about=kills[-1]["tick"], claims=[])
+            lines[i].update(about=death["tick"] + 30, claims=[])
+            for kind, text in (("praise over a death", "I'd watch that one twice."), ("unreserved praise", "No notes. Enjoy that, it won't last.")):
+                bent = copy.deepcopy(lines)
+                for j in best[:-2]:
+                    bent[j].update(text="Watch closely.", spoken="Watch closely.")
+                bent[i].update(text=text, spoken=text)
+                yield f"story: {kind}", {**film, "lines": bent}
+        alone = facts.left_alone(r, hero)
+        if r.plant and facts.side(r, hero) == T and (alone or line["about"]) >= r.plant[0]:
+            yield sentence(film, i, "story: saving with the bomb down", "Most people would save.", claims=[])
+    r = facts.rounds.get(film["lines"][mistake[0]]["round"]) if mistake else None
+    death = r and facts.death_of(r, hero)
+    dying = next((i for i in mistake if death and film["lines"][i]["about"] == death["tick"]), None)
+    if dying is None:
+        return
+    at, side = death["tick"], facts.side(r, hero)
+    if facts.shots(hero, at - 90, at):
+        yield sentence(film, dying, "story: knife remark", "Look at your hands. Knife out. Very sporting.")
+    bag = facts.bags.get((at - 1, hero), [])
+    for there, wrong in (("incgrenade", "a molotov"), ("molotov", "an incendiary")):
+        if there in bag and {"incgrenade": "molotov", "molotov": "incgrenade"}[there] not in bag:
+            yield sentence(film, dying, "story: molotov or incendiary", f"With {wrong} still on you.")
+    if side == CT and not (r.plant and r.plant[0] < at) and (facts.get("place", at - 1, hero) or "").startswith("Bombsite"):
+        near = facts.nearest_mate(at - 1, hero)
+        metres = near and number(round(near[0] / METRE))
+        if metres:
+            yield sentence(film, dying, "story: alone on their own site", f"Nearest teammate: {metres} metres away.")
+    if (r.winner == "CT") == (side == CT):
+        yield sentence(film, mistake[0], "story: not expensive", f"Now the expensive one. Round {number(r.number)}.")
+
+
 def spoiled(film, facts):
     """`(kind, film)` for every corruption of a film."""
     rng = random.Random(film["lines"][0]["about"])
@@ -224,10 +280,12 @@ def spoiled(film, facts):
         yield from names(film, i, rng, facts)
         yield from people(film, i, rng, facts)
         yield from stories(film, i, rng, facts)
+    # Where the film says just that already, there is nothing to spoil.
+    yield from ((kind, bent) for kind, bent in untimely(film, facts) if bent["lines"] != film["lines"])
 
 
-def moved(film):
-    """`(kind, film)` for a few ways to show players where they weren't."""
+def moved(film, facts):
+    """`(kind, film)` for a few ways to show players where they weren't, or nothing new at all."""
     rng = random.Random(len(film["frames"]))
     busy = [i for i, shot in enumerate(film["frames"]) if len(shot["players"]) > 1]
     for i in rng.sample(busy, min(20, len(busy))):
@@ -243,6 +301,16 @@ def moved(film):
             else:
                 shot["tick"] += 64
             yield kind, {**film, "frames": [shot]}
+        # Two seconds of the same, as a clock that stops would, and as one that all but stops.
+        for creep in (0.0, 0.02):
+            still = [{**film["frames"][i], "tick": film["frames"][i]["tick"] + creep * n} for n in range(int(2 * film["fps"]))]
+            yield "picture: stands still", {**film, "frames": still}
+        shot = copy.deepcopy(film["frames"][i])
+        r = facts.rounds[shot["round"]]
+        fallen = next((d["victim"] for d in r.deaths if d["tick"] <= shot["tick"]), None)
+        if fallen:
+            shot["players"].append({**shot["players"][0], "player": fallen})
+            yield "picture: dead drawn alive", {**film, "frames": [shot]}
 
 
 def where(before, after):

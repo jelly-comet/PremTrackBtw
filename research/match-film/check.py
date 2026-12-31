@@ -5,15 +5,16 @@
     python -I check.py --all ~/film/demos ~/film/scripts --maps ~/film/maps [-j2]
 
 SCRIPTS.json comes from the `moments` example with `--json` (one film or a list), or it is the `film.json`
-the `film` example writes: then the positions it shows are held against the demo too.
+the `film` example writes: then the pictures are held against the demo too.
 Needs demoparser2, numpy, pandas, pyarrow and numba. Players are printed as
 numbers, in the order of the demo's Steam IDs; nothing printed names anyone.
 
-Three questions, each apart from the others:
+Four questions, each apart from the others:
 1. `claims`: is each attached claim true? (definitions: crates/film/src/claim.rs)
 2. `facts`: what does the sentence itself say, whatever is attached: is that true, and does a claim cover it?
    Words that sound like a fact and that nothing here can read are reported too.
 3. `fair`: is the blame fair, are causes knowable, are chances said as estimates?
+4. `story`: does it fit what is shown and what happens next, whatever the claims say (story.py)?
 `--spoil` corrupts the scripts on purpose and counts how many corruptions are caught.
 """
 import argparse
@@ -30,23 +31,16 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from demo_facts import CT, T, Facts, short  # noqa: E402
+from said import N, NUMBERS, plain, value  # noqa: E402
 from sight import Sight  # noqa: E402
+from story import ENCORE, Story, pictures  # noqa: E402
 
 METRE = 52.5
 TRUE, FALSE, UNKNOWN = "true", "false", "cannot check"
 
 # ---------------------------------------------------------------- words
 
-SMALL = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
-TENS = {w: 20 + 10 * i for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split())}
-NUMBERS = {w: i for i, w in enumerate(SMALL)} | TENS | {f"{t}-{SMALL[k]}": n + k for t, n in TENS.items() for k in range(1, 10)}
-NUMBERS |= {"a hundred": 100, "nothing": 0} | {f"a hundred and {w}": 100 + n for w, n in list(NUMBERS.items()) if n}
-N = "(" + "|".join(sorted(map(re.escape, NUMBERS), key=len, reverse=True)) + r"|\d+)"
 PERCENT = rf"(about |under |over |)(?:{N})"
-
-
-def value(word):
-    return NUMBERS[word] if word in NUMBERS else int(word)
 
 
 WEAPONS = {
@@ -113,6 +107,7 @@ i had my red pen ready. didn't need it.|no lecture today. i looked, believe me.|
 i'd send flowers.|normally there's a second half, where i complain. i went looking. there's nothing in there worth your time.
 this is the bit where i pull you apart. i looked for a reason, and i'm annoyed to say i've none.|i like independence. just not there.|it's warmer.
 one round i'd frame. one i'd rather discuss.|not a highlight reel. but i'd build on it.|you won't frame it. i'd still keep it.
+there are worse ways to spend a minute of your life.|i've seen people clip less.|that's a good habit pretending to be a good day.|you can put that one on a t-shirt.
 i'd like to complain, but i'd have to make something up.|i'd have saved. i'd have been wrong.
 """.replace("\n", "|").strip("|").split("|")
 # How a film ends: advice and goodbyes, each read by hand. Anything else there is looked at like the rest.
@@ -148,6 +143,7 @@ ENDINGS = {
     'so, next time: tap the opposite key, feel the stop, then fire.',
     'homework. ten minutes of stopping before shooting. dull. worth it.',
     'one thing for next time. feet first, trigger second.',
+    "so, next time: if nobody could finish that fight for you, don't start it.",
     "next time, stand still for one bullet. just one. it's usually enough.",
     'write this down. gun out before the corner, not after it.',
     "so, next time: if someone could be there, the gun's already in your hands.",
@@ -204,7 +200,7 @@ OPINIONS = [re.compile(re.escape(s)) for s in sorted(SAYINGS, key=len, reverse=T
     r"now, i went looking for an expensive mistake, and found none worth your time\.", r"i've nothing good enough\.", r"same player,", r"my numbers were wrong\.",
     r"i'm picking on this one, and gently\.", r"this is the death i'd pick on, and i can't be too hard on you for it\.", r"it's just the one that stung\.",
     r"that's a long way to run for a trade\.", r"remember that in a second\.", r"you did your part\.", r"what you did in it still counts\.", r"they need something to happen\.", r"they had to come to you\.", r"they had to hurry, not you\.",
-    r"one small thing\b[^.]*\.", r"(?<=[.] )now it's (?=[a-z]+ percent\?)", r"watch what you do here\.", r"have another one instead", r"that makes it",
+    r"one small thing\b[^.]*\.", r"(?<=[.] )now it's (?=[a-z]+ percent\?)", r"watch what you do here\.", r"have another one instead", r"that makes it", r"i'll allow it\.", r"you'd (?:already )?made (?:it expensive|them pay)(?: first)?\.", r"for long\.", r"worth it\.", r"still sign for that trade\.", r"you weren't done, either\.",
 )]
 # Words that state something: left over, they were not understood.
 FACTUAL = re.compile("|".join([
@@ -257,7 +253,9 @@ class Claims:
         r = self.f.round_at(c["from"])
         n = len([d for d in self.f.kills(r, c["player"], c["from"], c["to"])])
         ends = {d["tick"] for d in self.f.kills(r, c["player"])}
-        return n == c["count"] and {c["from"], c["to"]} <= ends, f"{n} kills"
+        # From a kill to a kill, or all that came after one until the round was decided.
+        fits = {c["from"], c["to"]} <= ends or c["from"] - 1 in ends and c["to"] == r.end
+        return n == c["count"] and fits, f"{n} kills"
 
     def kills_in_round(self, c):
         n = len(self.f.kills(self.of_round(c), c["player"]))
@@ -363,7 +361,8 @@ class Claims:
         if self.sight is None:
             return UNKNOWN, "no map"
         seen = [self.sight.seen_by(c["tick"] + d, c["player"]) for d in (0, -1, 1, -2, 2)]
-        return set(c["enemies"]) in seen, f"seen by {len(seen[0])}"
+        able = [{e for e in s if not self.f.blind(c["tick"] + d, e)} for s, d in zip(seen, (0, -1, 1, -2, 2))]
+        return set(c["enemies"]) in able, f"seen by {len(able[0])}, and {len(seen[0]) - len(able[0])} blind"
 
     def crosshair_off(self, c):
         degrees, _ = self.sight.aim(c["tick"], c["player"], c["enemy"])
@@ -421,7 +420,7 @@ class Sentence:
         self.line, self.before = line, before
         self.t = line["about"]
         self.r = self.f.round_at(self.t)
-        self.text = re.sub(r"\s+", " ", line["text"].lower().replace("’", "'"))
+        self.text = plain(line["text"])
         self.left = self.text
         self.facts, self.notes = [], []
         self.part = line["part"]
@@ -459,7 +458,7 @@ class Sentence:
             self.say("round", self.text, False, f"the line is about a moment in round {self.r and self.r.number}")
         if self.r is None:
             return self
-        for step in (self.opinions, self.round_and_score, self.around_it, self.death_and_blame, self.kill_groups, self.single_kills, self.objectives, self.endings,
+        for step in (self.opinions, self.afterwards, self.round_and_score, self.around_it, self.death_and_blame, self.kill_groups, self.single_kills, self.objectives, self.endings,
                      self.numbers, self.chances, self.wounds, self.weapons_places_metres):
             step()
         for m in re.finditer(FACTUAL, self.left):
@@ -472,6 +471,33 @@ class Sentence:
         # "Now the expensive one" and the like claim that there is a mistake to come.
         for pattern in OPINIONS:
             self.left = pattern.sub(" ", self.left)
+
+    def afterwards(self):
+        """The rest of a round after the player's best moment: their own death, more kills, an end some time later."""
+        f, h, r = self.f, self.hero, self.r
+        death = f.death_of(r, h)
+        theirs = death and f.enemies(r, death["killer"], h)
+        fell = lambda c: death and c["says"] == "killed" and c["victim"] == h and c["tick"] == death["tick"]
+        last = max((k["tick"] for k in self.kills if k["tick"] <= self.t), default=self.t)
+        for m in self.find(r"(?:then )?(?:somebody|someone) gets you back|they get you (?:straight|right) after|(?:and )?then it's your turn to go down|they get you, too|you don't walk away from it(?: yourself)?"):
+            by = theirs or "walk away" in m[0]
+            self.say("fell after", m, by and last <= death["tick"] <= last + 256, death and f"dies {(death['tick'] - last) / 64:.1f} s after their last kill", fell)
+        for m in self.find(r"they do get you before the end|you don't see the end of it"):
+            self.say("fell later", m, theirs and self.t <= death["tick"] < r.end, death and f"dies {(r.end - death['tick']) / 64:.1f} s before the end", fell)
+        for m in self.find(rf"\b{N} more from you|\byou add {N} more"):
+            n, more = value(m[1] or m[2]), [k for k in self.kills if k["tick"] > self.t]
+            self.say("kills", m, n == len(more), f"{len(more)} after this", lambda c: c["says"] in ("kills_between", "kills_in_round") and c["player"] == h and c["count"] == n)
+        side = r"(?:your (?:side|team)|you)"
+        wins = rf"{side} (?:closes?|finish(?:es)?|wraps?) it(?: out| off| up)?|{side} (?:does it, and wins|does, and it's a win|wins it)|(?:then )?the round's won|it still ends up won"
+        loses = r"they (?:close|finish|wrap) it(?: out| off| up)?|(?:then )?the round's (?:lost|theirs)"
+        for won, said in ((True, wins), (False, loses)):
+            for m in self.find(rf"(?:it takes another {N} seconds?\. )?(?:{said})(?: {N} seconds? later)?|{N} seconds? later,? (?:{said})"):
+                self.result(m, won)
+                if words := next((g for g in m.groups() if g), None):
+                    n, took = value(words), (r.end - self.t) / 64
+                    self.say("decided later", m, abs(took - n) <= 1, f"decided {took:.1f} s later", lambda c: c["says"] == "seconds" and c["to"] == r.end and math.floor(c["seconds"] + 0.5) == n)
+        for m in self.find(r"there's still work to do(?: after that)?|the rest takes a while"):
+            self.say("decided later", m, r.end - self.t > 64, f"decided {(r.end - self.t) / 64:.1f} s later")
 
     def round_and_score(self):
         for m in self.find(rf"\bround {N}\b"):
@@ -567,10 +593,11 @@ class Sentence:
                 took(m, value(m[1]))
         for m in self.find(rf"on {N} health because of this player"):
             n = value(m[1])
-            total = sum(x["damage"] for x in hurts)
-            ok, health = self.near(lambda t: f.get("health", t, h), lambda v: v == n)
-            self.say("health", m, ok and total == 100 - n, f"{health}, {total} taken by this enemy", lambda c: c["says"] == "health" and c["health"] == n)
-            self.say("damage", m, total == 100 - n, total, lambda c: c["says"] == "damage" and c["by"] == killer and c["damage"] == 100 - n)
+            # What this enemy had taken by then: a later hit is not why they are on this much now.
+            theirs = lambda t: (f.get("health", t, h), sum(x["damage"] for x in hurts if x["tick"] <= t))
+            ok, (health, total) = self.near(theirs, lambda v: v == (n, 100 - n))
+            self.say("health", m, ok, f"{health}, {total} taken by this enemy until then", lambda c: c["says"] == "health" and c["health"] == n)
+            self.say("damage", m, ok, total, lambda c: c["says"] == "damage" and c["by"] == killer and c["damage"] == 100 - n)
         self.left = re.sub(r"this enemy|the same enemy who'd|to the same (?:one|player)|to them again", " ", self.left)
 
         for m in self.find(rf"(?:you're |^|\. )on {N}(?: health)?\b|(?:^|\. ){N} health\b"):
@@ -595,8 +622,9 @@ class Sentence:
                 self.say("seen by", m, None, "no map")
                 continue
             sets = [self.sight.seen_by(t, h) for t in range(self.t - 2, self.t + 3)]
-            blind = [e for e in sets[2] if (b := f.blind(self.t, e)) and (self.t - b[0]) / 64 < b[2] - 1]
-            self.say("seen by", m, any(len(s) == n for s in sets) and not blind, f"{len(sets[2])}, {len(blind)} of them blind",
+            # Whoever is still blinded, however little is left of it, sees nobody.
+            able = [{e for e in s if not f.blind(t, e)} for t, s in zip(range(self.t - 2, self.t + 3), sets)]
+            self.say("seen by", m, any(len(s) == n for s in able), f"{len(able[2])}, and {len(sets[2]) - len(able[2])} blind",
                      lambda c: c["says"] == "seen_by" and c["player"] == h and len(c["enemies"]) == n)
 
         for m in self.find(r"(?:and )?(?:you're the one |you )?(?:step(?:ping)? out(?: first| anyway| on your own)?|go looking for them)(?: and offer it)?|one step out|than your team steps out"):
@@ -649,12 +677,13 @@ class Sentence:
 
     def carried(self, d):
         """What the player had on them, and that none of it was used."""
-        item = rf"(?:a|{N}) (?:flash|smoke|grenade|molotov)(?:e?s)?"
+        item = rf"(?:an?|{N}) (?:flash|smoke|grenade|molotov|incendiary grenade|incendiary|incendiarie|fire grenade)(?:e?s)?"
         lists = self.find(rf"{item}(?:, {item})*(?: and {item})?")
         for m in lists:
             said = dict.fromkeys(("flash", "smoke", "grenade", "molotov"), 0)
-            for x in re.finditer(rf"(a|{N}) (flash|smoke|grenade|molotov)", m[0]):
-                said[x[3]] = 1 if x[1] == "a" else value(x[1])
+            # Which of the two fires it is, story.py asks.
+            for x in re.finditer(rf"(an?|{N}) (flash|smoke|grenade|molotov|incendiar|fire)", m[0]):
+                said["molotov" if x[3] in ("incendiar", "fire") else x[3]] = 1 if x[1] in ("a", "an") else value(x[1])
             said = tuple(said.values())
             bag = self.f.grenades(d["tick"] - 1, self.hero)
             # "Look at what you're carrying" is about all they had at that moment.
@@ -680,7 +709,7 @@ class Sentence:
                               ("grenade", r"you're still holding a grenade|you're holding a grenade, not a gun|that's a grenade")):
             for m in self.find(pattern):
                 right = held in ("flashbang", "smokegrenade", "hegrenade", "molotov", "incgrenade", "decoy") if kind == "grenade" else held == kind
-                self.say("in hand", m, right, held, lambda c: c["says"] == "holding" and c["player"] == h and short(c["weapon"]) == held and abs(c["tick"] - at) <= 1)
+                self.say("in hand", m, right, held, lambda c: c["says"] == "holding" and c["player"] == h and short(c["weapon"]) == held and 0 <= at - c["tick"] <= 4)
         own = self.find(r", and that's your own flash")
         for m in self.find(r"you walk on while you're blind|you're blind(?:, and you keep moving anyway)?|white screen\. you can't see a thing, and you're still walking"):
             blind = f.blind(at - 1, h)
@@ -692,7 +721,7 @@ class Sentence:
             speed = f.speed(at - 1, h)
             self.say("moving", m, speed > 60, f"{speed:.0f} units a second", lambda c: c["says"] == "speed" and c["player"] == h)
             self.left = self.left.replace("you keep moving", " ")
-        for m in self.find(rf"(?:they're in view, and your|your|look where your) crosshair's? (?:is when they show\. )?about {N} degrees (?:away|off, too|off)"):
+        for m in self.find(rf"(?:(?:they're in view, and )?your crosshair(?:'s| is)|look where your crosshair(?:'s| is) when they show\.) about {N} degrees (?:away|off, too|off)"):
             n, opened = value(m[1]), self.fight()
             if opened is None:
                 self.say("crosshair", m, None if self.sight is None else False, "the enemy never was in view")
@@ -799,7 +828,7 @@ class Sentence:
         for m in self.find(rf"(?:you stick the defuse|then the defuse|you sit on the bomb and finish it)[.,] {N} seconds? (?:left on the bomb|to spare|left)"):
             self.say("defuse", m, r.defused == (self.t, h), "no defuse of the player's here", lambda c: c["says"] == "defused" and c["player"] == h and c["tick"] == self.t)
             self.clock(m, "bomb", value(m[1]))
-        for m in self.find(rf"you take {N} health off one of them|one of them walks away {N} health lighter\. that's you"):
+        for m in self.find(rf"you take {N} health off one of them|one of them (?:walks away|is) {N} health lighter(?: now)?\. that's you"):
             n = value(m[1] or m[2])
             mine = [x for x in self.f.hurts if x["by"] == h and r.live <= x["tick"] <= r.end and x["who"] != h]
             by = collections.Counter()
@@ -838,13 +867,8 @@ class Sentence:
     def alive_claim(self, own, other, tick=None):
         return lambda c: c["says"] == "alive" and c["player"] == self.hero and (c["own"], c["enemies"]) == (own, other) and (tick is None or abs(c["tick"] - tick) <= 1)
 
-    def left_alone(self):
-        """The tick at which the player's last teammate fell, if they were left alone in this round."""
-        mates = [d["tick"] for d in self.r.deaths if d["victim"] != self.hero and self.f.side(self.r, d["victim"]) == self.f.side(self.r, self.hero)]
-        return next((t for t in mates if self.f.counts(t, self.hero)[0] == 1 and self.f.lives(t, self.hero)), None)
-
     def numbers(self):
-        alone = self.left_alone()
+        alone = self.f.left_alone(self.r, self.hero)
         for m in self.find(rf"one of you, {N} of them|\b{N} against {N}\b"):
             own, other = (1, value(m[1])) if m[1] else (value(m[2]), value(m[3]))
             tick = alone if self.part == "Hook" else self.last
@@ -946,8 +970,8 @@ def fairness(checker, film):
         return []
     r = f.rounds[lines[0]["round"]]
     d = f.death_of(r, h)
-    # Without a line about their death it is another good round.
-    if d is None or not any(l["about"] == d["tick"] for l in lines):
+    # Without a line about their death it is another good round, and there the death only follows what is praised.
+    if d is None or not any(l["about"] == d["tick"] for l in lines) or any(ENCORE.search(plain(l["text"])) for l in lines):
         return []
     at, side, out = d["tick"], f.side(r, h), []
     text = " ".join(l["text"].lower() for l in lines)
@@ -1044,6 +1068,8 @@ class Checker:
             if last and line["about"] < last["about"]:
                 out.append((i, "note", "order", FALSE, line["text"], "about something before the sentence before it"))
             before.append(line)
+        for i, kind, true, words, why in Story(self.f, film).findings():
+            out.append((i, "story", kind, UNKNOWN if true is None else TRUE if true else FALSE, words, why))
         return out
 
 
@@ -1061,11 +1087,13 @@ def as_told(film):
     """A `film.json` in the form the `moments` example has."""
     if "plan" not in film:
         return film
-    plan, rounds = film["plan"], {}
+    plan, rounds, shown = film["plan"], {}, []
     for scene in plan["scenes"]:
         rounds[scene["take"]] = film["frames"][min(int((scene["start"] + scene["end"]) / 2 * film["fps"]), len(film["frames"]) - 1)]["round"]
+        there = film["frames"][math.ceil(scene["start"] * film["fps"]): math.ceil(scene["end"] * film["fps"])]
+        shown += [(scene["part"], shot["round"], shot["tick"]) for shot in there]
     lines = [{**l, "part": l["part_of"], "round": rounds[l["take"]]} for l in plan["lines"]]
-    return {"hero": plan["hero"], "map": plan["map"], "lines": lines, "frames": film["frames"]}
+    return {"hero": plan["hero"], "map": plan["map"], "lines": lines, "fps": film["fps"], "frames": film["frames"], "shown": shown}
 
 
 def one(job):
@@ -1090,6 +1118,10 @@ def one(job):
             lines.append(f"{name} P{player}: {len(off)} players in {len(film['frames'])} pictures, at most {far:.3f} units off (tick {tick:.2f}), {len(wrong)} missing or too many")
             tally["position false"] += sum(o[0] > 1 for o in off) + len(wrong)
             tally["position true"] += sum(o[0] <= 1 for o in off)
+        for kind, n, why in pictures(checker.f, film):
+            tally[f"  picture: {kind}"] += n
+            tally["picture false"] += n
+            lines.append(f"{name} P{player} [picture {kind}] {why}")
         for kind, why in fairness(checker, film):
             tally[f"  unfair: {kind}"] += 1
             lines.append(f"{name} P{player} [unfair {kind}] {why}")
@@ -1099,14 +1131,22 @@ def one(job):
         if spoil:
             import spoil as spoiler
 
-            for kind, spoiled in spoiler.moved(film) if off else ():
+            for kind, spoiled in spoiler.moved(film, checker.f) if off else ():
+                if kind.startswith("picture: "):
+                    caught[kind, any(kind == f"picture: {found}" for found, _, _ in pictures(checker.f, spoiled))] += 1
+                    continue
                 far, wrong = checker.positions(spoiled)
                 caught[kind, bool(wrong) or max(far)[0] > 1] += 1
             for kind, spoiled in spoiler.spoiled(film, checker.f):
                 if kind.startswith("no claims") and not any(f[1] == "fact" and f[0] == spoiler.where(film, spoiled) for f in findings):
                     continue  # An opinion needs none.
                 i = spoiler.where(film, spoiled)
-                found = bool(bad(checker.check(spoiled, (i, i + 1))) - bad(findings))
+                now = bad(checker.check(spoiled, (i, i + 1)))
+                found = bool(now - bad(findings))
+                if kind.startswith("story: "):
+                    # Each check of the story has to see for itself what it is for: others may notice too.
+                    changed = {j for j, (a, b) in enumerate(zip(film["lines"], spoiled["lines"])) if a != b}
+                    found = any(j in changed and kind == f"story: {what}" for j, _, what, _ in now)
                 caught[kind, found] += 1
                 if not found:
                     lines.append(f"MISSED {name} P{player} {kind}" + ("" if kind == "names" else f": {spoiler.difference(film, spoiled)}"))
