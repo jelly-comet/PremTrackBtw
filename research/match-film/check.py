@@ -688,6 +688,9 @@ class Sentence:
         self.left = re.sub(r"(?:the clock is|time's) on your side", " ", self.left)
 
         self.left = re.sub(r"\b(?:you're|you were|while) ahead,(?= [a-z-]+ against [a-z-]+)", " up,", self.left)
+        for m in self.find(r"you've got more players than they have|more of you than of them"):
+            own, enemies = f.counts(self.t, h)
+            self.say("ahead", m, own > enemies, f"{own} against {enemies}", lambda c: c["says"] == "alive" and c["player"] == h and c["own"] > c["enemies"])
         for m in self.find(rf"(?: up, |you're |^){N} against {N}(?=\. you're up| up\b)|(?: up, ){N} against {N}"):
             own, other = (value(g) for g in m.groups() if g)
             there = f.counts(self.t, h)

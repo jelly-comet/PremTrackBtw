@@ -77,6 +77,7 @@ class Story:
             yield from self.on_their_site()
             yield from self.expensive()
             yield from self.names_the_fault()
+            yield from self.advice_out_of_nowhere()
 
     # The good round.
     def last_told(self, lines, r):
@@ -191,6 +192,13 @@ class Story:
             return
         says = {c["says"] for _, line, text in told[first + 1:] if line["about"] <= self.death["tick"] for c in line["claims"] if not THROWN.search(text)}
         yield told[first][0], "gentle about what", True if says & FAULTS else False, told[first][2], "nothing said was wrong with it"
+
+    def advice_out_of_nowhere(self):
+        """To make use of being up on players, when nobody said that they were."""
+        for i, _, text in self.part("Outro"):
+            if m := re.search(r"up on players|ahead on players", text):
+                said = any(re.search(r"\bahead\b|\byou're up\b|against [a-z]+ up\b|more players|more of you", t) for _, _, t in self.part("Mistake"))
+                yield i, "advice out of nowhere", said, m[0], "nothing said before that they were ahead"
 
     def fell_by(self):
         """How far the player's chance fell with the death, by the app's engine: asked for the checker, or else as the claims have it."""

@@ -82,7 +82,7 @@ const ALL_FACTS: &[&str] = &[
     "rise_from", "rise_to", "blind_kill", "own_health",
     // The mistake.
     "stepped_out", "death", "killer_weapon", "killer_metres", "killer_place", "from_chance", "to_chance", "fell", "in_trouble", "expensive", "untraded", "an",
-    "same_enemy", "all_theirs", "damage", "health", "bomb_down", "no_bomb", "clock", "bomb_time", "ahead", "alone", "alone_metres", "two_angles", "enemies_n",
+    "same_enemy", "all_theirs", "damage", "health", "bomb_down", "no_bomb", "clock", "bomb_time", "ahead", "up", "alone", "alone_metres", "two_angles", "enemies_n",
     "unused", "nades", "low", "mates", "running", "knife", "grenade_out", "bomb_out", "blind", "own_flash", "crosshair", "degrees",
     // What speaks for them.
     "thrown", "lead", "trade_time", "got_one", "bomb_against", "hurry", "last_alive", "alone_numbers", "flashed", "bomb_lost",
@@ -390,6 +390,9 @@ fn choice(reason: &Reason) -> &'static [Say] {
             Say("Stop there. You're ahead, {ahead}. They need something to happen. You step out and offer it.", &["stepped_out"]),
             Say("{ahead}. You're up. No hurry at all. And you step out.", &["stepped_out"]),
             Say("You're {ahead} up. I'd happily be bored here. You step out.", &["stepped_out"]),
+            // The numbers can change while they are said.
+            Say("Stop there. You've got more players than they have. No hurry at all, and you step out.", &["up", "stepped_out"]),
+            Say("Pause. More of you than of them. They have to take the risk here, and you take it for them.", &["up", "stepped_out"]),
         ],
         Reason::Alone { .. } => &[
             Say("Stop there. Your nearest teammate is {alone_metres} away. You step out on your own.", &["stepped_out"]),
@@ -883,12 +886,14 @@ pub fn write(moments: &Moments, unfit: &HashSet<&'static str>) -> Vec<Line> {
     let mut out = Vec::new();
     let best = Telling { moments, take: moments.best.take, part: Part::Best };
     best.tell_best(&mut writer, &moments.best, &mut out);
-    if let Some(mistake) = &moments.mistake {
+    // What can't be said at the moment it is about is no lesson either.
+    let mistake = moments.mistake.as_ref().map(|m| Telling { moments, take: m.take, part: Part::Mistake }.sayable(m, unfit));
+    if let Some(mistake) = &mistake {
         Telling { moments, take: mistake.take, part: Part::Mistake }.tell_mistake(&mut writer, mistake, &mut out);
     } else if let Some(encore) = &moments.encore {
         Telling { moments, take: encore.take, part: Part::Mistake }.tell_encore(&mut writer, encore, &mut out);
     }
-    outro(moments, &mut writer, &mut out);
+    outro(moments, mistake.as_ref(), &mut writer, &mut out);
     trimmed(out)
 }
 
@@ -912,9 +917,9 @@ pub fn least_needed(lines: &[Line]) -> Option<usize> {
     detail.or_else(ended).or_else(advice)
 }
 
-fn outro(moments: &Moments, writer: &mut Writer, out: &mut Vec<Written>) {
+fn outro(moments: &Moments, mistake: Option<&Mistake>, writer: &mut Writer, out: &mut Vec<Written>) {
     let nothing = Facts::default();
-    let reason = moments.mistake.as_ref().and_then(Mistake::lesson);
+    let reason = mistake.and_then(Mistake::lesson);
     let take = moments.takes.len() - 1;
     let about = out.iter().rev().find_map(|w| w.line.about);
     let (sum_up, spared) = match (&moments.mistake, &moments.encore) {
@@ -1468,6 +1473,15 @@ impl<'a> Telling<'a> {
         }
     }
 
+    /// The mistake without the reasons there are no fitting words for, as long as another is left.
+    fn sayable(&self, m: &Mistake, unfit: &HashSet<&'static str>) -> Mistake {
+        let facts = self.mistake_facts(m);
+        let fits = |say: &Say| !unfit.contains(say.0) && slots(say.0).chain(say.1.iter().copied()).all(|f| facts.0.contains_key(f));
+        let told = |r: &Reason| if m.avoidable < CLEARLY_AVOIDABLE { also(r) } else { choice(r) };
+        let reasons: Vec<Reason> = m.reasons.iter().filter(|r| told(r).iter().any(fits)).cloned().collect();
+        if reasons.is_empty() { m.clone() } else { Mistake { reasons, ..m.clone() } }
+    }
+
     fn tell_mistake(&self, writer: &mut Writer, m: &Mistake, out: &mut Vec<Written>) {
         let facts = self.mistake_facts(m);
         let mut setup = self.round_facts(m.from);
@@ -1663,7 +1677,8 @@ impl<'a> Telling<'a> {
             }
             Reason::Ahead => {
                 let (numbers, claim) = self.numbers(m.choice);
-                facts.add("ahead", numbers, vec![claim]);
+                facts.add("ahead", numbers, vec![claim.clone()]);
+                facts.add("up", "", vec![claim]);
             }
             Reason::Alone { teammate, units } => {
                 let claim = Claim::NearestTeammate { tick: m.choice, player: hero, teammate: self.id(*teammate), units: *units };
