@@ -2,6 +2,7 @@
 //! program finds wrong with the cameras, and draws quick contact sheets:
 //! `preview <demo> <map.mesh> [--sheets <folder>] [--player <n>]`.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -47,6 +48,10 @@ struct Args {
     /// 9:16, for a phone.
     #[arg(long)]
     tall: bool,
+    /// How long the voice takes, as `{"text": [[start, end, "word"], ..]}`; without it, or for
+    /// lines that aren't in it, a guess.
+    #[arg(long)]
+    voice: Option<PathBuf>,
     /// Checks both shapes.
     #[arg(long)]
     both: bool,
@@ -56,6 +61,7 @@ fn main() -> Result<()> {
     let args = Args::parse();
     let world = World::read(&args.map)?;
     let demo = Demo::open(&args.demo)?;
+    let voices: Voices = args.voice.as_ref().map_or(Ok(HashMap::new()), |file| anyhow::Ok(serde_json::from_slice(&std::fs::read(file)?)?))?;
     let heroes: Vec<u64> = demo.round(1)?.players.iter().map(|p| p.steamid).collect();
     for (n, &hero) in heroes.iter().enumerate().filter(|(n, _)| args.player.is_none_or(|p| p == *n)) {
         let moments = match pick::moments(&demo, Some(&world), hero) {
@@ -66,7 +72,7 @@ fn main() -> Result<()> {
             }
         };
         let takes = &moments.takes;
-        let lines: Vec<Line> = script::write(&moments).into_iter().map(spoken).collect();
+        let lines: Vec<Line> = script::write(&moments).into_iter().map(|line| spoken(line, &voices)).collect();
         let shapes: &[Shape] = if args.both { &[Shape::Wide, Shape::Tall] } else if args.tall { &[Shape::Tall] } else { &[Shape::Wide] };
         for &shape in shapes {
             let started = std::time::Instant::now();
@@ -113,9 +119,15 @@ fn tell(plan: &Plan, filmed: &Filmed) {
     }
 }
 
-/// How long the voice would take, roughly.
-fn spoken(line: Line) -> Line {
-    let seconds = |word: &str| 0.1 + 0.055 * word.len() as f32 + if word.ends_with(['.', ',', '?', '!']) { 0.22 } else { 0.0 };
+type Voices = HashMap<String, Vec<(f32, f32, String)>>;
+
+/// How long the voice takes, or would take, roughly.
+fn spoken(line: Line, voices: &Voices) -> Line {
+    if let Some(words) = voices.get(&line.text) {
+        return Line { end: words.last().map_or(0.0, |w| w.1), words: words.clone(), ..line };
+    }
+    // Held against the 870 lines of 92 films, this is right on average.
+    let seconds = |word: &str| 0.862 * (0.1 + 0.055 * word.len() as f32 + if word.ends_with(['.', ',', '?', '!']) { 0.22 } else { 0.0 });
     let mut at = 0.0;
     let mut words = vec![];
     for word in line.text.split_whitespace() {
