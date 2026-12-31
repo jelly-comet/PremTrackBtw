@@ -128,6 +128,15 @@ pub fn line(window: &mut Window, points: &[gpui_kit::Point<Pixels>], width: f32,
     }
 }
 
+/// The area between `corners`, filled.
+pub fn polygon(window: &mut Window, corners: &[gpui_kit::Point<Pixels>], color: Hsla) {
+    let mut path = PathBuilder::fill();
+    path.add_polygon(corners, true);
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
 /// One line of text, laid out to paint.
 pub fn shaped(text: &str, size: f32, bold: bool, color: Hsla, window: &Window) -> ShapedLine {
     let mut font = window.text_style().font();

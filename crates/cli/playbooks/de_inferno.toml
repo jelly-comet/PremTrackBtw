@@ -1,0 +1,634 @@
+# How to play Inferno: where CTs stand and what they do there as a round goes
+# on, and the T side's plans, step by step. For the Guide on the app's Maps page.
+#
+# All points are the game's own coordinates (x, y), as the console's getpos
+# prints them. `place` and `from` are the map's own place names, as in
+# `knowledge/de_inferno.toml`. The tests check that every point can be stood on
+# and that the finder has every throw.
+
+# The throws, by the name the rest uses. The app looks up the best one that is
+# thrown in `from` without running and lands at `to`.
+[throws.top-mid]
+kind = "smoke"
+on = "Top of Mid"
+from = "Second Mid"
+to = [1420, 900]
+
+[throws.arch]
+kind = "smoke"
+on = "Arch"
+from = "Second Mid"
+to = [1570, 1110]
+
+[throws.library]
+kind = "smoke"
+on = "Library"
+from = "Second Mid"
+to = [2430, 1130]
+
+[throws.pit]
+kind = "smoke"
+on = "Pit"
+from = "Second Mid"
+to = [2400, -90]
+
+[throws.b-ct]
+kind = "smoke"
+on = "CT"
+from = "Banana"
+to = [890, 2720]
+
+[throws.coffins]
+kind = "smoke"
+on = "Coffins"
+from = "Banana"
+to = [250, 3080]
+
+[throws.new-box]
+kind = "fire"
+on = "New box"
+from = "Banana"
+to = [638, 2532]
+
+[throws.car]
+kind = "fire"
+on = "Car"
+from = "Banana"
+to = [690, 1890]
+
+[throws.sandbags]
+kind = "fire"
+on = "Sandbags"
+from = "Banana"
+to = [420, 2060]
+
+[throws.half-wall]
+kind = "fire"
+on = "Half wall"
+from = "Banana"
+to = [388, 1772]
+
+[throws.banana]
+kind = "smoke"
+on = "Banana"
+from = "Bombsite B"
+to = [200, 1510]
+
+[throws.car-from-site]
+kind = "fire"
+on = "Top of Banana"
+from = "Bombsite B"
+to = [760, 2050]
+
+[throws.apartments-exit]
+kind = "fire"
+on = "Apartments exit"
+from = "Bombsite A"
+to = [1880, -280]
+
+[throws.short]
+kind = "fire"
+on = "Short"
+from = "Pit"
+to = [1405, 110]
+
+[throws.mid]
+kind = "fire"
+on = "Mid"
+from = "Top of Mid"
+to = [1149, 526]
+
+# The ways Ts go, by the name the plans use.
+[routes]
+banana-wait = [[-1000, 560], [-450, 860], [60, 860], [130, 1150]]
+banana = [[130, 1150], [230, 1600], [480, 2000], [740, 2080]]
+onto-b = [[740, 2080], [770, 2450], [700, 2720], [440, 2800]]
+mid-wait = [[-1000, 560], [-450, 860], [90, 800], [150, 580], [640, 580]]
+mid = [[640, 580], [1150, 520], [1330, 520]]
+short = [[1330, 520], [1400, 100], [1620, 60], [2000, 80]]
+long = [[1330, 520], [1430, 950], [1560, 1130], [2200, 1130], [2280, 700]]
+apartments-wait = [[-800, 0], [-300, -150], [300, -130], [820, -150]]
+apartments = [[820, -150], [900, 200], [920, 0], [1050, -30], [1240, -200], [1250, -330], [1700, -330]]
+balcony = [[1700, -330], [1880, -300], [1880, -180], [2020, -180], [2150, 60]]
+
+# Where CTs stand. The `usual` ones are the default setup; the others are to
+# switch to. `aim` is what to watch from there, `go` the way to take.
+[[positions]]
+name = "Pit"
+place = "Pit"
+at = [2480, -330]
+usual = true
+aim = [[1960, -160], [1450, 0]]
+job = "Holds Balcony and Short from the low corner, together with the player on the site."
+throws = ["short"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Watch Balcony first: Ts through Apartments are here before those from mid.",
+    "Agree with the site player who shoots first, so Ts have to look at two places.",
+]
+avoid = [
+    "Avoid standing out in the open part, where Balcony looks down on you.",
+]
+
+[[positions.cases]]
+when = "They come Apartments"
+dos = [
+    "Let the first one step onto Balcony, shoot, and go back behind the wall.",
+    "Call how many you hear. Many steps up there mean mid is thin.",
+]
+avoid = [
+    "Avoid turning your back on Short: a split comes from both.",
+]
+
+[[positions.cases]]
+when = "They come mid"
+dos = [
+    "Burn Short to hold them while Arch and the site turn round.",
+    "Stay alive in the corner and shoot at whoever plants.",
+]
+avoid = [
+    "Avoid running up to the site through their fire.",
+]
+
+[[positions.cases]]
+when = "Smoke on Pit"
+dos = [
+    "You are cut off, and they are coming now. Tell your team at once.",
+    "Wait at the edge of the smoke for the ones who pass, or go up to the site if it is still yours.",
+]
+avoid = [
+    "Avoid shooting through the smoke and giving away where you are.",
+]
+go = [[2480, -330], [2360, -60], [2300, 250], [2330, 700]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Stay until the bomb is seen there. You have the longest way of all.",
+    "Then go by Library and CT Spawn, and join the retake as the last one in.",
+]
+avoid = [
+    "Avoid leaving while Apartments is still unknown.",
+]
+go = [[2480, -330], [2360, -60], [2300, 900], [2430, 1130], [2330, 1450], [2330, 1700], [2150, 2350], [1700, 2850], [1150, 2750]]
+
+[[positions]]
+name = "A site"
+place = "Bombsite A"
+at = [2250, 640]
+usual = true
+aim = [[1960, -160], [2100, 1130]]
+job = "The anchor on A. Works with Pit against Balcony and with Arch against Long."
+throws = ["apartments-exit"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Pick a corner that only one way in can see: Balcony, Short or Long.",
+    "Burn the way out of Apartments if you hear them early.",
+]
+avoid = [
+    "Avoid a spot that all three can see.",
+]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Make them clear you: every second they look for you is a second for the rotation.",
+    "Shoot together with Pit, not before.",
+]
+avoid = [
+    "Avoid fighting in the open middle of the site.",
+]
+
+[[positions.cases]]
+when = "Smokes on Arch and Library"
+dos = [
+    "Your help can't see in, so this is a full hit. Say so.",
+    "Fall back to Library's side of the site while you can still get there.",
+]
+avoid = [
+    "Avoid waiting on the bombsite itself: that is where they all go.",
+]
+go = [[2250, 640], [2300, 950], [2430, 1130]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Move toward Library and wait there until the bomb is seen on B.",
+    "Then go through CT Spawn with whoever is next to you.",
+]
+avoid = [
+    "Avoid all leaving at once: one of you and Pit stays until it is sure.",
+]
+go = [[2250, 640], [2300, 950], [2430, 1130], [2330, 1450], [2330, 1700], [2150, 2350], [1700, 2850], [1150, 2750]]
+
+[[positions]]
+name = "Arch"
+place = "Arch"
+at = [1800, 1130]
+usual = true
+aim = [[1430, 1000]]
+job = "Keeps Ts from walking out of mid, and is the first to help either site."
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Look at the corner to Top of Mid, with the way to CT Spawn behind you.",
+    "Step out for information only with a flash from the site.",
+]
+avoid = [
+    "Avoid walking down mid alone.",
+]
+
+[[positions.cases]]
+when = "They come mid"
+dos = [
+    "Take one at the corner and step back, so they have to follow you round it.",
+    "Tell the site whether they turn to Short or come to you.",
+]
+avoid = [
+    "Avoid a second look at the same height and edge.",
+]
+go = [[1800, 1130], [2150, 1130], [2430, 1130]]
+
+[[positions.cases]]
+when = "Smoke on Arch"
+dos = [
+    "They want to walk to Short behind it. Tell Pit and the site.",
+    "Go round to the site and look at them from there.",
+]
+avoid = [
+    "Avoid waiting behind it alone while the site is hit.",
+]
+go = [[1800, 1130], [2200, 1130], [2280, 800]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "You are the first help. Go when B calls a group, through CT Spawn.",
+    "Wait at Ruins if the site is already lost.",
+]
+avoid = [
+    "Avoid running onto B alone into two or three of them.",
+]
+go = [[1800, 1130], [1810, 1500], [1650, 1800], [1640, 2650], [1700, 2850], [1150, 2750]]
+
+[[positions]]
+name = "B site"
+place = "Bombsite B"
+at = [440, 3150]
+usual = true
+aim = [[780, 2330]]
+job = "The anchor on B. Holds the end of Banana from the back of the site."
+throws = ["banana", "car-from-site"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Smoke Banana for your partner first, so they can fight for it.",
+    "Then go to your corner, and change it from round to round.",
+]
+avoid = [
+    "Avoid both of you being in Banana when they flash.",
+]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Burn the top of Banana, or smoke it, as late as you dare: they have to wait for it.",
+    "Take the first one on the site and stay alive for the rotation.",
+]
+avoid = [
+    "Avoid being in a spot they always burn, like behind New box.",
+]
+
+[[positions.cases]]
+when = "Smokes on CT and Coffins"
+dos = [
+    "Nobody can help you for a while. Call it and make yourself hard to find.",
+    "Leave toward CT if you are alone against four or five. The retake needs you.",
+]
+avoid = [
+    "Avoid walking out of the smoke at Coffins toward them.",
+]
+go = [[440, 3150], [440, 3450], [800, 3450], [1000, 3350], [1150, 3150]]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Stay. Ts love to turn round for B when they hear you leave.",
+    "Go only when the bomb is seen on A, and through CT Spawn.",
+]
+avoid = [
+    "Avoid giving up Banana and the site without telling anyone.",
+]
+go = [[440, 3150], [700, 2800], [1150, 2750], [1700, 2850], [1640, 2300], [1650, 1800], [1810, 1500], [1800, 1130]]
+
+[[positions]]
+name = "Banana"
+place = "Banana"
+at = [860, 2170]
+usual = true
+aim = [[430, 1900]]
+job = "The second B player. Fights for Banana early, then falls back to the site."
+throws = ["half-wall"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Burn Half wall and make the first Ts wait. Holding them for a few seconds is already a win.",
+    "Fall back after the first contact and hold the end of Banana from the site.",
+]
+avoid = [
+    "Avoid staying at Car without a teammate who can trade you.",
+]
+
+[[positions.cases]]
+when = "They burn Car"
+dos = [
+    "Go back to the site at once. The next thing that comes is a flash.",
+    "Tell your partner that Banana is theirs now.",
+]
+avoid = [
+    "Avoid waiting in the open lane until the fire is out.",
+]
+go = [[860, 2170], [780, 2500], [780, 2850]]
+
+[[positions.cases]]
+when = "Banana is quiet"
+dos = [
+    "Look down it once with a flash, so you know whether they left.",
+    "Tell the A players: if nobody is here, mid and Apartments are full.",
+]
+avoid = [
+    "Avoid pushing down to T Ramp alone to find out.",
+]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "You go first, your partner stays on B.",
+    "Go through CT Spawn to Arch or Library, whichever your team holds.",
+]
+avoid = [
+    "Avoid going before the bomb is seen, if Banana was busy a moment ago.",
+]
+go = [[860, 2170], [780, 2650], [1150, 2750], [1700, 2850], [1640, 2300], [1650, 1800], [1810, 1500], [1800, 1130]]
+
+[[positions]]
+name = "Library"
+place = "Library"
+at = [2560, 1230]
+aim = [[2250, 900]]
+job = "A safe place to hold A from, and where the retake starts."
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Play it when you are few: they have to come onto the site before you fight.",
+    "Watch the ramp up from Long and leave Balcony to Pit.",
+]
+avoid = [
+    "Avoid standing in the doorway.",
+]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Wait for the plant if you are alone, and call what you see.",
+    "Step out together with Pit or Arch.",
+]
+avoid = [
+    "Avoid being the only one who peeks.",
+]
+
+[[positions.cases]]
+when = "Bomb planted on A"
+dos = [
+    "Meet here and at Arch. Go in from both at the same time.",
+    "Flash over the site and clear Pit before anyone defuses.",
+]
+avoid = [
+    "Avoid going in one after the other through this door.",
+]
+go = [[2560, 1230], [2430, 1130], [2300, 950], [2250, 640]]
+
+[[positions]]
+name = "Top of Mid"
+place = "Top of Mid"
+at = [1420, 1000]
+aim = [[1200, 520]]
+job = "Meets Ts early as they come up mid. A surprise with a flash, not a place to stay."
+throws = ["mid"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Burn mid from here, or flash it, and see who comes.",
+    "Go back to Arch after one fight.",
+]
+avoid = [
+    "Avoid staying without Pit watching Short for you.",
+]
+go = [[1420, 1000], [1520, 1130], [1800, 1130]]
+
+[[positions.cases]]
+when = "Smoke on Top of Mid"
+dos = [
+    "Go back to Arch before it is full. They are about to walk past you.",
+]
+avoid = [
+    "Avoid standing in it to surprise them, unless your team knows.",
+]
+go = [[1420, 1000], [1520, 1130], [1800, 1130]]
+
+[[positions]]
+name = "Apartments"
+place = "Apartments"
+at = [1700, -330]
+aim = [[1260, -330]]
+job = "An early hold inside the building, so Ts can't walk through it for free."
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Listen from the far end of the corridor, and fight only the first one in.",
+    "Have Pit ready to cover you as you drop back.",
+]
+avoid = [
+    "Avoid going further in than the corridor alone.",
+]
+
+[[positions.cases]]
+when = "They come Apartments"
+dos = [
+    "Shoot once, then leave over Balcony to the site.",
+]
+avoid = [
+    "Avoid reloading or waiting in here once they know.",
+]
+go = [[1700, -330], [1880, -300], [1880, -180], [2020, -180], [2150, 60]]
+
+[[positions]]
+name = "Ruins"
+place = "Ruins"
+at = [1150, 2750]
+aim = [[780, 2700]]
+job = "The CT side of B. A place to help from and to start the retake."
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Shoot at those who look at the player on the site.",
+    "If they smoke you off, wait. A smoke lasts longer than their patience for a fight.",
+]
+avoid = [
+    "Avoid walking through the smoke alone.",
+]
+
+[[positions.cases]]
+when = "Bomb planted on B"
+dos = [
+    "Meet here. One group goes in at CT, another round through Coffins.",
+    "Flash, then clear New box and Banana first: that is where they go to hold the bomb.",
+]
+avoid = [
+    "Avoid starting before everybody is here, unless time is up.",
+]
+go = [[1150, 2750], [800, 2720], [600, 2850]]
+
+# The T side's plans. `players` are where they stand in a step, `next` the plans
+# that go on from it.
+[[plans]]
+name = "Default"
+about = "Take Banana, keep mid busy, and decide late. The start of most rounds."
+
+[[plans.steps]]
+title = "Spread out"
+text = "Two or three toward Banana, one in mid, one toward Apartments. The fight for Banana comes first, so its players have the grenades."
+routes = ["banana-wait", "mid-wait", "apartments-wait"]
+
+[[plans.steps]]
+title = "Win some space"
+text = "In Banana, burn the corners where CTs stand and walk up behind it. In mid and Apartments, make noise and look, but don't fight."
+throws = ["car", "sandbags"]
+players = [[130, 1150], [160, 1000], [640, 580], [820, -150]]
+
+[[plans.steps]]
+title = "Read the CTs"
+text = "Did they use all their grenades in Banana? Then B has little left to stop you. Did three of them fight for it? Then A is thin."
+players = [[250, 1650], [330, 1600], [130, 1150], [640, 580], [900, 200]]
+
+[[plans.steps]]
+title = "Decide"
+text = "With Banana in your hands, B is close. If they stack it, leave one there to make noise and take the others to A."
+next = ["B execute", "A execute", "A split"]
+
+[[plans]]
+name = "Take Banana"
+about = "The only way to B. Whoever holds it decides how many CTs have to stay there."
+
+[[plans.steps]]
+title = "Wait for theirs"
+text = "CTs throw a molotov or a smoke in the first seconds. Stay at the bottom until it has burned out, then it is your turn."
+routes = ["banana-wait"]
+
+[[plans.steps]]
+title = "Burn the corners"
+text = "One molotov on Sandbags and one on Car. Nobody can stand at either now, so the lane is free up to the corner."
+throws = ["car", "sandbags"]
+players = [[130, 1150], [160, 1000], [90, 950]]
+
+[[plans.steps]]
+title = "Walk up as a pair"
+text = "Flash over the corner and go, one a few steps behind the other. The first looks to Car, the second straight up to the site."
+routes = ["banana"]
+throws = ["car", "sandbags"]
+
+[[plans.steps]]
+title = "Now use it"
+text = "Two hold here and don't show themselves. Go on to B with the rest, or leave one and hit A: the CTs on B can't leave as long as they hear you."
+players = [[700, 2120], [440, 1950]]
+next = ["B execute", "A split"]
+
+[[plans]]
+name = "B execute"
+about = "Up Banana with CT and Coffins smoked off. Needs Banana first."
+
+[[plans.steps]]
+title = "Gather in Banana"
+text = "Walk up quietly and wait below the corner. Leave one in mid, so the players at Arch can't leave."
+routes = ["banana"]
+players = [[640, 580]]
+
+[[plans.steps]]
+title = "Smoke"
+text = "CT and Coffins, both from Banana. That closes both ways the help comes, and leaves only the players on the site."
+throws = ["b-ct", "coffins"]
+players = [[560, 2050], [480, 2000], [330, 1800]]
+
+[[plans.steps]]
+title = "Burn and go"
+text = "A molotov on New box, a flash high over the wall, and go together. The first clears the near corners, the second the back, the third watches the smoke at CT."
+routes = ["onto-b"]
+throws = ["b-ct", "coffins", "new-box"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "Plant where Banana can see the bomb. Two hold from Banana, one from New box, one at the back. Watch CT and Coffins when the smokes are gone."
+players = [[740, 2080], [820, 2130], [620, 2440], [60, 2900]]
+
+[[plans]]
+name = "A execute"
+about = "Mid and Apartments together, with Arch, Library and Pit smoked off."
+
+[[plans.steps]]
+title = "Gather"
+text = "Two in Apartments, three in the lane below mid. One of them makes noise in Banana first and comes back."
+routes = ["apartments-wait", "mid-wait"]
+
+[[plans.steps]]
+title = "Smoke"
+text = "Arch, Library and Pit, all from Second Mid. Arch and Library keep the help away, Pit takes the best angle on Balcony."
+throws = ["arch", "library", "pit"]
+players = [[820, -150], [900, 200], [640, 580]]
+
+[[plans.steps]]
+title = "Hit from both sides"
+text = "Mid goes up Short with a flash over the wall. Apartments comes out on Balcony at the same moment and looks at the site and Pit."
+routes = ["mid", "short", "apartments", "balcony"]
+throws = ["arch", "library", "pit"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "One in Pit, one on Balcony, one on Short, one behind the boxes on the site. Help comes from Library and Arch, so look there."
+players = [[2480, -330], [1990, -170], [1450, 0], [2050, 160]]
+
+[[plans]]
+name = "A split"
+about = "Short and Long at once, so the site is seen from both sides."
+
+[[plans.steps]]
+title = "Smoke Top of Mid"
+text = "Behind it you can walk to the end of mid without being seen from Arch. Go close to each other and don't stop in the open."
+routes = ["mid"]
+throws = ["top-mid"]
+
+[[plans.steps]]
+title = "Take Arch's corner"
+text = "Two hold the corner to Arch as the smoke fades, one looks to Short. Clear the near corners first: CTs like to wait right behind the smoke."
+players = [[1380, 620], [1420, 480], [1350, 420], [1240, -200]]
+
+[[plans.steps]]
+title = "Hit from both sides"
+text = "Two go Long by Arch, two up Short, one comes from Apartments. Smoke Library, so the help has only one way left."
+routes = ["long", "short", "balcony"]
+throws = ["library"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "One stays at Arch and stops the rotation from B. The others hold from Pit, Balcony and Short."
+players = [[1700, 1080], [2480, -330], [1990, -170], [1450, 0]]

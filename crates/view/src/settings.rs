@@ -23,6 +23,8 @@ pub struct Settings {
     pub compare_last: usize,
     /// Maps: the map picked.
     pub maps_map: Option<String>,
+    /// Maps: what is shown of it.
+    pub maps_tab: MapsTab,
     /// Weapons: the guns whose sprays are shown (short names).
     pub weapons_sprays: Vec<String>,
     pub trainer: Trainer,
@@ -43,12 +45,23 @@ impl Default for Settings {
             last: 10,
             compare_last: 10,
             maps_map: None,
+            maps_tab: MapsTab::default(),
             weapons_sprays: Vec::new(),
             trainer: Trainer::default(),
             told_about_faceit_demos: false,
             setup_done: false,
         }
     }
+}
+
+/// The tabs of a map on the Maps page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MapsTab {
+    #[default]
+    Numbers,
+    Guide,
+    Throws,
 }
 
 /// The trainer's settings.

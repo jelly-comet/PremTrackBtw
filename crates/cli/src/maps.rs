@@ -245,6 +245,11 @@ pub struct Radar {
 }
 
 impl Radar {
+    /// The height between the levels of a map that has two.
+    pub fn split(&self) -> Option<f64> {
+        self.lower.as_ref().map(|(_, split)| f64::from(*split))
+    }
+
     /// Pixel position on the radar image of a game position.
     pub fn to_image(&self, x: f32, y: f32) -> (f32, f32) {
         ((x - self.pos_x) / self.scale, (self.pos_y - y) / self.scale)

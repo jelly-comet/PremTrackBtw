@@ -74,6 +74,15 @@ A heatmap per map of your kills and deaths, with the places you die in most.
 
 ![The Maps page with a heatmap of kills and deaths on Mirage](docs/screenshots/maps.webp)
 
+### Learn how to play a map
+
+The Guide on the Maps page shows where CTs usually stand. Click a position to
+see its job and what to do when they hit your site, smoke you off or plant the
+bomb, next to your own kills and deaths there. For the T side, walk through a
+default, taking mid, executes and splits step by step, with the ways to go and
+the smokes on the map. It knows Ancient, Anubis, Cache, Dust2, Inferno, Mirage and
+Nuke.
+
 ### Find a smoke, flash or molotov for any spot
 
 Click where it should land, or where you stand, and get the throws for it, best
@@ -229,12 +238,16 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   The Steam icon next to a name opens that player's profile in the browser.
   Your own breakdown also has [smoke tips](#smoke-tips).
 - **Maps:** your record, CT and T round win rates, K/D and ADR on every map.
-  Pick a map for a heatmap of where you got your kills and where you died,
+  Pick a map and one of its tabs. **Your numbers** has a heatmap of where you
+  got your kills and where you died,
   filterable by side (and by level on Nuke, Train and Vertigo), with the
   places you die and kill in most. Matches saved before positions were
   recorded get them at the next sync. A **briefing** for your next match on
   the map is written on request.
-  Below it, **Find a throw** gives you smokes, flashes and molotovs for a spot:
+  **Guide** says how to play the map: the CT positions, with what to do in each
+  as a round goes on and how your fights there went, and the T side's plans,
+  step by step, for Ancient, Anubis, Cache, Dust2, Inferno, Mirage and Nuke.
+  **Find a throw** gives you smokes, flashes and molotovs for a spot:
   see [Finding throws](#finding-throws).
 - **Weapons:** every gun you used, over all your matches: kills, headshot
   kills, accuracy, damage, and where your hits landed (head, chest, stomach,
@@ -689,7 +702,7 @@ analyzed again: `prem-track-btw import` does that for every demo it finds.
 
 ## Finding throws
 
-**Find a throw** is on the **Maps** page, under the kills and deaths, for
+**Find a throw** is a tab of each map on the **Maps** page, for
 Ancient, Anubis, Cache, Dust2, Inferno, Mirage and Nuke. Pick smokes, flashes or
 molotovs and click the map:
 
@@ -890,6 +903,12 @@ between two enemies, and who won the fight), `sprays` (each spray, bullet by
 bullet) and `win` (the win chance through a round). Run one with
 `cargo run --release -p cs2-analysis --example <name> -- …`. Those in
 `crates/throws/examples` check and search grenade throws (`-p cs2-throws`).
+
+A map's Guide is a text file, `crates/cli/playbooks/<map>.toml`: to write one for
+another map, start from Mirage's and add it to `crates/cli/src/playbook.rs`.
+`cargo test -p prem-track-btw --lib playbook` checks that its places are on the
+map and that the finder has its throws. On a map with two levels, such as Nuke,
+points on the lower level have their height too: `[x, y, z]`.
 
 ## Releases
 

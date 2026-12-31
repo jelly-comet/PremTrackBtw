@@ -1,0 +1,639 @@
+# How to play Nuke: where CTs stand and what they do there as a round goes
+# on, and the T side's plans, step by step. For the Guide on the app's Maps page.
+#
+# All points are the game's own coordinates (x, y), as the console's getpos
+# prints them. Points on the lower level, where B is, have their height as a
+# third number. `place` and `from` are the map's own place names, as in
+# `knowledge/de_nuke.toml`. The tests check that every point can be stood on and
+# that the finder has every throw.
+
+# The throws, by the name the rest uses. The app looks up the best one that is
+# thrown in `from` without running and lands at `to`.
+[throws.out-mini]
+kind = "smoke"
+on = "Mini"
+from = "TSpawn"
+to = [869, -1917]
+
+[throws.out-middle]
+kind = "smoke"
+on = "Yard"
+from = "TSpawn"
+to = [1077, -1977]
+
+[throws.out-garage]
+kind = "smoke"
+on = "Garage"
+from = "TSpawn"
+to = [1275, -2038]
+
+[throws.heaven]
+kind = "smoke"
+on = "Heaven"
+from = "Hut"
+to = [1021, -453]
+
+[throws.a-main]
+kind = "smoke"
+on = "Main door"
+from = "Hut"
+to = [775, -1485]
+
+[throws.a-back]
+kind = "fire"
+on = "Back of A"
+from = "Hut"
+to = [910, -375]
+
+[throws.ramp]
+kind = "smoke"
+on = "Ramp"
+from = "Control"
+to = [630, 660]
+
+[throws.ramp-box]
+kind = "fire"
+on = "Ramp corner"
+from = "Ramp"
+to = [860, -125]
+
+[throws.b-site]
+kind = "fire"
+on = "B site"
+from = "Ramp"
+to = [650, -915, -770]
+
+[throws.b-doors]
+kind = "smoke"
+on = "Double doors"
+from = "Ramp"
+to = [1028, -1028, -766]
+
+[throws.b-window]
+kind = "smoke"
+on = "Window"
+from = "Ramp"
+to = [1025, -525, -638]
+
+[throws.hut]
+kind = "fire"
+on = "Hut"
+from = "Heaven"
+to = [325, -966]
+
+[throws.hut-from-site]
+kind = "fire"
+on = "Hut"
+from = "Bombsite A"
+to = [350, -963]
+
+[throws.outside]
+kind = "smoke"
+on = "Yard"
+from = "Garage"
+to = [270, -1980]
+
+[throws.ramp-door]
+kind = "fire"
+on = "Ramp door"
+from = "Ramp"
+to = [298, 65]
+
+[throws.secret-low]
+kind = "fire"
+on = "Secret"
+from = "Tunnels"
+to = [1538, -2205, -638]
+
+# The ways Ts go, by the name the plans use.
+[routes]
+lobby-wait = [[-1700, -1050], [-1000, -1050], [-580, -1000], [-420, -950], [-150, -900]]
+outside-wait = [[-1700, -1050], [-1000, -1150], [-600, -1350], [-420, -1750], [-250, -2000]]
+hut = [[-150, -900], [120, -1000], [300, -1010], [360, -940], [520, -900], [700, -850]]
+squeaky = [[-150, -900], [-120, -1130], [-60, -1290], [200, -1290], [380, -1300], [560, -1180]]
+ramp-wait = [[-150, -900], [60, -720], [120, -480], [150, -230], [170, 20]]
+ramp = [[170, 20], [330, 60], [360, 500], [430, 700], [640, 700], [640, 560], [640, 420, -560], [640, 60, -640]]
+ramp-to-b = [[640, 60, -640], [820, 20, -640], [840, -150, -650], [860, -420, -700], [800, -800, -770]]
+cross = [[-250, -2000], [300, -2300], [750, -2380], [1200, -2350], [1320, -2350], [1500, -2430]]
+secret = [[1500, -2430], [1540, -2300, -580], [1530, -2080, -638], [1480, -1920, -638], [1150, -1900, -638], [1130, -1600, -640]]
+secret-to-b = [[1130, -1600, -640], [1130, -1200, -700], [1110, -980, -766], [950, -980, -770]]
+
+# Where CTs stand. The `usual` ones are the default setup; the others are to
+# switch to. `aim` is what to watch from there, `go` the way to take.
+[[positions]]
+name = "A site"
+place = "Bombsite A"
+at = [800, -740]
+usual = true
+aim = [[380, -930], [340, -1300]]
+job = "The anchor on A. Holds Hut and Squeaky from the back of the site."
+throws = ["hut-from-site"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Listen: Lobby is loud, and Squeaky can't be opened quietly.",
+    "Aim at the way out of Hut from cover, and leave the other door to Heaven.",
+]
+avoid = [
+    "Avoid going into Hut to look for them.",
+]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Burn Hut as soon as they are in it. That stops half of the hit.",
+    "Shoot the first one out, then go back to Hell while Heaven covers you.",
+]
+avoid = [
+    "Avoid standing between both doors and the main door.",
+]
+go = [[800, -740], [880, -520], [1000, -450], [1200, -420]]
+
+[[positions.cases]]
+when = "Smoke on Heaven"
+dos = [
+    "It is a full hit, and nobody can shoot for you from above. Say so.",
+    "Go to Hell and hold the site from its door.",
+]
+avoid = [
+    "Avoid fighting on alone in the open.",
+]
+go = [[800, -740], [880, -520], [1000, -450], [1200, -420]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "The site is right below you. Go by Hell and the stairs, or drop through Vents.",
+    "Wait until the bomb is seen: they turn round quickly here.",
+]
+avoid = [
+    "Avoid dropping Vents alone. Everybody hears it.",
+]
+
+[[positions]]
+name = "Heaven"
+place = "Heaven"
+at = [1040, -330]
+usual = true
+aim = [[380, -930], [700, -1450]]
+job = "Sees most of A from above. The second A player, and quick to Ramp and Outside."
+throws = ["hut"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Watch over the site player's head and take Squeaky and the main door.",
+    "Move along the rail between two shots.",
+]
+avoid = [
+    "Avoid standing still at the edge.",
+]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Burn Hut from above and shoot those who come out of Squeaky.",
+    "Stay up here. As long as you live, the plant is hard.",
+]
+avoid = [
+    "Avoid jumping down to trade.",
+]
+
+[[positions.cases]]
+when = "They take Ramp"
+dos = [
+    "Go down to Admin and help from there: you are the nearest.",
+    "Tell the A player that they are alone for a moment.",
+]
+avoid = [
+    "Avoid running into Ramp before you know where they are.",
+]
+go = [[1040, -330], [1200, -420], [1090, -300], [1100, -100], [1050, 20]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Go down the stairs to Window and look at the site from there.",
+    "Go in together with whoever comes from Outside.",
+]
+avoid = [
+    "Avoid leaving A empty while Lobby is loud.",
+]
+
+[[positions]]
+name = "Ramp"
+place = "Ramp"
+at = [900, 250]
+usual = true
+aim = [[320, 60]]
+job = "Holds the short way to B. Alone for most of the round, so it is about time, not kills."
+throws = ["ramp-door"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Aim at the door from Trophy and Control, from behind a box.",
+    "Burn the door when you hear them gather behind it.",
+]
+avoid = [
+    "Avoid pushing into Trophy without someone at Admin.",
+]
+
+[[positions.cases]]
+when = "They come Ramp"
+dos = [
+    "Take one shot and fall back down the ramp, or to Admin if they already see it.",
+    "Call the number. Two is a fake, four is the round.",
+]
+avoid = [
+    "Avoid staying in the big room after your first fight.",
+]
+go = [[900, 250], [880, 660], [640, 700], [640, 560], [640, 420, -560], [640, 60, -640], [440, 20, -640], [450, -150, -650]]
+
+[[positions.cases]]
+when = "Smoke on Ramp"
+dos = [
+    "They walk down behind it. Go down before them and hold the bottom.",
+    "Ask Heaven to come to Admin.",
+]
+avoid = [
+    "Avoid waiting for it to fade: they are past you by then.",
+]
+go = [[900, 250], [880, 660], [640, 700], [640, 560], [640, 420, -560], [640, 60, -640]]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Stay until the bomb is on A. Ramp is where they turn round to.",
+    "Then come through Admin and Hell.",
+]
+avoid = [
+    "Avoid going through Trophy into their backs alone.",
+]
+go = [[900, 250], [930, 30], [1100, 20], [1100, -220], [1150, -420]]
+
+[[positions]]
+name = "Outside"
+place = "Outside"
+at = [1450, -1150]
+usual = true
+aim = [[300, -2050]]
+job = "Holds the yard, often with the AWP. Sees everybody who crosses to Secret."
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Aim at the gap between Silo and the red container, and take one shot.",
+    "Go back behind the wall and come again from the other side.",
+]
+avoid = [
+    "Avoid standing out in the yard: Roof and Silo look down on it.",
+]
+
+[[positions.cases]]
+when = "A wall of smoke"
+dos = [
+    "They cross to Secret behind it. Count what you hear and tell B.",
+    "Hold the end of the smokes near Garage, or go back and down to B.",
+]
+avoid = [
+    "Avoid walking into the wall to look for them.",
+]
+go = [[1450, -1150], [1550, -900], [1500, -480], [1300, -420]]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Look at the main door first: some come in from the yard.",
+    "Then go through Locker Room to Hell.",
+]
+avoid = [
+    "Avoid going in through the main door behind them alone.",
+]
+go = [[1450, -1150], [1550, -900], [1500, -480], [1300, -420]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Go in and down the stairs to Window.",
+    "One of the two outside players stays, until Secret is known to be empty.",
+]
+avoid = [
+    "Avoid following them down Secret alone.",
+]
+
+[[positions]]
+name = "Garage"
+place = "Garage"
+at = [1430, -1870]
+usual = true
+aim = [[700, -2350]]
+job = "The second outside player. Close to Secret, to stop or to count those who cross."
+throws = ["outside"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Look out from the edge of Garage while your teammate looks from the other side.",
+    "Smoke the yard yourself if they have won it the last rounds.",
+]
+avoid = [
+    "Avoid both of you looking at the same gap.",
+]
+
+[[positions.cases]]
+when = "A wall of smoke"
+dos = [
+    "Listen for the steps to Secret and call the number. B needs it now.",
+    "Take one shot at the end of the wall, then go back into Garage.",
+]
+avoid = [
+    "Avoid being trapped in here by two of them.",
+]
+go = [[1430, -1870], [1650, -1750], [1550, -1500], [1550, -900]]
+
+[[positions.cases]]
+when = "They go down Secret"
+dos = [
+    "Tell B the number. That is worth more than one kill.",
+    "Follow only with a teammate, or go round inside to Window.",
+]
+avoid = [
+    "Avoid running down the stairs after them.",
+]
+go = [[1430, -1870], [1650, -1750], [1550, -1500], [1550, -900], [1500, -480], [1300, -420]]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Go round inside with your teammate, or hold the main door from outside.",
+    "Leave when the bomb is seen, not before.",
+]
+avoid = [
+    "Avoid coming last without telling anyone where you are.",
+]
+go = [[1430, -1870], [1650, -1750], [1550, -1500], [1550, -900], [1500, -480], [1300, -420]]
+
+[[positions]]
+name = "B site"
+place = "Bombsite B"
+at = [900, -1180, -770]
+aim = [[840, -200, -650], [380, -1350, -770]]
+job = "For rounds when they like B. Holds the bottom of Ramp from the back of the site."
+
+[[positions.cases]]
+when = "They come Ramp"
+dos = [
+    "Let them come round the wall and take the first one.",
+    "Move behind the next box after every shot.",
+]
+avoid = [
+    "Avoid going up to meet them.",
+]
+
+[[positions.cases]]
+when = "They come Secret"
+dos = [
+    "Watch the double doors and listen for Decon's side.",
+    "Fall back to Window if they come through both.",
+]
+avoid = [
+    "Avoid standing in front of the doors.",
+]
+go = [[900, -1180, -770], [920, -800, -770], [950, -550, -700], [1020, -500, -640], [1150, -500, -638]]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Go up by Window and the stairs to Hell.",
+    "Wait until the bomb is seen there.",
+]
+avoid = [
+    "Avoid going up through Vents into the middle of them.",
+]
+go = [[900, -1180, -770], [920, -800, -770], [950, -550, -700], [1020, -500, -640], [1200, -550, -638]]
+
+[[positions]]
+name = "Window"
+place = "Observation"
+at = [1120, -500, -638]
+aim = [[700, -650, -770]]
+job = "The room beside B, with a window onto it. Where the help for B arrives and the retake starts."
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Shoot at whoever plants and step back from the window.",
+    "Wait for the others: they are only seconds away.",
+]
+avoid = [
+    "Avoid jumping down alone.",
+]
+
+[[positions.cases]]
+when = "Bomb planted on B"
+dos = [
+    "One group goes in from here, one through the double doors, one drops Vents, all at once.",
+    "Clear the bottom of Ramp first. That is where they hold from.",
+]
+avoid = [
+    "Avoid starting until everybody has said that they are ready.",
+]
+go = [[1120, -500, -638], [1020, -500, -640], [950, -550, -700], [850, -800, -770]]
+
+[[positions]]
+name = "Hell"
+place = "Hell"
+at = [1300, -600]
+aim = [[850, -500]]
+job = "Under Heaven. A safe place to hold A from, and where the retake starts."
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Hold the door to the site and make them come to you.",
+    "Shoot when Heaven does.",
+]
+avoid = [
+    "Avoid stepping out alone.",
+]
+
+[[positions.cases]]
+when = "Bomb planted on A"
+dos = [
+    "Go in from here and from Heaven at the same time, and through the main door if someone is outside.",
+    "Clear Hut and the top of it before you defuse.",
+]
+avoid = [
+    "Avoid taking so long that they can get up to Heaven.",
+]
+go = [[1300, -600], [1200, -420], [1000, -450], [800, -600]]
+
+[[positions]]
+name = "Secret"
+place = "Tunnels"
+at = [1140, -1830, -638]
+aim = [[1530, -2050, -638]]
+job = "Waits at the bottom of Secret. For rounds when they cross the yard every time."
+throws = ["secret-low"]
+
+[[positions.cases]]
+when = "They go down Secret"
+dos = [
+    "Burn the bottom of the stairs, then take the first one through.",
+    "Fall back to the double doors and hold them from the site.",
+]
+avoid = [
+    "Avoid staying for all of them.",
+]
+go = [[1140, -1830, -638], [1130, -1200, -700], [1110, -980, -766], [950, -980, -770]]
+
+[[positions.cases]]
+when = "It stays quiet"
+dos = [
+    "Go up to Window after a while. You help nobody down here.",
+]
+avoid = [
+    "Avoid going up the stairs into the yard.",
+]
+go = [[1140, -1830, -638], [1130, -1200, -700], [1150, -960, -766], [1350, -940, -766], [1350, -700, -640], [1200, -500, -638]]
+
+# The T side's plans. `players` are where they stand in a step, `next` the plans
+# that go on from it.
+[[plans]]
+name = "Default"
+about = "Lobby and the yard at once, so the CTs have to stay spread. The start of most rounds."
+
+[[plans.steps]]
+title = "Spread out"
+text = "Three into Lobby, two toward the yard. Clear Lobby's corners first: CTs like to visit."
+routes = ["lobby-wait", "outside-wait"]
+
+[[plans.steps]]
+title = "Make them listen"
+text = "Open Squeaky, throw something at Hut, step into Trophy. Every sound keeps a player where they are. The two outside look from Silo's corner."
+players = [[-100, -900], [-60, -1290], [120, -480], [-420, -1750], [-250, -2000]]
+
+[[plans.steps]]
+title = "Read the CTs"
+text = "Did Ramp burn its door early? Then it can't when you come. Do two of them hold the yard? Then A and Ramp have only three."
+players = [[-100, -900], [-60, -1290], [150, -230], [-420, -1750], [-250, -2000]]
+
+[[plans.steps]]
+title = "Decide"
+text = "Go where they are thin. If you don't know, cross the yard: it moves the CTs more than anything else."
+next = ["Take the yard", "A execute", "B through Ramp"]
+
+[[plans]]
+name = "Take the yard"
+about = "A wall of three smokes, and across to Secret behind it."
+
+[[plans.steps]]
+title = "Build the wall"
+text = "Three smokes from T Spawn in one line, from the corner of Mini to Garage. Wait until all three are there: one gap is enough for the AWP."
+routes = ["outside-wait"]
+throws = ["out-mini", "out-middle", "out-garage"]
+
+[[plans.steps]]
+title = "Cross together"
+text = "Along the outer wall, close to each other and without shooting. The first looks at Garage's edge, the last stays at the red container and covers."
+routes = ["cross"]
+throws = ["out-mini", "out-middle", "out-garage"]
+
+[[plans.steps]]
+title = "Down Secret"
+text = "Flash down the stairs and go. Somebody may wait at the bottom. Then stop and listen: B's doors are right in front of you."
+routes = ["secret"]
+
+[[plans.steps]]
+title = "Now use it"
+text = "Hit B from here together with Ramp. Or make noise, let the CTs come down, and have Lobby take A."
+players = [[1130, -1600, -640], [1130, -1450, -640]]
+next = ["B split", "A execute"]
+
+[[plans]]
+name = "A execute"
+about = "Hut and Squeaky at once, with Heaven smoked off."
+
+[[plans.steps]]
+title = "Gather in Lobby"
+text = "Two for Hut, two for Squeaky. The fifth stays outside and keeps two CTs busy."
+routes = ["lobby-wait"]
+players = [[-250, -2000]]
+
+[[plans.steps]]
+title = "Smoke"
+text = "Heaven and the main door, both from Hut. Heaven is the one that matters: from there one player can hold the site alone."
+throws = ["heaven", "a-main"]
+players = [[120, -1000], [100, -900], [200, -1290], [100, -1280]]
+
+[[plans.steps]]
+title = "Burn and go"
+text = "A molotov to the back of the site and a flash through both doors. Then everybody goes in the same second: the doors are narrow, and one after the other doesn't work."
+routes = ["hut", "squeaky"]
+throws = ["heaven", "a-main", "a-back"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "One in Hut, one at Squeaky, one behind the boxes. Send one up to Heaven if the smoke lets you. They come from Hell within seconds."
+players = [[360, -960], [340, -1320], [560, -330], [1050, -420]]
+
+[[plans]]
+name = "B through Ramp"
+about = "The short way to B. Fast, because the help is right above it."
+
+[[plans.steps]]
+title = "Gather in Trophy"
+text = "Two through Trophy, two through Control. One opens Squeaky and keeps A awake."
+routes = ["ramp-wait"]
+players = [[-60, -1290]]
+
+[[plans.steps]]
+title = "Take the room"
+text = "A smoke at the far end and a molotov into the corner by Admin, then a flash and in. Ramp is held by one player who wants to fall back, so don't chase."
+throws = ["ramp", "ramp-box"]
+players = [[170, 20], [150, -120], [150, -230]]
+
+[[plans.steps]]
+title = "Down the ramp"
+text = "Go behind the smoke and down at once. One stays at the top and watches Admin."
+routes = ["ramp"]
+throws = ["ramp"]
+
+[[plans.steps]]
+title = "Onto the site"
+text = "Smoke Window and the double doors from the bottom, burn the site, and go in on one side of the wall."
+routes = ["ramp-to-b"]
+throws = ["b-window", "b-doors", "b-site"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "Two hold from the bottom of Ramp, where they can see the bomb and are hard to reach. One at Decon, one behind the boxes. Look up at Vents."
+players = [[450, -60, -640], [840, -60, -640], [200, -1400, -775], [420, -1150, -770]]
+
+[[plans]]
+name = "B split"
+about = "Secret and Ramp at once. Needs the yard first."
+
+[[plans.steps]]
+title = "Two go down Secret"
+text = "Build the wall of smoke and cross with two or three. The others wait at Trophy and do nothing yet."
+routes = ["cross", "ramp-wait"]
+throws = ["out-mini", "out-middle", "out-garage"]
+
+[[plans.steps]]
+title = "Get ready below"
+text = "The players in Secret walk up to the double doors and stop. Ramp takes the big room now, with all its noise."
+routes = ["secret", "ramp"]
+
+[[plans.steps]]
+title = "Hit from both sides"
+text = "Ramp comes round the wall first. When the site looks there, the double doors open behind it. Smoke Window, so nobody shoots from the side."
+routes = ["ramp-to-b", "secret-to-b"]
+throws = ["b-window"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "One at the bottom of Ramp, one in the tunnel at the double doors, two on the site. The help comes from Window and Vents."
+players = [[640, 60, -640], [1130, -1150, -700], [420, -1150, -770], [900, -1180, -770]]
