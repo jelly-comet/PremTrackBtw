@@ -184,11 +184,12 @@ pub fn make(demo: &std::path::Path, hero: u64, options: &Options) -> Result<Made
     let mut encoder = Encoder::create(&options.out, &codec, width, height, FPS)?;
     let overlay = made.overlay();
     let frames = made.plan.frames();
-    let (mut waited, mut written, mut encoded) = (0.0, 0.0, 0.0);
+    let (mut waited, mut encoded) = (0.0, 0.0);
     // One draws, one writes on it, and one encodes, each a picture ahead of
     // the next.
-    std::thread::scope(|scope| -> Result<()> {
+    let written = std::thread::scope(|scope| -> Result<f32> {
         let (send, drawn) = sync_channel(AHEAD);
+        let (pass, lettered) = sync_channel(AHEAD);
         let made = &made;
         scope.spawn(move || {
             let mut painter = match made.painter(options) {
@@ -209,23 +210,36 @@ pub fn make(demo: &std::path::Path, hero: u64, options: &Options) -> Result<Made
                 }
             }
         });
+        let writer = scope.spawn(move || {
+            let mut written = 0.0;
+            for (i, picture) in drawn.into_iter().enumerate() {
+                let picture = picture.map(|mut picture: Picture| {
+                    let start = Instant::now();
+                    overlay.draw(&mut picture, i as f32 / FPS as f32, &made.cameras[i]);
+                    written += start.elapsed().as_secs_f32();
+                    picture
+                });
+                if pass.send(picture).is_err() {
+                    break;
+                }
+            }
+            written
+        });
         for i in 0..frames {
             (options.progress)("Filming", 0.2 + 0.78 * i as f32 / frames as f32);
             let start = Instant::now();
-            let mut picture = drawn.recv().context("a picture is missing")??;
+            let picture = lettered.recv().context("a picture is missing")??;
             let there = Instant::now();
-            overlay.draw(&mut picture, i as f32 / FPS as f32, &made.cameras[i]);
-            let lettered = Instant::now();
             encoder.frame(&picture)?;
             waited += (there - start).as_secs_f32();
-            written += (lettered - there).as_secs_f32();
-            encoded += lettered.elapsed().as_secs_f32();
+            encoded += there.elapsed().as_secs_f32();
         }
-        Ok(())
+        // Closed first, or a writer with a picture too many would wait forever.
+        drop(lettered);
+        writer.join().map_err(|_| anyhow::anyhow!("writing on the pictures panicked"))
     })?;
-    drop(overlay);
     timer.done("draw and encode");
-    timer.timings.extend([("  of it, waiting for pictures", waited), ("  of it, text on them", written), ("  of it, encoding", encoded)]);
+    timer.timings.extend([("  of it, waiting for pictures", waited), ("  of it, encoding", encoded), ("  beside it, text on them", written)]);
     (options.progress)("Writing the film", 0.98);
     encoder.finish(&made.sound)?;
     timer.done("finish the file");
