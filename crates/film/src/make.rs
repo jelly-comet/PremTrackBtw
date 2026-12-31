@@ -1,5 +1,6 @@
 //! Makes the whole film: runs the parts in order and hands each what it needs.
 
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::mpsc::sync_channel;
 use std::time::Instant;
@@ -148,9 +149,12 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
 fn speak(lines: &mut [Line], options: &Options) -> Result<Vec<Mono>> {
     let progress = &options.progress;
     if !voice::installed(&options.voice_dir) {
-        voice::fetch(&options.voice_dir, |done, all| progress("Downloading the voice", 0.12 + 0.02 * done as f32 / all as f32))?;
+        voice::fetch(&options.voice_dir, |done, all| {
+            let what = format!("Downloading the coach's voice, {} of {} MB", done / 1_000_000, all / 1_000_000);
+            progress(&what, 0.12 + 0.02 * done as f32 / all as f32);
+        })?;
     }
-    progress("Speaking", 0.14);
+    progress("Recording the coach", 0.14);
     let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
     let speeches = Voice::load(&options.voice_dir)?.say_all(&texts)?;
     let heard = |(line, Speech { sound, words }): (&mut Line, Speech)| {
@@ -232,6 +236,21 @@ pub fn make(demo: &std::path::Path, hero: u64, options: &Options) -> Result<Made
     (options.progress)("Done", 1.0);
     made.timings = timer.timings;
     Ok(made)
+}
+
+/// Why no film came out, for the player: what they can do something about
+/// without the technical rest.
+pub fn plain(why: &anyhow::Error) -> String {
+    let full = |e: &std::io::Error| matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded);
+    if why.chain().filter_map(|e| e.downcast_ref()).any(full) {
+        return "the disk is full. A film needs some 200 MB: make room and try again".into();
+    }
+    if why.chain().any(|e| e.is::<ureq::Error>()) {
+        return "the coach's voice and the video encoder have to be downloaded once (66 MB), and that didn't work. \
+                Check your internet connection and try again"
+            .into();
+    }
+    format!("{why:#}")
 }
 
 /// Draws the film's pictures, still without text.
@@ -357,5 +376,21 @@ impl Made {
         };
         let shots: Vec<Shot> = self.cameras.iter().enumerate().filter_map(shot).collect();
         Ok(serde_json::json!({ "fps": FPS, "plan": self.plan, "frames": shots, "written": self.written()?, "timings": self.timings }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_disk_and_a_missing_network_are_said_plainly() {
+        let error = |kind: ErrorKind| std::io::Error::from(kind);
+        let full = anyhow::Error::from(error(ErrorKind::StorageFull)).context("writing film.part");
+        assert!(plain(&full).starts_with("the disk is full"));
+        let offline = anyhow::Error::from(ureq::Error::HostNotFound).context("downloading");
+        assert!(plain(&offline).contains("internet connection"));
+        let other = anyhow::Error::from(error(ErrorKind::PermissionDenied)).context("writing film.part");
+        assert_eq!(plain(&other), "writing film.part: permission denied");
     }
 }

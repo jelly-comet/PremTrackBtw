@@ -274,8 +274,8 @@ impl Encoder {
         let mut file = BufWriter::new(File::create(&part).with_context(|| format!("writing {}", part.display()))?);
         mp4(&mut file, self.size, self.fps, &video, &audio)?;
         file.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-        std::fs::rename(&part, &self.path)?;
-        Ok(())
+        std::fs::rename(&part, &self.path)
+            .with_context(|| format!("{} can't be replaced: is it open in a player?", self.path.display()))
     }
 }
 

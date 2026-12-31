@@ -180,7 +180,7 @@ pub fn moments(demo: &Demo, world: Option<&World>, hero: u64) -> Result<Moments>
     }
     bests.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut bests = bests.into_iter();
-    let (_, best_round, best) = bests.next().context("the player did nothing to make a film of")?;
+    let (_, best_round, best) = bests.next().context("there is nothing in this match to make a film of: the player never hurt an enemy")?;
     deaths.retain(|d| d.1 != best_round && d.0 >= WORTH_TALKING_ABOUT);
     deaths.sort_by(|a, b| b.0.total_cmp(&a.0));
     deaths.truncate(DEATHS_LOOKED_AT);

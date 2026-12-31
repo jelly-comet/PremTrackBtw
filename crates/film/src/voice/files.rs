@@ -88,7 +88,7 @@ impl File {
             .build()
             .header("User-Agent", USER_AGENT)
             .call()
-            .context("the coach's voice has to be downloaded once (65 MB), and that didn't work: is there a connection to the internet?")?;
+            .context("downloading the coach's voice (65 MB)")?;
         // One byte more than it should have, to notice a file too long.
         let mut body = response.body_mut().with_config().limit(self.size + 1).reader();
         let (mut data, mut buffer) = (Vec::with_capacity(self.size as usize), vec![0; 1 << 18]);

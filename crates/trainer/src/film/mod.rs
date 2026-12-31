@@ -4,8 +4,9 @@
 //!     prem-track-trainer film DEMO STEAMID --maps DIR --voice DIR --cache DIR --out FILM.mp4 [--tall] [--draft] [--processor]
 //!
 //! It prints lines a parent can read: `0.42 Filming`, the share that is done
-//! and what is being done; the last is `1.00 Done`. What goes wrong goes to the
-//! error output, and then it ends with 1.
+//! and what is being done; the last is `1.00 Done`. When nobody reads them any
+//! more it ends, so that it never outlives the app. What goes wrong goes to the
+//! error output, its last line for the player, and then it ends with 1.
 
 mod card;
 mod drawer;
@@ -15,8 +16,11 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
-use cs2_film::make::{Options, make, prepare};
+use cs2_film::make::{Options, make, plain, prepare};
 use cs2_film::plan::{FPS, Picture, Shape};
+
+/// Before why there is no film; the app looks for it.
+const FAILED: &str = "prem-track-trainer film: ";
 
 /// What the command line asks for.
 #[derive(Debug, Default, PartialEq)]
@@ -83,7 +87,8 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> u8 {
     match Request::read(arguments).and_then(film) {
         Ok(()) => 0,
         Err(why) => {
-            eprintln!("prem-track-trainer film: {why:#}");
+            eprintln!("{why:?}");
+            eprintln!("{FAILED}{}", plain(&why));
             1
         }
     }
@@ -105,8 +110,9 @@ fn film(request: Request) -> Result<()> {
             let mut last = last.lock().expect("no one panics here");
             if *last != line {
                 use std::io::Write as _;
-                // The parent may have stopped listening; the film goes on.
-                let _ = writeln!(std::io::stdout(), "{line}");
+                if writeln!(std::io::stdout(), "{line}").is_err() {
+                    std::process::exit(1);
+                }
                 *last = line;
             }
         }),

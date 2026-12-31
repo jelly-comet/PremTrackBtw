@@ -1,7 +1,7 @@
 //! One match: both teams' scoreboards, and a breakdown of the player picked.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -21,6 +21,7 @@ use crate::prelude::*;
 use crate::state::{Event, Load, State, Watch, caught, follow, load};
 use crate::ui::{self, Badge};
 use crate::assets;
+use super::film::{MatchFilm, file_name};
 use super::gear::MatchGear;
 use super::review::Review;
 use super::smokes::MatchSmokes;
@@ -42,8 +43,8 @@ struct Data {
     teams: Vec<Team>,
     /// Each player's, by SteamID64.
     numbers: HashMap<u64, Numbers>,
-    /// The demo is still there to watch.
-    has_demo: bool,
+    /// The demo, if it is still there.
+    demo: Option<PathBuf>,
     /// Your matches, to compare your numbers with; none when they can't be read.
     summary: Option<Arc<Summary>>,
 }
@@ -61,7 +62,7 @@ impl Data {
         Ok(Data {
             teams: teams(&m, &sides),
             numbers: m.players.iter().map(|r| (r.steamid, numbers(r))).collect(),
-            has_demo: data::has_demo(db, id),
+            demo: data::demo(db, id),
             m,
             timeline,
             summary,
@@ -92,6 +93,8 @@ pub struct MatchPage {
     /// The player whose breakdown shows.
     picked: Option<u64>,
     gear: Entity<MatchGear>,
+    /// The picked player's film.
+    film: Option<(u64, Entity<MatchFilm>)>,
     /// The picked player's review.
     review: Option<(u64, Entity<Review>)>,
     /// Your own smokes.
@@ -104,7 +107,7 @@ impl MatchPage {
     pub fn new(state: Entity<State>, id: i64, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let reload = follow(&state, cx, Self::load);
         let gear = cx.new(|cx| MatchGear::new(state.clone(), id, window, cx));
-        let mut page = MatchPage { state, id, data: Load::Loading, picked: None, gear, review: None, smokes: None, _load: Task::ready(()), _reload: reload };
+        let mut page = MatchPage { state, id, data: Load::Loading, picked: None, gear, film: None, review: None, smokes: None, _load: Task::ready(()), _reload: reload };
         page.load(cx);
         page
     }
@@ -120,7 +123,7 @@ impl MatchPage {
             // Worked out again: other matches may have come with their line-ups.
             page.smokes = match &data {
                 Load::Ready(data) => data.summary.as_ref().map(|s| s.steamid).filter(|me| data.m.players.iter().any(|p| p.steamid == *me)).map(|me| {
-                    let (state, id, has_demo) = (page.state.clone(), page.id, data.has_demo);
+                    let (state, id, has_demo) = (page.state.clone(), page.id, data.demo.is_some());
                     cx.new(|cx| MatchSmokes::new(state, id, me, has_demo, cx))
                 }),
                 _ => None,
@@ -130,6 +133,7 @@ impl MatchPage {
                 page.picked = data.m.players.iter().find(|p| Some(p.steamid) == me).or(data.m.players.first()).map(|p| p.steamid);
             }
             page.data = data;
+            page.film = None;
         });
     }
 
@@ -150,6 +154,19 @@ impl MatchPage {
         }
     }
 
+    /// The film of the picked player's match.
+    fn film(&mut self, cx: &mut Context<Self>) -> Option<Entity<MatchFilm>> {
+        let (picked, Load::Ready(data)) = (self.picked?, &self.data) else { return None };
+        if self.film.as_ref().is_none_or(|(of, _)| *of != picked) {
+            let r = data.m.players.iter().find(|p| p.steamid == picked)?;
+            let (state, m, demo) = (self.state.clone(), &data.m, data.demo.clone());
+            let names = [false, true].map(|tall| file_name(&m.map, m.played_at, r, &m.players, tall));
+            let map = m.map.clone();
+            self.film = Some((picked, cx.new(|cx| MatchFilm::new(state, picked, map, demo, names, cx))));
+        }
+        self.film.as_ref().map(|(_, film)| film.clone())
+    }
+
     /// The review of the picked player's match.
     fn review(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Review>> {
         let picked = self.picked?;
@@ -163,7 +180,8 @@ impl MatchPage {
     fn watch_button(&self, data: &Data) -> Button {
         let (state, me) = (self.state.clone(), data.summary.as_ref().map_or(0, |s| s.steamid));
         let watch = Watch { match_id: self.id, steamid: me, moment: None };
-        let about = if data.has_demo {
+        let has_demo = data.demo.is_some();
+        let about = if has_demo {
             "Watch the match on the map, round by round"
         } else {
             "This match's demo is no longer saved, so it can't be watched"
@@ -174,7 +192,7 @@ impl MatchPage {
             .icon(assets::Lucide::Play)
             .label("Watch")
             .tooltip(about)
-            .disabled(!data.has_demo)
+            .disabled(!has_demo)
             .on_click(move |_, _, cx| state.update(cx, |_, cx| cx.emit(Event::Watch(watch.clone()))))
     }
 
@@ -263,6 +281,7 @@ impl MatchPage {
 impl Render for MatchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let review = self.review(window, cx);
+        let film = self.film(cx);
         let data = match self.data.ready(cx) {
             Ok(data) => data,
             Err(page) => return page,
@@ -276,7 +295,7 @@ impl Render for MatchPage {
                 .child(ui::premier_badge(average, Badge::Row))
         });
         let picked = data.m.players.iter().find(|p| Some(p.steamid) == self.picked);
-        let parts = Parts { gear: self.gear.clone(), smokes: self.smokes.clone(), review };
+        let parts = Parts { gear: self.gear.clone(), smokes: self.smokes.clone(), film, review };
         let content = v_flex()
             .gap_4()
             .child(h_flex().justify_between().child(div().children(average)).child(self.watch_button(data)))
@@ -292,11 +311,12 @@ impl Render for MatchPage {
 struct Parts {
     gear: Entity<MatchGear>,
     smokes: Option<Entity<MatchSmokes>>,
+    film: Option<Entity<MatchFilm>>,
     review: Option<Entity<Review>>,
 }
 
 /// `r` is one of the match's players.
-fn breakdown(r: &PlayerReport, data: &Data, Parts { gear, smokes, review }: Parts, page: &WeakEntity<MatchPage>, width: Pixels, cx: &App) -> impl IntoElement + use<> {
+fn breakdown(r: &PlayerReport, data: &Data, Parts { gear, smokes, film, review }: Parts, page: &WeakEntity<MatchPage>, width: Pixels, cx: &App) -> impl IntoElement + use<> {
     let me = data.summary.as_ref().filter(|s| s.steamid == r.steamid);
     let mine = me.filter(|s| s.matches.len() > 1);
     let Numbers { values, sensitivity, .. } = &data.numbers[&r.steamid];
@@ -355,6 +375,7 @@ fn breakdown(r: &PlayerReport, data: &Data, Parts { gear, smokes, review }: Part
         .gap_4()
         .pt_2()
         .child(h_flex().flex_wrap().gap_3().child(div().text_xl().font_semibold().child(r.name.clone())).children(premier).children(sensitivity))
+        .children(film)
         .children(review)
         .children(parts)
         .children(me.map(|_| gear))
