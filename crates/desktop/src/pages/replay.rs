@@ -927,7 +927,7 @@ fn direction(s: &Now) -> (f32, f32) {
     (yaw.cos(), -yaw.sin())
 }
 
-fn side_color(side: Side) -> u32 {
+pub(super) fn side_color(side: Side) -> u32 {
     match side {
         Side::T => T_COLOR,
         Side::Ct => CT_COLOR,
@@ -957,7 +957,7 @@ pub fn weapon_name(weapon: &str) -> String {
 }
 
 /// A name over a player, centred and with a shadow so it reads on any part of the map.
-fn text(s: &str, bottom: gpui_kit::Point<Pixels>, bold: bool, alpha: f32, window: &mut Window, cx: &mut App) {
+pub(super) fn text(s: &str, bottom: gpui_kit::Point<Pixels>, bold: bool, alpha: f32, window: &mut Window, cx: &mut App) {
     let height = px(15.);
     let size = if bold { 12.0 } else { 11.0 };
     for (shift, color) in [(px(1.), black().opacity(0.8 * alpha)), (px(0.), white().opacity(alpha))] {

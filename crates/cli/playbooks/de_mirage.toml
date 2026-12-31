@@ -1,0 +1,636 @@
+# How to play Mirage: where CTs stand and what they do there as a round goes on,
+# and the T side's plans, step by step. For the Guide on the app's Maps page.
+#
+# All points are the game's own coordinates (x, y), as the console's getpos
+# prints them. `place` and `from` are the map's own place names, as in
+# `knowledge/de_mirage.toml`. The tests check that every point can be stood on
+# and that the finder has every throw.
+
+# The throws, by the name the rest uses. The app looks up the best one that is
+# thrown in `from` without running and lands at `to`.
+[throws.stairs]
+kind = "smoke"
+on = "Stairs"
+from = "TRamp"
+to = [-470, -1540]
+
+[throws.jungle]
+kind = "smoke"
+on = "Jungle"
+from = "TSpawn"
+to = [-860, -1430]
+
+[throws.ct-spawn]
+kind = "smoke"
+on = "CT Spawn"
+from = "Palace Alley"
+to = [-1000, -2330]
+
+[throws.shop-door]
+kind = "smoke"
+on = "Shop door"
+from = "Back Alley"
+to = [-2340, -300]
+
+[throws.shop-window]
+kind = "smoke"
+on = "Shop window"
+from = "Back Alley"
+to = [-1990, -240]
+
+[throws.short]
+kind = "smoke"
+on = "Short"
+from = "TSpawn"
+to = [-1280, 180]
+
+[throws.window]
+kind = "smoke"
+on = "Window"
+from = "Top of Mid"
+to = [-1110, -640]
+
+[throws.connector]
+kind = "smoke"
+on = "Connector"
+from = "Top of Mid"
+to = [-680, -870]
+
+[throws.ramp-from-site]
+kind = "fire"
+on = "Ramp"
+from = "Bombsite A"
+to = [230, -1580]
+
+[throws.ramp-from-jungle]
+kind = "fire"
+on = "Ramp"
+from = "Jungle"
+to = [230, -1580]
+
+[throws.apartments-from-site]
+kind = "fire"
+on = "Apartments exit"
+from = "Bombsite B"
+to = [-1950, 680]
+
+[throws.apartments-from-shop]
+kind = "fire"
+on = "Apartments exit"
+from = "Shop"
+to = [-1950, 680]
+
+# The ways Ts go, by the name the plans use.
+[routes]
+ramp = [[1240, -1020], [720, -1130], [660, -1560], [330, -1600], [-120, -1760], [-330, -1960]]
+palace = [[1330, -1400], [960, -1440], [960, -1960], [700, -2200], [150, -2320], [60, -2060], [-160, -2080]]
+connector = [[330, -420], [60, -640], [-640, -680], [-670, -1000], [-670, -1320], [-560, -1760]]
+into-mid = [[330, -420], [60, -640], [-560, -660]]
+short = [[330, -420], [-60, -400], [-780, -400], [-820, 100], [-1250, 220], [-1620, 240]]
+catwalk = [[330, -420], [-60, -400], [-760, -400]]
+apartments = [[1200, 480], [560, 500], [570, 740], [250, 820], [-250, 800], [-400, 620], [-950, 600], [-1060, 740], [-1500, 780], [-1930, 780], [-1950, 600], [-1960, 520]]
+apartments-wait = [[1200, 480], [560, 500], [570, 740], [250, 820], [-250, 800], [-400, 620], [-950, 600], [-1060, 740], [-1450, 780]]
+top-of-mid = [[1240, -200], [1240, 500], [700, 560], [320, 400], [320, -250]]
+ramp-wait = [[1240, -1020], [720, -1130], [660, -1560], [420, -1600]]
+palace-wait = [[1330, -1400], [960, -1440], [960, -1960], [700, -2200], [330, -2320]]
+
+# Where CTs stand. The `usual` ones are the default setup; the others are to
+# switch to. `aim` is what to watch from there, `go` the way to take.
+[[positions]]
+name = "A site"
+place = "Bombsite A"
+at = [-730, -2130]
+usual = true
+aim = [[20, -2060], [190, -1600]]
+job = "The anchor. Slow the hit down and stay alive until Connector arrives; you don't have to win it alone."
+throws = ["ramp-from-site"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Hold one entrance from cover, Palace or Ramp, and leave the other to Connector or Stairs.",
+    "Keep your molotov for the moment you hear a group, not for the first footstep.",
+]
+avoid = [
+    "Avoid standing where Palace and Ramp both see you.",
+]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Call it, burn Ramp, and take one contact.",
+    "Fall back toward CT Spawn after it and wait for the rotation.",
+]
+avoid = [
+    "Avoid peeking the same corner a second time.",
+]
+go = [[-730, -2130], [-960, -2320], [-1350, -2330]]
+
+[[positions.cases]]
+when = "Smokes land on you"
+dos = [
+    "Smokes on Stairs, Jungle and CT Spawn together mean the full hit is coming. Call it now.",
+    "Leave the open site and hold the edge of a smoke from CT Spawn.",
+]
+avoid = [
+    "Avoid staying cut off behind the smokes with no way out.",
+]
+go = [[-730, -2130], [-960, -2320], [-1350, -2330]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Stay until your team sees the bomb or most of them on B.",
+    "Then rotate through CT Spawn and Shop, and enter with a teammate.",
+]
+avoid = [
+    "Avoid leaving A empty on noise alone: that is what a fake wants.",
+]
+go = [[-730, -2130], [-960, -2320], [-1560, -2050], [-1600, -1000], [-1750, -560]]
+
+[[positions.cases]]
+when = "Bomb planted on A"
+dos = [
+    "Gather at CT Spawn and Jungle, and go from both together.",
+    "Flash first, clear the close corners, then smoke the bomb if time is short.",
+]
+avoid = [
+    "Avoid walking in one after another.",
+]
+go = [[-1400, -2300], [-960, -2320], [-600, -2150]]
+
+[[positions]]
+name = "Connector"
+place = "Connector"
+at = [-770, -1170]
+usual = true
+aim = [[-600, -640], [-160, -620]]
+job = "The rotator. Keep Ts out of the middle and be the first to help on A."
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Take the first look into mid together with Window, so one of you can trade.",
+    "Then play the corner inside and listen.",
+]
+avoid = [
+    "Avoid standing in the mouth of the corridor, in view of Top of Mid.",
+]
+
+[[positions.cases]]
+when = "Window is smoked"
+dos = [
+    "Ts want mid now. Fall back to the A end and hold the exit from Jungle or Stairs.",
+    "Tell Short that they are alone in mid.",
+]
+avoid = [
+    "Avoid walking out into mid to look.",
+]
+go = [[-770, -1170], [-690, -1330], [-1000, -1420]]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Step out to Stairs and shoot into the side of whoever watches the anchor.",
+    "Check behind you: a second group often comes up through mid.",
+]
+avoid = [
+    "Avoid crossing the open site to reach the anchor.",
+]
+go = [[-770, -1170], [-680, -1340], [-460, -1560]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Go through Window and Shop as soon as the bomb is seen there.",
+    "If mid is empty, going through Short puts you behind them, but wait for your team to start.",
+]
+avoid = [
+    "Avoid arriving alone and first.",
+]
+go = [[-770, -1170], [-880, -1400], [-1240, -1200], [-1500, -900], [-1750, -560]]
+
+[[positions]]
+name = "Window"
+place = "Snipers Nest"
+at = [-1160, -640]
+usual = true
+aim = [[60, -560], [330, -420]]
+job = "Eyes on mid, usually the AWP. One shot, then a new angle."
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Aim at the edge Ts step round at Top of Mid, not at the open space.",
+    "Take one shot and step away, hit or miss.",
+]
+avoid = [
+    "Avoid showing yourself there again right after.",
+]
+
+[[positions.cases]]
+when = "Window is smoked"
+dos = [
+    "Call it: mid is about to be taken.",
+    "Move to Connector or Short and cover the way they will come.",
+]
+avoid = [
+    "Avoid shooting through the smoke and giving away that you stayed.",
+]
+go = [[-1160, -640], [-1180, -1050], [-1000, -1420]]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Drop back through Jungle and hold the site from there.",
+]
+avoid = [
+    "Avoid holding an empty mid while the anchor dies.",
+]
+go = [[-1160, -640], [-1200, -1100], [-1000, -1420]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Go to Shop. You are the closest help B has.",
+]
+avoid = [
+    "Avoid jumping into mid without a teammate watching Top of Mid.",
+]
+go = [[-1160, -640], [-1260, -980], [-1500, -900], [-1750, -560]]
+
+[[positions]]
+name = "Short"
+place = "Catwalk"
+at = [-1110, 180]
+usual = true
+aim = [[-820, 60], [-780, -360]]
+job = "The link between mid and B. Stop a walk up Catwalk and trade the B player."
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Hold the corner Ts turn at the end of Catwalk, and listen for Underpass.",
+    "Stay close enough to B to trade.",
+]
+avoid = [
+    "Avoid walking along Catwalk in view of Top of Mid.",
+]
+
+[[positions.cases]]
+when = "Mid is lost"
+dos = [
+    "Fall back onto B and hold Short from the site.",
+    "Expect Apartments at the same time: this is how a B split starts.",
+]
+avoid = [
+    "Avoid fighting two groups in the narrow part.",
+]
+go = [[-1110, 180], [-1450, 220], [-1650, -20]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Shoot at whoever leaves Apartments while they aim at the site.",
+    "Fall back to Shop if the B player dies.",
+]
+avoid = [
+    "Avoid hiding until the site is lost.",
+]
+go = [[-1110, 180], [-1500, 200], [-1650, 0]]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Rotate through Ladder Room and Window to Jungle.",
+    "Tell B that they are alone.",
+]
+avoid = [
+    "Avoid running through mid.",
+]
+go = [[-1110, 180], [-850, 60], [-1180, -120], [-1180, -1050], [-1000, -1420]]
+
+[[positions]]
+name = "B site"
+place = "Bombsite B"
+at = [-2500, 170]
+usual = true
+aim = [[-1950, 640], [-1300, 220]]
+job = "The other anchor. Make leaving Apartments slow and expensive."
+throws = ["apartments-from-site"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Hold the Apartments exit from cover, with a way back to Shop.",
+    "Change your spot from round to round: they pre-aim the usual ones.",
+]
+avoid = [
+    "Avoid pushing into Apartments alone without a flash.",
+]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Burn the exit when you hear a group. It buys the time a rotation needs.",
+    "Take one fight, then fall back to Shop.",
+]
+avoid = [
+    "Avoid reloading or throwing in the open while they come out.",
+]
+go = [[-2500, 170], [-2350, -180], [-2330, -450], [-2050, -560]]
+
+[[positions.cases]]
+when = "Smokes on Shop"
+dos = [
+    "Smokes on Shop's door and window cut off your help. Leave before they are through, or take a corner they don't clear first.",
+    "Tell your team it is a full hit.",
+]
+avoid = [
+    "Avoid waiting in the middle of the site.",
+]
+go = [[-2500, 170], [-2350, -180], [-2330, -450]]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Wait for the bomb to be seen, then go through Shop and CT Spawn.",
+    "The last player on B looks at Apartments before leaving.",
+]
+avoid = [
+    "Avoid running past Shop's window without a look at Short.",
+]
+go = [[-2500, 170], [-2330, -300], [-1750, -560], [-1600, -1000], [-1560, -2050], [-1300, -2330]]
+
+[[positions.cases]]
+when = "Bomb planted on B"
+dos = [
+    "Meet in Shop. One goes through the door, one through the window, at the same time.",
+    "Ask whether anyone can come from Short: Ts can't watch all three.",
+]
+avoid = [
+    "Avoid going through the door alone.",
+]
+go = [[-1750, -560], [-1950, -330], [-2000, 0]]
+
+[[positions]]
+name = "Jungle"
+place = "Jungle"
+at = [-1040, -1430]
+aim = [[-670, -1300], [-330, -1980]]
+job = "Another way to help A: sees the site and the end of Connector."
+throws = ["ramp-from-jungle"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Burn Ramp from here if you hear a rush.",
+    "Agree with Connector who watches mid.",
+]
+avoid = [
+    "Avoid being the second player on the same angle.",
+]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Shoot at those who look at the anchor, then move.",
+    "Once smoked, hold the edge of the smoke.",
+]
+avoid = [
+    "Avoid standing still when Palace and Connector can both see you.",
+]
+go = [[-1040, -1430], [-1240, -1200]]
+
+[[positions]]
+name = "Stairs"
+place = "Stairs"
+at = [-440, -1570]
+aim = [[190, -1600], [20, -2060]]
+job = "Sees most of A from the side. Strong once a round, then known."
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Hold the top of Ramp and leave Palace to the anchor.",
+]
+avoid = [
+    "Avoid watching both entrances yourself.",
+]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Get one, then step back into Connector.",
+]
+avoid = [
+    "Avoid staying after the smoke lands: they come through it onto you.",
+]
+go = [[-440, -1570], [-670, -1340], [-770, -1170]]
+
+[[positions]]
+name = "Truck"
+place = "Truck"
+at = [-2220, 720]
+aim = [[-1950, 700], [-1930, 780]]
+job = "A close corner by the Apartments exit. A surprise, not a habit."
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Let the first one pass if a teammate can see them, and take the second.",
+    "Use it with an SMG or a shotgun, or in a low-buy round.",
+]
+avoid = [
+    "Avoid playing it two rounds in a row.",
+]
+
+[[positions]]
+name = "Shop"
+place = "Shop"
+at = [-2310, -420]
+aim = [[-2050, 250], [-1950, 640]]
+job = "The way back into B. Safe to hold from, late to help from."
+throws = ["apartments-from-shop"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Burn the Apartments exit from here to stop a rush.",
+    "Holding from here gives them the site but keeps you alive for the retake.",
+]
+avoid = [
+    "Avoid letting your B teammate think you are on the site.",
+]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Wait for the rotation, then use door and window together.",
+]
+avoid = [
+    "Avoid trickling in one by one.",
+]
+go = [[-2310, -420], [-2330, -250], [-2350, 60]]
+
+# The T side's plans. `players` are where they stand in a step, `next` the plans
+# that go on from it.
+[[plans]]
+name = "Default"
+about = "Spread out, take space, and decide late. The start of most rounds."
+
+[[plans.steps]]
+title = "Spread out"
+text = "One on Ramp, one in Palace, two toward mid and one toward Apartments. Nobody fights for a site yet."
+routes = ["ramp-wait", "palace-wait", "top-of-mid", "apartments-wait"]
+
+[[plans.steps]]
+title = "Take what is free"
+text = "Smoke Window and take the edge of mid. Ramp and Apartments make noise and hold against a push."
+routes = ["top-of-mid"]
+throws = ["window"]
+players = [[450, -1590], [340, -2320], [-1400, 780], [330, -420], [330, -250]]
+
+[[plans.steps]]
+title = "Read the CTs"
+text = "Where did they throw utility? Who showed themselves? A site that spent its smokes early, or lost its anchor, is the one to hit."
+players = [[450, -1590], [340, -2320], [-1400, 780], [330, -420], [-60, -640]]
+
+[[plans.steps]]
+title = "Decide"
+text = "Got mid: split a site. Got a pick on A or B: hit it before the rotation settles. Got nothing: execute with what is left of your utility."
+next = ["Take mid", "A execute", "B execute"]
+
+[[plans]]
+name = "Take mid"
+about = "Who holds mid can hit either site from two sides."
+
+[[plans.steps]]
+title = "Smoke Window and Connector"
+text = "Both land from the same corner at Top of Mid. One player can throw them while the others watch for a push."
+throws = ["window", "connector"]
+players = [[330, -420], [400, -150], [-250, 820]]
+
+[[plans.steps]]
+title = "Step in behind a flash"
+text = "Go as a pair. One looks at Catwalk and Short, the other at Connector. Keep a third at Top of Mid to trade."
+routes = ["into-mid", "catwalk"]
+throws = ["window", "connector"]
+players = [[330, -420]]
+
+[[plans.steps]]
+title = "Hold it"
+text = "Wait at the corners, out of view of Window, and listen. CTs often push back once the smokes fade: let them come to you."
+players = [[-560, -660], [-700, -400], [330, -420]]
+
+[[plans.steps]]
+title = "Now use it"
+text = "Through Connector to split A, along Catwalk to split B, or leave one player here to hold the rotation while the team hits elsewhere."
+routes = ["connector", "short"]
+next = ["A split", "B split"]
+
+[[plans]]
+name = "A execute"
+about = "Cut A off with smokes on Stairs, Jungle and CT Spawn, then go in from Ramp and Palace together."
+
+[[plans.steps]]
+title = "Get into place"
+text = "Two or three on Ramp, two in Palace. Someone still shows in mid, so Connector stays honest."
+routes = ["ramp-wait", "palace-wait"]
+
+[[plans.steps]]
+title = "Smoke"
+text = "Stairs, Jungle and CT Spawn, thrown together. Without the Stairs smoke Ramp walks into a crossfire: if you only have one, throw that."
+throws = ["stairs", "jungle", "ct-spawn"]
+players = [[450, -1590], [660, -1540], [340, -2320], [420, -2320]]
+
+[[plans.steps]]
+title = "Go in together"
+text = "Flash over the site as the smokes open. Ramp and Palace step out at the same moment, so the anchor can only look at one. Clear the boxes close to you first."
+routes = ["ramp", "palace"]
+throws = ["stairs", "jungle", "ct-spawn"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "Plant where Ramp and Palace can see the bomb. One stays in Palace, one on Ramp, one on the site; watch Connector as the smokes fade."
+players = [[60, -2060], [280, -1600], [-480, -2020], [-170, -1720]]
+
+[[plans]]
+name = "A split"
+about = "Ramp and Connector at once. Needs mid first."
+
+[[plans.steps]]
+title = "Take mid first"
+text = "Smoke Window and leave two players in mid. The rest go to Ramp and Palace."
+routes = ["into-mid", "ramp-wait", "palace-wait"]
+throws = ["window"]
+
+[[plans.steps]]
+title = "Close CT Spawn"
+text = "You come through Connector yourself, so leave Stairs open and spend the smokes on Jungle and CT Spawn."
+throws = ["jungle", "ct-spawn"]
+players = [[-600, -680], [-560, -660], [450, -1590], [340, -2320]]
+
+[[plans.steps]]
+title = "Hit from both sides"
+text = "Ramp starts and draws the anchor's eyes. Connector comes out a moment later, behind whoever holds Stairs."
+routes = ["connector", "ramp"]
+throws = ["jungle", "ct-spawn"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "Leave one in Connector: that is where the help from mid would come from, and it covers the bomb from the side."
+players = [[-680, -1200], [280, -1600], [-480, -2020], [60, -2060]]
+
+[[plans]]
+name = "B execute"
+about = "Through Apartments with Shop and Short smoked off."
+
+[[plans.steps]]
+title = "Gather quietly"
+text = "Walk the last part. Wait in Back Alley and the first room, spread out: this is where CT grenades land."
+routes = ["apartments-wait"]
+
+[[plans.steps]]
+title = "Smoke"
+text = "Shop's door, Shop's window and Short. That leaves the B player without help until the smokes fade."
+throws = ["shop-door", "shop-window", "short"]
+players = [[-1100, 700], [-1400, 780], [-1500, 740]]
+
+[[plans.steps]]
+title = "Go out as pairs"
+text = "Flash over the exit, burn the back of the site, and leave with a teammate right behind you. Check Truck and the bench first."
+routes = ["apartments"]
+throws = ["shop-door", "shop-window", "short"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "Spread out: one watches Short, one the way out of Shop, one stays in Apartments where the retake can't easily reach."
+players = [[-1600, 460], [-1700, 780], [-2500, 470], [-2050, 300]]
+
+[[plans]]
+name = "B split"
+about = "Apartments and Short at once. Needs mid first."
+
+[[plans.steps]]
+title = "Take mid first"
+text = "Smoke Window and Connector so nobody sees the walk along Catwalk."
+routes = ["catwalk", "apartments-wait"]
+throws = ["window", "connector"]
+
+[[plans.steps]]
+title = "Close Shop"
+text = "Smoke the door and the window. Leave Short open: your own players come out there."
+throws = ["shop-door", "shop-window"]
+players = [[-800, -380], [-840, -200], [-1100, 700], [-1400, 780]]
+
+[[plans.steps]]
+title = "Hit from both sides"
+text = "Apartments goes first with a flash. Short comes round while the B player looks at the exit."
+routes = ["apartments", "short"]
+throws = ["shop-door", "shop-window"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "One stays on Short to catch the players who rotate through mid, one in Apartments, one on the site."
+players = [[-1150, 200], [-1700, 780], [-2050, 300], [-2500, 470]]

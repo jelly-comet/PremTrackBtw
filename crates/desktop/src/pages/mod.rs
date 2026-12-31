@@ -6,6 +6,7 @@ mod crosshair;
 mod economy;
 mod finder;
 mod gear;
+mod guide;
 mod hand;
 mod lesson;
 mod maps;

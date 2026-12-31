@@ -272,18 +272,21 @@ impl Finder {
         v_flex().gap_2().child(ui::caption(count, cx)).child(div().max_h(LIST).overflow_y_scrollbar().child(ui::boxed(rows, cx)))
     }
 
-    /// The picked throw, step by step.
-    fn detail(&self, cx: &App) -> Option<Div> {
-        let t = (self.picked < self.found.len()).then(|| self.throw(self.picked))?;
-        let steps = self.throws.steps(t).into_iter().enumerate().map(|(i, step)| {
-            h_flex().items_start().gap_2().text_sm().child(ui::digits(format!("{}.", i + 1)).flex_none()).child(div().flex_1().min_w_0().child(step))
-        });
-        let notes = self.throws.notes(self.query.kind, t).into_iter().map(|note| ui::caption(note, cx));
-        let copy = Button::new("copy-throw").small().label("Copy practice commands");
-        let copy = ui::copies_practice(copy, &self.state, self.throws.practice(t));
-        let title = div().font_semibold().child(self.throws.title(t));
-        Some(ui::card(cx).child(v_flex().gap_2().child(title).children(steps).children(notes).child(h_flex().pt_1().child(copy))))
+    /// The throws it looks through.
+    pub fn throws(&self) -> Arc<LineUps> {
+        self.throws.clone()
     }
+}
+
+/// A throw step by step, with its console commands to copy.
+pub fn steps(throws: &LineUps, kind: Kind, t: &LineUp, state: &Entity<State>, cx: &App) -> Div {
+    let steps = throws.steps(t).into_iter().enumerate().map(|(i, step)| {
+        h_flex().items_start().gap_2().text_sm().child(ui::digits(format!("{}.", i + 1)).flex_none()).child(div().flex_1().min_w_0().child(step))
+    });
+    let notes = throws.notes(kind, t).into_iter().map(|note| ui::caption(note, cx));
+    let copy = Button::new("copy-throw").small().label("Copy practice commands");
+    let copy = ui::copies_practice(copy, state, throws.practice(t));
+    v_flex().gap_2().children(steps).children(notes).child(h_flex().pt_1().child(copy))
 }
 
 impl Render for Finder {
@@ -297,7 +300,12 @@ impl Render for Finder {
         });
         let filters = self.filters(window, cx);
         let map = v_flex().flex_none().w(side).gap_2().child(self.map(side, cx)).child(ui::caption(self.throws.tested.clone(), cx));
-        let found = v_flex().gap_4().child(self.list(cx)).children(self.detail(cx));
+        let picked = (self.picked < self.found.len()).then(|| {
+            let t = self.throw(self.picked);
+            let title = div().font_semibold().child(self.throws.title(t));
+            ui::card(cx).child(title).child(steps(&self.throws, self.query.kind, t, &self.state, cx))
+        });
+        let found = v_flex().gap_4().child(self.list(cx)).children(picked);
         let both = if beside { h_flex().items_start().gap(px(24.)) } else { v_flex().gap_5() };
         v_flex().gap_4().children(changed).child(filters).child(both.child(map).child(found.flex_1().min_w_0()))
     }

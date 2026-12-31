@@ -1,6 +1,7 @@
 //! Maps: your record and numbers on every map you have played, and for the
-//! one picked, a briefing for your next match there, and a heatmap of where
-//! you got your kills and where you died.
+//! one picked, in tabs: a briefing for your next match there with a heatmap of
+//! where you got your kills and where you died, a guide to playing it, and the
+//! finder for throws.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -8,9 +9,10 @@ use std::sync::Arc;
 
 use cs2_analysis::trends::Unit;
 use cs2_cli::briefing::{self, Briefing};
-use cs2_cli::{habits, maps::Radar};
+use cs2_cli::{habits, maps::Radar, playbook::playbook};
 use cs2_view::data::{self, EventKind, MapEvent, MapStats, Maps as Data, Side, Summary};
 use cs2_view::format::{date, fmt, map_name};
+use cs2_view::settings::MapsTab;
 use image::{Rgba, RgbaImage};
 
 use crate::ai::{self, MatchNames, Panel, Text};
@@ -20,6 +22,7 @@ use crate::state::{Load, State, background, follow, load};
 use crate::ui::{self, Number};
 use crate::chart;
 use super::finder::Finder;
+use super::guide::Guide;
 
 /// Kills and deaths keep these colours wherever they show; told apart by
 /// shape too (a dot and a cross).
@@ -47,6 +50,9 @@ pub struct Maps {
     briefing: Option<Entity<Panel<Briefing>>>,
     /// `None` without a radar image for the map.
     heat: Load<Option<Entity<Heat>>>,
+    /// Ready with `heat`. `None` for maps without a playbook, or without a
+    /// radar image.
+    guide: Option<Entity<Guide>>,
     /// `None` for maps without a list of throws, or without a radar image.
     finder: Load<Option<Entity<Finder>>>,
     _load: [Task<()>; 3],
@@ -62,6 +68,7 @@ impl Maps {
             picked: 0,
             briefing: None,
             heat: Load::Loading,
+            guide: None,
             finder: Load::Loading,
             _load: [Task::ready(()), Task::ready(()), Task::ready(())],
             _reload: reload,
@@ -107,13 +114,18 @@ impl Maps {
                 let (throws, level, radar) = throws.as_ref().as_ref()?;
                 Some(cx.new(|cx| Finder::new(page.state.clone(), throws.clone(), radar.clone(), level.clone(), cx)))
             });
+            page.share_throws(cx);
         });
-        self.heat = Load::Loading;
+        (self.heat, self.guide) = (Load::Loading, None);
         self._load[1] = load(cx, level, move |page, level, cx| {
             page.heat = level.map(|level| {
                 let (level, radar) = level.as_ref().as_ref()?;
+                page.guide = playbook(&maps.maps[index].map).map(|book| {
+                    cx.new(|cx| Guide::new(page.state.clone(), book, maps.clone(), index, radar.clone(), level.clone(), cx))
+                });
                 Some(cx.new(|cx| Heat::new(maps, index, radar.clone(), level.clone(), cx)))
             });
+            page.share_throws(cx);
         });
         self.state.update(cx, |state, _| {
             if state.settings.maps_map.as_ref() != Some(&map) {
@@ -123,11 +135,31 @@ impl Maps {
         cx.notify();
     }
 
-    /// The finder; nothing for maps without a list.
-    fn throws(&self, m: &MapStats, cx: &App) -> Option<Div> {
-        if !cs2_cli::finder::has(&m.map) {
-            return None;
+    /// Give the guide the finder's throws, once both are there.
+    fn share_throws(&self, cx: &mut Context<Self>) {
+        let Some(guide) = &self.guide else { return };
+        let throws = match &self.finder {
+            Load::Ready(Some(finder)) => Load::Ready(finder.read(cx).throws()),
+            Load::Failed(why) => Load::Failed(why.clone()),
+            Load::Loading | Load::Ready(None) => return,
+        };
+        guide.update(cx, |guide, cx| guide.set_throws(throws, cx));
+    }
+
+    /// What there is to show of a map.
+    fn tabs(m: &MapStats) -> Vec<(&'static str, MapsTab)> {
+        let mut tabs = vec![("Your numbers", MapsTab::Numbers)];
+        if playbook(&m.map).is_some() {
+            tabs.push(("Guide", MapsTab::Guide));
         }
+        if cs2_cli::finder::has(&m.map) {
+            tabs.push(("Find a throw", MapsTab::Throws));
+        }
+        tabs
+    }
+
+    /// The finder.
+    fn throws(&self, cx: &App) -> Div {
         let content = match &self.finder {
             Load::Loading => ui::boxed([ui::working("Getting the throws ready", None, cx)], cx).into_any_element(),
             Load::Ready(Some(finder)) => finder.clone().into_any_element(),
@@ -135,11 +167,40 @@ impl Maps {
             Load::Failed(why) => ui::dim(format!("Couldn't get the throws ready: {why}"), cx).into_any_element(),
         };
         let about = "Click a spot on the map to see how to smoke it, flash it or burn it";
-        Some(ui::group("Find a throw", Some(about.into()), content, cx))
+        ui::group("Find a throw", Some(about.into()), content, cx)
     }
 
-    /// The picked map: its numbers, a briefing, the heatmap, then the finder.
-    fn detail(&self, m: &MapStats, radar_error: Option<&str>, width: Pixels, cx: &App) -> Div {
+    /// How to play the map.
+    fn guide(&self, m: &MapStats, radar_error: Option<&str>, cx: &App) -> Div {
+        let content = match (&self.guide, &self.heat) {
+            (Some(guide), _) => guide.clone().into_any_element(),
+            (None, heat) => without_radar(heat, m, radar_error, cx),
+        };
+        ui::group("Guide", Some("Where to stand and what to do as CT, and the T side's plans step by step".into()), content, cx)
+    }
+
+    /// The picked map: its tabs, and what the one shown has.
+    fn detail(&self, m: &MapStats, radar_error: Option<&str>, width: Pixels, cx: &mut Context<Self>) -> Div {
+        let tabs = Self::tabs(m);
+        let tab = self.state.read(cx).settings.maps_tab;
+        // A map without the tab shows its numbers; the next one with it is on it again.
+        let tab = if tabs.iter().any(|(_, t)| *t == tab) { tab } else { MapsTab::Numbers };
+        let bar = (tabs.len() > 1).then(|| {
+            ui::segments("map-tabs", tabs, tab, |page: &mut Maps, tab, cx| {
+                page.state.update(cx, |state, _| state.remember(|settings| settings.maps_tab = tab));
+                cx.notify();
+            }, cx)
+        });
+        let content = match tab {
+            MapsTab::Numbers => self.numbers(m, radar_error, width, cx),
+            MapsTab::Guide => self.guide(m, radar_error, cx),
+            MapsTab::Throws => self.throws(cx),
+        };
+        v_flex().gap_4().child(ui::section_title(map_name(&m.map))).children(bar.map(|bar| h_flex().child(bar))).child(content)
+    }
+
+    /// The numbers on a map, a briefing and the heatmap.
+    fn numbers(&self, m: &MapStats, radar_error: Option<&str>, width: Pixels, cx: &App) -> Div {
         let p = &m.played;
         let number = |key: &str| {
             let metric = super::known(key);
@@ -159,27 +220,17 @@ impl Maps {
             ui::dim("No positions recorded for your matches on this map yet.", cx).into_any_element()
         } else {
             match &self.heat {
-                Load::Loading => div().h(HEATMAP).child(ui::spinner_page()).into_any_element(),
                 Load::Ready(Some(heat)) => heat.clone().into_any_element(),
-                Load::Ready(None) => {
-                    let why = match radar_error {
-                        Some(e) => format!("Couldn't download the radar images: {e}"),
-                        None => format!("There is no radar image for {}.", m.map),
-                    };
-                    ui::dim(why, cx).into_any_element()
-                }
-                Load::Failed(why) => ui::dim(format!("Couldn't load the radar image: {why}"), cx).into_any_element(),
+                heat => without_radar(heat, m, radar_error, cx),
             }
         };
         let about = "How to play both sides here, for your next match";
         v_flex()
             .gap_4()
-            .child(ui::section_title(map_name(&m.map)))
             .child(ui::grid(ui::fitting(width, px(150.), 5), tiles))
             .children(self.briefing.clone().map(|panel| ui::group("Briefing", Some(about.into()), panel, cx)))
             .child(ui::section_title("Kills and deaths"))
             .child(heat)
-            .children(self.throws(m, cx))
     }
 }
 
@@ -209,6 +260,18 @@ impl Render for Maps {
             .child(self.detail(picked, maps.radar_error.as_deref(), width, cx));
         ui::page("maps", super::WIDTH, content)
     }
+}
+
+/// What stands where a map would be, until its radar image is there or for
+/// want of one.
+fn without_radar(heat: &Load<Option<Entity<Heat>>>, m: &MapStats, radar_error: Option<&str>, cx: &App) -> AnyElement {
+    let why = match (heat, radar_error) {
+        (Load::Loading, _) => return div().h(HEATMAP).child(ui::spinner_page()).into_any_element(),
+        (Load::Failed(why), _) => format!("Couldn't load the radar image: {why}"),
+        (Load::Ready(_), Some(e)) => format!("Couldn't download the radar images: {e}"),
+        (Load::Ready(_), None) => format!("There is no radar image for {}.", m.map),
+    };
+    ui::dim(why, cx).into_any_element()
 }
 
 fn percent(v: Option<f64>) -> String {

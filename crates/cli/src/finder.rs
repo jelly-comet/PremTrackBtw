@@ -413,6 +413,42 @@ impl LineUps {
         if !q.asks() {
             return Vec::new();
         }
+        let throws = self.all(q.kind);
+        let cell = |v: f64| (v / APART).round() as i32;
+        let mut seen = std::collections::HashSet::new();
+        // With only a place to stand, where it lands makes the difference.
+        let only_from = q.from.filter(|_| q.to.is_none());
+        let new = |i: &usize| {
+            let t = &throws[*i];
+            let feet = self.spot(t).feet;
+            let lands = only_from.map(|from| (cell(t.at[0]), cell(t.at[1]), from.level.is_some_and(|level| level.has(t.at))));
+            seen.insert((cell(feet[0]), cell(feet[1]), t.way, lands))
+        };
+        self.ranked(q).into_iter().filter(new).take(MOST).collect()
+    }
+
+    /// The best throw that lands at `to` and is thrown without running in the
+    /// place with that name, by its place in the kind's list.
+    pub fn thrown_in(&self, kind: Kind, place: &str, to: [f64; 2]) -> Option<usize> {
+        let place = place_name(place);
+        let q = Query { kind, to: Some(Place { at: to, level: None }), from: None, between: None, how: None, level: None };
+        self.ranked(&q).into_iter().find(|i| {
+            let t = self.get(kind, *i);
+            self.name(self.spot(t).place) == place && matches!(self.moves(t), Move::Stand | Move::Crouch | Move::Jump)
+        })
+    }
+
+    /// How far the nearest standing place is from `at`, seen from above: any,
+    /// or one in the place with that name.
+    #[cfg(test)]
+    pub fn off_ground(&self, place: Option<&str>, at: [f64; 2]) -> f64 {
+        let place = place.map(place_name);
+        let spots = self.spots.iter().filter(|s| place.as_deref().is_none_or(|place| self.name(s.place) == place));
+        spots.map(|s| (s.feet[0] - at[0]).hypot(s.feet[1] - at[1])).fold(f64::INFINITY, f64::min)
+    }
+
+    /// Every throw that fits, best first.
+    fn ranked(&self, q: &Query) -> Vec<usize> {
         let (throws, views) = &self.kinds[which(q.kind)];
         let reach = if q.kind == Kind::Flash { FLASH_REACH } else { REACH };
         let level = q.level.filter(|_| q.to.is_none() && q.from.is_none());
@@ -438,17 +474,7 @@ impl LineUps {
             found.push((worse, i));
         }
         found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let cell = |v: f64| (v / APART).round() as i32;
-        let mut seen = std::collections::HashSet::new();
-        // With only a place to stand, where it lands makes the difference.
-        let only_from = q.from.filter(|_| q.to.is_none());
-        let new = |(_, i): &(f64, usize)| {
-            let t = &throws[*i];
-            let feet = self.spot(t).feet;
-            let lands = only_from.map(|from| (cell(t.at[0]), cell(t.at[1]), from.level.is_some_and(|level| level.has(t.at))));
-            seen.insert((cell(feet[0]), cell(feet[1]), t.way, lands))
-        };
-        found.into_iter().filter(new).take(MOST).map(|(_, i)| i).collect()
+        found.into_iter().map(|(_, i)| i).collect()
     }
 
     /// The views that smokes of this map close, by name: "CT Spawn and Mid Doors".
@@ -573,12 +599,18 @@ impl LineUps {
     }
 }
 
+/// A map's throws without any matches, for tests.
+#[cfg(test)]
+pub fn listed(map: &str) -> LineUps {
+    LineUps::read(MAPS.iter().find(|m| m.name == map).expect("listed").list).expect("a list")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn dust2() -> LineUps {
-        LineUps::read(MAPS.iter().find(|m| m.name == "de_dust2").expect("listed").list).expect("a list")
+        listed("de_dust2")
     }
 
     const ASKED: Query = Query { kind: Kind::Smoke, to: None, from: None, between: None, how: None, level: None };
@@ -650,7 +682,7 @@ mod tests {
 
     #[test]
     fn a_picked_place_is_on_its_own_level() {
-        let list = LineUps::read(MAPS.iter().find(|m| m.name == "de_nuke").expect("listed").list).expect("a list");
+        let list = listed("de_nuke");
         // The height its radar gives.
         let split = -495.0;
         let level = |at: [f64; 3]| Level { split, lower: at[2] < split };
