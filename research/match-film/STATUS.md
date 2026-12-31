@@ -2,13 +2,13 @@
 
 30 December 2026, at work again. The goal: `crates/film` turns a match into a one-minute film in 3D with a coach's voice: the player's best round and their most costly mistake. On the player's own computer, without the game, nothing uploaded. 16:9 by default (the owner's wish: a desktop app), 9:16 as a choice.
 
-The first whole 16:9 film with the voice is made (58 s, Mirage) and is on the owner's private page (`page/index.html` is its template).
+The first whole 16:9 film with the voice is made (58 s, Mirage). It and films from Dust2, Inferno and Nuke are on the owner's private page (`page/index.html` is its template).
 
 | Part | File | State |
 | --- | --- | --- |
 | Reading a round, choosing the moments | `take.rs`, `pick.rs` | Works. A match without a clear mistake gets a second good round instead |
 | Script and what it claims | `script.rs`, `claim.rs`, `words.rs` | Works, 125 to 145 words |
-| Edit and camera | `edit.rs`, `camera.rs` | Made for each shape. The last changes were not measured on all maps |
+| Edit and camera | `edit.rs`, `camera.rs` | Made for each shape and measured on four maps. 14 of 184 films run over 60 s, up to 63; one Mirage player has no air after a decisive kill (-0.9 s); one kill of 66 on Nuke is not shown |
 | 3D pictures | `render/` | Works on an ordinary processor |
 | The same on a graphics card | `crates/trainer/src/film/`, branch `film-engine` | Draws; the trainer's film mode is untested. wgpu, the layer under Bevy, with the processor as the fallback |
 | Captions, score, encoder | `overlay/`, `encode.rs` | Works. OpenH264 by Cisco, AAC by `ruaac` |
@@ -19,7 +19,7 @@ The first whole 16:9 film with the voice is made (58 s, Mirage) and is on the ow
 | What | Target | State |
 | --- | --- | --- |
 | Player positions against the demo | within 1 unit at every recorded tick shown | 0.000 units in 20 films |
-| Frames with the camera inside a wall | 0 | 0 on four maps, before the last camera changes |
+| Frames with the camera inside a wall | 0 | 0 of 325,788 in 184 films (92 players, both shapes, four maps) |
 | Spoken facts the match contradicts | 0 in 200 films | 0 in 92 scripts of ten development demos |
 | Time for one film | under 5 minutes on 4 cores, no gaming card | 331 s in the cloud, of which 312 s drawing and encoding |
 | Cost, uploads | $0, none | by design |
@@ -27,7 +27,7 @@ The first whole 16:9 film with the voice is made (58 s, Mirage) and is on the ow
 
 ## Next
 1. The film mode of the trainer's program, and under 5 minutes without a card.
-2. Camera checks again on all maps; films from two more maps on the page.
+2. Films of 60 s at most; the kill without air and the one not shown.
 3. More development demos up to 200 films, then the examiner's run on sealed matches.
 4. The button in the app.
 
