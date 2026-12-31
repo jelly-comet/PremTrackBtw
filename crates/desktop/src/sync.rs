@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use anyhow::Result;
 use cs2_cli::local;
 use cs2_cli::sync::Step;
 use cs2_fetch::config::Config as SteamConfig;
@@ -14,6 +15,14 @@ use crate::state::{Event, State, background};
 
 /// What a sync goes by: `fetch.toml`, and your SteamID64.
 type SyncSettings = (SteamConfig, Option<u64>);
+
+/// Where the maps' meshes are.
+pub fn maps_dir() -> Result<PathBuf> {
+    match std::env::var_os("PREMTRACK_MAPS") {
+        Some(dir) => Ok(PathBuf::from(dir)),
+        None => cs2_cli::maps::default_dir(),
+    }
+}
 
 /// The settings a sync started now would have; `None` if they can't be read.
 fn settings_now() -> Option<SyncSettings> {
@@ -64,11 +73,7 @@ impl State {
         let (at, mut steps) = futures::channel::mpsc::unbounded();
         let db = self.db.clone();
         let synced = background(cx, move || {
-            let maps = match std::env::var_os("PREMTRACK_MAPS") {
-                Some(dir) => PathBuf::from(dir),
-                None => cs2_cli::maps::default_dir()?,
-            };
-            cs2_cli::sync::run(&db, &maps, |step| {
+            cs2_cli::sync::run(&db, &maps_dir()?, |step| {
                 let _ = at.unbounded_send(step);
             })
         });

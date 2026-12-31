@@ -34,7 +34,7 @@ impl State {
 }
 
 /// The trainer's program: installed next to the app's.
-fn trainer() -> Result<PathBuf> {
+pub fn trainer() -> Result<PathBuf> {
     let app = std::env::current_exe().context("finding the app's folder")?;
     Ok(app.with_file_name(format!("prem-track-trainer{}", std::env::consts::EXE_SUFFIX)))
 }

@@ -467,10 +467,10 @@ fn flick_sizes(flicks: &[cs2_analysis::hand::flicks::Flick]) -> Vec<f32> {
     flicks.iter().take(MOST).chain(wrong.take(MOST)).map(|f| (f.size * 10.0).round() / 10.0).collect()
 }
 
-/// Whether a stored match's demo file is still there to replay.
-pub fn has_demo(db: &Path, match_id: i64) -> bool {
+/// A stored match's demo file, if it is still there.
+pub fn demo(db: &Path, match_id: i64) -> Option<PathBuf> {
     let path = open(db).and_then(|store| store.demo_path(match_id));
-    path.ok().flatten().is_some_and(|p| Path::new(&p).exists())
+    path.ok().flatten().map(PathBuf::from).filter(|p| p.exists())
 }
 
 pub use cs2_analysis::replay::Side;

@@ -12,7 +12,8 @@ The first whole 16:9 film with the voice is made (58 s, Mirage). It and films fr
 | 3D pictures | `render/` | Works on an ordinary processor |
 | The same on a graphics card | `crates/trainer/src/film/` | Works with software Vulkan; no real card has drawn yet. wgpu, the layer under Bevy, with the processor as the fallback. If a card fails partway, the processor should take over: untested |
 | Captions, score, encoder | `overlay/`, `encode.rs` | Works. OpenH264 by Cisco, AAC by `ruaac` |
-| Sound, voice | `sound/`, `voice/`, `VOICE.md` | Works, -14 LUFS. The download at first use is untested. "Queue up" is misheard by a recogniser |
+| Sound, voice | `sound/`, `voice/`, `VOICE.md` | Works, -14 LUFS. The download at first use works, and says so without a network. "Queue up" is misheard by a recogniser |
+| Button in the app | `crates/desktop/src/films.rs`, `pages/film.rs` | Works on Linux in every state. On Windows only compiled |
 | Checkers | `check.py`, `check_written.py`, `spoil.py` | Finished; catch all of 9,155 lies put in on purpose |
 
 ## Targets
@@ -26,7 +27,7 @@ The first whole 16:9 film with the voice is made (58 s, Mirage). It and films fr
 | Real viewers | 20 players, 60% prefer it to a kill clip, 70% agree with the mistake | needs the owner |
 
 ## Next
-1. The button in the app (branch `film-app`, being built).
+1. The button in the app, tried on Windows and with a real graphics card.
 2. The examiner's run on sealed matches: false sentences, positions, camera.
 3. Speed on real computers, with and without a card.
 4. Viewers.
