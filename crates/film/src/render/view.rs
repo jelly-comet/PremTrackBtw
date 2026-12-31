@@ -137,9 +137,10 @@ impl Tile {
         (reach > self.far).then_some(reach)
     }
 
-    /// Draws the map's walls.
+    /// Draws the map's walls, each a hair nearer by a factor: of two in the
+    /// same place always the same one shows.
     #[inline(always)]
-    pub fn walls(&mut self, view: &View, world: &World) {
+    pub fn walls(&mut self, view: &View, world: &World, nearer: impl Fn(u32) -> f32) {
         let mut stack = [(0u32, 0.0f32); 96];
         let root: &Node = &world.nodes[0];
         let Some(reach) = self.reach(view, root.low, root.high) else { return };
@@ -168,7 +169,7 @@ impl Tile {
             for i in node.first..node.first + node.count {
                 let [a, e1, e2] = world.sides[i as usize];
                 let a = sub(a, view.eye);
-                self.triangle(view, [a, add(a, e1), add(a, e2)], i);
+                self.triangle(view, [a, add(a, e1), add(a, e2)], i, nearer(i));
             }
             if self.drawn > 24 {
                 self.drawn = 0;
@@ -191,7 +192,7 @@ impl Tile {
 
     /// Draws a triangle given from the eye.
     #[inline(always)]
-    pub fn triangle(&mut self, view: &View, [a, b, c]: [V3; 3], id: u32) {
+    pub fn triangle(&mut self, view: &View, [a, b, c]: [V3; 3], id: u32, nearer: f32) {
         let mut edges = [cross(b, c), cross(c, a), cross(a, b)];
         let flat = add(add(edges[0], edges[1]), edges[2]);
         let mut volume = dot(flat, a);
@@ -206,7 +207,7 @@ impl Tile {
         // give 1 over the distance.
         let slope = |e: V3| -> Slope { [dot(e, view.across), dot(e, view.down), dot(e, self.corner)] };
         let edges = edges.map(slope);
-        let over = 1.0 / volume;
+        let over = nearer / volume;
         let near: Slope = [0, 1, 2].map(|i| (edges[0][i] + edges[1][i] + edges[2][i]) * over);
 
         let (mut left, mut right, mut top, mut bottom) = (0i32, TILE as i32 - 1, 0i32, TILE as i32 - 1);

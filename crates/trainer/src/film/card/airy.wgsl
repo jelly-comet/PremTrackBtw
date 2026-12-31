@@ -44,8 +44,7 @@ fn density(p: Puff, at: vec3f) -> f32 {
     var n = noise(s) - 0.5;
     // The fine noise only matters near the edge.
     if abs(r - 0.85 + 0.6 * n) < 0.42 {
-        // Round heads with folds between them, as smoke swells.
-        n += 0.45 - 0.62 * abs(2.0 * noise(s * 2.1) - 1.0) - 0.34 * abs(2.0 * noise(s * 4.7) - 1.0) + 0.22 * (noise(s * 10.3) - 0.5);
+        n += 0.50 * (noise(s * 2.3) - 0.5) + 0.27 * (noise(s * 5.1) - 0.5) + 0.15 * (noise(s * 11.3) - 0.5);
     }
     return clamp((0.98 - r + 0.62 * n) * 4.5, 0.0, 1.0);
 }
@@ -140,7 +139,7 @@ fn haze(in: Sheet) -> @location(0) vec4f {
                 // hides what burns behind.
                 let heat = thick * (1.0 - 0.6 * clamp(up, 0.0, 1.0));
                 let k = 1.0 - exp(-thick * far * 0.085);
-                sum += mix(vec3f(1.5, 0.13, 0.01), vec3f(6.0, 2.3, 0.42), heat * heat) * k * through;
+                sum += mix(vec3f(1.5, 0.12, 0.01), vec3f(4.4, 1.35, 0.16), heat * heat) * k * through;
                 through *= 1.0 - k * 0.9;
                 continue;
             }

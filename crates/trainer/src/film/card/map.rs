@@ -32,7 +32,8 @@ pub struct Map {
 }
 
 /// A corner of a wall: where it is, which way it faces, how far it is from
-/// each side of its triangle that shows a worn rim, and its chart.
+/// each side of its triangle that shows a worn rim, its chart, and how much
+/// nearer it counts.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct WallCorner {
@@ -40,6 +41,7 @@ pub struct WallCorner {
     normal: [i16; 4],
     rims: V3,
     chart: u32,
+    nearer: f32,
 }
 
 fn flat(width: u32, height: u32) -> wgpu::Extent3d {
@@ -145,7 +147,7 @@ fn walls(setting: &Setting) -> Vec<WallCorner> {
                     (true, false) => 0.0,
                 }
             });
-            out.push(WallCorner { at, normal: super::small(face.normal), rims, chart: face.chart });
+            out.push(WallCorner { at, normal: super::small(face.normal), rims, chart: face.chart, nearer: face.nearer });
         }
     }
     debug_assert!(out.iter().all(|c| dot(c.at, c.at).is_finite()));

@@ -21,9 +21,11 @@ struct Wall {
 }
 
 @vertex
-fn wall_corner(@location(0) at: vec3f, @location(1) normal: vec4f, @location(2) rims: vec3f, @location(3) chart: u32) -> Wall {
+fn wall_corner(@location(0) at: vec3f, @location(1) normal: vec4f, @location(2) rims: vec3f, @location(3) chart: u32, @location(4) nearer: f32) -> Wall {
     let from_eye = at - frame.eye.xyz;
-    return Wall(clip(from_eye), from_eye, rims, normal.xyz, chart);
+    var place = clip(from_eye);
+    place.z *= nearer;
+    return Wall(place, from_eye, rims, normal.xyz, chart);
 }
 
 // The air between a wall and the eye.
@@ -181,13 +183,14 @@ fn wall(in: Wall) -> @location(0) vec4f {
         case 1u: { gloss = 0.30; }
         case 2u, 4u: { gloss = 0.35; }
         case 3u: { gloss = 0.22; }
-        case 7u: { gloss = 0.5; }
+        case 7u: { gloss = 0.3; }
         default: { gloss = 0.05; }
     }
     gloss *= 1.0 - bare;
     var bumped = normal;
     if axis == 0u { bumped += vec3f(0.0, lean) * 0.35; } else if axis == 1u { bumped += vec3f(lean.x, 0.0, lean.y) * 0.35; } else { bumped += vec3f(lean, 0.0) * 0.35; }
-    bumped = normalize(bumped);
+    // A rough map shows some walls from their back.
+    bumped = normalize(bumped) * select(1.0, -1.0, dot(normal, look) > 0.0);
     let slant = max(-dot(bumped, look), 0.0);
     let mirror = 0.03 + 0.55 * pow(1.0 - slant, 5.0);
     let seen = sky_light(reflect(look, bumped));
@@ -195,7 +198,7 @@ fn wall(in: Wall) -> @location(0) vec4f {
     let bright = clamp(dot(light.sky, vec3f(0.5)) / max(dot(frame.horizon.rgb, vec3f(0.33)), 0.01), 0.0, 1.0);
     shine += seen * mirror * gloss * bright * bright * open;
     let half_way = normalize(sun_way - look);
-    shine += frame.sun.rgb * sunny * pow(max(dot(bumped, half_way), 0.0), 40.0) * gloss * 0.10 * step(0.0, light.facing);
+    shine += frame.sun.rgb * sunny * pow(max(dot(bumped, half_way), 0.0), 40.0) * gloss * 0.10 * smoothstep(0.0, 0.25, light.facing);
     return keep(air(shine, look, distance), 1.0 / ahead);
 }
 

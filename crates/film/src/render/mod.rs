@@ -147,11 +147,11 @@ fn square_body(stage: &shade::Stage, world: &World, people: &[(V3, V3)], tile: &
             let corners = mesh.triangles[i as usize].corners.map(|c| sub(mesh.points[c as usize], stage.view.eye));
             // Closed shapes: the far side is never seen.
             if dot(cross(sub(corners[1], corners[0]), sub(corners[2], corners[0])), corners[0]) < 0.0 {
-                tile.triangle(stage.view, corners, MOVING + i);
+                tile.triangle(stage.view, corners, MOVING + i, 1.0);
             }
         }
     }
-    tile.walls(stage.view, world);
+    tile.walls(stage.view, world, |i| stage.baked.faces[i as usize].nearer);
     stage.square(tile, desk);
 }
 widely!(square, square_wide, square_body, (stage: &shade::Stage, world: &World, people: &[(V3, V3)], tile: &mut Tile, desk: &mut Desk, x: usize, y: usize));

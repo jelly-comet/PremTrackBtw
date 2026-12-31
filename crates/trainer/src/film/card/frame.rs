@@ -84,7 +84,7 @@ impl Frame {
         let focus = hero.filter(|&z| z > 30.0 && z < SOFT).map_or(0.0, |z| 1.0 / z);
         let mut frame = Frame {
             eye: four(view.eye, scenery.second),
-            corner: four(view.corner, h / 270.0 * hero.map_or(0.0, |z| ((SOFT - z) / 150.0).clamp(0.0, 1.0))),
+            corner: four(view.corner, w.min(h) / 420.0 * hero.map_or(0.0, |z| ((SOFT - z) / 150.0).clamp(0.0, 1.0))),
             across: four(view.across, view.pixel()),
             down: four(view.down, focus),
             ahead: four(view.ahead, NEAR),

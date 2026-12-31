@@ -51,6 +51,9 @@ pub struct Face {
     /// For each side, how far a point is inside of it, from its two
     /// coordinates across `axis`; huge for sides that do not stand out.
     pub rims: [[f32; 3]; 3],
+    /// Rough maps have walls in the same place twice. By this factor, a hair
+    /// above 1, each chart counts as nearer, so that the same one always shows.
+    pub nearer: f32,
 }
 
 /// The sky's and the walls' light on a spot, each from 0 to 65535 after a
@@ -336,7 +339,7 @@ pub fn bake(world: &World, palette: &Palette, map: &str, kept: &Path) -> Baked {
             let t = t as usize;
             let normal = plan.normals[t];
             let chart = plan.chart_of[t];
-            Face { normal, far: dot(normal, world.corners(t as u32)[0]), chart, rims: rims[t] }
+            Face { normal, far: dot(normal, world.corners(t as u32)[0]), chart, rims: rims[t], nearer: 1.0 + (chart.wrapping_mul(0x9E37_79B1) >> 27) as f32 * 4e-6 }
         })
         .collect();
     let mut places = vec![0; world.order.len()];

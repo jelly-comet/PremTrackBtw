@@ -448,7 +448,7 @@ impl Pipelines {
 
         use wgpu::VertexFormat::*;
         let body = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x4, 2 => Uint8x4];
-        let wall = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x3, 3 => Uint32];
+        let wall = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x3, 3 => Uint32, 4 => Float32];
         let spark = [0, 1, 2, 3].map(|i| wgpu::VertexAttribute { format: Float32x4, offset: 16 * i, shader_location: i as u32 });
         let corners = |size: usize, attributes| wgpu::VertexBufferLayout { array_stride: size as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes };
         let bodies = corners(size_of::<BodyCorner>(), &body);
