@@ -9,6 +9,8 @@
 
 use std::ops::Range;
 
+use cs2_analysis::replay::Kill;
+
 use crate::pick::{Best, Moments};
 use crate::plan::{Line, Part, Plan, Scene};
 use crate::take::Take;
@@ -73,8 +75,8 @@ pub fn plan(hero: u64, map: &str, takes: &[Take], stretches: &[Stretch], lines: 
 }
 
 /// The plan, and the lines left out because the words didn't fit into a
-/// minute. Only opinions the script marked as spare go: anything else would
-/// leave a hole in what is told, so then the film is a little longer.
+/// minute. The script says which can go: when it needs the rest, the film is a
+/// little longer.
 pub fn plan_and_dropped(hero: u64, map: &str, takes: &[Take], stretches: &[Stretch], mut lines: Vec<Line>) -> (Plan, Vec<Line>) {
     let mut dropped = vec![];
     let mut part = Part::Hook;
@@ -94,9 +96,7 @@ pub fn plan_and_dropped(hero: u64, map: &str, takes: &[Take], stretches: &[Stret
             }
             shortest = Some(plan);
         }
-        let opinion = |l: &Line| l.spare > 0 && l.claims.is_empty();
-        let spare = (0..lines.len()).filter(|&i| opinion(&lines[i])).max_by_key(|&i| lines[i].spare);
-        match (spare, shortest) {
+        match (crate::script::least_needed(&lines), shortest) {
             (Some(i), _) => dropped.push(lines.remove(i)),
             (None, Some(plan)) => return (plan, dropped),
             (None, None) => unreachable!("one pace is always tried"),
@@ -193,13 +193,17 @@ impl Cutter<'_> {
             };
             let me = take.replay.player_index(self.hero);
             // Words about a fight are about the kill in it, the hero's death before all.
-            let there = take.replay.kills.iter().filter(|k| (k.tick - about).abs() <= SAME);
+            // How a round stands at the start is no fight, whoever falls just then.
+            let own = |k: &Kill| k.killer == me || Some(k.victim) == me;
+            let there = take.replay.kills.iter().filter(|k| about > from && (k.tick - about).abs() <= if own(k) { SAME } else { 4 });
             let kill = there.min_by_key(|k| (Some(k.victim) != me, (k.tick - about).abs())).map(|k| k.tick.clamp(from, to));
             let (about, fight) = (kill.unwrap_or(about), kill.is_some());
+            // "The last two" waits for the second of them.
+            let decisive = stretch.keys.iter().rev().find(|k| take.replay.kills.iter().any(|kill| kill.killer == me && (kill.tick - **k).abs() <= 4)).copied();
+            let about = decisive.filter(|k| fight && (0..=GROUP).contains(&(k - about))).map_or(about, |k| k.clamp(from, to));
             let death = take.replay.kills.iter().any(|k| Some(k.victim) == me && (k.tick - about).abs() <= 4);
-            let killed = |tick: i32| take.replay.kills.iter().any(|k| (k.tick - tick).abs() <= 4);
             let ends = |k: &i32| (k - about).abs() <= 4;
-            let decides = death || stretch.keys.last().is_some_and(ends) || stretch.keys.iter().rev().find(|k| killed(**k)).is_some_and(ends);
+            let decides = death || stretch.keys.last().is_some_and(ends) || decisive.as_ref().is_some_and(ends);
             let pause = if !fight { 0.0 } else if decides { self.pace.landing } else { AFTER_KILL };
             let before = pass.last().map(|s| s.at);
             match before {
@@ -250,13 +254,15 @@ impl Cutter<'_> {
         let action = action(take, self.hero, &stretch.keys);
         let speech = |lines: &[Line]| lines.iter().map(|l| f64::from(l.end) + self.pace.breath).sum::<f64>();
         let decisive = *stretch.keys.last().unwrap_or(&said[0].at);
-        let (last, first) = (said.last().expect("not empty").at, said[0].at);
+        let first = said[0].at;
 
         // The first tick shown leaves just the time for the first words.
         let opens = speech(&opening) + self.pace.lead + room(take, self.hero, &said[0]);
         let mut start = (first - game(opens * 1.15)).max(ticks.start);
         start -= (start - first).rem_euclid(STEP);
-        said.iter_mut().for_each(|s| s.at -= (s.at - first).rem_euclid(STEP));
+        // Rounded up: a kill has happened when the words about it wait for it.
+        said.iter_mut().for_each(|s| s.at += (first - s.at).rem_euclid(STEP));
+        let last = said.last().expect("not empty").at;
         let mut marks = vec![(start, opens)];
         for (i, s) in said.iter().enumerate() {
             let after = said.get(i + 1);
@@ -282,7 +288,7 @@ impl Cutter<'_> {
         let needs = marks.last().expect("not empty").1;
         let keys = stretch.keys.iter().filter(|k| **k > last && **k <= (last + game(needs)).min(ticks.end)).max();
         let end = keys.map_or(last, |k| k + game(0.5)).max(last + game(needs.min(1.6))).min(ends(take).end);
-        marks.push((end.max(last + STEP) - (end - first).rem_euclid(STEP), 0.0));
+        marks.push((end.max(last + STEP) + (first - end).rem_euclid(STEP), 0.0));
 
         let opened = self.plan.seconds;
         let mut run_from = start;
@@ -400,6 +406,8 @@ impl Cutter<'_> {
 
 /// Ticks this near to each other are the same moment.
 const SAME: i32 = 12;
+/// Kills this near to each other are told in one breath.
+const GROUP: i32 = 80;
 /// Words about a kill start this long after it, in film seconds.
 const AFTER_KILL: f64 = 0.15;
 
@@ -417,7 +425,8 @@ fn room(take: &Take, hero: u64, said: &Said) -> f64 {
 
 fn ends(take: &Take) -> Range<i32> {
     match (take.instants.first(), take.instants.last()) {
-        (Some(a), Some(b)) => a.tick..b.tick,
+        // A match can end a few ticks before its last kill is noted.
+        (Some(a), Some(b)) => a.tick..take.replay.kills.iter().map(|k| k.tick + 2).filter(|k| k - b.tick < 16).fold(b.tick, i32::max),
         _ => take.replay.first_tick..take.replay.last_tick,
     }
 }
@@ -475,11 +484,19 @@ impl Section {
         let mut extra = ((long(&calm) - need) / self.step * 1.4) as i32;
         let mut kept = all;
         let mut walks: Vec<bool> = self.busy.iter().zip(&self.slowed).map(|(b, s)| !b && !s).collect();
-        let keep = (0.5 / self.step) as usize;
-        while let Some(walk) = longest(&walks).filter(|w| extra > 10 && w.len() > 2 * keep + 10) {
-            let out = (extra as usize).min(walk.len() - 2 * keep);
+        // The first picture of a part has to last long enough to be seen.
+        let ends = |walk: &Range<usize>, left: f64| {
+            let first = if opening && walk.start == 0 { left.max(1.2) } else { left };
+            [first, left].map(|seconds| (seconds / self.step) as usize)
+        };
+        // Where cutting that much isn't enough, less of each walk is left.
+        let could: usize = walks.chunk_by(|a, b| a == b).filter(|w| w[0]).map(|w| w.len().saturating_sub((1.0 / self.step) as usize)).sum();
+        let left = if (could as i32) < extra { 0.2 } else { 0.5 };
+        while let Some(walk) = longest(&walks).filter(|w| extra > 10 && w.len() > ends(w, left).iter().sum::<usize>() + 10) {
+            let [before, after] = ends(&walk, left);
+            let out = (extra as usize).min(walk.len() - before - after);
             // The arrival matters more than the departure.
-            kept[walk.start + keep..walk.start + keep + out].fill(false);
+            kept[walk.start + before..walk.start + before + out].fill(false);
             walks[walk].fill(false);
             extra -= out as i32;
         }
@@ -526,10 +543,13 @@ fn eased(weights: &[f64]) -> Vec<f64> {
     let reach = 3i32;
     let mut out = vec![0.0; weights.len()];
     for i in 0..n {
+        // A stand-still stays where it is: spread out, it would come too early.
+        let weight = weights[i as usize].min(SLOWEST);
+        out[i as usize] += weights[i as usize] - weight;
         // What would fall off an end stays at it.
         for d in -reach..=reach {
             let share = f64::from(reach + 1 - d.abs()) / f64::from((reach + 1) * (reach + 1));
-            out[(i + d).clamp(0, n - 1) as usize] += weights[i as usize] * share;
+            out[(i + d).clamp(0, n - 1) as usize] += weight * share;
         }
     }
     out
@@ -668,6 +688,23 @@ pub(crate) mod tests {
             assert!(tick <= f64::from(about) + 8.0, "words follow at once: {tick}");
         }
         assert!(dead_air(&plan, &takes) <= SILENCE, "{}", dead_air(&plan, &takes));
+    }
+
+    #[test]
+    fn a_kill_as_the_recording_ends_still_lands_before_the_words() {
+        let mut takes = vec![take(&[6390, 6399])];
+        takes[0].instants.truncate(6398);
+        let stretches = [Stretch { part: Part::Best, take: 0, from: 5800, to: 6399, keys: vec![6390, 6399] }];
+        let plan = plan(7, "de_test", &takes, &stretches, vec![line(Part::Best, 0, None, 3.0), line(Part::Best, 0, Some(6390), 4.0)]);
+        assert!(air(&plan, &takes, &stretches)[0] >= 0.5);
+    }
+
+    #[test]
+    fn words_about_two_quick_kills_wait_for_the_second() {
+        let takes = vec![take(&[2000, 2030])];
+        let stretches = [Stretch { part: Part::Best, take: 0, from: 800, to: 2400, keys: vec![2000, 2030] }];
+        let plan = plan(7, "de_test", &takes, &stretches, vec![line(Part::Best, 0, None, 3.0), line(Part::Best, 0, Some(2000), 4.0)]);
+        assert!(air(&plan, &takes, &stretches)[0] >= 0.5);
     }
 
     #[test]

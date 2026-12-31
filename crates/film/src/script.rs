@@ -790,6 +790,15 @@ fn trimmed(mut lines: Vec<Written>) -> Vec<Line> {
     lines.into_iter().map(|l| Line { spare: l.spare, ..l.line }).collect()
 }
 
+/// Which line to leave out next when the words, once spoken, are too long for
+/// the film: a remark first, then a detail nobody misses. `None` when only
+/// what the story needs is left; how a round ended is part of that.
+pub fn least_needed(lines: &[Line]) -> Option<usize> {
+    let remark = |l: &Line| l.claims.is_empty();
+    let spared = (0..lines.len()).filter(|&i| lines[i].spare > if remark(&lines[i]) { 0 } else { 1 });
+    spared.max_by_key(|&i| (remark(&lines[i]), lines[i].spare))
+}
+
 /// What there is to learn from a mistake: the reason it is told with.
 fn lesson(m: &Mistake) -> Option<&Reason> {
     m.reasons.iter().find(|r| !beside_the_point(m, r))
@@ -1694,6 +1703,17 @@ mod tests {
         let said = writer.say(says, &facts).expect("won");
         assert_eq!((said.text.as_str(), said.claims.len()), ("Three", 2));
         assert!(writer.say(says, &facts).is_none(), "used");
+    }
+
+    #[test]
+    fn remarks_go_before_details_and_the_end_of_a_round_stays() {
+        let fact = |spare| Line { spare, claims: vec![Claim::RoundWon { round: 1, winner: "T".into(), player: 7, won: true }], ..Default::default() };
+        let mut lines = vec![fact(0), fact(1), fact(5), Line { spare: 1, ..Default::default() }, Line::default()];
+        assert_eq!(least_needed(&lines), Some(3));
+        lines.remove(3);
+        assert_eq!(least_needed(&lines), Some(2));
+        lines.remove(2);
+        assert_eq!(least_needed(&lines), None);
     }
 
     #[test]
