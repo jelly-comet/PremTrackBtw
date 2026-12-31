@@ -116,6 +116,13 @@ impl Take {
 
     /// Every living player at a moment, between the two nearest ticks.
     pub fn poses_at(&self, tick: f64) -> Vec<Pose> {
+        let fell = |p: &Pose| self.replay.kills.iter().any(|k| k.victim == p.player && f64::from(k.tick) <= tick);
+        self.recorded_at(tick).into_iter().filter(|p| !fell(p)).collect()
+    }
+
+    /// The same as the demo has it: the last tick of a match can come before
+    /// its last kill is noted.
+    fn recorded_at(&self, tick: f64) -> Vec<Pose> {
         let i = self.instants.partition_point(|n| f64::from(n.tick) <= tick);
         let (Some(before), Some(after)) = (self.instants.get(i.saturating_sub(1)), self.instants.get(i)) else {
             return self.instants.last().map(|n| n.poses.clone()).unwrap_or_default();
@@ -339,6 +346,17 @@ mod tests {
         assert_eq!(between[1].at[0], 5.0, "gone at the next tick: stays where it was");
         assert_eq!(take.poses_at(0.0).len(), 2);
         assert_eq!(take.poses_at(99.0)[0].at[0], 4.0);
+    }
+
+    #[test]
+    fn nobody_stands_after_their_death_even_where_the_recording_ends() {
+        let mut replay = replay();
+        let kill = |victim, tick| cs2_analysis::replay::Kill { tick, killer: None, victim, weapon: "ak47".into(), headshot: false, x: 0.0, y: 0.0, z: 0.0 };
+        replay.kills = vec![kill(1, 12)];
+        let pose = |player| Pose { player, ..Default::default() };
+        let instants = vec![Instant { tick: 10, poses: vec![pose(0), pose(1)] }];
+        let take = Take { replay, instants, places: vec![String::new()], hits: vec![], blinded: vec![] };
+        assert_eq!([11.0, 12.0].map(|tick| take.poses_at(tick).len()), [2, 1]);
     }
 
     #[test]

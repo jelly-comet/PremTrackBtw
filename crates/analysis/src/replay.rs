@@ -366,7 +366,9 @@ pub(crate) fn window(rounds: &[Round], number: i32, tickrate: f32) -> Option<(i3
     let r = numbered(rounds, number)?;
     let live = timeline::live_tick(r);
     let after = (AFTER_END_SECONDS * tickrate) as i32;
-    let last = r.official_end_tick.unwrap_or(r.end_tick).min(r.end_tick + after).max(live);
+    // The match ends with its last round, which has no such end of its own; the demo goes on a little.
+    let official = r.official_end_tick.filter(|&t| t > r.end_tick);
+    let last = official.map_or(r.end_tick + after, |t| t.min(r.end_tick + after)).max(live);
     Some((live, last))
 }
 
@@ -753,5 +755,7 @@ mod tests {
         assert_eq!(window(&rounds, 2, 64.0).map(|w| w.0), Some(9000));
         assert_eq!(window(&rounds, 3, 64.0), None);
         assert_eq!(window(&rounds, 0, 64.0), None);
+        let last = Round { official_end_tick: None, ..round(1, false, 5000) };
+        assert_eq!(window(&[last], 1, 64.0), Some((5000, 6192)), "the last round of a match is shown to its end too");
     }
 }

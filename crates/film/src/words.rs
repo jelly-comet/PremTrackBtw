@@ -33,14 +33,15 @@ pub fn percent(chance: f64) -> String {
     }
 }
 
-/// "a flash", "two flashes", joined: "two flashes and a smoke".
+/// "a flash", "two flashes", joined: "two flashes and a smoke". The demo's count
+/// of fires doesn't tell a molotov from an incendiary.
 pub fn grenades(flashes: u8, smokes: u8, hes: u8, fires: u8) -> String {
     let some = |n: u8, one: &str, many: &str| match n {
         0 => None,
         1 => Some(format!("a {one}")),
         n => Some(format!("{} {many}", number(n.into()))),
     };
-    let all = [some(flashes, "flash", "flashes"), some(smokes, "smoke", "smokes"), some(hes, "grenade", "grenades"), some(fires, "molotov", "molotovs")];
+    let all = [some(flashes, "flash", "flashes"), some(smokes, "smoke", "smokes"), some(hes, "grenade", "grenades"), some(fires, "fire grenade", "fire grenades")];
     let all: Vec<String> = all.into_iter().flatten().collect();
     match all.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),

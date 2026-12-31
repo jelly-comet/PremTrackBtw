@@ -222,9 +222,13 @@ impl Cutter<'_> {
         }
         // Long talk about a death that has been shown: watch it once more.
         let last = passes.last_mut().and_then(|p| p.last_mut()).filter(|s| s.fight && s.lines.len() > 1);
-        let again = last.filter(|s| stretch.part == Part::Mistake && speech(&s.lines) > 7.0).map(|s| {
-            let keep = (1..s.lines.len()).find(|&n| speech(&s.lines[..n]) > 3.0).unwrap_or(1);
-            (s.at, s.lines.split_off(keep))
+        // After the best moment, the kill is shown again, not the hero lying dead.
+        let me = take.replay.player_index(self.hero);
+        let fell = |at: i32| take.replay.kills.iter().any(|k| Some(k.victim) == me && (k.tick - at).abs() <= 4);
+        let again = last.filter(|s| speech(&s.lines) > if stretch.part == Part::Mistake { 7.0 } else if fell(s.at) { 3.0 } else { 6.0 }).map(|s| {
+            let enough = if stretch.part != Part::Mistake && fell(s.at) { 0.0 } else { 3.0 };
+            let keep = (1..s.lines.len()).find(|&n| speech(&s.lines[..n]) > enough).unwrap_or(1);
+            (if stretch.part == Part::Mistake { s.at } else { decisive.unwrap_or(s.at) }, s.lines.split_off(keep))
         });
         let again = again.filter(|(_, lines)| !lines.is_empty());
         let (roomy, count) = (self.pace, passes.len() + usize::from(again.is_some()));
@@ -251,6 +255,10 @@ impl Cutter<'_> {
             let Some(&key) = stretch.keys.last() else { return };
             said.push(Said { at: key.clamp(ticks.start, ticks.end), fight: true, pause: AFTER_KILL, lines: vec![] });
         }
+        // A death that isn't part of the story isn't run into by accident.
+        let me = take.replay.player_index(self.hero);
+        let death = take.replay.kills.iter().find(|k| Some(k.victim) == me && k.tick > ticks.end).map_or(i32::MAX, |k| k.tick - 8);
+        let limit = ends(take).end.min(death);
         let action = action(take, self.hero, &stretch.keys);
         let speech = |lines: &[Line]| lines.iter().map(|l| f64::from(l.end) + self.pace.breath).sum::<f64>();
         let decisive = *stretch.keys.last().unwrap_or(&said[0].at);
@@ -287,11 +295,11 @@ impl Cutter<'_> {
         }
         let needs = marks.last().expect("not empty").1;
         let keys = stretch.keys.iter().filter(|k| **k > last && **k <= (last + game(needs)).min(ticks.end)).max();
-        let end = keys.map_or(last, |k| k + game(0.5)).max(last + game(needs.min(1.6))).min(ends(take).end);
+        let end = keys.map_or(last, |k| k + game(0.5)).max(last + game(needs.min(1.6))).min(limit);
         let end = end.max(last + STEP);
         let end = end + (first - end).rem_euclid(STEP);
         // Past the last tick recorded, everyone would freeze.
-        let end = if end > ends(take).end && end - STEP > last { end - STEP } else { end };
+        let end = if end > limit && end - STEP > last { end - STEP } else { end };
         marks.push((end, 0.0));
 
         let opened = self.plan.seconds;
@@ -701,6 +709,16 @@ pub(crate) mod tests {
         let stretches = [Stretch { part: Part::Best, take: 0, from: 5800, to: 6399, keys: vec![6390, 6399] }];
         let plan = plan(7, "de_test", &takes, &stretches, vec![line(Part::Best, 0, None, 3.0), line(Part::Best, 0, Some(6390), 4.0)]);
         assert!(air(&plan, &takes, &stretches)[0] >= 0.5);
+    }
+
+    #[test]
+    fn a_later_death_of_the_hero_is_not_run_into() {
+        let mut takes = vec![take(&[2000, 2150])];
+        (takes[0].replay.kills[1].killer, takes[0].replay.kills[1].victim) = (Some(1), 0);
+        let stretches = [Stretch { part: Part::Best, take: 0, from: 800, to: 2100, keys: vec![2000] }];
+        let lines = vec![line(Part::Best, 0, None, 3.0), line(Part::Best, 0, Some(2000), 4.0), line(Part::Best, 0, Some(2100), 5.0)];
+        let plan = plan(7, "de_test", &takes, &stretches, lines);
+        assert!(plan.scenes.iter().flat_map(|s| &s.time).all(|t| t.1 < 2150.0));
     }
 
     #[test]

@@ -317,7 +317,9 @@ impl Stage {
             let frame = replay.frames.partition_point(|f| f64::from(f.tick) <= tick).saturating_sub(1);
             replay.frames.get(frame).and_then(|f| f.states.iter().find(|s| s.player == p)).map(|s| s.gear)
         };
-        for pose in &now.poses {
+        // The last tick of a match can come before its last kill is noted.
+        let fell = |p: &&Pose| replay.kills.iter().any(|k| k.victim == p.player && f64::from(k.tick) <= tick);
+        for pose in now.poses.iter().filter(|p| !fell(p)) {
             let after = next.poses.iter().find(|p| p.player == pose.player).unwrap_or(pose);
             let mut figure = self.figure(pose, after, i, t);
             figure.side = side_of(pose.player);
