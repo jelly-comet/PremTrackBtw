@@ -607,6 +607,10 @@ impl Track {
         let hips = self.beats[n].hips;
         let aside = dot(sub(foot.at, at), left_of(hips)) * sign;
         foot.at = add(foot.at, scale(left_of(hips), sign * (aside.clamp(-4.0, 13.0) - aside)));
+        // Nor do they stay spread out in a stride when someone stops short.
+        let along = dot(sub(foot.at, at), ahead(hips));
+        let most = mix(9.0, 20.0 + 14.0 * fast, going);
+        foot.at = add(foot.at, scale(ahead(hips), along.clamp(-most, most) - along));
         if air > 0.0 {
             // In the air the legs hang from the body, one ahead of the other.
             let mut hang = add(at, add(scale(left_of(hips), sign * 4.6), scale(ahead(hips), if side == 0 { 7.0 } else { -8.0 } * fast.max(0.35))));

@@ -184,6 +184,7 @@ pub fn make(demo: &std::path::Path, hero: u64, options: &Options) -> Result<Made
     let mut encoder = Encoder::create(&options.out, &codec, width, height, FPS)?;
     let overlay = made.overlay();
     let frames = made.plan.frames();
+    let (mut waited, mut written, mut encoded) = (0.0, 0.0, 0.0);
     // One draws, one writes on it, and one encodes, each a picture ahead of
     // the next.
     std::thread::scope(|scope| -> Result<()> {
@@ -210,14 +211,21 @@ pub fn make(demo: &std::path::Path, hero: u64, options: &Options) -> Result<Made
         });
         for i in 0..frames {
             (options.progress)("Filming", 0.2 + 0.78 * i as f32 / frames as f32);
+            let start = Instant::now();
             let mut picture = drawn.recv().context("a picture is missing")??;
+            let there = Instant::now();
             overlay.draw(&mut picture, i as f32 / FPS as f32, &made.cameras[i]);
+            let lettered = Instant::now();
             encoder.frame(&picture)?;
+            waited += (there - start).as_secs_f32();
+            written += (lettered - there).as_secs_f32();
+            encoded += lettered.elapsed().as_secs_f32();
         }
         Ok(())
     })?;
     drop(overlay);
     timer.done("draw and encode");
+    timer.timings.extend([("  of it, waiting for pictures", waited), ("  of it, text on them", written), ("  of it, encoding", encoded)]);
     (options.progress)("Writing the film", 0.98);
     encoder.finish(&made.sound)?;
     timer.done("finish the file");

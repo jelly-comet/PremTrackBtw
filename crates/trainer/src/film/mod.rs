@@ -112,7 +112,10 @@ fn film(request: Request) -> Result<()> {
         }),
     };
     if request.stills.is_empty() {
-        make(&request.demo, request.hero, &options)?;
+        let made = make(&request.demo, request.hero, &options)?;
+        for (what, seconds) in &made.timings {
+            eprintln!("{seconds:7.2} s  {what}");
+        }
         return Ok(());
     }
     let made = prepare(&request.demo, request.hero, &options)?;

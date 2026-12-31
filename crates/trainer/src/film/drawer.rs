@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use bevy::tasks::block_on;
@@ -105,6 +106,14 @@ impl Drawer for Films {
     }
 }
 
+impl Drop for Films {
+    fn drop(&mut self) {
+        if let Some(on_card) = &self.on_card {
+            on_card.report();
+        }
+    }
+}
+
 /// A picture on its way back.
 struct Coming {
     buffer: wgpu::Buffer,
@@ -120,6 +129,9 @@ struct OnCard {
     coming: VecDeque<Coming>,
     /// Buffers that are free again.
     free: Vec<wgpu::Buffer>,
+    /// Seconds spent on putting things in their places, on telling the card
+    /// what to do, on waiting for it and on taking its pictures.
+    spent: [f32; 4],
     /// The first thing that went wrong.
     wrong: Arc<Mutex<Option<String>>>,
 }
@@ -153,10 +165,16 @@ impl OnCard {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let on_card = OnCard { device, queue, card, picture, coming: VecDeque::new(), free: Vec::new(), wrong };
+        let on_card = OnCard { device, queue, card, picture, coming: VecDeque::new(), free: Vec::new(), spent: [0.0; 4], wrong };
         on_card.device.poll(wgpu::PollType::wait_indefinitely())?;
         on_card.check()?;
         Ok(on_card)
+    }
+
+    /// What took how long, for whoever looks into it.
+    fn report(&self) {
+        let [scenery, commands, waiting, copying] = self.spent;
+        eprintln!("The card: {scenery:.2} s for the scenery, {commands:.2} s for its commands, {waiting:.2} s waiting, {copying:.2} s copying");
     }
 
     fn check(&self) -> Result<()> {
@@ -172,7 +190,10 @@ impl OnCard {
     }
 
     fn ask(&mut self, setting: &Setting, moment: &Moment, camera: &Camera) {
+        let start = Instant::now();
         let scenery = setting.scenery(moment, camera);
+        self.spent[0] += start.elapsed().as_secs_f32();
+        let start = Instant::now();
         let mut commands = self.device.create_command_encoder(&Default::default());
         self.card.draw(setting, &scenery, camera, &mut commands, &self.picture.create_view(&Default::default()));
         let buffer = self.free.pop().unwrap_or_else(|| {
@@ -189,14 +210,18 @@ impl OnCard {
         let (send, ready) = channel();
         buffer.map_async(wgpu::MapMode::Read, .., move |done| drop(send.send(done)));
         self.coming.push_back(Coming { buffer, submission, ready });
+        self.spent[1] += start.elapsed().as_secs_f32();
     }
 
     fn next(&mut self) -> Result<Picture> {
         let Coming { buffer, submission, ready } = self.coming.pop_front().context("no picture is coming")?;
-        let done = self.device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(std::time::Duration::from_secs(20)) });
+        let start = Instant::now();
+        let done = self.device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(Duration::from_secs(20)) });
         self.check()?;
         done?;
         ready.recv()??;
+        self.spent[2] += start.elapsed().as_secs_f32();
+        let start = Instant::now();
         let (width, height) = (self.picture.width() as usize, self.picture.height() as usize);
         let mut pixels = Vec::with_capacity(width * height);
         for row in buffer.get_mapped_range(..)?.chunks_exact(self.row() as usize) {
@@ -204,6 +229,7 @@ impl OnCard {
         }
         buffer.unmap();
         self.free.push(buffer);
+        self.spent[3] += start.elapsed().as_secs_f32();
         Ok(Picture { width, height, pixels })
     }
 }

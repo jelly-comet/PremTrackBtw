@@ -675,7 +675,7 @@ impl Stage<'_> {
             shine = add(shine, scale([3.0, 0.12, 0.05], self.bomb_light));
         }
         if let Some(p) = person.filter(|p| p.hurt > 0.02) {
-            shine = add(shine, scale([1.0, 0.12, 0.06], p.hurt * (0.07 + 0.5 * edge2)));
+            shine = add(shine, scale([1.0, 0.12, 0.06], p.hurt * (0.04 + 0.5 * edge2)));
         }
         let gone = 1.0 - (-(distance - 250.0).max(0.0) / palette.sight).exp();
         let shine = add(scale(shine, 1.0 - gone * 0.8), scale(palette.haze, gone * 0.8));

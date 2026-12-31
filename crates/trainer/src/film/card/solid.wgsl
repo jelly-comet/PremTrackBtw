@@ -294,7 +294,7 @@ fn body(in: Body) -> @location(0) vec4f {
     if paint == BOMB_LIGHT {
         shine += vec3f(3.0, 0.12, 0.05) * frame.accent.w;
     }
-    shine += vec3f(1.0, 0.12, 0.06) * hurt * (0.07 + 0.5 * edge * edge);
+    shine += vec3f(1.0, 0.12, 0.06) * hurt * (0.04 + 0.5 * edge * edge);
     let gone = 1.0 - exp(-max(distance - 250.0, 0.0) / frame.haze.w);
     return keep(mix(shine, frame.haze.rgb, gone * 0.8), 1.0 / dot(in.from_eye, frame.ahead.xyz));
 }
