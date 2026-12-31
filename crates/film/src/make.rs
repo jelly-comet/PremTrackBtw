@@ -1,5 +1,6 @@
 //! Makes the whole film: runs the parts in order and hands each what it needs.
 
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::mpsc::sync_channel;
@@ -11,18 +12,20 @@ use serde::Serialize;
 
 use crate::encode::{self, Encoder};
 use crate::overlay::Overlay;
-use crate::plan::{Camera, FPS, Line, Mono, Part, Picture, Plan, Shape};
+use crate::plan::{Camera, FPS, Line, Mono, Picture, Plan, Shape};
 use crate::sound::Stereo;
 use crate::take::Take;
 use crate::world::World;
-use crate::pick::{self, Best, Moments};
-use crate::edit::{self, Stretch};
+use crate::pick;
+use crate::edit;
 use crate::render::{Moment, Renderer, Stage};
 use crate::voice::{self, Speech, Voice};
-use crate::{camera, script, sound};
+use crate::{camera, script, sound, timely};
 
 /// Pictures drawn and waiting for their text, at 8 MB each.
 const AHEAD: usize = 3;
+/// So often the coach looks for other words.
+const MOST_TRIES: usize = 8;
 
 pub struct Options {
     /// Holds the map meshes, `de_mirage.mesh`.
@@ -122,21 +125,40 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     timer.done("choose");
 
     progress("Finding the words", 0.12);
-    let mut lines = script::write(&moments);
-    timer.done("write");
-    let voices = speak(&mut lines, options)?;
+    let stretches = edit::stretches(&moments);
+    let coach = coach(options)?;
     // The edit sorts and drops lines: the words are how a voice finds its line.
-    let voices: Vec<_> = lines.iter().map(|l| l.text.clone()).zip(voices).collect();
-    timer.done("speak");
+    let mut voices: HashMap<String, Speech> = HashMap::new();
+    let mut unfit: HashSet<&'static str> = HashSet::new();
+    let mut tries = 0;
+    let cut = loop {
+        let mut lines = script::write(&moments, &unfit);
+        speak(&mut lines, &coach, &mut voices, options)?;
+        let mut cut = edit::plan(hero, demo.map(), &moments.takes, &stretches, lines.clone());
+        // What isn't so while it is said is told in other words.
+        let wrong = timely::untimely(&cut, &moments.takes);
+        if wrong.is_empty() {
+            break cut;
+        }
+        tries += 1;
+        if tries > MOST_TRIES {
+            // Better unsaid than untrue.
+            let wrong: Vec<String> = wrong.iter().map(|&i| cut.lines[i].text.clone()).collect();
+            lines.retain(|l| !wrong.contains(&l.text));
+            cut = edit::plan(hero, demo.map(), &moments.takes, &stretches, lines);
+            break cut;
+        }
+        unfit.extend(wrong.iter().map(|&i| cut.lines[i].template));
+    };
+    timer.done("write, speak and edit");
 
-    let stretches = stretches(&moments);
     let encore = moments.mistake.is_none();
     let (takes, scores) = (moments.takes, moments.scores);
-    let plan = Plan { shape: options.shape, ..edit::plan(hero, demo.map(), &takes, &stretches, lines) };
+    let plan = Plan { shape: options.shape, ..cut };
     let cameras = camera::cameras(&plan, &takes, &world);
-    timer.done("edit and camera");
+    timer.done("camera");
 
-    let speech = |line: &Line| voices.iter().find(|v| v.0 == line.text).map(|v| v.1.clone()).unwrap_or_default();
+    let speech = |line: &Line| voices.get(&line.text).map(|v| v.sound.clone()).unwrap_or_default();
     let speeches: Vec<Mono> = plan.lines.iter().map(speech).collect();
     let sound = sound::mix(&plan, &takes, &cameras, &speeches);
     timer.done("sound");
@@ -144,9 +166,8 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     Ok(Made { plan, takes, scores, cameras, world, encore, sound, timings: timer.timings })
 }
 
-/// Has the coach say the lines, and notes in them how long each takes and
-/// when its words come.
-fn speak(lines: &mut [Line], options: &Options) -> Result<Vec<Mono>> {
+/// The coach's voice, downloaded if it isn't there yet.
+fn coach(options: &Options) -> Result<Voice> {
     let progress = &options.progress;
     if !voice::installed(&options.voice_dir) {
         voice::fetch(&options.voice_dir, |done, all| {
@@ -154,29 +175,21 @@ fn speak(lines: &mut [Line], options: &Options) -> Result<Vec<Mono>> {
             progress(&what, 0.12 + 0.02 * done as f32 / all as f32);
         })?;
     }
-    progress("Recording the coach", 0.14);
-    let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
-    let speeches = Voice::load(&options.voice_dir)?.say_all(&texts)?;
-    let heard = |(line, Speech { sound, words }): (&mut Line, Speech)| {
-        (line.start, line.end, line.words) = (0.0, sound.seconds(), words);
-        sound
-    };
-    Ok(lines.iter_mut().zip(speeches).map(heard).collect())
+    Voice::load(&options.voice_dir)
 }
 
-/// What of each round may be shown.
-fn stretches(moments: &Moments) -> Vec<Stretch> {
-    let best = |part, best: &Best| {
-        let keys = best.beats.iter().map(|b| b.tick).collect();
-        Stretch { part, take: best.take, from: best.from, to: best.to, keys }
-    };
-    let mut all = vec![best(Part::Best, &moments.best)];
-    if let Some(m) = &moments.mistake {
-        all.push(Stretch { part: Part::Mistake, take: m.take, from: m.from, to: m.to, keys: vec![m.death] });
-    } else if let Some(encore) = &moments.encore {
-        all.push(best(Part::Mistake, encore));
+/// Has the coach say what they haven't said yet, and notes in the lines how
+/// long each takes and when its words come.
+fn speak(lines: &mut [Line], coach: &Voice, said: &mut HashMap<String, Speech>, options: &Options) -> Result<()> {
+    (options.progress)("Recording the coach", 0.14);
+    let new: Vec<String> = lines.iter().map(|l| l.text.clone()).filter(|t| !said.contains_key(t)).collect();
+    let speeches = coach.say_all(&new)?;
+    said.extend(new.into_iter().zip(speeches));
+    for line in lines {
+        let speech = &said[&line.text];
+        (line.start, line.end, line.words) = (0.0, speech.sound.seconds(), speech.words.clone());
     }
-    all
+    Ok(())
 }
 
 /// Films one player's match.

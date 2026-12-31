@@ -23,7 +23,8 @@ use crate::take::Take;
 use crate::words;
 use crate::world::{V3, World, add, cross, dot, length, scale, sub, unit};
 use canvas::{ACCENT, CT, Canvas, Face, INK, PAPER, RED, Rgb, T, Taken, Words, ease};
-use captions::{Caption, bare, captions, written};
+use captions::{Caption, bare, captions};
+pub(crate) use captions::written;
 
 /// Where a point of the map is in the picture, and how far it is in front.
 struct View {
@@ -205,6 +206,7 @@ pub struct Overlay<'a> {
     /// Per scene, and per take.
     notices: Vec<Vec<Notice>>,
     seen: Vec<Vec<Seen>>,
+    world: Option<&'a World>,
 }
 
 /// How long a death stays on the picture, in seconds of film.
@@ -246,10 +248,10 @@ fn ink_of(side: Side) -> Rgb {
 impl<'a> Overlay<'a> {
     /// `scores` are the rounds won before each take's, `world` is the map, to
     /// know who sees the hero. `encore`: the second round is no mistake.
-    pub fn new(plan: &'a Plan, takes: &'a [Take], scores: &'a [(usize, usize)], world: Option<&World>, encore: bool) -> Overlay<'a> {
+    pub fn new(plan: &'a Plan, takes: &'a [Take], scores: &'a [(usize, usize)], world: Option<&'a World>, encore: bool) -> Overlay<'a> {
         let (swings, titles, notices, seen) = Default::default();
         let captions = captions(&plan.lines, plan.shape);
-        let mut overlay = Overlay { encore, plan, takes, scores, captions, chances: vec![], swings, titles, notices, seen };
+        let mut overlay = Overlay { encore, plan, takes, scores, captions, chances: vec![], swings, titles, notices, seen, world };
         overlay.chances = takes.iter().map(|take| overlay.asked(take)).collect();
         overlay.notices = plan.scenes.iter().map(|scene| overlay.kills(scene)).collect();
         overlay.titles = (0..plan.scenes.len()).filter_map(|i| overlay.title(i)).collect();
@@ -324,11 +326,21 @@ impl<'a> Overlay<'a> {
             *start = title.map_or(*start, |t| t.times[1]);
             *turn = turn.max(*start + 0.4);
             *end = *turn + SWING_SECONDS;
+            // Once the round is decided there is no chance left to speak of.
+            let decided = |s: &Scene| second_of(s, self.takes[s.take].replay.end_tick.into()).filter(|at| *at > *start && self.takes[s.take].replay.round == swing.round);
+            *end = self.plan.scenes.iter().filter_map(decided).fold(*end, f32::min);
             if let Some(next) = self.titles.iter().map(|t| t.times[0]).find(|t| *t > *turn + SWING_SECONDS / 2.0) {
                 *end = end.min(next);
             }
         }
+        // Both numbers can be read, or neither is shown; nor is one said over the round's end.
+        all.retain(|s| s.times[2] - s.times[1] >= 0.5 && !self.over(s.times[0] + 0.05));
         all
+    }
+
+    /// Whether the round shown at a film second is decided.
+    fn over(&self, second: f32) -> bool {
+        self.plan.at(second).is_some_and(|(s, tick)| tick >= self.takes[s.take].replay.end_tick.into())
     }
 
     fn swing_of(&self, round: i32, before: (i32, f64), after: (i32, f64), start: f32, turn: f32) -> Swing {
@@ -546,6 +558,11 @@ impl<'a> Overlay<'a> {
             let (Some(head), Some(feet)) = (view.point(add(eye(enemy), [0.0, 0.0, 12.0])), view.point(enemy.at)) else { continue };
             let middle = [(head[0] + feet[0]) / 2.0, (head[1] + feet[1]) / 2.0];
             let tall = ((head[0] - feet[0]).hypot(head[1] - feet[1]) / 2.0).clamp(10.0, high);
+            // Behind a wall there is nobody to be seen in the ring.
+            let from = view.camera.eye;
+            if self.world.is_some_and(|w| !w.sees(from, eye(enemy)) && !w.sees(from, add(enemy.at, [0.0, 0.0, 40.0]))) {
+                continue;
+            }
             let width = (tall * 0.09).clamp(5.0, 13.0) * thick.max(0.7);
             let radius = [tall * 0.78 + 14.0 * thick, tall * 1.15 + 14.0 * thick];
             // Someone who fills the picture needs no pointing at.

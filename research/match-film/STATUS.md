@@ -19,9 +19,9 @@ The first whole 16:9 film with the voice is made (58 s, Mirage). It and films fr
 ## Targets
 | What | Target | State |
 | --- | --- | --- |
-| Player positions against the demo | within 1 unit at every recorded tick shown | First exam: 72 of 100,479 over, worst 3.9, all at the end of a recording; fixed since |
-| Frames with the camera inside a wall | 0 | 1 of 436,863 in the first exam (16:9), 0 in 9:16 |
-| Spoken facts the match contradicts | 0 in 200 films | 2 films of 249 in the first exam, both causes fixed since; 0 in 92 development scripts |
+| Player positions against the demo | within 1 unit at every recorded tick shown | 0 of 3.49 million over in the second exam |
+| Frames with the camera inside a wall | 0 | 1 of 436,863 in the first exam, 0 of 604,574 in the second |
+| Spoken facts the match contradicts | 0 in 200 films | 2 films of 249 in the first exam, 8 of 287 in the second |
 | Time for one film | under 5 minutes on 4 cores, no gaming card | 181 to 307 s in the cloud, with other work running; not measured on a laptop |
 | Cost, uploads | $0, none | by design |
 | Real viewers | 20 players, 60% prefer it to a kill clip, 70% agree with the mistake | needs the owner |
@@ -37,8 +37,23 @@ The first whole 16:9 film with the voice is made (58 s, Mirage). It and films fr
 Found since, by looking at the films: "Stop there" said over the body (11 of 92), a small mistake opened as the expensive one (4), and a win chance on the board that wasn't the one being said. All fixed, and checked for by `check_written.py`, but for the last.
 Every sealed Valve match has been used: the next exam needs new ones, set aside by the examiner.
 
+## The second exam (`3642aa4`): not passed
+287 films in 16:9 and 58 in 9:16, of 29 matches nobody had opened, six maps. Positions (0 of 3.49 million over), walls (0 of 604,574 pictures), smoke, kills and deaths shown, speed (205 and 237 s on 4 cores), sound and stability pass. Facts fail: 8 films say something that is not so while it is heard, and the checkers of the time saw none of it.
+| Found | Done |
+| --- | --- |
+| The bomb "down" before it is (4), a clutch announced once won (2), a count their own death had changed (2), a count told before the last kill of a group (33) | `timely.rs` compares every such sentence with the picture it is heard over; the coach then finds other words. `story.py` asks the same on its own: 75 places in the 92 old development films |
+| The win chance panel over a decided round (11) | It ends with the round |
+| Planting or defusing told off for empty hands (5) | Nobody is blamed while at the bomb |
+| Unused grenades as the catch-all: the first reason in 119 films, right in about 28 | Only for someone who stepped out, not early, not traded at once, not blind, burning or with one in hand |
+| 103 films told a mistake "gently", right in 4 | Without a clear mistake there is a second good round. About half the films now |
+| A death worth 12 points or less (30) | Not a mistake |
+| A team kill praised (1), "worth it" after losing the round (2), kills never mentioned (17) | Not shown; not said; the total is told |
+| The ring on an empty wall | Not drawn when a wall hides the enemy |
+
+Open: a near stand-still of 4.5 to 7.5 s (8 films), the hero hidden for up to 3 s (4), drops of 45 points for one death that viewers may not believe (7).
+
 ## Next
-1. The second exam, of `3642aa4`, on matches nobody has seen: running. Its folder is for the examiner only.
+1. A third exam, once the above holds, on matches nobody has seen: those of the second are used up.
 2. The button in the app is built and merged; it still has to be tried on Windows and with a real graphics card.
 3. Speed on real computers, with and without a card.
 4. Viewers.

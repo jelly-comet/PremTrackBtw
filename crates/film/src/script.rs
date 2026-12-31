@@ -71,7 +71,7 @@ const ALL_FACTS: &[&str] = &[
     // The round.
     "round", "score", "numbers", "place", "chance", "won", "lost", "unlikely", "exploded", "ran_out", "bad_part", "good_too",
     // How it went on after their best moment.
-    "decided", "later", "more", "fell_after", "got_back", "fell_later", "could_save",
+    "decided", "later", "more", "fell_after", "got_back", "paid_off", "total", "fell_later", "could_save",
     // All the player did in it.
     "kills", "span", "versus", "against", "clutch_won", "many", "health_left",
     // One beat, or a few in one breath.
@@ -173,6 +173,11 @@ const KILL: &[Say] = &[
     Say("{gap} later, another one, {victim_place}.", &[]),
     Say("{gap} later, one more. {after} now.", &[]),
     Say("One with the {weapon}, {metres} out. {after}.", &[]),
+    // Without the numbers, for when they change too soon.
+    Say("One down {victim_place}, {metres} away.", &[]),
+    Say("The {weapon} gets one from {metres}.", &[]),
+    Say("You find one {victim_place}.", &[]),
+    Say("One with the {weapon}, {victim_place}.", &[]),
     Say("You take one down. {after}.", &["kill"]),
     Say("You take one down.", &["kill"]),
 ];
@@ -246,11 +251,18 @@ const WON_LATER: &[Say] = &[
     Say("The rest takes a while. It still ends up won.", &["won"]),
 ];
 
+/// How many it was in the end, when the film shows fewer or never said it.
+const TOTAL: &[Say] = &[
+    Say("By the end, that's {total} from you.", &[]),
+    Say("All in all, {total} from you.", &[]),
+    Say("I counted {total} from you by the end of it.", &[]),
+];
+
 /// The hero dies right after their best moment.
 const FELL: &[Say] = &[
-    Say("Then somebody gets you back. I'd still sign for that trade.", &["got_back"]),
+    Say("Then somebody gets you back. I'd still sign for that trade.", &["got_back", "paid_off"]),
     Say("They get you straight after. You'd made them pay first.", &["got_back"]),
-    Say("And then it's your turn to go down. Worth it.", &["got_back"]),
+    Say("And then it's your turn to go down. Worth it.", &["got_back", "paid_off"]),
     Say("You don't get to enjoy it for long. They get you, too.", &["got_back"]),
     Say("You don't walk away from it yourself. I'll allow it.", &["fell_after"]),
 ];
@@ -781,6 +793,7 @@ struct Draft {
     text: String,
     spoken: String,
     claims: Vec<Claim>,
+    template: &'static str,
 }
 
 fn filled(say: &Say, facts: &Facts) -> Draft {
@@ -795,7 +808,7 @@ fn filled(say: &Say, facts: &Facts) -> Draft {
             }
         }
     }
-    Draft { text: words::sentences(&text), spoken: words::sentences(&spoken), claims }
+    Draft { text: words::sentences(&text), spoken: words::sentences(&spoken), claims, template: say.0 }
 }
 
 /// A line and how gladly it is left out when there is too much to say: 0 never.
@@ -805,8 +818,10 @@ struct Written {
 }
 
 /// The lines of the film, in order. The edit gives them their times.
-pub fn write(moments: &Moments) -> Vec<Line> {
-    let mut writer = Writer::new(moments);
+///
+/// `unfit` are templates that turned out untrue at the moment they are heard.
+pub fn write(moments: &Moments, unfit: &HashSet<&'static str>) -> Vec<Line> {
+    let mut writer = Writer { used: unfit.clone(), ..Writer::new(moments) };
     let mut out = Vec::new();
     let best = Telling { moments, take: moments.best.take, part: Part::Best };
     best.tell_best(&mut writer, &moments.best, &mut out);
@@ -868,7 +883,7 @@ fn outro(moments: &Moments, writer: &mut Writer, out: &mut Vec<Written>) {
 }
 
 fn line(part: Part, take: usize, about: Option<i32>, draft: Draft) -> Line {
-    Line { part_of: Some(part), take, text: draft.text, spoken: draft.spoken, about, claims: draft.claims, ..Default::default() }
+    Line { part_of: Some(part), take, text: draft.text, spoken: draft.spoken, about, claims: draft.claims, template: draft.template, ..Default::default() }
 }
 
 /// One round being told.
@@ -1019,6 +1034,10 @@ impl<'a> Telling<'a> {
             let theirs = replay.kills[fell].killer.is_some_and(|k| pick::side_of(replay, k) != self.side());
             if theirs {
                 facts.add("got_back", "", vec![self.killed(fell)]);
+                // Nobody calls it a good trade that lost the round.
+                if best.won || pick::alive(replay, self.me(), replay.kills[fell].tick).0 > 0 {
+                    facts.add("paid_off", "", vec![self.numbers(replay.kills[fell].tick).1]);
+                }
             }
         } else if let Some(fell) = self.falls_later(best) {
             facts.add("fell_later", "", vec![self.killed(fell)]);
@@ -1086,7 +1105,8 @@ impl<'a> Telling<'a> {
         let mut hook = self.round_facts(best.from);
         self.sum(best, &mut hook);
         if let Some(clutch) = best.clutch {
-            self.add_clutch(best, clutch.tick, &mut hook);
+            // What the film shows: they may have been alone long before.
+            self.add_clutch(best, clutch.tick.max(best.from), &mut hook);
         }
         self.add_chance(&mut hook, before);
         let loudest = best.beats.iter().max_by(|a, b| (a.after - a.before).total_cmp(&(b.after - b.before))).map_or(first, |b| b.tick);
@@ -1166,9 +1186,28 @@ impl<'a> Telling<'a> {
             let claim = Claim::Health { tick: end, player: self.moments.hero, health: pose.health };
             facts.add("health_left", words::number(pose.health as usize), vec![claim]);
         }
+        // What else they did comes before how long it took.
+        let counted: Vec<Say> = WON_LATER.iter().filter(|s| s.0.contains("{more}")).copied().collect();
         let later = if facts.0.contains_key("decided") { &[][..] } else { WON_LATER };
-        let draft = writer.say(ENDED, &facts).or_else(|| writer.say(later, &facts)).or_else(|| writer.say(BEST_END, &facts));
-        self.push(out, self.part, about, 1, draft);
+        let end = writer.say(ENDED, &facts).or_else(|| writer.say(&counted, &facts)).or_else(|| writer.say(later, &facts)).or_else(|| writer.say(BEST_END, &facts));
+        self.push(out, self.part, about, 1, end);
+        self.push(out, self.part, about, 1, self.total(best, out).and_then(|facts| writer.say(TOTAL, &facts)));
+    }
+
+    /// The hero's kills in the round, if it takes a sentence of its own to know.
+    fn total(&self, best: &Best, out: &[Written]) -> Option<Facts> {
+        let replay = &self.take().replay;
+        let count = pick::kills_between(replay, self.me(), replay.live_tick, replay.end_tick);
+        let told = |c: &Claim| matches!(c, Claim::KillsBetween { count: n, .. } if *n == count);
+        let here = || out.iter().filter(|w| w.line.take == self.take).flat_map(|w| &w.line.claims);
+        let added = here().any(|c| matches!(c, Claim::KillsBetween { from, .. } if best.beats.last().is_some_and(|b| *from == b.tick + 1)));
+        let shown = best.beats.iter().filter(|b| matches!(b.act, Act::Kill(_))).count();
+        if here().any(told) || count < 2 || added || (count < 4 && shown == count) {
+            return None;
+        }
+        let mut facts = Facts::default();
+        facts.add("total", words::counted(count, "kill"), vec![Claim::KillsInRound { round: replay.round, player: self.moments.hero, count }]);
+        Some(facts)
     }
 
     /// The beats, told in groups, and the moment they were left alone.
@@ -1190,6 +1229,11 @@ impl<'a> Telling<'a> {
         let mut clutch = best.clutch;
         // The start of the round may have been told with these numbers already.
         if clutch.is_some_and(|c| c.tick <= best.from) && out.last().is_some_and(|w| says_alone(&w.line.claims)) {
+            clutch = None;
+        }
+        // Alone for less than a breath: the next kill tells how it stands.
+        let blink = (1.2 * self.take().replay.tickrate) as i32;
+        if clutch.is_some_and(|c| best.beats.iter().any(|b| (c.tick..c.tick + blink).contains(&b.tick))) {
             clutch = None;
         }
         let biggest = groups.iter().map(|g| rise(g)).max_by(f64::total_cmp).unwrap_or_default();
@@ -1459,8 +1503,8 @@ impl<'a> Telling<'a> {
             facts.add("an", "", vec![killed.clone()]);
         }
         let others = pick::alive(replay, me, m.death).0 > 0;
-        if others && !pick::traded(replay, killer, self.side(), m.death) {
-            let claim = Claim::NotTraded { tick: m.death, victim: hero, killer: self.id(killer), seconds: pick::TRADE_SECONDS };
+        if others && !pick::traded_within(replay, killer, self.side(), m.death, pick::NEVER_TRADED_SECONDS) {
+            let claim = Claim::NotTraded { tick: m.death, victim: hero, killer: self.id(killer), seconds: pick::NEVER_TRADED_SECONDS };
             facts.add("untraded", "", vec![claim]);
         }
         if let Some(contact) = m.contact.filter(|_| m.stepped_out) {
@@ -1657,7 +1701,7 @@ mod tests {
             Reason::CrosshairOff { degrees: 0.0 },
         ];
         let told = [
-            CLUTCH_HOOK, HOOK, BEST_SETUP, ALSO_SETUP, RISE, KILL, LAST_KILL, GROUP, PLANT, DEFUSE, HURT, CLUTCH, ENDED, BEST_END, WON_LATER, FELL, SAVED, MISTAKE_SETUP, FAIR, EXCUSED, DEATH, KILLER, GOT_ONE,
+            CLUTCH_HOOK, HOOK, BEST_SETUP, ALSO_SETUP, RISE, KILL, LAST_KILL, GROUP, PLANT, DEFUSE, HURT, CLUTCH, ENDED, BEST_END, WON_LATER, TOTAL, FELL, SAVED, MISTAKE_SETUP, FAIR, EXCUSED, DEATH, KILLER, GOT_ONE,
             BOMB_LOST, TRADED, COST, ENCORE_SETUP,
         ];
         let mut out: Vec<(Say, bool)> = told.concat().into_iter().map(|s| (s, false)).collect();

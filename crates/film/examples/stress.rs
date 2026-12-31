@@ -114,7 +114,7 @@ fn film(job: &Job, takes: &[Take], world: &World, map: &str, voices: &Voices, ar
         }
     }
     let moments = moments(job.hero, own)?;
-    let lines: Vec<Line> = script::write(&moments).into_iter().map(|line| spoken(line, voices)).collect();
+    let lines: Vec<Line> = script::write(&moments, &Default::default()).into_iter().map(|line| spoken(line, voices)).collect();
     let plan = edit::plan(job.hero, map, &moments.takes, &edit::stretches(&moments), lines);
     let plan = Plan { shape: job.shape, ..plan };
     let started = std::time::Instant::now();

@@ -228,6 +228,87 @@ def over_the_body(facts, film):
     return out
 
 
+NUMBERS = re.compile(rf"\b{N} against {N}\b")
+BOMB_DOWN = re.compile(r"\bbomb's (?:down|planted)\b|\bthe bomb down\b")
+HEARD = 0.3  # Seconds of film: a word and what it is about are together when they are this close.
+
+
+def when_said(line, start, end):
+    """When letters `start` to `end` of a line are heard: `(from, to)` in film seconds, by the words' own times."""
+    heard = [w for w in line["words"] if w[2].strip()]
+    if not heard:
+        return line["start"], line["end"]
+    letters = lambda text: len(re.sub(r"[^a-z0-9]", "", text.lower()))
+    # Written and heard words can be split differently, so go by the share of the letters.
+    total, spoken = letters(line["text"]), sum(letters(w[2]) for w in heard)
+    def at(upto, last):
+        want, had = letters(line["text"][:upto]) / max(total, 1) * spoken, 0
+        for w in heard:
+            had += letters(w[2])
+            if had >= want - 0.01 if last else had > want + 0.01:
+                return w[1] if last else w[0]
+        return heard[-1][1]
+    return at(start, False), at(end, True)
+
+
+def out_of_date(facts, film):
+    """What a sentence says of the moment, when the picture isn't there yet or no longer: `(second, words, what is shown)`."""
+    out, hero, fps, frames = [], film["plan"]["hero"], film["fps"], film["frames"]
+    shown = lambda second: frames[min(max(int(second * fps), 0), len(frames) - 1)]
+    for line in film["plan"]["lines"]:
+        text = line["text"].replace("\u2019", "'")
+        if line["part_of"] not in ("Best", "Mistake"):
+            continue
+        for m in NUMBERS.finditer(text.lower()):
+            a, b = when_said(line, m.start(), m.end())
+            said = value(m[1]), value(m[2])
+            there = [facts.counts(int(shown(a + i / fps)["tick"]), hero) for i in range(int((b + HEARD - a) * fps) + 1)]
+            if said not in [tuple(t) for t in there]:
+                out.append((a, m[0], f"{there[0][0]} against {there[0][1]}"))
+        if m := BOMB_DOWN.search(text.lower()):
+            a, _ = when_said(line, m.start(), m.end())
+            shot = shown(a + HEARD)
+            r = facts.rounds[shot["round"]]
+            if not r.plant or r.plant[0] > shot["tick"]:
+                out.append((a, m[0], "no bomb planted yet"))
+        # The first sentence tells the kills: they have been seen when it is over.
+        kills = [c["tick"] for c in line["claims"] if c["says"] == "killed" and c["killer"] == hero]
+        if kills and line["part_of"] == "Best":
+            stop = re.search(r"[.!?](?:\s|$)", text)
+            _, b = when_said(line, 0, stop.start() if stop else len(text))
+            if shown(b + HEARD)["tick"] < max(kills):
+                out.append((b, text, "that kill is still to come"))
+    return out
+
+
+def over_a_won_round(facts, film):
+    """The panel with a change of the chance while the round is decided: seconds of film."""
+    changes = film["written"] + [[len(film["frames"]), None]]
+    n = 0
+    for (first, page), (end, _) in zip(changes, changes[1:]):
+        if page and page.get("swing"):
+            n += sum(film["frames"][i]["tick"] >= facts.rounds[film["frames"][i]["round"]].end for i in range(first, end))
+    return n / film["fps"]
+
+
+CRAWL = 4.0  # Seconds of film in which less than a quarter of a second of the round goes by.
+
+
+def crawling(film):
+    """The slowest stretches that aren't quite a stand-still: `(second, seconds, part)`."""
+    shots, fps, out, first = film["frames"], film["fps"], [], 0
+    part = lambda second: next((s["part"] for s in film["plan"]["scenes"] if s["start"] <= second < s["end"]), "?")
+    for i in range(1, len(shots)):
+        while first < i and (shots[i]["round"] != shots[first]["round"] or not 0 <= shots[i]["tick"] - shots[first]["tick"] < SECOND / 4):
+            first += 1
+        if (i - first) / fps > CRAWL:
+            if out and out[-1][0] + out[-1][1] >= first / fps:
+                out[-1] = out[-1][0], i / fps - out[-1][0], out[-1][2]
+            else:
+                out.append((first / fps, (i - first) / fps, part(first / fps)))
+    return out
+
+
 def pictures(facts, film):
     """All of these in words: `(kind, how many pictures or places, about the first)`."""
     for second, seconds, tick in standing_still(film, int(facts.ticks[-1])):
@@ -236,6 +317,12 @@ def pictures(facts, film):
         yield "dead drawn alive", len(dead), f"{len(dead)} times in {len({d[0] for d in dead})} pictures, first at {dead[0][0] / film['fps']:.1f} s, tick {dead[0][1]:.1f}"
     for second, words in over_the_body(facts, film) if "plan" in film else ():
         yield "said over the body", 1, f"{words!r} at {second:.1f} s"
+    for second, seconds, part in crawling(film) if "plan" in film else ():
+        yield f"hardly moves ({part})", 1, f"for {seconds:.1f} s from {second:.1f} s on"
+    for second, words, there in out_of_date(facts, film) if "plan" in film else ():
+        yield "out of date", 1, f"{words!r} at {second:.1f} s, and the picture has {there}"
+    if "written" in film and (over := over_a_won_round(facts, film)) > 0.1:
+        yield "a chance over a decided round", 1, f"for {over:.1f} s"
     said = [plain(line["text"]) for line in film["plan"]["lines"] if line["part_of"] == "Mistake"] if "plan" in film else []
     if any(EXPENSIVE.search(t) for t in said) and (small := next((t for t in said if SMALL.search(t)), None)):
         yield "expensive and small at once", 1, small

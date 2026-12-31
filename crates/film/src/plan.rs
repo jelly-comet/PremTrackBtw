@@ -79,6 +79,9 @@ pub struct Line {
     /// How gladly it is left out when there is too much to say: 0 never.
     #[serde(default)]
     pub spare: u8,
+    /// The template it was made from, to choose another one.
+    #[serde(skip)]
+    pub template: &'static str,
     /// Set by the edit. Words are `(start, end, word)` in film time.
     pub start: f32,
     pub end: f32,

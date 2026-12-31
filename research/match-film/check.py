@@ -869,6 +869,9 @@ class Sentence:
 
     def numbers(self):
         alone = self.f.left_alone(self.r, self.hero)
+        # The hook tells the numbers they were left with, or those the film starts with.
+        starts = [c["tick"] for c in self.line["claims"] if c["says"] == "alive" and c["own"] == 1]
+        alone = max([alone] + starts) if alone else alone
         for m in self.find(rf"one of you, {N} of them|\b{N} against {N}\b"):
             own, other = (1, value(m[1])) if m[1] else (value(m[2]), value(m[3]))
             tick = alone if self.part == "Hook" else self.last

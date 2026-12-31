@@ -194,6 +194,9 @@ impl Cutter<'_> {
                 }
                 continue;
             };
+            // Several kills in one breath are told once the last of them is seen.
+            let last = line.claims.iter().find_map(|c| if let Claim::KillsBetween { from, to, .. } = c && *from == about { Some(*to) } else { None });
+            let about = last.filter(|k| (from..=to).contains(k)).unwrap_or(about);
             let me = take.replay.player_index(self.hero);
             // What went wrong just before the hero's death is said before it, not over the body.
             let fall = take.replay.kills.iter().find(|k| Some(k.victim) == me).map(|k| k.tick);
@@ -215,7 +218,8 @@ impl Cutter<'_> {
             let (about, fight) = (kill.unwrap_or(about), kill.is_some());
             // "The last two" waits for the second of them.
             let decisive = stretch.keys.iter().rev().find(|k| take.replay.kills.iter().any(|kill| kill.killer == me && (kill.tick - **k).abs() <= 4)).copied();
-            let about = decisive.filter(|k| fight && (0..=GROUP).contains(&(k - about))).map_or(about, |k| k.clamp(from, to));
+            let mine = take.replay.kills.iter().any(|k| k.killer == me && k.tick == about);
+            let about = decisive.filter(|k| mine && (0..=GROUP).contains(&(k - about))).map_or(about, |k| k.clamp(from, to));
             let death = take.replay.kills.iter().any(|k| Some(k.victim) == me && (k.tick - about).abs() <= 4);
             let ends = |k: &i32| (k - about).abs() <= 4;
             let decides = death || stretch.keys.last().is_some_and(ends) || decisive.as_ref().is_some_and(ends);
@@ -228,22 +232,37 @@ impl Cutter<'_> {
             }
         }
         // The kill that decides is a moment of its own, even without a word.
-        let decisive = stretch.keys.last().map(|k| (*k).clamp(from, to)).filter(|_| stretch.part == Part::Best);
+        let me = take.replay.player_index(self.hero);
+        let fell = |at: i32| take.replay.kills.iter().any(|k| Some(k.victim) == me && (k.tick - at).abs() <= 4);
+        // Without a mistake to show, the second part is a good round as well.
+        let mistake = stretch.part == Part::Mistake && stretch.keys.last().is_some_and(|k| fell(*k));
+        let decisive = stretch.keys.last().map(|k| (*k).clamp(from, to)).filter(|_| !mistake);
         if let (Some(at), Some(pass)) = (decisive, passes.first_mut().filter(|p| !p.is_empty())) {
             if pass.iter().all(|s| (s.at - at).abs() > 8) {
                 let place = pass.partition_point(|s| s.at < at);
                 pass.insert(place, Said { at, fight: true, last_words: false, pause: self.pace.landing, lines: vec![] });
             }
         }
+        // Two fights so close together leave no room for words between them:
+        // what doesn't fit is said after the second, or the picture would stand still.
+        // Before a mistake's death they stay: what went wrong is said in time.
+        for pass in passes.iter_mut().filter(|_| !mistake) {
+            for i in 1..pass.len() {
+                let gap = f64::from(pass[i].at - pass[i - 1].at) / rate;
+                let fits = gap * SLOWEST + 0.5 >= pass[i - 1].pause + speech(&pass[i - 1].lines);
+                if !fits && pass[i - 1].fight && pass[i].fight {
+                    let before = std::mem::take(&mut pass[i - 1].lines);
+                    pass[i].lines.splice(0..0, before);
+                }
+            }
+        }
         // Long talk about a death that has been shown: watch it once more.
-        let last = passes.last_mut().and_then(|p| p.last_mut()).filter(|s| s.fight && s.lines.len() > 1);
+        let last = passes.last_mut().and_then(|p| p.last_mut()).filter(|s| (s.fight || decisive == Some(s.at)) && s.lines.len() > 1);
         // After the best moment, the kill is shown again, not the hero lying dead.
-        let me = take.replay.player_index(self.hero);
-        let fell = |at: i32| take.replay.kills.iter().any(|k| Some(k.victim) == me && (k.tick - at).abs() <= 4);
-        let again = last.filter(|s| speech(&s.lines) > if stretch.part == Part::Mistake { 7.0 } else if fell(s.at) { 3.0 } else { 6.0 }).map(|s| {
-            let enough = if stretch.part != Part::Mistake && fell(s.at) { 0.0 } else { 3.0 };
+        let again = last.filter(|s| speech(&s.lines) > if mistake { 7.0 } else if fell(s.at) { 3.0 } else { 6.0 }).map(|s| {
+            let enough = if !mistake && fell(s.at) { 0.0 } else { 3.0 };
             let keep = (1..s.lines.len()).find(|&n| speech(&s.lines[..n]) > enough).unwrap_or(1);
-            (if stretch.part == Part::Mistake { s.at } else { decisive.unwrap_or(s.at) }, s.lines.split_off(keep))
+            (if mistake { s.at } else { decisive.unwrap_or(s.at) }, s.lines.split_off(keep))
         });
         let again = again.filter(|(_, lines)| !lines.is_empty());
         let (roomy, count) = (self.pace, passes.len() + usize::from(again.is_some()));
@@ -300,7 +319,10 @@ impl Cutter<'_> {
         for i in 0..said.len() {
             let after = marks.get(i + 2).map_or(0.0, |m| f64::from(m.0 - marks[i + 1].0));
             let before = f64::from(marks[i + 1].0 - marks[i].0);
-            if said[i].fight || after + before <= 0.0 || after == 0.0 {
+            // Nobody says that the bomb is down before it is.
+            let fresh = |c: &Claim| matches!(c, Claim::Planted { tick: planted, .. } | Claim::Defused { tick: planted, .. } | Claim::BombDown { planted_at: Some(planted), .. } if f64::from(said[i].at - planted) < 8.0 * rate);
+            let fresh = said[i].lines.iter().flat_map(|l| &l.claims).any(fresh);
+            if fresh || said[i].fight || after + before <= 0.0 || after == 0.0 {
                 continue;
             }
             let even = (marks[i + 1].1 * before - marks[i].1 * after) / (after + before);
@@ -765,6 +787,19 @@ pub(crate) mod tests {
         let stretches = [Stretch { part: Part::Best, take: 0, from: 800, to: 2400, keys: vec![2000, 2030] }];
         let plan = plan(7, "de_test", &takes, &stretches, vec![line(Part::Best, 0, None, 3.0), line(Part::Best, 0, Some(2000), 4.0)]);
         assert!(air(&plan, &takes, &stretches)[0] >= 0.5);
+    }
+
+    #[test]
+    fn words_that_do_not_fit_between_two_kills_come_after_both() {
+        let takes = vec![take(&[2000, 2040])];
+        let stretches = [Stretch { part: Part::Best, take: 0, from: 800, to: 2400, keys: vec![2000, 2040] }];
+        let lines = vec![line(Part::Best, 0, None, 3.0), line(Part::Best, 0, Some(2000), 4.0), line(Part::Best, 0, Some(2000), 4.0), line(Part::Best, 0, Some(2040), 3.0)];
+        let plan = plan(7, "de_test", &takes, &stretches, lines);
+        let crawl = (0..plan.frames()).filter(|&i| {
+            let tick = |i: u32| plan.at(i as f32 / 30.0).unwrap().1;
+            (0.0..0.5).contains(&(tick(i as u32 + 1) - tick(i as u32)))
+        });
+        assert!(crawl.count() < 60, "the picture hardly moves");
     }
 
     #[test]
