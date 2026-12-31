@@ -288,7 +288,11 @@ impl Cutter<'_> {
         let needs = marks.last().expect("not empty").1;
         let keys = stretch.keys.iter().filter(|k| **k > last && **k <= (last + game(needs)).min(ticks.end)).max();
         let end = keys.map_or(last, |k| k + game(0.5)).max(last + game(needs.min(1.6))).min(ends(take).end);
-        marks.push((end.max(last + STEP) + (first - end).rem_euclid(STEP), 0.0));
+        let end = end.max(last + STEP);
+        let end = end + (first - end).rem_euclid(STEP);
+        // Past the last tick recorded, everyone would freeze.
+        let end = if end > ends(take).end && end - STEP > last { end - STEP } else { end };
+        marks.push((end, 0.0));
 
         let opened = self.plan.seconds;
         let mut run_from = start;
