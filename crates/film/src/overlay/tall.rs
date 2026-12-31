@@ -18,7 +18,9 @@ const LATER: [u8; 3] = [146, 146, 148];
 pub fn lay_out(canvas: &mut Canvas, page: &Page) {
     if let Some(board) = &page.board {
         score(canvas, board);
-        chance(canvas, board);
+        if !board.quiet {
+            chance(canvas, board);
+        }
     }
     // The title starts where a third row would be.
     let most = if page.title.is_some() { 2 } else { 4 };

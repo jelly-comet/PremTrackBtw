@@ -29,6 +29,7 @@ pub fn lay_out(canvas: &mut Canvas, page: &Page) {
         strip(canvas, board);
         match page.swing {
             Some(swing) => draw_swing(canvas, swing, page.second),
+            None if board.quiet => {}
             None => tab(canvas, board),
         }
     }
@@ -68,6 +69,9 @@ fn strip(canvas: &mut Canvas, board: &Board) {
     }
     let ink = if board.on_bomb { RED } else { PAPER };
     canvas.centred(Words::new(&board.clock, Face::Heavy, 46.0, ink).alpha(alpha), MIDDLE, y);
+    if board.quiet {
+        return;
+    }
     let end = MIDDLE - HALF + 2.0 * HALF * board.bar.clamp(0.01, 1.0);
     canvas.slab([MIDDLE - HALF, bottom + 3.0, MIDDLE + HALF, bottom + 9.0], 2.0, INK, 0.86 * alpha);
     canvas.slab([MIDDLE - HALF, bottom + 3.0, end, bottom + 9.0], 2.0, if board.bar < 0.35 { RED } else { ACCENT }, alpha);

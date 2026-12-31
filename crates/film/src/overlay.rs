@@ -94,6 +94,9 @@ pub struct Board {
     /// and after each kill, plant and defuse, until the round is decided.
     pub chance: Option<String>,
     pub chance_tick: i32,
+    /// The voice names another chance, of another moment: two numbers at once
+    /// contradict each other, so this one isn't shown.
+    pub quiet: bool,
     /// Once the round is decided: whether the hero's side won it.
     pub won: Option<bool>,
     /// The chance as a bar, from 0 to 1, on its way to what the number says.
@@ -127,6 +130,9 @@ pub struct Notice {
     #[serde(skip)]
     mark: Option<Rgb>,
 }
+
+/// "About twenty percent" and 23% are the same to a listener.
+const SAME_CHANCE: f64 = 0.06;
 
 /// The win chance moving by a lot, as it is said or as it happens: two
 /// [`Claim::WinChance`]s.
@@ -409,6 +415,17 @@ impl<'a> Overlay<'a> {
         (format!("{what} {number}"), ink)
     }
 
+    /// Whether the voice is at a chance that isn't the one of the picture. The
+    /// short opening keeps still about it from start to end.
+    fn told_another(&self, scene: &Scene, second: f32, chance: f64) -> bool {
+        let opening = scene.part == Part::Hook;
+        let heard = |l: &&Line| if opening { l.part_of == Some(Part::Hook) } else { (l.start..l.end).contains(&second) };
+        self.plan.lines.iter().filter(heard).any(|line| {
+            let said = line.claims.iter().rev().find_map(|c| if let Claim::WinChance { chance, .. } = c { Some(*chance) } else { None });
+            said.is_some_and(|said| opening || (said - chance).abs() > SAME_CHANCE)
+        })
+    }
+
     fn board(&self, scene: &Scene, second: f32, tick: f64) -> Option<Board> {
         let take = &self.takes[scene.take];
         let (replay, side, now) = (&take.replay, self.hero_side(take), tick.floor() as i32);
@@ -436,6 +453,7 @@ impl<'a> Overlay<'a> {
             on_bomb: on_bomb && !replay.bomb.iter().any(|b| b.action == BombAction::Defused && b.tick <= now),
             chance: won.is_none().then(|| percent(chance)),
             chance_tick,
+            quiet: won.is_none() && self.told_another(scene, second, chance),
             won,
             bar: decided.unwrap_or(earlier + (chance - earlier) * f64::from(ease(since, 0.35))) as f32,
             side: Some(side),
@@ -753,6 +771,19 @@ mod tests {
         assert_eq!((notice.killer.as_deref(), notice.weapon.as_str(), notice.victim.as_str()), (Some("YOU"), "Knife", "ENEMY 2"));
         assert!((notice.killer_id, notice.victim_id, notice.headshot) == (Some(HERO), HERO + 3, false));
         assert!(!serde_json::to_string(&page).unwrap().contains("secret"));
+    }
+
+    #[test]
+    fn a_chance_said_is_the_only_one_shown() {
+        let claims = |chance| vec![Claim::WinChance { round: 7, tick: 640, player: HERO, chance }];
+        let line = |chance| Line { part_of: Some(Part::Best), start: 5.0, end: 7.0, claims: claims(chance), ..Default::default() };
+        let quiet = |chance: f64, second| {
+            let (takes, plan) = ([take()], plan(Shape::Wide, vec![line(chance)]));
+            Overlay::new(&plan, &takes, &[(0, 0)], None, false).page(second).unwrap().board.unwrap().quiet
+        };
+        let shown = pick::chance(&take().replay, Side::T, 768);
+        assert!(!quiet(shown, 6.0));
+        assert!(quiet(shown + 0.2, 6.0) && !quiet(shown + 0.2, 8.0));
     }
 
     #[test]
