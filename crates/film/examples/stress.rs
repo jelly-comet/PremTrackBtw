@@ -17,7 +17,7 @@ use cs2_film::plan::{Line, Picture, Plan, Shape};
 use cs2_film::render::{Renderer, Stage};
 use cs2_film::script;
 use cs2_film::take::{Instant, Take};
-use cs2_film::world::{World, add, length, sub};
+use cs2_film::world::{World, add};
 use rayon::prelude::*;
 
 #[derive(Parser)]
@@ -232,7 +232,7 @@ fn trouble(take: &mut Take, hero: u64, world: &World, dice: &mut Dice) {
             let other = other[(dice.roll() * other.len() as f32) as usize % other.len()];
             let beside = take.pose_at(victim, f64::from(tick - 2)).and_then(|pose| {
                 let spots: Vec<_> = (0..12).map(|i| { let a = (i * 30) as f32 + dice.0 as f32 % 30.0; add(pose.at, [100.0 * a.to_radians().cos(), 100.0 * a.to_radians().sin(), 0.0]) }).collect();
-                spots.into_iter().find(|s| world.room(add(*s, [0.0, 0.0, 50.0]), 18.0) >= 17.0 && world.sees(add(*s, [0.0, 0.0, 50.0]), add(pose.at, [0.0, 0.0, 50.0])))
+                spots.into_iter().find(|s| !camera::behind(world, add(*s, [0.0, 0.0, 64.0])) && world.room(add(*s, [0.0, 0.0, 50.0]), 18.0) >= 17.0 && world.sees(add(*s, [0.0, 0.0, 50.0]), add(pose.at, [0.0, 0.0, 50.0])))
             });
             // Somebody elsewhere has to be in the hero's sight, or a while later.
             let there = (at - tick) as f32 > 0.8 * rate
@@ -264,11 +264,10 @@ fn trouble(take: &mut Take, hero: u64, world: &World, dice: &mut Dice) {
 /// The hero kills somebody then, who may have stood somewhere else.
 fn kill(take: &mut Take, me: u8, victim: u8, tick: i32, stood: Option<[f32; 3]>) {
     if let Some(at) = stood {
-        let was = take.pose_at(victim, f64::from(tick)).map_or(at, |p| p.at);
         for Instant { poses, .. } in take.instants.iter_mut().filter(|i| (i.tick - tick).abs() < 260) {
             for pose in poses.iter_mut().filter(|p| p.player == victim) {
-                let moved = sub(pose.at, was);
-                pose.at = if length(moved) < 60.0 { add(at, moved) } else { at };
+                pose.at = at;
+                pose.velocity = [0.0; 3];
             }
         }
     }

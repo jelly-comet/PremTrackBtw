@@ -887,6 +887,8 @@ impl Set<'_> {
                 let gone = gone * gone * (3.0 - 2.0 * gone);
                 (130.0 + 240.0 * gone, 6.0 + 24.0 * gone)
             }
+            // Two who fall one right after the other fit from further back.
+            View::Reveal if shot.with.is_some_and(|w| Some(w) != self.takes[shot.take].replay.player_index(self.plan.hero)) => (270.0, 20.0),
             // Who already lies there is seen from higher up.
             _ if !self.stage.alive[shot.frames.start][usize::from(shot.on)] => (160.0, 34.0),
             _ => (160.0, 14.0),
