@@ -262,7 +262,7 @@ pub(crate) fn practice(feet: [f64; 3], pitch: f64, yaw: f64) -> String {
 
 /// The map's name for a place as players write it: "T Spawn" for the game's
 /// `TSpawn`, which [`spaced`] leaves together.
-pub(crate) fn place_name(place: &str) -> String {
+pub fn place_name(place: &str) -> String {
     let place = spaced(place);
     match place.strip_prefix("CT").map(|rest| ("CT", rest)).or_else(|| place.split_at_checked(1)) {
         Some((side, rest)) if rest.starts_with(char::is_uppercase) && rest[1..].starts_with(char::is_lowercase) => format!("{side} {rest}"),

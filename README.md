@@ -80,7 +80,7 @@ The Guide on the Maps page shows where CTs usually stand. Click a position to
 see its job and what to do when they hit your site, smoke you off or plant the
 bomb, next to your own kills and deaths there. For the T side, walk through a
 default, taking mid, executes and splits step by step, with the ways to go and
-the smokes on the map. It knows Mirage so far.
+the smokes on the map. It knows Dust2 and Mirage so far.
 
 ### Find a smoke, flash or molotov for any spot
 
@@ -245,7 +245,7 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   the map is written on request.
   **Guide** says how to play the map: the CT positions, with what to do in each
   as a round goes on and how your fights there went, and the T side's plans,
-  step by step (Mirage only so far).
+  step by step (Dust2 and Mirage so far).
   **Find a throw** gives you smokes, flashes and molotovs for a spot:
   see [Finding throws](#finding-throws).
 - **Weapons:** every gun you used, over all your matches: kills, headshot

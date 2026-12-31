@@ -9,6 +9,7 @@ use cs2_analysis::thrown::Kind;
 use cs2_cli::finder::LineUps;
 use cs2_cli::maps::Radar;
 use cs2_cli::playbook::{Playbook, Point, Position, Throw};
+use cs2_cli::smokes::place_name;
 use cs2_view::data::{Maps, Side};
 use gpui_kit::component::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -301,13 +302,14 @@ impl Guide {
     /// "Your matches: 12 kills and 18 deaths in Connector as CT, 24% of your CT deaths here."
     fn yours(&self, p: &Position) -> String {
         let stats = &self.maps.maps[self.index];
+        let place = place_name(&p.place);
         let (here, all) = (stats.fights(Side::Ct, Some(&p.place)), stats.fights(Side::Ct, None));
         if here.kills + here.deaths == 0 {
-            return format!("You had no fights in {} as CT yet.", p.place);
+            return format!("You had no fights in {place} as CT yet.");
         }
         let share = if here.deaths > 0 { format!(", {:.0}% of your CT deaths on this map", 100.0 * here.deaths as f64 / all.deaths as f64) } else { String::new() };
         let count = |n, one, many| cs2_view::format::plural(n, one, many);
-        format!("Your matches: {} and {} in {} as CT{share}.", count(here.kills, "kill", "kills"), count(here.deaths, "death", "deaths"), p.place)
+        format!("Your matches: {} and {} in {place} as CT{share}.", count(here.kills, "kill", "kills"), count(here.deaths, "death", "deaths"))
     }
 
     /// The picked plan's steps, the current one open, and what comes after it.

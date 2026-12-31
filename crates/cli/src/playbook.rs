@@ -20,7 +20,7 @@ pub type Point = [f64; 2];
 
 /// The maps with a playbook.
 static PLAYBOOKS: LazyLock<BTreeMap<&str, Playbook>> = LazyLock::new(|| {
-    [("de_mirage", include_str!("../playbooks/de_mirage.toml"))]
+    [("de_dust2", include_str!("../playbooks/de_dust2.toml")), ("de_mirage", include_str!("../playbooks/de_mirage.toml"))]
         .map(|(map, text)| (map, toml::from_str(text).unwrap_or_else(|e| panic!("the tests check the playbook of {map}: {e}"))))
         .into()
 });
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn only_maps_with_a_playbook_have_one() {
-        assert!(playbook("de_mirage").is_some());
+        assert!(playbook("de_dust2").is_some() && playbook("de_mirage").is_some());
         assert!(playbook("de_nowhere").is_none());
     }
 }
