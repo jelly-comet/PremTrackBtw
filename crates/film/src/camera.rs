@@ -9,7 +9,7 @@
 //! shots on the same player run into each other; only a new subject or a jump
 //! in time cuts. The view from above hangs on nobody and stands still.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use rayon::prelude::*;
@@ -24,6 +24,8 @@ use crate::world::{V3, World, add, cross, dot, length, scale, sub, unit};
 /// The camera keeps this far from walls, in game units; checked is less.
 const MARGIN: f32 = 11.0;
 pub const CLOSEST: f32 = 8.0;
+/// Someone at least this share of the picture tall can be read.
+const READABLE: f32 = 0.12;
 /// Someone taller than this share of the picture fills it.
 const LARGEST: f32 = 0.9;
 
@@ -93,6 +95,17 @@ impl Framing {
         }
         let tall = if pose.health <= 0 { 40.0 } else { 72.0 };
         tall / (2.0 * length(sub(chest(pose), camera.eye)) * (camera.fov / 2.0).to_radians().tan()).max(1.0)
+    }
+
+    /// How much of the picture's height someone takes there, from their feet to
+    /// the top of their head: less when seen from above.
+    pub fn stands(&self, camera: &Camera, pose: &Pose) -> f32 {
+        let tall = head(pose)[2] - pose.at[2] + 8.0;
+        let ends = [0.0, tall].map(|z| self.on_screen(camera, add(pose.at, [0.0, 0.0, z])));
+        match ends {
+            [Some(feet), Some(top)] if self.shows(camera, head(pose), 0.0) || self.shows(camera, chest(pose), 0.0) => (feet[1] - top[1]).abs(),
+            _ => 0.0,
+        }
     }
 
     /// The narrowest lens that leaves the one the camera hangs on some room.
@@ -210,6 +223,14 @@ pub fn film(plan: &Plan, takes: &[Take], world: &World) -> Filmed {
     let set = Set { plan, takes, world, stage: &stage, framing: Framing::of(plan.shape) };
     let hero = |shot: &Shot| takes[shot.take].replay.player_index(plan.hero).unwrap_or(0);
     let chase = |shot: &Shot| Shot { view: View::Chase, on: hero(shot), with: None, ..shot.clone() };
+    // Over an enemy's shoulder, the hero in sight but too far away to make out
+    // while the mistake is told.
+    let lost = |shot: &Shot, enemy: u8| {
+        let hero = hero(shot);
+        let far = |f: usize| matches!((stage.pose(f, hero), stage.pose(f, enemy)), (Some(a), Some(b)) if length(sub(a.at, b.at)) > OVER_THERE);
+        let dim = |f: &usize| stage.alive[*f][usize::from(hero)] && far(*f) && meet(world, &stage, *f, enemy, hero);
+        part_of(plan, &stage, shot) == Part::Mistake && shot.frames.clone().step_by(5).filter(dim).count() > 2
+    };
     // Shots of an enemy worth showing though the hero isn't in their sight.
     let mut closer: Vec<bool> = vec![];
     for mut shot in std::mem::take(&mut shots) {
@@ -224,7 +245,7 @@ pub fn film(plan: &Plan, takes: &[Take], world: &World) -> Filmed {
             }
             let Range { start, end } = shot.frames;
             let mut middle = start;
-            if let Some(enemy) = shot.with.filter(|e| end - start > seconds(3.0) && stage.alive[end - 1][usize::from(*e)]) {
+            if let Some(enemy) = shot.with.filter(|e| end - start > seconds(3.0) && stage.alive[end - 1][usize::from(*e)] && !lost(&shot, *e)) {
                 middle = start + (end - start) / 2;
                 shots.push(Shot { frames: start..middle, view: View::Reveal, on: enemy, with: Some(shot.on), ..shot.clone() });
                 closer.push(true);
@@ -238,7 +259,7 @@ pub fn film(plan: &Plan, takes: &[Take], world: &World) -> Filmed {
         if shot.view == View::Reveal && stage.alive[shot.frames.start][usize::from(hero(&shot))] {
             let frames = || shot.frames.clone().step_by(5);
             let met = frames().filter(|&f| shot.with.is_some_and(|w| meet(world, &stage, f, shot.on, w))).count();
-            if met * 2 < frames().count() {
+            if met * 2 < frames().count() || lost(&shot, shot.on) {
                 shot = chase(&shot);
             }
         }
@@ -502,7 +523,9 @@ fn scene_shots(plan: &Plan, takes: &[Take], world: &World, stage: &Stage, index:
                 let early = beat.frame.saturating_sub(seconds(2.2)).max(free);
                 let meets = (early..beat.frame).find(|&f| meet(world, stage, f, hero, beat.other)).unwrap_or(beat.frame);
                 let duel = meets.saturating_sub(seconds(0.4)).min(beat.frame.saturating_sub(seconds(0.8))).max(free);
-                if duel >= free + seconds(2.4) {
+                // Seen from so far away the hero would be lost in the picture.
+                let lost = scene.part == Part::Mistake && matches!((stage.pose(duel, hero), stage.pose(duel, beat.other)), (Some(a), Some(b)) if length(sub(a.at, b.at)) > OVER_THERE);
+                if duel >= free + seconds(2.4) && !lost {
                     paint(duel - seconds(1.3)..duel, (View::Reveal, beat.other, Some(hero)));
                 }
                 let died = !stage.alive[beat.frame][usize::from(hero)];
@@ -525,12 +548,18 @@ fn scene_shots(plan: &Plan, takes: &[Take], world: &World, stage: &Stage, index:
                 }
                 free = stop;
             }
+            // A look from above says where everyone is; once is enough.
+            let mut above = !out.iter().any(|s| s.view == View::Model && part_of(plan, stage, s) == Part::Mistake);
             let second = out.iter().any(|s| s.take == scene.take && part_of(plan, stage, s) == Part::Mistake);
             if let Some(death) = beats.iter().find(|b| second && !stage.alive[b.frame][usize::from(hero)]) {
-                // Seen once more: first where everyone is, then from the other side.
+                // Seen once more: first where everyone is, then from the other
+                // side: the enemy's, unless the hero would be lost from there.
                 let middle = frames.start + (death.frame - frames.start) * 11 / 20;
-                paint(frames.start..middle, (View::Model, hero, Some(death.other)));
-                paint(middle..frames.end, (View::Reveal, death.other, Some(hero)));
+                if above {
+                    paint(frames.start..middle, (View::Model, hero, Some(death.other)));
+                }
+                let there = !far(death, OVER_THERE) && meet(world, stage, death.frame.saturating_sub(1), hero, death.other);
+                paint(middle..frames.end, if there { (View::Reveal, death.other, Some(hero)) } else { (View::Portrait, hero, None) });
             } else if scene.part == Part::Mistake {
                 let here = |l: &&Line| l.part_of == Some(Part::Mistake) && l.start >= scene.start && l.start < scene.end;
                 // First the hero; where everyone is once it matters.
@@ -542,9 +571,10 @@ fn scene_shots(plan: &Plan, takes: &[Take], world: &World, stage: &Stage, index:
                     }
                     let range = (line.start * FPS as f32) as usize..((line.end + 0.25) * FPS as f32) as usize;
                     let clear = beats.iter().all(|b| b.frame + seconds(0.7) < range.start || b.frame > range.end + seconds(0.6));
-                    if clear && range.start < frames.end && range.end > frames.start && range.len() > seconds(1.2) {
+                    if above && clear && range.start < frames.end && range.end > frames.start && range.len() > seconds(1.2) {
                         let at = range.start.clamp(frames.start, frames.end - 1);
                         paint(range, (View::Model, hero, next(at)));
+                        above = false;
                     }
                 }
             }
@@ -558,7 +588,7 @@ fn scene_shots(plan: &Plan, takes: &[Take], world: &World, stage: &Stage, index:
         }
         let starts: Vec<usize> = plan.lines.iter().map(|l| (l.start * FPS as f32) as usize).filter(|f| frames.contains(f)).map(|f| f - frames.start).collect();
         // Only somebody still to be fought is worth a look.
-        let ahead = |i: usize| next(frames.start + i).filter(|e| stage.alive[frames.start + i][usize::from(*e)]);
+        let ahead = |i: usize| next(frames.start + i).filter(|e| scene.part != Part::Mistake && stage.alive[frames.start + i][usize::from(*e)]);
         vary(&mut views, &starts, hero, &ahead);
     }
     // A long walk starts from the side and turns in behind the hero.
@@ -598,6 +628,9 @@ fn scene_shots(plan: &Plan, takes: &[Take], world: &World, stage: &Stage, index:
 /// Who a frame is about, and how it is seen.
 type Seen = (View, u8, Option<u8>);
 
+/// Seen over an enemy's shoulder, someone further away than this is hard to make out.
+const OVER_THERE: f32 = 640.0;
+
 /// No view but a fight's lasts longer than this.
 const LONGEST_VIEW: f32 = 4.6;
 
@@ -619,7 +652,9 @@ fn vary(views: &mut [Seen], starts: &[usize], hero: u8, next: &dyn Fn(usize) -> 
                 let other = match was.0 {
                     View::Model => (View::Chase, hero, None),
                     View::Chase if i % 4 == 1 && next(piece[0]).is_some() => (View::Model, hero, next(piece[0])),
-                    View::Reveal => (View::Model, hero, Some(was.1)),
+                    View::Reveal if next(piece[0]).is_some() => (View::Model, hero, Some(was.1)),
+                    // Back to the hero, and to the enemy from there.
+                    View::Reveal => (View::Duel, hero, Some(was.1)),
                     View::Portrait => (View::Chase, hero, None),
                     _ => (View::Portrait, hero, None),
                 };
@@ -643,6 +678,9 @@ const UPS: [f32; 5] = [4.0, 14.0, 26.0, 40.0, 56.0];
 /// What a cut to another angle of the same player costs, in good pictures:
 /// less each time the film turned out bad.
 const CUT_COSTS: [f32; 6] = [3.0, 3.0, 2.0, 2.0, 1.0, 0.7];
+
+/// What a kill nobody sees weighs: more than anything else can.
+const UNSEEN_KILL: f32 = 500.0;
 
 /// How good a view from above has to be.
 const FROM_ABOVE: f32 = 0.6;
@@ -669,6 +707,7 @@ struct Filming {
 }
 
 /// Shots filmed one after the other.
+#[derive(Clone)]
 struct Row {
     shots: Vec<Shot>,
     cameras: Vec<Camera>,
@@ -705,6 +744,39 @@ impl Set<'_> {
         scale(sum, 1.0 / f32::max(count, 1.0))
     }
 
+    /// Whether a shot belongs to the mistake, where the hero has to be large
+    /// enough to follow what is said about them.
+    fn tells(&self, shot: &Shot) -> bool {
+        part_of(self.plan, self.stage, shot) == Part::Mistake
+    }
+
+    /// Where a model view looks, and through what lens.
+    fn from_above(&self, shot: &Shot, eye: V3, frame: usize) -> (V3, f32) {
+        let on = self.head(frame, shot.on);
+        let to = sub(on, eye);
+        let pair = shot.with.map(|with| (with, self.framing.pair(eye, on, self.head(frame, with))));
+        // The widest lens through which the hero can still be read.
+        let tall = 72.0 * to[0].hypot(to[1]) / dot(to, to).max(1.0);
+        let widest = 2.0 * (tall / (2.0 * (READABLE + 0.04))).atan().to_degrees();
+        match pair {
+            Some((_, pair)) if !self.tells(shot) || pair.fov <= widest => (pair.aim, pair.fov),
+            None if !self.tells(shot) => (to, 40.0),
+            None => (to, widest.clamp(24.0, 40.0)),
+            Some((with, _)) => {
+                // Not both: the hero, and as much as fits of the way to the other one.
+                let (near, far, fov) = (unit(to), unit(sub(self.head(frame, with), eye)), widest.clamp(24.0, 50.0));
+                let aims = (0..=10).rev().map(|i| unit(add(scale(near, 1.0 - i as f32 / 10.0), scale(far, i as f32 / 10.0))));
+                let holds = |aim: &V3| {
+                    let camera = Camera { eye, target: add(eye, scale(*aim, 100.0)), roll: 0.0, fov };
+                    [[0.0, 0.0, 14.0], [0.0, 0.0, -72.0]].iter().all(|by| {
+                        self.framing.on_screen(&camera, add(on, *by)).is_some_and(|[x, y]| (0.28..=0.72).contains(&x) && (self.framing.top + 0.05..=0.95 - self.framing.bottom).contains(&y))
+                    })
+                };
+                (aims.into_iter().find(holds).unwrap_or(near), fov)
+            }
+        }
+    }
+
     /// Where the model view is seen from.
     fn above(&self, shot: &Shot, centre: V3, hold: Hold, frame: usize) -> V3 {
         let gone = (frame - shot.frames.start) as f32 / FPS as f32 * 4.5;
@@ -723,6 +795,24 @@ impl Set<'_> {
             }
             let people = [Some(shot.on), shot.with];
             let people: Vec<&Pose> = people.iter().flatten().filter_map(|p| self.stage.pose(frame, *p)).collect();
+            if self.tells(shot) {
+                // The hero first; the other one if there is a way.
+                let (aim, fov) = self.from_above(shot, eye, frame);
+                let camera = Camera { eye, target: add(eye, aim), roll: 0.0, fov };
+                let seen = |p: &&&Pose| self.world.sees(eye, head(p)) && self.world.sees(eye, chest(p)) && self.framing.free(&camera, head(p));
+                let share = if people.len() > 1 { 0.7 } else { 0.8 };
+                score += people.iter().take(1).filter(seen).count() as f32 * share + people.iter().skip(1).filter(seen).count() as f32 * (1.0 - share);
+                score -= people.first().map_or(0.0, |p| (READABLE + 0.01 - self.framing.stands(&camera, p)).max(0.0)) * 12.0;
+                // A roof below the camera that fills the picture says nothing.
+                let (right, over) = across(unit(aim));
+                let half = (fov / 2.0).to_radians().tan();
+                let ways = (0..9).map(|i| add(unit(aim), add(scale(right, (i % 3 - 1) as f32 * 0.7 * half * self.framing.aspect), scale(over, (i / 3 - 1) as f32 * 0.7 * half))));
+                let blocked = ways.filter(|way| self.world.ray(eye, unit(*way), hold.arm * 0.5).is_some()).count();
+                score -= blocked as f32 * 0.08;
+                score -= f32::from(u8::from(self.stage.clouded(&self.takes[shot.take], frame, eye)));
+                count += 1.0;
+                continue;
+            }
             let seen = people.iter().filter(|p| self.world.sees(eye, head(p)) && self.world.sees(eye, chest(p))).count();
             let fov = match people[..] {
                 [a, b] => self.framing.pair(eye, head(a), head(b)).fov,
@@ -736,7 +826,7 @@ impl Set<'_> {
             count += 1.0;
         }
         let long = shot.frames.len() - 1;
-        if (0..5).any(|i| inside(self.world, self.above(shot, centre, hold, shot.frames.start + long * i / 4))) {
+        if (0..5).any(|i| walled(self.world, self.above(shot, centre, hold, shot.frames.start + long * i / 4))) {
             return -1.0;
         }
         score / f32::max(count, 1.0) - 0.0001 * hold.arm
@@ -797,6 +887,8 @@ impl Set<'_> {
                 let gone = gone * gone * (3.0 - 2.0 * gone);
                 (130.0 + 240.0 * gone, 6.0 + 24.0 * gone)
             }
+            // Who already lies there is seen from higher up.
+            _ if !self.stage.alive[shot.frames.start][usize::from(shot.on)] => (160.0, 34.0),
             _ => (160.0, 14.0),
         }
     }
@@ -816,7 +908,7 @@ impl Set<'_> {
         let mut best = (Hold { turn: 0.0, up: 60.0, arm: 1000.0 }, f32::MIN);
         for turn in (0..360).step_by(20) {
             for up in [42.0, 54.0, 66.0] {
-                for arm in [1500.0, 1100.0, 800.0, 550.0, 400.0] {
+                for arm in [1500.0, 1100.0, 800.0, 550.0, 400.0, 300.0] {
                     let hold = Hold { turn: turn as f32, up, arm };
                     let score = self.score_above(shot, centre, hold);
                     if score > best.1 {
@@ -903,6 +995,7 @@ impl Set<'_> {
         score -= ((110.0 - nearest) / 60.0).clamp(0.0, 1.0) * 0.6;
         let clouded = self.stage.clouded(&self.takes[shot.take], frame, eye);
         score -= 1.2 * f32::from(u8::from(clouded));
+        score += self.falls_beside(shot, frame, eye);
         let Some(with) = self.other(shot, frame).and_then(|w| self.stage.pose(frame, w)) else { return (score + 0.5, arm) };
         let seen = [head(with), chest(with), add(with.at, [0.0, 0.0, 6.0])].iter().filter(|p| self.world.sees(eye, **p)).count();
         if seen == 0 {
@@ -917,6 +1010,22 @@ impl Set<'_> {
             score += if pair.shows { 0.8 } else { 0.0 } + if pair.fits { 0.4 } else { 0.0 };
         }
         (score, arm)
+    }
+
+    /// What it is worth to have somebody in the picture who is about to be
+    /// shot by the hero, though the shot is about two others.
+    fn falls_beside(&self, shot: &Shot, frame: usize, eye: V3) -> f32 {
+        let other = self.other(shot, frame);
+        let falls = |f: &&Fight| f.won && f.frame > frame && f.frame < frame + 20 && f.other != shot.on && Some(f.other) != other;
+        let fight = self.stage.fights.iter().find(falls).filter(|f| self.stage.scenes[f.frame] == self.stage.scenes[frame]);
+        let Some(third) = fight.and_then(|f| self.stage.pose(frame, f.other)) else { return 0.0 };
+        let on = self.head(frame, shot.on);
+        let (aim, fov) = match other {
+            Some(with) => { let p = self.framing.pair(eye, on, self.head(frame, with)); (p.aim, p.fov) }
+            None => self.framing.alone(eye, on, shot.view, [0.0; 3]),
+        };
+        let camera = Camera { eye, target: add(eye, scale(unit(aim), 100.0)), roll: 0.0, fov };
+        if self.framing.shows(&camera, head(third), 0.04) && self.world.sees(eye, head(third)) { 0.8 } else { 0.0 }
     }
 
     /// How long an arm from a head can be before a wall is too near: the
@@ -952,7 +1061,7 @@ impl Set<'_> {
             }
         }
         let score = |spot: &V3| {
-            if self.world.room(*spot, 2.0 * MARGIN) < 1.3 * MARGIN || inside(self.world, *spot) {
+            if self.world.room(*spot, 2.0 * MARGIN) < 1.3 * MARGIN || walled(self.world, *spot) {
                 return -1.0;
             }
             let seen = people.iter().filter(|p| self.world.sees(*spot, head(p)) && self.world.sees(*spot, chest(p))).count() as f32 / people.len() as f32;
@@ -983,15 +1092,11 @@ impl Set<'_> {
         let (mut aims, mut fovs) = (vec![], vec![]);
         for frame in shot.frames.clone() {
             let eye = self.above(shot, centre, hold, frame);
-            let on = self.head(frame, shot.on);
-            let (aim, fov) = match shot.with {
-                Some(with) => { let p = self.framing.pair(eye, on, self.head(frame, with)); (p.aim, p.fov) }
-                None => (sub(on, eye), 40.0),
-            };
+            let (aim, fov) = self.from_above(shot, eye, frame);
             eyes.push(eye);
             aims.push(aim);
             // A slow push in keeps the picture alive.
-            fovs.push(fov.max(30.0) * (1.06 - 0.06 * (frame - shot.frames.start) as f32 / shot.frames.len() as f32));
+            fovs.push(fov.max(if self.tells(shot) { 24.0 } else { 30.0 }) * (1.06 - 0.06 * (frame - shot.frames.start) as f32 / shot.frames.len() as f32));
         }
         let (aims, fovs) = (calm_aims(&aims, 9.0, 1.5), smooth(&fovs, 9.0));
         eyes.into_iter().zip(aims).zip(fovs).map(|((eye, aim), fov)| Camera { eye, target: add(eye, scale(unit(aim), 100.0)), roll: 0.0, fov }).collect()
@@ -1031,6 +1136,7 @@ impl Set<'_> {
     fn faults(&self, row: &Row) -> Vec<(usize, f32)> {
         let start = row.shots[0].frames.start;
         let mut faults = vec![];
+        let mut hidden = 0;
         for shot in &row.shots {
             let hero = self.takes[shot.take].replay.player_index(self.plan.hero).unwrap_or(0);
             for frame in shot.frames.clone() {
@@ -1042,7 +1148,9 @@ impl Set<'_> {
                     // Nothing to see, or nothing but a back, is worse than a jerk.
                     weight += if inside(self.world, camera.eye) {
                         40.0
-                    } else if self.stage.clouded(&self.takes[shot.take], frame, camera.eye) || self.filled(frame, camera) {
+                    } else if behind(self.world, camera.eye) {
+                        12.0
+                    } else if self.stage.clouded(&self.takes[shot.take], frame, camera.eye) && !self.stage.clouded(&self.takes[shot.take], frame, self.head(frame, hero)) || self.filled(frame, camera) {
                         8.0
                     } else {
                         2.0
@@ -1051,16 +1159,27 @@ impl Set<'_> {
                 if self.stage.alive[frame][usize::from(hero)] {
                     let at = self.head(frame, hero);
                     if self.world.sees(row.cameras[i].eye, at) && !self.framing.free(&row.cameras[i], at) {
-                        weight += 0.4;
+                        weight += if self.framing.shows(&row.cameras[i], at, 0.0) { 0.4 } else { 3.0 };
                     }
                 }
+                if self.tells(shot) && self.stage.alive[frame][usize::from(hero)] {
+                    let lost = self.stage.pose(frame, hero).is_none_or(|p| self.framing.stands(&row.cameras[i], p) < READABLE || !self.world.sees(row.cameras[i].eye, head(p)));
+                    let dying = self.stage.fights.iter().any(|f| !f.won && frame < f.frame && frame + seconds(1.0) >= f.frame);
+                    weight += if !lost { 0.0 } else if dying { 3.0 } else if shot.view != View::Reveal { 1.0 } else { 0.0 };
+                }
+                // A moment behind a post is nothing; the longer, the worse.
+                let eye = row.cameras[i].eye;
+                let gone = shot.view != View::Reveal && self.stage.alive[frame][usize::from(hero)]
+                    && self.stage.pose(frame, hero).is_some_and(|p| !self.world.sees(eye, head(p)) && !self.world.sees(eye, chest(p)));
+                hidden = if gone { hidden + 1 } else { 0 };
+                weight += 0.4 * hidden as f32;
                 let killed = self.stage.fights.iter().find(|f| f.won && f.frame == frame + 1);
                 if let Some(fight) = killed {
                     let at = self.head(frame, fight.other);
                     let shows = self.framing.shows(&row.cameras[i], at, 0.02);
                     if !shows || !self.world.sees(row.cameras[i].eye, at) {
                         // Nothing else is worth a kill nobody sees.
-                        weight += 500.0;
+                        weight += UNSEEN_KILL;
                     }
                 }
                 if weight > 0.0 {
@@ -1082,7 +1201,7 @@ impl Set<'_> {
         let mut best: Option<(f32, Row)> = None;
         for _ in 0..12 {
             let faults = self.faults(&row);
-            let worst = faults.iter().filter(|f| mended.iter().all(|m| m.abs_diff(f.0) > 10)).max_by(|a, b| a.1.total_cmp(&b.1));
+            let worst = faults.iter().filter(|f| mended.iter().all(|m| m.abs_diff(f.0) > if f.1 >= UNSEEN_KILL { 0 } else { 10 })).max_by(|a, b| a.1.total_cmp(&b.1));
             let Some(&(at, weight)) = worst else { break };
             mended.push(at);
             // All the faults around it, and some room.
@@ -1102,7 +1221,8 @@ impl Set<'_> {
             let hero = self.takes[shot.take].replay.player_index(self.plan.hero).unwrap_or(0);
             let near = self.stage.fights.iter().filter(|f| self.stage.scenes[f.frame] == self.stage.scenes[at]);
             let later = self.stage.fights.iter().find(|f| f.frame > at && part_take(f.frame) == part_take(at));
-            let enemy = near.min_by_key(|f| (f.frame != at + 1, f.frame.abs_diff(at))).or(later).map(|f| f.other);
+            let fight = near.min_by_key(|f| (f.frame != at + 1, f.frame.abs_diff(at))).or(later);
+            let enemy = fight.map(|f| f.other);
             let enemy = enemy.filter(|e| self.stage.pose(at, *e).is_some());
             let shot = Shot { frames: from..to, cut: true, ..shot.clone() };
             let mut ways = vec![
@@ -1114,6 +1234,28 @@ impl Set<'_> {
             if let Some(enemy) = enemy {
                 ways.push(Shot { view: View::Reveal, on: enemy, with: Some(hero), ..shot.clone() });
                 ways.push(Shot { view: View::Duel, on: hero, with: Some(enemy), ..shot.clone() });
+            }
+            if let (true, Some(fight), Some(enemy)) = (weight >= UNSEEN_KILL, fight, enemy) {
+                // From beside the one who falls, who can't slide out of the
+                // picture then; and with whoever falls just before or after.
+                let close = |f: &&Fight| f.won && f.other != enemy && self.stage.scenes[f.frame] == self.stage.scenes[at] && f.frame.abs_diff(fight.frame) < seconds(1.3);
+                let both = self.stage.fights.iter().filter(close).min_by_key(|f| f.frame.abs_diff(fight.frame));
+                let short = |a: usize, b: usize| {
+                    let from = a.saturating_sub(seconds(0.5)).max(start);
+                    from..(b + seconds(0.4)).max(from + seconds(0.8)).min(end)
+                };
+                let alone = short(at, at);
+                ways.push(Shot { view: View::Reveal, on: enemy, with: None, ..shot.clone() });
+                ways.push(Shot { frames: alone.clone(), view: View::Reveal, on: enemy, with: Some(hero), ..shot.clone() });
+                ways.push(Shot { frames: alone.clone(), view: View::Reveal, on: enemy, with: None, ..shot.clone() });
+                ways.push(Shot { frames: alone, view: View::Duel, on: hero, with: Some(enemy), ..shot.clone() });
+                if let Some(second) = both {
+                    let (a, b) = (at.min(second.frame - 1), at.max(second.frame - 1));
+                    for (on, with) in [(enemy, second.other), (second.other, enemy)] {
+                        ways.push(Shot { frames: short(a, b), view: View::Reveal, on, with: Some(with), ..shot.clone() });
+                    }
+                    ways.push(Shot { frames: short(a, b), view: View::Model, on: enemy, with: Some(second.other), ..shot.clone() });
+                }
             }
             // Trouble all along a short row, such as a smoke around the fight, takes one view for all of it.
             if end - start < seconds(4.0) && to - from < end - start {
@@ -1130,8 +1272,9 @@ impl Set<'_> {
                 let row = self.row(&spliced(&row.shots, new));
                 (sum(&self.faults(&row)) + 1.0 + poor, row)
             });
-            // Mending one kill can spoil another, which is mended next.
-            let most = now + if kill { 2.0 } else { 0.0 };
+            // Mending one kill can spoil another, which is mended next. So can
+            // getting out of a smoke or a wall.
+            let most = now + if kill { 2.0 } else if weight >= 8.0 { UNSEEN_KILL + 2.0 } else { 0.0 };
             if let Some((better, mended)) = tried.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|t| t.0 < most) {
                 let before = std::mem::replace(&mut row, mended);
                 if best.as_ref().is_none_or(|b| now < b.0) {
@@ -1140,6 +1283,9 @@ impl Set<'_> {
                 if better <= 1.0 {
                     break;
                 }
+            } else if let Some((_, before)) = best.as_ref().filter(|b| b.0 + UNSEEN_KILL / 2.0 < now) {
+                // The kill spoiled on the way can't be mended: back.
+                row = before.clone();
             }
         }
         match best {
@@ -1210,7 +1356,7 @@ impl Set<'_> {
             let least = if p == usize::from(on) { 75.0 } else { 45.0 };
             pose.as_ref().is_some_and(|pose| length(sub(if p == usize::from(on) { head(pose) } else { chest(pose) }, eye)) < least)
         };
-        self.stage.poses[frame].iter().enumerate().any(near) || self.filled(frame, &cameras[i]) || inside(self.world, eye)
+        self.stage.poses[frame].iter().enumerate().any(near) || self.filled(frame, &cameras[i]) || walled(self.world, eye)
     }
 
     /// Whether somebody fills the picture.
@@ -1448,6 +1594,28 @@ pub fn inside(world: &World, at: V3) -> bool {
     back * 10 > (front + back) * 3
 }
 
+/// Whether the back of a wall is right beside a point. Next to a hole in the
+/// mesh, a point behind a wall sees mostly fronts far away; what is near tells.
+pub fn behind(world: &World, at: V3) -> bool {
+    let (mut front, mut back) = (0, 0);
+    for i in 0..48 {
+        let up = 1.0 - (i as f32 + 0.5) / 24.0;
+        let turn = i as f32 * 2.399_963;
+        let flat = (1.0 - up * up).sqrt();
+        let way = [flat * turn.cos(), flat * turn.sin(), up];
+        if let Some(stop) = world.ray(at, way, 40.0) {
+            let [a, b, c] = world.corners(stop.triangle);
+            if dot(cross(sub(b, a), sub(c, a)), way) < 0.0 { front += 1 } else { back += 1 }
+        }
+    }
+    back > front.max(4)
+}
+
+/// Whether a camera must not be here: it would show walls from their back.
+fn walled(world: &World, at: V3) -> bool {
+    behind(world, at) || inside(world, at)
+}
+
 /// What a program finds wrong with a film's cameras.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Checks {
@@ -1477,8 +1645,9 @@ pub struct Checks {
     pub nearest_body: f32,
     /// Frames on which somebody fills the picture.
     pub cramped: usize,
-    /// Frames filmed from within a smoke.
+    /// Frames filmed from within a smoke the hero isn't in, and is in.
     pub clouded: usize,
+    pub clouded_both: usize,
     /// Frames that move faster than 600 units per second.
     pub too_fast: usize,
     /// The hero's kills on film, those with a clear line to the victim, and
@@ -1492,6 +1661,17 @@ pub struct Checks {
     pub before_shown: usize,
     /// Film seconds of the kills whose victim is not seen.
     pub kills_missed: Vec<f32>,
+    /// Frames with the back of a wall right beside the camera.
+    pub behind: usize,
+    /// Frames on which the mistake is talked about while the hero lives and is
+    /// in sight, and those of them that show the hero too small to read; the
+    /// same for the second before the hero's death, in sight or not.
+    pub told: usize,
+    pub told_small: usize,
+    pub dying: usize,
+    pub dying_small: usize,
+    /// When each kind of mistake starts, in film seconds.
+    pub at: BTreeMap<&'static str, Vec<f32>>,
 }
 
 /// Looks at every frame of a film for mistakes.
@@ -1502,6 +1682,18 @@ pub fn check(plan: &Plan, takes: &[Take], world: &World, filmed: &Filmed) -> Che
     let mut long = 0;
     let mut shortest = usize::MAX;
     let mut before: Option<(Camera, f32)> = None;
+    let mut wrong: BTreeMap<&'static str, Vec<usize>> = BTreeMap::new();
+    let mut note = |what: &'static str, frame: usize, is: bool| {
+        if is {
+            wrong.entry(what).or_default().push(frame);
+        }
+        usize::from(is)
+    };
+    let told = |frame: usize| {
+        let second = frame as f32 / FPS as f32;
+        plan.lines.iter().any(|l| l.part_of == Some(Part::Mistake) && (l.start..l.end).contains(&second))
+    };
+    let dying = |frame: usize| stage.fights.iter().any(|f| !f.won && frame < f.frame && frame + seconds(1.0) >= f.frame);
     for shot in &filmed.shots {
         let hero = takes[shot.take].replay.player_index(plan.hero).unwrap_or(0);
         if shot.cut {
@@ -1514,8 +1706,9 @@ pub fn check(plan: &Plan, takes: &[Take], world: &World, filmed: &Filmed) -> Che
         long += shot.frames.len();
         for frame in shot.frames.clone() {
             let camera = filmed.cameras[frame];
-            out.inside += usize::from(inside(world, camera.eye));
-            out.too_close += usize::from(world.room(camera.eye, CLOSEST) < CLOSEST);
+            out.inside += note("inside", frame, inside(world, camera.eye));
+            out.behind += note("behind", frame, behind(world, camera.eye));
+            out.too_close += note("too_close", frame, world.room(camera.eye, CLOSEST) < CLOSEST);
             let seen = |p: &Pose| [head(p), chest(p)].iter().any(|at| world.sees(camera.eye, *at));
             let subject = |player: u8| stage.pose(frame, player).map(|p| (seen(p), framing.free(&camera, head(p))));
             let (sees, inside) = subject(hero).unwrap_or((true, true));
@@ -1523,11 +1716,22 @@ pub fn check(plan: &Plan, takes: &[Take], world: &World, filmed: &Filmed) -> Che
             out.enemy_alone += usize::from(waits);
             let sees = sees || waits || !stage.alive[frame][usize::from(hero)];
             hidden = if sees { 0 } else { hidden + 1 };
-            out.hero_hidden += usize::from(!sees);
+            out.hero_hidden += note("hidden", frame, !sees);
             out.longest_hidden = out.longest_hidden.max(hidden);
             if !inside && !waits && stage.alive[frame][usize::from(hero)] {
                 out.hero_outside += 1;
                 out.outside_at.get_or_insert(frame as f32 / FPS as f32);
+            }
+            let lives = stage.alive[frame][usize::from(hero)];
+            let small = |p: &Pose| !seen(p) || framing.stands(&camera, p) < READABLE;
+            let small = stage.pose(frame, hero).is_some_and(small);
+            if part_of(plan, &stage, shot) == Part::Mistake && lives && told(frame) && !waits {
+                out.told += 1;
+                out.told_small += note("told_small", frame, small);
+            }
+            if dying(frame) && part_of(plan, &stage, shot) == Part::Mistake && lives {
+                out.dying += 1;
+                out.dying_small += note("dying_small", frame, small);
             }
             if let Some(other) = shot.with.filter(|w| *w != hero).or((shot.on != hero).then_some(shot.on)) {
                 let (sees, inside) = subject(other).unwrap_or((true, true));
@@ -1540,8 +1744,12 @@ pub fn check(plan: &Plan, takes: &[Take], world: &World, filmed: &Filmed) -> Che
                 }
             }
             let fills = |p: &Pose| framing.fills(&camera, p) > LARGEST && world.sees(camera.eye, chest(p));
-            out.cramped += usize::from(stage.poses[frame].iter().flatten().any(fills));
-            out.clouded += usize::from(stage.clouded(&takes[shot.take], frame, camera.eye));
+            out.cramped += note("cramped", frame, stage.poses[frame].iter().flatten().any(fills));
+            let clouded = stage.clouded(&takes[shot.take], frame, camera.eye);
+            // With the hero in it there is nowhere else to be.
+            let both = clouded && stage.pose(frame, hero).is_some_and(|p| stage.clouded(&takes[shot.take], frame, head(p)));
+            out.clouded += note("clouded", frame, clouded && !both);
+            out.clouded_both += note("clouded_both", frame, both);
             let turned = |a: &Camera, b: &Camera| {
                 dot(unit(sub(a.target, a.eye)), unit(sub(b.target, b.eye))).clamp(-1.0, 1.0).acos().to_degrees()
             };
@@ -1574,6 +1782,10 @@ pub fn check(plan: &Plan, takes: &[Take], world: &World, filmed: &Filmed) -> Che
             out.before_shown += usize::from(shown(f));
         }
     }
+    for (what, frames) in wrong {
+        let starts = frames.iter().enumerate().filter(|&(i, f)| i == 0 || frames[i - 1] + 1 < *f);
+        out.at.insert(what, starts.map(|(_, &f)| f as f32 / FPS as f32).collect());
+    }
     out.shortest = shortest.min(long.max(1)) as f32 / FPS as f32;
     out
 }
@@ -1584,7 +1796,11 @@ mod tests {
 
     /// A room 600 wide and 300 high, walls facing inwards.
     fn room() -> World {
-        let (a, b, h) = (0.0, 600.0, 300.0);
+        hall(600.0, 300.0)
+    }
+
+    fn hall(b: f32, h: f32) -> World {
+        let a = 0.0;
         let points = vec![[a, a, 0.0], [b, a, 0.0], [b, b, 0.0], [a, b, 0.0], [a, a, h], [b, a, h], [b, b, h], [a, b, h]];
         let square = |p: [u32; 4]| [[p[0], p[1], p[2]], [p[0], p[2], p[3]]];
         let sides = [[0, 1, 2, 3], [7, 6, 5, 4], [4, 5, 1, 0], [5, 6, 2, 1], [6, 7, 3, 2], [7, 4, 0, 3]];
@@ -1595,6 +1811,66 @@ mod tests {
     fn walls_show_their_back_from_outside() {
         assert!(!inside(&room(), [300.0, 200.0, 60.0]));
         assert!(inside(&room(), [-20.0, 200.0, 60.0]));
+    }
+
+    #[test]
+    fn the_back_of_a_wall_nearby_counts_even_beside_a_hole() {
+        assert!(!behind(&room(), [12.0, 200.0, 60.0]));
+        assert!(behind(&room(), [-12.0, 200.0, 60.0]));
+        assert!(!behind(&room(), [300.0, 200.0, 150.0]));
+    }
+
+    #[test]
+    fn people_look_shorter_from_above() {
+        let framing = Framing::of(Shape::Wide);
+        let pose = Pose { health: 100, ..Pose::default() };
+        let from = |up: f32| {
+            let eye = add(head(&pose), scale(pointing(30.0, up), 500.0));
+            framing.stands(&Camera { eye, target: head(&pose), roll: 0.0, fov: 40.0 }, &pose)
+        };
+        assert!((from(0.0) - 72.0 / (2.0 * 500.0 * 20f32.to_radians().tan())).abs() < 0.01);
+        assert!(from(60.0) < from(0.0) * 0.6);
+    }
+
+    /// A round in a hall: the hero stands still, and falls at the end of it
+    /// if somebody else kills them.
+    fn take(kills: &[(i32, u8, u8)]) -> Take {
+        use crate::take::Instant;
+        use cs2_analysis::replay::{Kill, Player, Replay, Side, Timers};
+        let places = [[300.0, 1000.0, 0.0], [1700.0, 940.0, 0.0], [1700.0, 1060.0, 0.0]];
+        let pose = |player: usize| Pose { player: player as u8, at: places[player], yaw: if player == 0 { 0.0 } else { 180.0 }, health: 100, on_ground: true, ..Pose::default() };
+        let lives = |player: usize, tick: i32| kills.iter().all(|k| usize::from(k.2) != player || tick < k.0);
+        let instants = (0..1200).map(|tick| Instant { tick, poses: (0..3).filter(|&p| lives(p, tick)).map(pose).collect() }).collect();
+        let kill = |&(tick, killer, victim): &(i32, u8, u8)| Kill { tick, killer: Some(killer), victim, weapon: "ak47".into(), headshot: false, x: 0.0, y: 0.0, z: 0.0 };
+        let player = |steamid, side| Player { steamid, name: String::new(), side };
+        let replay = Replay {
+            map: "de_test".into(), tickrate: 64.0, round: 1, live_tick: 0, timers: Timers::default(), first_tick: 0, last_tick: 1199, end_tick: 1190, winner: None,
+            players: vec![player(1, Side::T), player(2, Side::Ct), player(3, Side::Ct)],
+            frames: vec![], shots: vec![], kills: kills.iter().map(kill).collect(), grenades: vec![], smokes: vec![], fires: vec![], bomb: vec![],
+        };
+        Take { replay, instants, places: vec![], hits: vec![], blinded: vec![] }
+    }
+
+    #[test]
+    fn quick_kills_are_seen_and_the_mistake_shows_the_hero_large() {
+        use crate::plan::Scene;
+        let takes = [take(&[(500, 0, 1), (520, 0, 2)]), take(&[(600, 1, 0)])];
+        let scene = |part, take, start: f32, end: f32, from: f64| Scene { part, take, start, end, time: vec![(start, from), (end, from + f64::from(end - start) * 64.0)] };
+        let said = |start, end, about| Line { part_of: Some(Part::Mistake), take: 1, about: Some(about), start, end, ..Line::default() };
+        for shape in [Shape::Wide, Shape::Tall] {
+            let plan = Plan {
+                hero: 1, map: "de_test".into(), shape,
+                scenes: vec![scene(Part::Hook, 0, 0.0, 3.0, 440.0), scene(Part::Best, 0, 3.0, 12.0, 200.0), scene(Part::Mistake, 1, 12.0, 22.0, 200.0), scene(Part::Mistake, 1, 22.0, 29.0, 260.0)],
+                lines: vec![said(12.2, 14.0, 200), said(14.5, 17.0, 420), said(18.8, 21.5, 600), said(22.5, 25.0, 600)],
+                seconds: 29.0,
+            };
+            let world = hall(2400.0, 700.0);
+            let checks = check(&plan, &takes, &world, &film(&plan, &takes, &world));
+            assert_eq!((checks.kills, checks.kills_shown), (4, 4), "{checks:?}");
+            assert_eq!((checks.inside, checks.behind, checks.hero_hidden), (0, 0, 0), "{checks:?}");
+            assert!(checks.told > 0 && checks.dying > 0, "{checks:?}");
+            assert_eq!((checks.told_small, checks.dying_small), (0, 0), "{checks:?}");
+        }
     }
 
     #[test]
