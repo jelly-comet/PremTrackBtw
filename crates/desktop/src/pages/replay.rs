@@ -880,11 +880,7 @@ fn draw(round: &Round, view: View, area: Bounds<Pixels>, window: &mut Window, cx
             let a = angle + 0.35 * step as f32 / 4.0;
             at + offset(a.cos() * (radius + 16.0), a.sin() * (radius + 16.0))
         }));
-        let mut path = PathBuilder::fill();
-        path.add_polygon(&wedge, true);
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color(hex, 0.35 * alpha));
-        }
+        chart::polygon(window, &wedge, color(hex, 0.35 * alpha));
         if me {
             chart::dot(window, at, radius + 4.0, color(0xffffff, alpha), Some(2.0));
         }

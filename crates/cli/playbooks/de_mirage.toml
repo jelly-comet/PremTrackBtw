@@ -72,13 +72,13 @@ to = [230, -1580]
 kind = "fire"
 on = "Apartments exit"
 from = "Bombsite B"
-to = [-1950, 680, -46]
+to = [-1950, 680]
 
 [throws.apartments-from-shop]
 kind = "fire"
 on = "Apartments exit"
 from = "Shop"
-to = [-1950, 680, -46]
+to = [-1950, 680]
 
 # The ways Ts go, by the name the plans use.
 [routes]

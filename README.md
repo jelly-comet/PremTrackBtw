@@ -908,8 +908,7 @@ A map's Guide is a text file, `crates/cli/playbooks/<map>.toml`: to write one fo
 another map, start from Mirage's and add it to `crates/cli/src/playbook.rs`.
 `cargo test -p prem-track-btw --lib playbook` checks that its places are on the
 map and that the finder has its throws. On a map with two levels, such as Nuke,
-`split` is the height between them, and points on the lower level are `[x, y, z]`.
-A throw has a height too if it has to land on the floor and not on a box above it.
+points on the lower level have their height too: `[x, y, z]`.
 
 ## Releases
 

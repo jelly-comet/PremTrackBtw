@@ -3,12 +3,9 @@
 #
 # All points are the game's own coordinates (x, y), as the console's getpos
 # prints them. Points on the lower level, where B is, have their height as a
-# third number, and so do throws that would land on a roof without it. `place` and `from` are the map's own place names, as in
+# third number. `place` and `from` are the map's own place names, as in
 # `knowledge/de_nuke.toml`. The tests check that every point can be stood on and
 # that the finder has every throw.
-
-# The height between the levels, as on the map's radar.
-split = -495
 
 # The throws, by the name the rest uses. The app looks up the best one that is
 # thrown in `from` without running and lands at `to`.
@@ -82,13 +79,13 @@ to = [1025, -525, -638]
 kind = "fire"
 on = "Hut"
 from = "Heaven"
-to = [325, -966, -390]
+to = [325, -966]
 
 [throws.hut-from-site]
 kind = "fire"
 on = "Hut"
 from = "Bombsite A"
-to = [350, -963, -390]
+to = [350, -963]
 
 [throws.outside]
 kind = "smoke"

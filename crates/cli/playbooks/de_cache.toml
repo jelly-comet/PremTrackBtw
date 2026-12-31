@@ -36,7 +36,7 @@ to = [-255, 2165]
 kind = "fire"
 on = "A boxes"
 from = "AMain"
-to = [90, 1606, 1686]
+to = [90, 1606]
 
 [throws.b-tree]
 kind = "smoke"
@@ -90,13 +90,13 @@ to = [335, -648]
 kind = "fire"
 on = "Garage door"
 from = "Highway"
-to = [826, 196, 1614]
+to = [826, 196]
 
 [throws.garage-from-connector]
 kind = "fire"
 on = "Garage door"
 from = "Connector"
-to = [783, 161, 1614]
+to = [783, 161]
 
 # The ways Ts go, by the name the plans use.
 [routes]

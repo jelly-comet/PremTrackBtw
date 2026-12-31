@@ -18,12 +18,10 @@ use crate::radar::{self, FIRE_RADIUS, Level, SMOKE_RADIUS};
 use crate::state::State;
 use crate::ui::{self, Choice, Choices, Picker};
 
-/// The map is at most this wide and high.
-const MAP: Pixels = px(620.);
 /// The list scrolls beyond this height.
 const LIST: Pixels = px(330.);
 /// The picked throw, and the others.
-const PICKED: u32 = 0xff7a3d;
+pub const PICKED: u32 = 0xff7a3d;
 const OTHERS: u32 = 0xffffff;
 
 /// What a click on the map picks.
@@ -73,7 +71,7 @@ impl Finder {
 
     /// The level the map shows, if it has two.
     fn shown(&self) -> Option<finder::Level> {
-        self.level.lower.as_ref().map(|(_, split)| finder::Level { split: f64::from(*split), lower: self.lower })
+        self.radar.split().map(|split| finder::Level { split, lower: self.lower })
     }
 
     /// Look again, after something about the question changed.
@@ -161,13 +159,10 @@ impl Finder {
             finder.click = click;
             cx.notify();
         }, cx);
-        let levels = [("Upper level", false), ("Lower level", true)];
-        let levels = self.level.lower.is_some().then(|| {
-            ui::segments("finder-levels", levels, self.lower, |finder: &mut Finder, lower, cx| {
-                finder.lower = lower;
-                finder.update(cx);
-            }, cx)
-        });
+        let levels = self.level.switch("finder-levels", self.lower, |finder: &mut Finder, lower, cx| {
+            finder.lower = lower;
+            finder.update(cx);
+        }, cx);
         let clear = Button::new("clear").ghost().small().label("Clear").on_click(cx.listener(|finder, _, window, cx| finder.clear(window, cx)));
         let between = (self.query.kind == Kind::Smoke).then(|| {
             let view = Select::new(&self.view(window, cx)).small().accessibility_label("View to close");
@@ -179,11 +174,8 @@ impl Finder {
     }
 
     fn map(&self, side: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
-        let (image, bounds, size) = (self.level.image(self.lower).clone(), self.bounds.clone(), self.level.size());
-        let place = |at: [f64; 2]| {
-            let (x, y) = self.radar.to_image(at[0] as f32, at[1] as f32);
-            (x / size, y / size)
-        };
+        let (image, bounds) = (self.level.image(self.lower).clone(), self.bounds.clone());
+        let place = |at: [f64; 2]| self.level.place(&self.radar, at[0] as f32, at[1] as f32);
         // The picked one last, over the others.
         let mut lines: Vec<_> = (0..self.found.len())
             .rev()
@@ -195,18 +187,11 @@ impl Finder {
             .collect();
         lines.sort_by_key(|(_, _, picked)| *picked);
         let marks = [(self.query.to, PICKED), (self.query.from, OTHERS)].map(|(picked, color)| (picked.map(|p| place(p.at)), color));
-        let reach = match self.query.kind {
-            Kind::Smoke => Some((SMOKE_RADIUS, 0xffffff)),
-            Kind::Fire => Some((FIRE_RADIUS, PICKED)),
-            Kind::Flash => None,
-        };
-        let reach = reach.map(|(radius, color)| (radius / self.radar.scale / size, color));
+        let reach = reach(self.query.kind).map(|(radius, color)| (radius / self.radar.scale / self.level.size(), color));
         let area = canvas(
             move |area, _, _| bounds.set(area),
             move |area, _, window, _| {
-                window.paint_quad(fill(area, rgb(0x141417)));
-                radar::paint(window, area, &image);
-                window.paint_quad(fill(area, rgb(0x141417).opacity(0.25)));
+                radar::backdrop(window, area, &image, 0.25);
                 let at = |(x, y): (f32, f32)| area.origin + point(area.size.width * x, area.size.height * y);
                 let edge = hsla(0., 0., 0., 0.7);
                 for (from, to, picked) in &lines {
@@ -271,10 +256,15 @@ impl Finder {
         let count = if n == MOST { format!("The {n} best throws, best first") } else { format!("{n} {}, best first", if n == 1 { "throw" } else { "throws" }) };
         v_flex().gap_2().child(ui::caption(count, cx)).child(div().max_h(LIST).overflow_y_scrollbar().child(ui::boxed(rows, cx)))
     }
+}
 
-    /// The throws it looks through.
-    pub fn throws(&self) -> Arc<LineUps> {
-        self.throws.clone()
+/// How far a grenade reaches around where it lands, in the game's units, and
+/// the colour it is drawn in.
+pub fn reach(kind: Kind) -> Option<(f32, u32)> {
+    match kind {
+        Kind::Smoke => Some((SMOKE_RADIUS, OTHERS)),
+        Kind::Fire => Some((FIRE_RADIUS, PICKED)),
+        Kind::Flash => None,
     }
 }
 
@@ -291,22 +281,17 @@ pub fn steps(throws: &LineUps, kind: Kind, t: &LineUp, state: &Entity<State>, cx
 
 impl Render for Finder {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = ui::content_width(window, super::WIDTH);
-        // The list goes under the map where it would get too small beside it.
-        let beside = width >= px(720.);
-        let side = (if beside { width - px(320.) - px(24.) } else { width }).min(MAP);
         let changed = self.throws.changed.then(|| {
             ui::boxed([ui::warning("This map has changed since its throws were worked out", "Some of them may no longer land. Try one in a practice match first.", cx)], cx)
         });
         let filters = self.filters(window, cx);
-        let map = v_flex().flex_none().w(side).gap_2().child(self.map(side, cx)).child(ui::caption(self.throws.tested.clone(), cx));
         let picked = (self.picked < self.found.len()).then(|| {
             let t = self.throw(self.picked);
             let title = div().font_semibold().child(self.throws.title(t));
             ui::card(cx).child(title).child(steps(&self.throws, self.query.kind, t, &self.state, cx))
         });
         let found = v_flex().gap_4().child(self.list(cx)).children(picked);
-        let both = if beside { h_flex().items_start().gap(px(24.)) } else { v_flex().gap_5() };
-        v_flex().gap_4().children(changed).child(filters).child(both.child(map).child(found.flex_1().min_w_0()))
+        let both = super::beside_map(window, |side| v_flex().child(self.map(side, cx)).child(ui::caption(self.throws.tested.clone(), cx)), found);
+        v_flex().gap_4().children(changed).child(filters).child(both)
     }
 }

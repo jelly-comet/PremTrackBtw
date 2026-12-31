@@ -16,8 +16,7 @@ use serde::Deserialize;
 use crate::finder::{Level, LineUps, Place};
 
 /// A point on the map in the game's coordinates, written as `[x, y]`. On a map
-/// with two levels, those on the lower one have their height too, `[x, y, z]`,
-/// and so do throws that have to land on the floor and not on the box above it.
+/// with two levels, those on the lower one have their height too, `[x, y, z]`.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(try_from = "Vec<f64>")]
 pub struct Point {
@@ -35,6 +34,18 @@ impl TryFrom<Vec<f64>> for Point {
             [x, y, z] => Ok(Point { at: [x, y], z: Some(z) }),
             _ => Err("a point is [x, y] or [x, y, z]"),
         }
+    }
+}
+
+impl Point {
+    /// Whether it is on the lower level of a map with two: `split` is the
+    /// height between them.
+    pub fn lower(self, split: Option<f64>) -> bool {
+        split.zip(self.z).is_some_and(|(split, z)| z < split)
+    }
+
+    fn place(self, split: Option<f64>) -> Place {
+        Place { at: self.at, level: split.map(|split| Level { split, lower: self.lower(Some(split)) }) }
     }
 }
 
@@ -56,9 +67,6 @@ static PLAYBOOKS: LazyLock<BTreeMap<&str, Playbook>> = LazyLock::new(|| {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Playbook {
-    /// The height between the levels of a map that has two.
-    #[serde(default)]
-    split: Option<f64>,
     /// The throws and the ways to go, by the names that positions and steps use.
     throws: BTreeMap<String, Throw>,
     routes: BTreeMap<String, Vec<Point>>,
@@ -79,6 +87,16 @@ pub struct Throw {
     from: String,
     pub to: Point,
 }
+
+impl Throw {
+    /// The best throw of the map for this, by its place in the kind's list.
+    fn find(&self, throws: &LineUps, split: Option<f64>) -> Option<usize> {
+        throws.thrown_in(self.kind, &self.from, self.to.place(split))
+    }
+}
+
+/// The finder's throws for those of a playbook, by their place in the kind's list.
+pub type Found = Vec<(&'static Throw, usize)>;
 
 /// A place a CT holds.
 #[derive(Debug, Deserialize)]
@@ -138,23 +156,10 @@ pub struct Step {
 }
 
 impl Playbook {
-    /// Whether a point is on the lower level of a map with two.
-    pub fn lower(&self, point: Point) -> bool {
-        self.split.zip(point.z).is_some_and(|(split, z)| z < split)
-    }
-
-    fn place(&self, point: Point) -> Place {
-        Place { at: point.at, level: self.split.map(|split| Level { split, lower: self.lower(point) }) }
-    }
-
-    /// The best throw of the map for one of the playbook, by its place in the kind's list.
-    pub fn find(&self, throw: &Throw, throws: &LineUps) -> Option<usize> {
-        throws.thrown_in(throw.kind, &throw.from, self.place(throw.to), throw.to.z)
-    }
-
-    /// Every throw.
-    pub fn throws(&self) -> impl Iterator<Item = &Throw> {
-        self.throws.values()
+    /// Looks up every throw, which takes a moment: not for the window's thread.
+    /// `split` is the height between the levels of a map that has two.
+    pub fn find(&'static self, throws: &LineUps, split: Option<f64>) -> Found {
+        self.throws.values().filter_map(|throw| Some((throw, throw.find(throws, split)?))).collect()
     }
 
     fn named(&self, throws: &[String]) -> Vec<&Throw> {
@@ -191,6 +196,11 @@ pub fn playbook(map: &str) -> Option<&'static Playbook> {
 mod tests {
     use super::*;
     use crate::{finder, knowledge};
+
+    /// The height between the levels of a map, as its radar has it.
+    fn split(map: &str) -> Option<f64> {
+        (map == "de_nuke").then_some(-495.0)
+    }
 
     /// How far a point may be from the nearest place the finder can stand: it
     /// doesn't know every one.
@@ -243,9 +253,9 @@ mod tests {
     #[test]
     fn every_point_can_be_stood_on() {
         for (map, book) in PLAYBOOKS.iter() {
-            let list = finder::listed(map);
+            let (list, split) = (finder::listed(map), split(map));
             for p in &book.positions {
-                let off = list.off_ground(Some(&p.place), book.place(p.at));
+                let off = list.off_ground(Some(&p.place), p.at.place(split));
                 assert!(off < NEAR, "{map}: {} is {off:.0} units from {}", p.name, p.place);
                 for to in &p.aim {
                     assert!((to.at[0] - p.at.at[0]).hypot(to.at[1] - p.at.at[1]) < LONGEST, "{map}: {} aims too far", p.name);
@@ -253,12 +263,12 @@ mod tests {
             }
             let players = book.plans.iter().flat_map(|plan| &plan.steps).flat_map(|step| &step.players);
             for at in players {
-                let off = list.off_ground(None, book.place(*at));
+                let off = list.off_ground(None, at.place(split));
                 assert!(off < NEAR, "{map}: a player at {at:?} is {off:.0} units from the ground");
             }
             let ways = book.routes.values().chain(book.positions.iter().flat_map(|p| &p.cases).map(|case| &case.go));
             for at in ways.flatten() {
-                let off = list.off_ground(None, book.place(*at));
+                let off = list.off_ground(None, at.place(split));
                 assert!(off < NEAR_WAY, "{map}: a way at {at:?} is {off:.0} units from the ground");
             }
         }
@@ -269,11 +279,8 @@ mod tests {
         for (map, book) in PLAYBOOKS.iter() {
             let list = finder::listed(map);
             for (name, throw) in &book.throws {
-                let found = book.find(throw, &list).unwrap_or_else(|| panic!("{map}: no throw for {name}"));
+                let found = throw.find(&list, split(map)).unwrap_or_else(|| panic!("{map}: no throw for {name}"));
                 let t = list.get(throw.kind, found);
-                // A fire on a box or a roof burns nobody on the floor.
-                let off = list.off_floor(t, book.place(throw.to).level);
-                assert!(throw.kind != Kind::Fire || throw.to.z.is_some() || off < 40.0, "{map}: {name} burns {off:.0} units above the floor");
                 println!("{map}: {name}: {}, {}, lands at {:?}", list.title(t), list.about(t), t.at);
             }
         }

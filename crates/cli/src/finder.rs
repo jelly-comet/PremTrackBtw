@@ -72,8 +72,8 @@ const NO_ROUND: (i64, i32) = (0, 0);
 const REACH: f64 = 70.0;
 const FLASH_REACH: f64 = 110.0;
 const STAND_REACH: f64 = 120.0;
-/// Within this height of each other, two points are on the same floor.
-const SAME_HEIGHT: f64 = 20.0;
+/// A fire this far above the floor is on a box or a roof, and burns nobody.
+const OFF_FLOOR: f64 = 40.0;
 /// Throws from places this close together, thrown the same way, are shown once.
 const APART: f64 = 110.0;
 /// How many are shown.
@@ -429,24 +429,23 @@ impl LineUps {
         self.ranked(q).into_iter().filter(new).take(MOST).collect()
     }
 
-    /// The best throw that lands at `to`, and at that height if one is given,
-    /// and is thrown without running in the place with that name, by its place
-    /// in the kind's list.
-    pub fn thrown_in(&self, kind: Kind, place: &str, to: Place, height: Option<f64>) -> Option<usize> {
+    /// The best throw that lands at `to`, a fire on the floor there, and is
+    /// thrown without running in the place with that name, by its place in the
+    /// kind's list.
+    pub fn thrown_in(&self, kind: Kind, place: &str, to: Place) -> Option<usize> {
         let place = place_name(place);
         let q = Query { kind, to: Some(to), from: None, between: None, how: None, level: None };
         self.ranked(&q).into_iter().find(|i| {
             let t = self.get(kind, *i);
-            let there = height.is_none_or(|height| (t.at[2] - height).abs() < SAME_HEIGHT);
-            there && self.name(self.spot(t).place) == place && matches!(self.moves(t), Move::Stand | Move::Crouch | Move::Jump)
+            let still = matches!(self.moves(t), Move::Stand | Move::Crouch | Move::Jump);
+            still && self.name(self.spot(t).place) == place && (kind != Kind::Fire || self.off_floor(t, to.level) < OFF_FLOOR)
         })
     }
 
     /// How far above the lowest standing place around it on its level a throw lands.
-    #[cfg(test)]
-    pub fn off_floor(&self, t: &LineUp, level: Option<Level>) -> f64 {
+    fn off_floor(&self, t: &LineUp, level: Option<Level>) -> f64 {
         let around = Place { at: [t.at[0], t.at[1]], level };
-        let floors = self.spots.iter().filter(|s| around.away(s.feet).is_some_and(|away| away < 70.0));
+        let floors = self.spots.iter().filter(|s| around.away(s.feet).is_some_and(|away| away < REACH));
         t.at[2] - floors.map(|s| s.feet[2]).fold(t.at[2], f64::min)
     }
 

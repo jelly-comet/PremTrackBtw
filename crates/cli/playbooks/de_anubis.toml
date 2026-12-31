@@ -55,7 +55,7 @@ to = [-925, 1110]
 kind = "fire"
 on = "Left corner"
 from = "Outside Long"
-to = [-1470, 730, 38]
+to = [-1470, 730]
 
 [throws.main-from-site]
 kind = "fire"
