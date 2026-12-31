@@ -263,7 +263,9 @@ def out_of_date(facts, film):
             a, b = when_said(line, m.start(), m.end())
             said = value(m[1]), value(m[2])
             there = [facts.counts(int(shown(a + i / fps)["tick"]), hero) for i in range(int((b + HEARD - a) * fps) + 1)]
-            if said not in [tuple(t) for t in there]:
+            if 0 in said:
+                out.append((a, m[0], "nobody left to count against"))
+            elif said not in [tuple(t) for t in there]:
                 out.append((a, m[0], f"{there[0][0]} against {there[0][1]}"))
         if m := BOMB_DOWN.search(text.lower()):
             a, _ = when_said(line, m.start(), m.end())
@@ -273,7 +275,7 @@ def out_of_date(facts, film):
                 out.append((a, m[0], "no bomb planted yet"))
         # The first sentence tells the kills: they have been seen when it is over.
         kills = [c["tick"] for c in line["claims"] if c["says"] == "killed" and c["killer"] == hero]
-        if kills and line["part_of"] == "Best":
+        if kills:
             stop = re.search(r"[.!?](?:\s|$)", text)
             _, b = when_said(line, 0, stop.start() if stop else len(text))
             if shown(b + HEARD)["tick"] < max(kills):

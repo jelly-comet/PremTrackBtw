@@ -30,6 +30,8 @@ const WORTH_SAYING: f64 = 0.095;
 const EXPENSIVE: f64 = 0.15;
 /// A round is won with a kill when it is decided this soon after.
 const DECIDED_SECONDS: f32 = 1.0;
+/// Only a round that goes on for this long still "takes a while".
+const LONG_REST_SECONDS: f32 = 8.0;
 /// So many groups of beats are told; the ones that moved least are only shown.
 const MOST_GROUPS: usize = 3;
 
@@ -73,7 +75,7 @@ const ALL_FACTS: &[&str] = &[
     // How it went on after their best moment.
     "decided", "later", "more", "fell_after", "got_back", "paid_off", "total", "fell_later", "could_save",
     // All the player did in it.
-    "kills", "span", "versus", "against", "clutch_won", "many", "health_left",
+    "kills", "span", "versus", "against", "clutch_won", "lived", "long_rest", "many", "health_left",
     // One beat, or a few in one breath.
     "kill", "weapon", "victim_place", "metres", "headshot", "first_kill", "last_kill", "after", "gap", "avenged", "group", "group_span", "group_last", "group_two",
     "planted", "defused", "time_left", "hurt",
@@ -91,11 +93,11 @@ const CLUTCH_HOOK: &[Say] = &[
     Say("{versus}. Watch what you do here.", &["many"]),
     Say("{versus}. Most people would save.", &["clutch_won", "many", "could_save"]),
     Say("One of you, {against} of them. Round won.", &["versus", "clutch_won", "many"]),
-    Say("{versus}, {chance} percent. And you win it.", &["clutch_won", "unlikely"]),
+    Say("{versus}, {chance} percent. And you win it.", &["clutch_won", "lived", "unlikely"]),
 ];
 
 const HOOK: &[Say] = &[
-    Say("{versus}, everything on you. And you win it.", &["clutch_won"]),
+    Say("{versus}, everything on you. And you win it.", &["clutch_won", "lived"]),
     Say("This round was at {chance} percent. Then there was you.", &["unlikely", "won"]),
     Say("{chance} percent to win. You didn't seem to mind.", &["unlikely", "won"]),
     Say("My numbers said {chance} percent. My numbers were wrong.", &["unlikely", "won"]),
@@ -247,8 +249,8 @@ const WON_LATER: &[Say] = &[
     Say("You don't see the end of it. Your team does, and it's a win.", &["won", "fell_later"]),
     Say("Your side closes it out {later} later.", &["won"]),
     Say("It takes another {later}. Then the round's won.", &["won"]),
-    Say("There's still work to do after that. Your side does it, and wins.", &["won"]),
-    Say("The rest takes a while. It still ends up won.", &["won"]),
+    Say("There's still work to do after that. Your side does it, and wins.", &["won", "long_rest"]),
+    Say("The rest takes a while. It still ends up won.", &["won", "long_rest"]),
 ];
 
 /// How many it was in the end, when the film shows fewer or never said it.
@@ -692,6 +694,18 @@ fn next(reason: Option<&Reason>) -> &'static [Say] {
             Say("One small thing for next time. When a fight's done, reload behind something, then look.", &[]),
             Say("And keep a note of what you did well. It's easier to repeat that way.", &[]),
             Say("If you want homework: watch this one back, and count how often you stood still.", &[]),
+            Say("One thing for next time. Before a round starts, say out loud what you'll do first.", &[]),
+            Say("So, next time you're winning a fight, ask who heard it. Then move.", &[]),
+            Say("Homework anyway. Pick one of those fights, and find a safer way to win it.", &[]),
+            Say("One small thing. Tell your team what you see, before you shoot at it.", &[]),
+            Say("For next time: after a good round, play the next one a little slower. That's where people give it back.", &[]),
+            Say("Next time you win the first fight, stop. Breathe. Then pick the second one.", &[]),
+            Say("One thing to try. Learn a single new grenade this week. Just one. Use it until it's boring.", &[]),
+            Say("Homework, if you must. Play five minutes of aim practice before you queue, not after you lose.", &[]),
+            Say("So, keep doing that. And keep your crosshair at head height on the way there.", &[]),
+            Say("One thing for next time. When you've found a spot that works, use it once, then find another.", &[]),
+            Say("Next time, look at the clock before each fight. It often tells you whether you need it.", &[]),
+            Say("A small one for next time. Listen for one second before you turn a corner.", &[]),
         ],
     }
 }
@@ -729,6 +743,18 @@ const SIGN_OFF: &[Say] = &[
 const NO_SECOND: &[Say] = &[
     Say("Normally there's a second half, where I complain. I went looking. There's nothing in there worth your time.", &[]),
     Say("This is the bit where I pull you apart. I looked for a reason, and I'm annoyed to say I've none.", &[]),
+];
+
+/// After two good rounds. Only opinions.
+const TWICE_GOOD: &[Say] = &[
+    Say("Two rounds, no complaints. I hardly know what to do with myself.", &[]),
+    Say("So that's twice. Once is luck. Twice, I start taking notes.", &[]),
+    Say("Two good ones. I had a whole speech ready, and now I can't use it.", &[]),
+    Say("Two for the collection. I'd still like a third.", &[]),
+    Say("That's two I'd keep. Don't let it go to your head. A little is fine.", &[]),
+    Say("Good twice in one match. Your secret's out.", &[]),
+    Say("Two rounds worth watching. Most people would settle for one.", &[]),
+    Say("I'm meant to balance praise with criticism. Today the scales are broken.", &[]),
 ];
 
 /// Before the advice. Only opinions.
@@ -843,12 +869,15 @@ fn trimmed(mut lines: Vec<Written>) -> Vec<Line> {
 }
 
 /// Which line to leave out next when the words, once spoken, are too long for
-/// the film: a remark first, then a detail nobody misses. `None` when only
-/// what the story needs is left; how a round ended is part of that.
+/// the film: a remark first, then a detail nobody misses, then how a round
+/// ended, and the advice at last. `None` when only what the story needs is left.
 pub fn least_needed(lines: &[Line]) -> Option<usize> {
     let remark = |l: &Line| l.claims.is_empty();
     let spared = (0..lines.len()).filter(|&i| lines[i].spare > if remark(&lines[i]) { 0 } else { 1 });
-    spared.max_by_key(|&i| (remark(&lines[i]), lines[i].spare))
+    let detail = spared.max_by_key(|&i| (remark(&lines[i]), lines[i].spare));
+    let ended = || (0..lines.len()).filter(|&i| lines[i].spare > 0).max_by_key(|&i| lines[i].spare);
+    let advice = || (0..lines.len()).rfind(|&i| lines[i].part_of == Some(Part::Outro) && remark(&lines[i]));
+    detail.or_else(ended).or_else(advice)
 }
 
 /// What there is to learn from a mistake: the reason it is told with.
@@ -868,14 +897,12 @@ fn outro(moments: &Moments, writer: &mut Writer, out: &mut Vec<Written>) {
     let reason = moments.mistake.as_ref().and_then(lesson);
     let take = moments.takes.len() - 1;
     let about = out.iter().rev().find_map(|w| w.line.about);
-        let (sum_up, spared) = match (&moments.mistake, &moments.encore) {
+    let (sum_up, spared) = match (&moments.mistake, &moments.encore) {
         (Some(_), _) => (SUM_UP, 6),
-        (None, Some(_)) => (&[][..], 0),
+        (None, Some(_)) => (TWICE_GOOD, 4),
         (None, None) => (NO_SECOND, 0),
     };
-    // Room is left without a mistake to go through.
-    let more = if moments.mistake.is_none() { next(reason) } else { &[] };
-    for (says, spare) in [(sum_up, spared), (more, 4), (next(reason), 0), (SIGN_OFF, 1)] {
+    for (says, spare) in [(sum_up, spared), (next(reason), 0), (SIGN_OFF, 1)] {
         if let Some(draft) = writer.say(says, &nothing) {
             out.push(Written { line: line(Part::Outro, take, about, draft), spare });
         }
@@ -983,8 +1010,8 @@ impl<'a> Telling<'a> {
             facts.add("score", text, vec![score]);
         }
         let (numbers, alive) = self.numbers(tick);
-        // Everyone still alive on both sides goes without saying.
-        if !matches!(alive, Claim::Alive { own: 5, enemies: 5, .. }) {
+        // Everyone still alive on both sides goes without saying, and nobody counts against zero.
+        if !matches!(alive, Claim::Alive { own: 5, enemies: 5, .. } | Claim::Alive { enemies: 0, .. }) {
             facts.add("numbers", numbers, vec![alive]);
         }
         if let Some((place, at)) = self.place(self.me(), tick) {
@@ -1023,6 +1050,9 @@ impl<'a> Telling<'a> {
         if let Some(won) = facts.0.get("won").cloned().filter(|_| seconds <= DECIDED_SECONDS) {
             facts.add("decided", "", [won.claims, vec![took.clone()]].concat());
         } else if (2.0..=60.0).contains(&seconds) {
+            if seconds >= LONG_REST_SECONDS {
+                facts.add("long_rest", "", vec![took.clone()]);
+            }
             facts.add("later", words::counted(seconds.round() as usize, "second"), vec![took]);
         }
         let more = pick::kills_between(replay, self.me(), last + 1, end);
@@ -1084,6 +1114,12 @@ impl<'a> Telling<'a> {
         }
         if let Some(won) = facts.0.get("won").cloned() {
             facts.add("clutch_won", "", [vec![claim.clone()], won.claims].concat());
+            // The bomb can win it for someone already dead.
+            let (replay, me) = (&self.take().replay, self.me());
+            let dead = replay.kills.iter().any(|k| k.victim == me && k.tick <= replay.end_tick);
+            if let Some(pose) = self.pose(me, replay.end_tick).filter(|_| !dead) {
+                facts.add("lived", "", vec![Claim::Health { tick: replay.end_tick, player: self.moments.hero, health: pose.health }]);
+            }
         }
         // Nobody on the side of a ticking bomb thinks of saving.
         let planted = self.take().replay.bomb.iter().find(|b| b.action == BombAction::Planted && b.tick <= tick).map(|b| b.tick);
@@ -1119,7 +1155,7 @@ impl<'a> Telling<'a> {
             self.add_chance(&mut setup, best.from);
         }
         self.push(out, self.part, best.from, 0, writer.say(BEST_SETUP, &setup));
-        if let Some(pose) = self.pose(self.me(), best.from).filter(|p| p.health <= 50) {
+        if let Some(pose) = self.pose(self.me(), best.from).filter(|p| p.health <= 50 && pick::alive(replay, self.me(), best.from).1 > 0) {
             let claim = Claim::Health { tick: best.from, player: self.moments.hero, health: pose.health };
             setup.add("own_health", words::number(pose.health as usize), vec![claim]);
             self.push(out, self.part, best.from, 3, writer.say(ALSO_SETUP, &setup));
@@ -1142,7 +1178,9 @@ impl<'a> Telling<'a> {
         if let Some(clutch) = best.clutch {
             self.add_clutch(best, clutch.tick, &mut facts);
         }
-        let died = best.fell.is_some() || self.falls_later(best).is_some();
+        // Even once the round is over: nobody calls it spotless then.
+        let last = best.beats.last().map_or(best.to, |b| b.tick);
+        let died = self.take().replay.kills.iter().any(|k| k.victim == self.me() && k.tick >= last);
         let clutch = best.clutch.and_then(|_| writer.say(&[CLUTCH_PRAISE, SAVED].concat(), &facts));
         let praise = if died { PRAISE.to_vec() } else { [PRAISE, SPOTLESS].concat() };
         let plain = || writer.say(if best.beats.len() < 2 { SMALL_PRAISE } else { &praise }, &facts);
@@ -1765,7 +1803,9 @@ mod tests {
         ("you're alone", &["versus"]),
         ("can see you", &["two_angles"]),
         ("in view of", &["two_angles"]),
-        ("you win it", &["clutch_won", "won"]),
+        ("and you win it", &["lived"]),
+        ("takes a while", &["long_rest"]),
+        ("still work to do", &["long_rest"]),
         ("health left", &["health_left"]),
         ("down you go", &["death"]),
         ("dead", &["death"]),
@@ -1858,6 +1898,9 @@ mod tests {
         lines.remove(3);
         assert_eq!(least_needed(&lines), Some(2));
         lines.remove(2);
+        // Only a film that is still too long goes without the end.
+        assert_eq!(least_needed(&lines), Some(1));
+        lines.remove(1);
         assert_eq!(least_needed(&lines), None);
     }
 

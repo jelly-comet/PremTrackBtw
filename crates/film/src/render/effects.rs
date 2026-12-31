@@ -113,6 +113,11 @@ impl Puff {
         ((0.98 - r + 0.62 * n) * 4.5).clamp(0.0, 1.0)
     }
 
+    /// How much of the first `far` units of a way are inside it.
+    pub fn depth(&self, eye: V3, way: V3, far: f32) -> f32 {
+        self.span(eye, way).map_or(0.0, |(a, b)| (b.min(far) - a.max(0.0)).max(0.0))
+    }
+
     /// Where a way enters and leaves the egg around it.
     fn span(&self, eye: V3, way: V3) -> Option<(f32, f32)> {
         let over = [1.0 / self.wide, 1.0 / self.wide, 1.0 / self.high];

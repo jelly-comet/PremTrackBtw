@@ -19,9 +19,9 @@ The first whole 16:9 film with the voice is made (58 s, Mirage). It and films fr
 ## Targets
 | What | Target | State |
 | --- | --- | --- |
-| Player positions against the demo | within 1 unit at every recorded tick shown | 0 of 3.49 million over in the second exam |
-| Frames with the camera inside a wall | 0 | 1 of 436,863 in the first exam, 0 of 604,574 in the second |
-| Spoken facts the match contradicts | 0 in 200 films | 2 films of 249 in the first exam, 8 of 287 in the second |
+| Player positions against the demo | within 1 unit at every recorded tick shown | 0 of 3.0 million over in the third exam |
+| Frames with the camera inside a wall | 0 | 1 of 436,863 in the first exam, 0 of 604,574 in the second, 0 of 538,716 in the third |
+| Spoken facts the match contradicts | 0 in 200 films | 2 films of 249 in the first exam, 8 of 287 in the second, 4 of 248 in the third |
 | Time for one film | under 5 minutes on 4 cores, no gaming card | 181 to 307 s in the cloud, with other work running; not measured on a laptop |
 | Cost, uploads | $0, none | by design |
 | Real viewers | 20 players, 60% prefer it to a kill clip, 70% agree with the mistake | needs the owner |
@@ -52,8 +52,24 @@ Every sealed Valve match has been used: the next exam needs new ones, set aside 
 
 Open: a near stand-still of 4.5 to 7.5 s (8 films), the hero hidden for up to 3 s (4), drops of 45 points for one death that viewers may not believe (7).
 
+## The third exam (`155eed0`): not passed
+258 films in 16:9 and 52 in 9:16, of 27 matches nobody had opened, 16 of them professional. Positions (0 of 3.0 million over), walls (0 of 538,716 pictures), kills and deaths shown, speed (167 and 204 s), sound, and numbers against the picture pass.
+| Found | Done |
+| --- | --- |
+| A whole match refused: the server began a new one in the recording's last seconds, and the parser forgets what was before | `timeline::rounds` reads the longest match in a recording. Every report in the app gains by it |
+| A recording that starts mid-match counted from round 1 and 0-0 | Rounds and score go by the game's own count |
+| Smoke over the player (11 of 60 films looked at) | Smoke is drawn thin wherever it would hide the hero, or whoever the camera is close to |
+| 4 films with a sentence that wasn't so (against zero, kills told before they are seen, "the rest takes a while" over 1.3 s), 3 with "and you win it" for someone dead by then | Each has its rule, and its question in the checkers |
+| Mistakes: right in 35 of 67, partly in 30, wrong in 2. About 30 clear ones passed over for a second good round | A sniper's quick knife is no knife fight, an even opening duel isn't lost for want of a grenade, two enemies in sight count less when one did it all; being up on players counts more |
+| 17 of 191 second good rounds not worth showing | A thin one gives way to a mistake, told gently |
+| The same four tips, two in a row | Sixteen, one a film, and a word on the two rounds before it |
+| One film of 61.8 s | The end of a round and the advice may go before the minute does |
+| The hero behind a crate for 2.5 s, over a corpse | Counts as a fault now also when the camera hangs on someone dead |
+
+Open: near stand-stills of 4 to 6 s before a mistake (7 films); the last kill told only after the player has died on screen.
+
 ## Next
-1. The third exam, of `155eed0`, on matches nobody has seen: running. Over 92 development films the checkers find nothing false, no wrong moment and no long stand-still in the good rounds; 40 of the films have no mistake. Five mistakes still crawl for about 5 s, one film hides the hero for a second.
+1. The fourth exam, on matches nobody has seen: running. Over 92 development films the checkers find nothing false, no picture in a wall, the hero hidden in 6 of 160,468 pictures; one kill in an opening is not shown, five mistakes crawl for 4 to 5 s.
 2. The button in the app is built and merged; it still has to be tried on Windows and with a real graphics card.
 3. Speed on real computers, with and without a card.
 4. Viewers.

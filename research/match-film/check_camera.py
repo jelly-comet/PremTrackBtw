@@ -2,7 +2,8 @@
 
     python -I check_camera.py DEMO FILM.json --maps FOLDER --cache FOLDER
 
-Counted: pictures from inside a wall, from inside a smoke, the living hero out of sight or out of the
+Counted: pictures from inside a wall, from inside a smoke or with smoke before the hero (it is drawn thin
+there, so that they can be seen; look at one), the living hero out of sight or out of the
 picture (stretches of three and more), and kills of the hero's enemies, or the hero's own death in the
 mistake, that no picture near them shows. "aside" counts pictures of somebody else while the hero is out of
 sight, which is how the film shows an enemy who waits.
@@ -143,7 +144,7 @@ class Camera:
 def check(facts, tree, film, shape):
     hero, frames = film["plan"]["hero"], film["frames"]
     scenes = film["plan"]["scenes"]
-    out, notes = dict(pictures=len(frames), wall=0, smoke=0, aside=0, hidden=0, longest_hidden=0, kills=0, kills_missed=0, deaths=0, deaths_missed=0), []
+    out, notes = dict(pictures=len(frames), wall=0, smoke=0, through_smoke=0, aside=0, hidden=0, longest_hidden=0, kills=0, kills_missed=0, deaths=0, deaths_missed=0), []
     every, run = ways(), 0
     cameras = [Camera(f, shape) for f in frames]
     part = lambda n: next((s for s in scenes if s["start"] <= n / film["fps"] < s["end"]), scenes[-1])
@@ -157,10 +158,15 @@ def check(facts, tree, film, shape):
             out["wall"] += 1
             notes.append(f"wall at {n / 30:.2f} s: {back} backs, {front} fronts")
         # The game's smoke is not a ball to its edge: well inside only.
-        if any(np.linalg.norm(c.eye - s) < SMOKE_RADIUS * 0.85 for s in facts.smokes(f["tick"])):
+        smokes = facts.smokes(f["tick"])
+        if any(np.linalg.norm(c.eye - s) < SMOKE_RADIUS * 0.85 for s in smokes):
             out["smoke"] += 1
             notes.append(f"smoke at {n / 30:.2f} s")
         me = next((p for p in f["players"] if p["player"] == hero), None)
+        if me and any(Sight._through(c.eye, np.array(me["at"]) + [0, 0, 46.0], s) for s in smokes):
+            if not out["through_smoke"]:
+                notes.append(f"through smoke first at {n / 30:.2f} s")
+            out["through_smoke"] += 1
         # A shot of somebody else, on purpose: the enemy who waits, before they and the hero meet.
         aside = any(p["player"] != hero and np.linalg.norm(np.array(p["at"]) - c.eye) < 700 and c.sees(tree, p) for p in f["players"])
         aside = n < fallen_until or aside

@@ -77,7 +77,8 @@ pub fn weapon(short: &str) -> Option<(&'static str, &'static str)> {
         "hkp2000" => ("P2000", "P two thousand"),
         "usp_silencer" => ("USP", "U S P"),
         "p250" => ("P250", "P two fifty"),
-        "elite" => ("Dualies", "Dualies"),
+        // "The Dualies gets one": they are the one gun that is two, so they go without a name.
+        "elite" => return None,
         "fiveseven" => ("Five-SeveN", "five seven"),
         "tec9" => ("Tec-9", "Teck nine"),
         "cz75a" => ("CZ", "C Z"),

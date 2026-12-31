@@ -268,7 +268,7 @@ impl Setting {
             people,
             lamps: lamps(scene, &shots),
             clouds: scene.clouds.iter().map(|c| (add(c.at, [0.0, 0.0, 55.0]), 125.0 * c.grown * c.left.sqrt())).collect(),
-            puffs: puffs(scene),
+            puffs: puffs(scene, camera.eye),
             sparks: sparks(scene, &bones, &shots, accent),
             accent,
             second: scene.second,
@@ -393,8 +393,29 @@ fn lamps(scene: &Moment, shots: &[(V3, V3, Tracer)]) -> Vec<Lamp> {
     lamps
 }
 
-/// Smoke, flames and what is left of a blast.
-fn puffs(scene: &Moment) -> Vec<Puff> {
+/// Smoke this deep before somebody, in game units, still lets them be seen.
+const SEEN_THROUGH: f32 = 9.0;
+/// Who is this near the camera is who the picture is about; further away than
+/// the second, they are not.
+const CLOSE_BY: [f32; 2] = [290.0, 420.0];
+
+/// How thick smoke may be so that the hero, and whoever the camera is close to,
+/// can be seen through it: 1 where none is in the way. It follows the camera
+/// without a jump.
+fn thinness(scene: &Moment, eye: V3, clouds: &[Puff]) -> f32 {
+    let share = |f: &Figure| {
+        let chest = add(f.at, [0.0, 0.0, if f.fallen.is_some() { 14.0 } else { 44.0 }]);
+        let way = sub(chest, eye);
+        let far = length(way);
+        let near = if f.hero { 1.0 } else { ((CLOSE_BY[1] - far) / (CLOSE_BY[1] - CLOSE_BY[0])).clamp(0.0, 1.0) };
+        let deep: f32 = clouds.iter().map(|c| c.thick * c.depth(eye, scale(way, 1.0 / far.max(1.0)), far)).sum();
+        1.0 - near * (1.0 - (SEEN_THROUGH / deep.max(1e-3)).min(1.0))
+    };
+    scene.figures.iter().map(share).fold(1.0, f32::min)
+}
+
+/// Smoke, flames and what is left of a blast, seen from `eye`.
+fn puffs(scene: &Moment, eye: V3) -> Vec<Puff> {
     let mut puffs = Vec::new();
     for c in &scene.clouds {
         let grown = c.grown;
@@ -409,6 +430,8 @@ fn puffs(scene: &Moment) -> Vec<Puff> {
             seed: (c.at[0] * 0.13).fract() * 9.0,
         });
     }
+    let thin = thinness(scene, eye, &puffs);
+    puffs.iter_mut().for_each(|p| p.thick *= thin);
     for f in &scene.fires {
         puffs.push(Puff {
             at: add(f.at, [0.0, 0.0, 2.0]),
@@ -532,5 +555,29 @@ impl Lap {
             eprint!("{step} {:.1} ms  ", start.elapsed().as_secs_f32() * 1000.0);
             *start = std::time::Instant::now();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smoke_never_hides_the_hero() {
+        let figure = |x: f32, hero: bool| Figure { at: [x, 0.0, 0.0], hero, ..Figure::default() };
+        let cloud = |x: f32| Cloud { at: [x, 0.0, 0.0], age: 5.0, grown: 1.0, left: 1.0 };
+        let thick = |figures: Vec<Figure>, clouds: Vec<Cloud>| {
+            let eye = [0.0, 0.0, 60.0];
+            let puffs = puffs(&Moment { figures, clouds, ..Moment::default() }, eye);
+            let way = [1.0, 0.0, 0.0];
+            (puffs[0].thick, puffs.iter().map(|p| p.thick * p.depth(eye, way, 600.0)).sum::<f32>())
+        };
+        // Behind the hero, or before an enemy far away, it is as thick as it was.
+        assert_eq!(thick(vec![figure(160.0, true)], vec![cloud(900.0)]).0, 1.0);
+        assert_eq!(thick(vec![figure(160.0, true), figure(1500.0, false)], vec![cloud(900.0)]).0, 1.0);
+        // Between the camera and the hero, or around the camera, it lets them through.
+        assert!(thick(vec![figure(600.0, true)], vec![cloud(300.0), cloud(350.0)]).1 < 1.2 * SEEN_THROUGH);
+        assert!(thick(vec![figure(160.0, true)], vec![cloud(0.0)]).0 < 0.1);
+        assert!(thick(vec![figure(160.0, false)], vec![cloud(0.0)]).0 < 0.1);
     }
 }

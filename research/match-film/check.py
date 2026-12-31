@@ -183,6 +183,26 @@ ENDINGS = {
     'if it works, it was my idea.',
     "normally there's a second half, where i complain. i went looking. there's nothing in there worth your time.",
     "this is the bit where i pull you apart. i looked for a reason, and i'm annoyed to say i've none.",
+    "one thing for next time. before a round starts, say out loud what you'll do first.",
+    "so, next time you're winning a fight, ask who heard it. then move.",
+    'homework anyway. pick one of those fights, and find a safer way to win it.',
+    'one small thing. tell your team what you see, before you shoot at it.',
+    "for next time: after a good round, play the next one a little slower. that's where people give it back.",
+    'next time you win the first fight, stop. breathe. then pick the second one.',
+    "one thing to try. learn a single new grenade this week. just one. use it until it's boring.",
+    'homework, if you must. play five minutes of aim practice before you queue, not after you lose.',
+    'so, keep doing that. and keep your crosshair at head height on the way there.',
+    "one thing for next time. when you've found a spot that works, use it once, then find another.",
+    'next time, look at the clock before each fight. it often tells you whether you need it.',
+    'a small one for next time. listen for one second before you turn a corner.',
+    'two rounds, no complaints. i hardly know what to do with myself.',
+    "so that's twice. once is luck. twice, i start taking notes.",
+    "two good ones. i had a whole speech ready, and now i can't use it.",
+    "two for the collection. i'd still like a third.",
+    "that's two i'd keep. don't let it go to your head. a little is fine.",
+    "good twice in one match. your secret's out.",
+    'two rounds worth watching. most people would settle for one.',
+    "i'm meant to balance praise with criticism. today the scales are broken.",
     'so. one to keep, one to fix.',
     "good round, bad round, same hands. that's the encouraging part.",
     'keep the first one. learn from the second.',
@@ -497,7 +517,7 @@ class Sentence:
                     n, took = value(words), (r.end - self.t) / 64
                     self.say("decided later", m, abs(took - n) <= 1, f"decided {took:.1f} s later", lambda c: c["says"] == "seconds" and c["to"] == r.end and math.floor(c["seconds"] + 0.5) == n)
         for m in self.find(r"there's still work to do(?: after that)?|the rest takes a while"):
-            self.say("decided later", m, r.end - self.t > 64, f"decided {(r.end - self.t) / 64:.1f} s later")
+            self.say("decided later", m, r.end - self.t > 6 * 64, f"decided {(r.end - self.t) / 64:.1f} s later")
 
     def round_and_score(self):
         for m in self.find(rf"\bround {N}\b"):
@@ -861,6 +881,8 @@ class Sentence:
             self.result(m, False)
         for m in self.find(won):
             self.result(m, True)
+            if m[0] == "and you win it":
+                self.say("won it themselves", m, f.lives(r.end, h), "the player was dead by then")
             if re.search("without you|somebody else", m[0]):
                 self.say("without them", m, f.death_of(r, h) is not None, "the player lived")
 

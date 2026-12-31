@@ -509,6 +509,34 @@ impl Demo {
         self.rounds.iter().filter(|r| !r.is_knife_round).count()
     }
 
+    /// How many rounds of the match were over before the recording began.
+    pub fn missed_rounds(&self) -> i32 {
+        self.rounds.first().map_or(0, |r| r.round_num - 1)
+    }
+
+    /// What the game's own scoreboard says at a tick: the T side's rounds and
+    /// the CTs'.
+    pub fn score_at(&self, tick: i32) -> Result<(usize, usize)> {
+        const TEAM: &str = "CCSTeam";
+        let mut score = (0, 0);
+        self.parser.run_to_end_filtered(&std::collections::HashSet::from([TEAM]), |ctx| {
+            if ctx.tick() > tick {
+                return;
+            }
+            let of = |name: &str| ctx.serializers().get(TEAM).and_then(|s| s.resolve_field_key(name));
+            let (team, won) = (of("m_iTeamNum"), of("m_iScore"));
+            for (_, e) in ctx.entities().iter().filter(|(_, e)| e.class_name.as_ref() == TEAM) {
+                let won = usize::try_from(e.get_i64(won)).unwrap_or(0);
+                match e.get_i64(team) {
+                    2 => score.0 = won,
+                    3 => score.1 = won,
+                    _ => {}
+                }
+            }
+        })?;
+        Ok(score)
+    }
+
     /// Round `round`, from 1, not counting a knife round.
     pub fn round(&self, round: i32) -> Result<Replay> {
         let Demo { map, tickrate, rounds, timers, events, thrown, positions, .. } = self;

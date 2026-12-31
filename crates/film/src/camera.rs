@@ -1171,7 +1171,9 @@ impl Set<'_> {
                 }
                 // A moment behind a post is nothing; the longer, the worse.
                 let eye = row.cameras[i].eye;
-                let gone = shot.view != View::Reveal && self.stage.alive[frame][usize::from(hero)]
+                // Over an enemy who waits, the hero may be out of sight; over one who lies there, not.
+                let aside = shot.view == View::Reveal && self.stage.alive[frame][usize::from(shot.on)];
+                let gone = !aside && self.stage.alive[frame][usize::from(hero)]
                     && self.stage.pose(frame, hero).is_some_and(|p| !self.world.sees(eye, head(p)) && !self.world.sees(eye, chest(p)));
                 hidden = if gone { hidden + 1 } else { 0 };
                 weight += 0.4 * hidden as f32;

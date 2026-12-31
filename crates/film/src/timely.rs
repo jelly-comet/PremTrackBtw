@@ -35,7 +35,7 @@ fn fits(plan: &Plan, replay: &Replay, line: &Line) -> bool {
             words.iter().find(|w| w.2.to_lowercase().contains("bomb")).is_none_or(|w| shown(w.0 + HEARD / 2.0) >= *planted)
         }
         // A kill has been seen when the first sentence is over.
-        Claim::Killed { tick, killer, .. } if *killer == plan.hero && line.part_of == Some(Part::Best) => {
+        Claim::Killed { tick, killer, .. } if *killer == plan.hero => {
             let end = words.iter().find(|w| w.2.ends_with(['.', '!', '?'])).map_or(line.end, |w| w.1);
             shown(end + HEARD) >= *tick
         }

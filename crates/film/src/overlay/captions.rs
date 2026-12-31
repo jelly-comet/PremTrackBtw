@@ -295,7 +295,7 @@ mod tests {
     fn every_weapon_stays_one_word() {
         for short in [
             "ak47", "m4a1", "galilar", "famas", "aug", "sg556", "awp", "ssg08", "scar20", "mp9", "mac10", "mp7", "mp5sd", "ump45", "p90", "bizon",
-            "negev", "nova", "xm1014", "mag7", "sawedoff", "glock", "hkp2000", "usp_silencer", "p250", "elite", "fiveseven", "tec9", "cz75a",
+            "negev", "nova", "xm1014", "mag7", "sawedoff", "glock", "hkp2000", "usp_silencer", "p250", "fiveseven", "tec9", "cz75a",
             "deagle", "revolver", "hegrenade", "inferno", "knife",
         ] {
             let (text, spoken) = crate::words::weapon(short).expect("a weapon");
