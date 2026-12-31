@@ -53,7 +53,7 @@ Every sealed Valve match has been used: the next exam needs new ones, set aside 
 Open: a near stand-still of 4.5 to 7.5 s (8 films), the hero hidden for up to 3 s (4), drops of 45 points for one death that viewers may not believe (7).
 
 ## Next
-1. A third exam, once the above holds, on matches nobody has seen: those of the second are used up.
+1. The third exam, of `155eed0`, on matches nobody has seen: running. Over 92 development films the checkers find nothing false, no wrong moment and no long stand-still in the good rounds; 40 of the films have no mistake. Five mistakes still crawl for about 5 s, one film hides the hero for a second.
 2. The button in the app is built and merged; it still has to be tried on Windows and with a real graphics card.
 3. Speed on real computers, with and without a card.
 4. Viewers.
