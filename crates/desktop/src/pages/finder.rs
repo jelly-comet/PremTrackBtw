@@ -268,6 +268,13 @@ pub fn reach(kind: Kind) -> Option<(f32, u32)> {
     }
 }
 
+/// Says so if a map's throws were worked out on another version of it.
+pub fn changed(throws: &LineUps, cx: &App) -> Option<Div> {
+    throws.changed.then(|| {
+        ui::boxed([ui::warning("This map has changed since its throws were worked out", "Some of them may no longer land. Try one in a practice match first.", cx)], cx)
+    })
+}
+
 /// A throw step by step, with its console commands to copy.
 pub fn steps(throws: &LineUps, kind: Kind, t: &LineUp, state: &Entity<State>, cx: &App) -> Div {
     let steps = throws.steps(t).into_iter().enumerate().map(|(i, step)| {
@@ -281,9 +288,6 @@ pub fn steps(throws: &LineUps, kind: Kind, t: &LineUp, state: &Entity<State>, cx
 
 impl Render for Finder {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let changed = self.throws.changed.then(|| {
-            ui::boxed([ui::warning("This map has changed since its throws were worked out", "Some of them may no longer land. Try one in a practice match first.", cx)], cx)
-        });
         let filters = self.filters(window, cx);
         let picked = (self.picked < self.found.len()).then(|| {
             let t = self.throw(self.picked);
@@ -292,6 +296,6 @@ impl Render for Finder {
         });
         let found = v_flex().gap_4().child(self.list(cx)).children(picked);
         let both = super::beside_map(window, |side| v_flex().child(self.map(side, cx)).child(ui::caption(self.throws.tested.clone(), cx)), found);
-        v_flex().gap_4().children(changed).child(filters).child(both)
+        v_flex().gap_4().children(changed(&self.throws, cx)).child(filters).child(both)
     }
 }

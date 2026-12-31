@@ -121,12 +121,19 @@ impl Maps {
             });
             page.share_throws(cx);
         });
-        (self.heat, self.guide) = (Load::Loading, None);
+        self.heat = Load::Loading;
+        // The same map read again, after a sync: its guide stays open where it was.
+        self.guide.take_if(|guide| guide.read(cx).map_name() != map);
         self._load[1] = load(cx, level, move |page, level, cx| {
+            let before = page.guide.take();
             page.heat = level.map(|level| {
                 let (level, radar) = level.as_ref().as_ref()?;
-                page.guide = playbook(&maps.maps[index].map).map(|book| {
-                    cx.new(|cx| Guide::new(page.state.clone(), book, maps.clone(), index, radar.clone(), level.clone(), cx))
+                page.guide = playbook(&maps.maps[index].map).map(|book| match before {
+                    Some(guide) => {
+                        guide.update(cx, |guide, cx| guide.refresh(maps.clone(), index, radar.clone(), level.clone(), cx));
+                        guide
+                    }
+                    None => cx.new(|cx| Guide::new(page.state.clone(), book, maps.clone(), index, radar.clone(), level.clone(), cx)),
                 });
                 Some(cx.new(|cx| Heat::new(maps, index, radar.clone(), level.clone(), cx)))
             });

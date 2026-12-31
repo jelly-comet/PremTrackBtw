@@ -15,7 +15,7 @@ use cs2_view::format::plural;
 use gpui_kit::component::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 
-use super::finder::{PICKED, reach, steps};
+use super::finder::{PICKED, changed, reach, steps};
 use super::replay::{side_color, text};
 use crate::chart;
 use crate::prelude::*;
@@ -94,6 +94,18 @@ impl Guide {
             throw: None,
             bounds: Rc::default(),
         }
+    }
+
+    /// The map it is for, as demos name it.
+    pub fn map_name(&self) -> &str {
+        &self.maps.maps[self.index].map
+    }
+
+    /// The same map read again: what is picked stays.
+    pub fn refresh(&mut self, maps: Arc<Maps>, index: usize, radar: Radar, level: Level, cx: &mut Context<Self>) {
+        (self.maps, self.index, self.radar) = (maps, index, radar);
+        std::mem::replace(&mut self.level, level).release(cx);
+        cx.notify();
     }
 
     /// The map's throws, which take longer to read than the rest.
@@ -414,7 +426,12 @@ impl Guide {
                 })
                 .collect(),
         };
-        Some(ui::group("Throws for this", None, ui::boxed(rows, cx), cx))
+        let changed = match &self.throws {
+            Load::Ready((all, _)) => changed(all, cx),
+            _ => None,
+        };
+        let content = v_flex().gap_2().children(changed).child(ui::boxed(rows, cx));
+        Some(ui::group("Throws for this", None, content, cx))
     }
 }
 
@@ -428,16 +445,24 @@ fn buttons(id: &'static str, names: impl Iterator<Item = &'static str>, picked: 
     h_flex().flex_wrap().gap_2().children(buttons.collect::<Vec<_>>())
 }
 
+/// How high the name of a throw is.
+const NAME: Pixels = px(15.);
+
+/// Where a name goes that belongs at `name`: there, or above the `others` it would overlap.
+fn clear_of(others: &[Bounds<Pixels>], mut name: Bounds<Pixels>) -> Bounds<Pixels> {
+    while let Some(under) = others.iter().find(|other| other.intersects(&name)) {
+        // The gap is more than rounding can take away, or they could overlap forever.
+        name.origin.y = under.origin.y - NAME - px(1.);
+    }
+    name
+}
+
 /// The names of throws, each on where it lands, or above the others where they would overlap.
 fn throw_names<'a>(throws: impl Iterator<Item = (&'a Thrown, gpui_kit::Point<Pixels>)>, window: &mut Window, cx: &mut App) {
-    const HEIGHT: Pixels = px(15.);
     let mut names: Vec<Bounds<Pixels>> = Vec::new();
     for (throw, to) in throws {
         let width = chart::shaped(throw.on, 12.0, throw.open, white(), window).width();
-        let mut name = Bounds::new(to + point(-width / 2., px(8.) - HEIGHT), size(width, HEIGHT));
-        while let Some(under) = names.iter().find(|other| other.intersects(&name)) {
-            name.origin.y = under.origin.y - HEIGHT;
-        }
+        let name = clear_of(&names, Bounds::new(to + point(-width / 2., px(8.) - NAME), size(width, NAME)));
         text(throw.on, point(to.x, name.bottom()), throw.open, 1.0, window, cx);
         names.push(name);
     }
@@ -483,5 +508,25 @@ impl Render for Guide {
         let advice = v_flex().gap_4().child(advice).children(self.throw_list(cx));
         let both = super::beside_map(window, |side| v_flex().child(self.map(side, cx)).child(ui::caption(about, cx)), advice);
         v_flex().gap_4().child(self.filters(cx)).child(both)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // GPUI has a `test` of its own.
+    use core::prelude::v1::test;
+
+    #[test]
+    fn names_end_up_apart_wherever_the_map_is_scrolled_to() {
+        for i in -40_000..40_000 {
+            let y = i as f32 * 0.0137;
+            let mut names: Vec<Bounds<Pixels>> = Vec::new();
+            for (x, down) in [(0., 0.), (17., 3.3), (34., 6.1), (5., -9.7)] {
+                let name = clear_of(&names, Bounds::new(point(px(x), px(y + down)), size(px(40.), NAME)));
+                assert!(names.iter().all(|other| !other.intersects(&name)), "at {y}");
+                names.push(name);
+            }
+        }
     }
 }
