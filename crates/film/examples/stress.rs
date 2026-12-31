@@ -176,7 +176,7 @@ fn moments(hero: u64, takes: Vec<Take>) -> Option<Moments> {
         Beat { tick, act: Act::Kill(i), since: before, before: pick::chance(replay, side, before), after: pick::chance(replay, side, after.max(tick)) }
     }).collect();
     let from = (beats[0].tick - second(4.0)).max(replay.live_tick);
-    let best = Best { take: 0, from, to: (last + second(2.5)).min(replay.last_tick), beats, won: replay.winner == Some(side), clutch: None };
+    let best = Best { take: 0, from, to: (last + second(2.5)).min(replay.last_tick), beats, won: replay.winner == Some(side), clutch: None, fell: None };
     let mistake = takes.get(1).and_then(|take| {
         let replay = &take.replay;
         let me = replay.player_index(hero)?;
