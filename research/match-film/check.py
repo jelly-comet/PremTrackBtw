@@ -108,7 +108,7 @@ i'd send flowers.|normally there's a second half, where i complain. i went looki
 this is the bit where i pull you apart. i looked for a reason, and i'm annoyed to say i've none.|i like independence. just not there.|it's warmer.
 one round i'd frame. one i'd rather discuss.|not a highlight reel. but i'd build on it.|you won't frame it. i'd still keep it.
 there are worse ways to spend a minute of your life.|i've seen people clip less.|that's a good habit pretending to be a good day.|you can put that one on a t-shirt.
-i'd like to complain, but i'd have to make something up.|i'd have saved. i'd have been wrong.
+and there's another round after it.|i've got a second one, too.|now, a second helping.|i'd like to complain, but i'd have to make something up.|i'd have saved. i'd have been wrong.
 """.replace("\n", "|").strip("|").split("|")
 # How a film ends: advice and goodbyes, each read by hand. Anything else there is looked at like the rest.
 ENDINGS = {
@@ -179,18 +179,28 @@ ENDINGS = {
     "and smile. it's a game.",
     "i believe in you. it's in my contract.",
     'end of lecture. go play.',
-    "i looked for a mistake to pick on. this isn't one. it's just the one that hurt.",
-    "i went looking for something to blame you for, and i've got nothing. watch it anyway.",
-    "some of your deaths hurt. none of them were on you.",
-    "i wanted to blame you for something. i couldn't.",
-    "a few painful deaths, and not one i'd pin on you.",
-    "the deaths that hurt weren't your doing.",
-    "i looked for someone to blame. it wasn't you.",
-    "i wanted a mistake to point at. you didn't give me one.",
+    "i'm not here to shout about this one. it's just the one that hurt.",
+    'no lecture on this one. it stung, so watch it anyway.',
+    "normally there's a second half, where i complain. today you get one round, and an early finish.",
+    "this is the bit where i usually pull you apart. not today. i'll save my voice.",
+    "and there's another one i'd keep.",
+    "one more, because it's worth it.",
+    'next one.',
+    "that wasn't the only one.",
+    'the complaining can wait.',
+    'i marked that one as well.',
+    'stay there.',
+    'worth a look too.',
+    'no shouting today. two good ones, and this is the first.',
+    "i've picked two. you come out of both quite well.",
+    'two rounds, one minute. try not to look smug.',
+    'you get two compliments today. here comes the first.',
+    'bring this up next time somebody blames you. there are two of them.',
+    "two rounds i'd show the others. this is the first.",
+    'you could sit down with a coffee.',
+    'look at your feet.',
     'one match at a time. see you soon.',
     'if it works, it was my idea.',
-    "normally there's a second half, where i complain. i went looking. there's nothing in there worth your time.",
-    "this is the bit where i pull you apart. i looked for a reason, and i'm annoyed to say i've none.",
     "one thing for next time. before a round starts, say out loud what you'll do first.",
     "so, next time you're winning a fight, ask who heard it. then move.",
     'homework anyway. pick one of those fights, and find a safer way to win it.',
@@ -639,7 +649,7 @@ class Sentence:
             mates = f.counts(self.t, h)[0] - 1
             self.say("teammates", m, n == mates, mates, lambda c: c["says"] == "alive" and c["player"] == h and c["own"] == n + 1)
 
-        for m in self.find(rf"{N} players? more\b(?: than they did| on your side| than them)?"):
+        for m in self.find(rf"(?:that was a round with )?{N} players? more\b(?: than they did| on your side| than them)?"):
             own, enemies = f.counts(at - 1, h)
             self.say("lead", m, own - enemies == value(m[1]), f"{own} against {enemies}", lambda c: c["says"] == "alive" and c["player"] == h and c["own"] - c["enemies"] == value(m[1]))
         for m in self.find(rf"nearest teammate(?: is|:) {N} metres?(?: away| off)?|{N} metres? to your nearest teammate"):
@@ -696,6 +706,13 @@ class Sentence:
             there = f.counts(self.t, h)
             self.say("numbers", m, (own, other) == there and own > other, there, self.alive_claim(own, other))
         self.left = re.sub(r"next time you're up on players|you're up\b", " ", self.left)
+        for m in self.find(r"they have to come to you, and you're running at them|you run at them instead|no hurry at all, and you're running(?: at them)?"
+                           r"|you're the one in a hurry|you're running at them while|you're running, with more players than they have"):
+            speed, own = f.speed(self.t, h), f.counts(self.t, h)
+            way = (f.feet(self.t, d["killer"]) - f.feet(self.t, h))[:2]
+            planted = bool(self.r.plant and self.r.plant[0] <= self.t)
+            right = speed > 140 and np.dot(f.velocity(self.t, h), way) > 0 and own[0] > own[1] and planted == (f.side(self.r, h) == T)
+            self.say("running at them", m, right, f"{speed:.0f} units a second, {own[0]} against {own[1]}", lambda c: c["says"] == "speed" and c["player"] == h)
 
         if self.t == at:
             self.dying(d)
@@ -890,7 +907,7 @@ class Sentence:
         for m in self.find(rf"(?:with )?{N} health left"):
             health = f.get("health", r.end, h) if f.lives(r.end, h) else None
             self.say("health", m, health == value(m[1]), health, lambda c: c["says"] == "health" and c["health"] == value(m[1]))
-        lost = r"round lost|they still took the round|and they take it|the round got away|the round's theirs"
+        lost = r"round lost|they still took the round|and they take it|the round got away|the round's theirs|they won it anyway"
         won = (r"your team (?:still won it|drags it back without you)|somebody else had to fix that|round won|(?:and )?the round's yours|round yours|round to you|"
                r"(?:and )?that's the round|and you win it|your side wins it|it still ends up yours|to a round won|then there was you|to win\. you didn't seem to mind")
         for m in self.find(lost):

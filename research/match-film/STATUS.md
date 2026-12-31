@@ -19,9 +19,9 @@ The first whole 16:9 film with the voice is made (58 s, Mirage). It and films fr
 ## Targets
 | What | Target | State |
 | --- | --- | --- |
-| Player positions against the demo | within 1 unit at every recorded tick shown | 0 of 2.7 million over in the fourth exam |
-| Frames with the camera inside a wall | 0 | 1 of 436,863 in the first exam, 0 of 604,574 in the second, 0 of 538,716 in the third, 11 of 381,051 in the fourth |
-| Spoken facts the match contradicts | 0 in 200 films | 2 films of 249 in the first exam, 8 of 287 in the second, 4 of 248 in the third, 5 of 220 in the fourth |
+| Player positions against the demo | within 1 unit at every recorded tick shown | 0 over in the fourth exam (2.7 million) and the fifth |
+| Frames with the camera inside a wall | 0 | 1 of 436,863 in the first exam, 0 of 604,574 in the second, 0 of 538,716 in the third, 11 of 381,051 in the fourth, 0 of 503,292 in the fifth |
+| Spoken facts the match contradicts | 0 in 200 films | 2 films of 249 in the first exam, 8 of 287 in the second, 4 of 248 in the third, 5 of 220 in the fourth, 1 of 243 in the fifth |
 | Time for one film | under 5 minutes on 4 cores, no gaming card | 181 to 307 s in the cloud, with other work running; not measured on a laptop |
 | Cost, uploads | $0, none | by design |
 | Real viewers | 20 players, 60% prefer it to a kill clip, 70% agree with the mistake | needs the owner |
@@ -84,8 +84,25 @@ Open: near stand-stills of 4 to 6 s before a mistake (7 films); the last kill to
 Open: the last kill told only after the player has died on screen (9 films), near stand-stills of 4 to 5 s (3).
 Over 92 development films since: nothing false, 0 of 160,408 pictures from inside a wall, the hero never hidden, all 320 kills and 115 deaths shown; 2 kills told over the player's death, 7 stretches that hardly move for 4 to 6 s.
 
+## The fifth exam (`9b30929`): not passed, but close
+243 films in 16:9 and 49 in 9:16, of 25 matches nobody had opened, 19 of them not professional, nine maps; 1 more gave no film. Positions, walls (0 of 503,292 pictures), all 1,022 kills shown, the hero never hidden for more than 0.7 s, sound, length and speed (165 s for a whole film) pass. Takeovers of bots are right in all four real matches that have them. By the examiner's own judgement 201 of 243 films have no fault a viewer would mind.
+| Found | Done |
+| --- | --- |
+| "None of them were on you" over second good rounds: fair in 122 of 174, untrue in 31 | The coach no longer says anything about the deaths there. "Some death wasn't your fault" is more than the program knows |
+| Mistakes passed over: 31 clear ones, of 180 | A grenade or knife in hand for two seconds while ahead counts even if the enemy came as a surprise; so does being far from everyone with two or fewer enemies left, and running at them while two or more up (`Reason::Pushing`) |
+| A matchmaking recording refused: its events write the players in a way the parser doesn't find | `cs2_analysis::named` finds them by their slots. On ten recordings with the names taken out, all come back. The match reports don't use it yet |
+| Whoever joins mid-round counted as alive (1 film) | They have health but no body, at the map's origin: left out, in the whole app |
+| "You'd made them pay first" without a kill (1 film) | Needs the kill, and `story.py` asks |
+| Mistakes: right in 39 of 62, partly in 22, wrong in 1 | The crosshair isn't blamed on who is blind, has a grenade in hand or has just won another fight; with 20 health or less, that comes first |
+| Two openings in 39% of the films; "fix that" after nothing was wrong | Ten openings; goodbyes that need a mistake are said only after one |
+
+Over 92 development films since: nothing false among 1,952 claims and 2,179 facts, 259 claims nothing here can check, 0 of 160,564 pictures in a wall, all 319 kills and 115 deaths shown; 2 kills told over the player's death, 5 stretches that hardly move for 4 to 6 s. The recordings with the faults themselves are the examiner's to try again.
+
+Open: the last kill told only after the player has died on screen (9 films); one film stands still for 6.6 s. `demo_facts.py` counts a taken-over bot as dead, so its complaints in such matches are to be looked at by hand.
+The public sources of ordinary matches are used up: a sixth exam needs the owner's own recordings.
+
 ## Next
-1. The fifth exam, on matches nobody has seen: running, on `9b30929`.
+1. The sixth exam, on matches nobody has seen.
 2. The button in the app is built and merged; it still has to be tried on Windows and with a real graphics card.
 3. Speed on real computers, with and without a card.
 4. Viewers.

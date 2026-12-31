@@ -465,7 +465,9 @@ impl Demo {
             let convars = scope.spawn(|| parser.convars());
             let events = scope.spawn(|| {
                 let selection = EventDatasetSelection { kills: true, shots: true, bomb: true, damages: true, blinds: true, ..Default::default() };
-                parser.event_datasets_selected(selection)
+                let mut events = parser.event_datasets_selected(selection)?;
+                crate::named::fill(&parser, &mut events)?;
+                anyhow::Ok(events)
             });
             // The whole demo's: the parser takes nearly as long for one round's.
             let positions =
@@ -556,7 +558,8 @@ impl Demo {
                 players.push(who.clone());
                 (players.len() - 1) as u8
             });
-            if state.health <= 0 {
+            // Who joins during a round has their health already, but no body: they stand at the map's origin.
+            if state.health <= 0 || [state.x, state.y, state.z] == [0.0; 3] {
                 continue;
             }
             if frames.last().is_none_or(|f| f.tick != *tick) {

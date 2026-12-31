@@ -196,7 +196,7 @@ fn moments(hero: u64, takes: Vec<Take>) -> Option<Moments> {
         })
     });
     let scores = vec![(3, 4); takes.len()];
-    Some(Moments { hero, takes, best, mistake, encore: None, unlucky: false, scores })
+    Some(Moments { hero, takes, best, mistake, encore: None, scores })
 }
 
 /// SplitMix64.

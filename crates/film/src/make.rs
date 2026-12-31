@@ -117,8 +117,9 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
 
     progress("Reading the match", 0.0);
     let demo = Demo::open(demo)?;
-    if demo.rounds() > 0 && demo.events().kills.is_empty() && demo.events().damages.is_empty() {
-        // Some recordings of 2023 lack the list that names the game's events.
+    let named = demo.events().kills.iter().any(|k| k.attacker_steamid.is_some() && k.victim_steamid.is_some());
+    if demo.rounds() > 0 && !named {
+        // Some recordings lack the list that names the game's events, or who they are about.
         bail!("this recording doesn't say who shot whom, so it can't be made into a film. Try a newer one");
     }
     let world = World::read(&options.maps_dir.join(format!("{}.mesh", demo.map())))?;

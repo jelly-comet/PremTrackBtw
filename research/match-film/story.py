@@ -19,7 +19,8 @@ CHEAP = 0.10
 STILL = 1.5  # Seconds of film.
 SNAPSHOT = 2  # Ticks between two pictures of a demo: within one of them nothing new is seen.
 
-ENCORE = re.compile(r"went looking for an expensive mistake|usually complain|red pen|no lecture today|instead\b|deaths hurt\. none|wanted to blame you|painful deaths|deaths that hurt weren't|someone to blame|wanted a mistake to point at")
+ENCORE = re.compile(r"went looking for an expensive mistake|usually complain|red pen|no lecture today|deaths hurt\. none|wanted to blame you|painful deaths|deaths that hurt weren't|someone to blame|wanted a mistake to point at"
+                    r"|another one i'd keep|one more, because|next one\. round|second helping|stay there\. round|\bon to round|and then there's round|wasn't the only one|complaining can wait|marked that one as well")
 UNRESERVED = re.compile(
     r"\bno notes\b|to moan about\. nothing|(?:clean\. )?not much left for me to do|i've got nothing\b|i'd like to complain, but|one word in my notes"
     r"|nothing to (?:add|fix|complain about)|\bflawless\b|\bspotless\b")
@@ -70,6 +71,7 @@ class Story:
                 yield from self.over_a_death(lines, r)
                 yield from self.not_yet_decided(lines, r)
                 yield from self.alive_again(lines)
+                yield from self.paid_first(lines, r)
         yield from self.saving()
         yield from self.fires()
         if self.death:
@@ -113,6 +115,13 @@ class Story:
             if m := DECIDED.search(text):
                 if not LATER.search(text) and left * SECOND > JUST_NOW:
                     yield i, "round not decided yet", False, m[0], f"it is decided {left:.1f} s later"
+
+    def paid_first(self, lines, r):
+        """That they were made to pay before the player's death takes a kill."""
+        for i, line, text in lines:
+            if m := re.search(r"made them pay first", text):
+                kills = [k for k in self.f.kills(r, self.hero) if k["tick"] <= line["about"]]
+                yield i, "made them pay", bool(kills), m[0], "the player had killed nobody"
 
     def alive_again(self, lines):
         """Health to spare, after a sentence that had the player die."""
@@ -197,7 +206,7 @@ class Story:
         """To make use of being up on players, when nobody said that they were."""
         for i, _, text in self.part("Outro"):
             if m := re.search(r"up on players|ahead on players", text):
-                said = any(re.search(r"\bahead\b|\byou're up\b|against [a-z]+ up\b|more players|more of you", t) for _, _, t in self.part("Mistake"))
+                said = any(re.search(r"\bahead\b|\byou're up\b|against [a-z]+ up\b|more players|more of you|against [a-z]+\. you could|running at them|no hurry at all", t) for _, _, t in self.part("Mistake"))
                 yield i, "advice out of nowhere", said, m[0], "nothing said before that they were ahead"
 
     def fell_by(self):

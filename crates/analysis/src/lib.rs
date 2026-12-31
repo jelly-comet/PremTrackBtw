@@ -25,6 +25,7 @@ pub mod impact;
 pub mod inputs;
 pub mod insights;
 pub mod metrics;
+pub mod named;
 pub mod replay;
 pub mod stats;
 pub mod story;
