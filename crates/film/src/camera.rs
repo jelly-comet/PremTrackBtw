@@ -258,8 +258,9 @@ pub fn film(plan: &Plan, takes: &[Take], world: &World) -> Filmed {
             }
         }
         row = set.improved(row);
-        if let (Some(before), Some(first)) = (filmed.shots.last(), row.shots.first_mut()) {
-            first.cut |= !joins(before, first);
+        // Filmed apart from what came before, so the camera jumps.
+        if let Some(first) = row.shots.first_mut() {
+            first.cut = true;
         }
         filmed.shots.extend(row.shots);
         filmed.cameras.extend(row.cameras);
@@ -734,7 +735,8 @@ impl Set<'_> {
             score -= (0.09 - size).max(0.0) * 10.0;
             count += 1.0;
         }
-        if inside(self.world, self.above(shot, centre, hold, shot.frames.start)) {
+        let long = shot.frames.len() - 1;
+        if (0..5).any(|i| inside(self.world, self.above(shot, centre, hold, shot.frames.start + long * i / 4))) {
             return -1.0;
         }
         score / f32::max(count, 1.0) - 0.0001 * hold.arm
@@ -1036,7 +1038,15 @@ impl Set<'_> {
                 let first = shot.cut && frame == shot.frames.start;
                 let mut weight = 0.0;
                 if self.bad(shot.on, frame, &row.cameras, i, first) {
-                    weight += if inside(self.world, row.cameras[i].eye) { 40.0 } else { 2.0 };
+                    let camera = &row.cameras[i];
+                    // Nothing to see, or nothing but a back, is worse than a jerk.
+                    weight += if inside(self.world, camera.eye) {
+                        40.0
+                    } else if self.stage.clouded(&self.takes[shot.take], frame, camera.eye) || self.filled(frame, camera) {
+                        8.0
+                    } else {
+                        2.0
+                    };
                 }
                 if self.stage.alive[frame][usize::from(hero)] {
                     let at = self.head(frame, hero);
@@ -1049,7 +1059,8 @@ impl Set<'_> {
                     let at = self.head(frame, fight.other);
                     let shows = self.framing.shows(&row.cameras[i], at, 0.02);
                     if !shows || !self.world.sees(row.cameras[i].eye, at) {
-                        weight += 40.0;
+                        // Nothing else is worth a kill nobody sees.
+                        weight += 500.0;
                     }
                 }
                 if weight > 0.0 {
@@ -1067,7 +1078,9 @@ impl Set<'_> {
         let sum = |faults: &[(usize, f32)]| faults.iter().map(|f| f.1).sum::<f32>();
         let (start, end) = (row.shots[0].frames.start, row.shots[row.shots.len() - 1].frames.end);
         let mut mended: Vec<usize> = vec![];
-        for _ in 0..8 {
+        // The best so far, and how bad it is.
+        let mut best: Option<(f32, Row)> = None;
+        for _ in 0..12 {
             let faults = self.faults(&row);
             let worst = faults.iter().filter(|f| mended.iter().all(|m| m.abs_diff(f.0) > 10)).max_by(|a, b| a.1.total_cmp(&b.1));
             let Some(&(at, weight)) = worst else { break };
@@ -1089,7 +1102,7 @@ impl Set<'_> {
             let hero = self.takes[shot.take].replay.player_index(self.plan.hero).unwrap_or(0);
             let near = self.stage.fights.iter().filter(|f| self.stage.scenes[f.frame] == self.stage.scenes[at]);
             let later = self.stage.fights.iter().find(|f| f.frame > at && part_take(f.frame) == part_take(at));
-            let enemy = near.min_by_key(|f| f.frame.abs_diff(at)).or(later).map(|f| f.other);
+            let enemy = near.min_by_key(|f| (f.frame != at + 1, f.frame.abs_diff(at))).or(later).map(|f| f.other);
             let enemy = enemy.filter(|e| self.stage.pose(at, *e).is_some());
             let shot = Shot { frames: from..to, cut: true, ..shot.clone() };
             let mut ways = vec![
@@ -1102,22 +1115,37 @@ impl Set<'_> {
                 ways.push(Shot { view: View::Reveal, on: enemy, with: Some(hero), ..shot.clone() });
                 ways.push(Shot { view: View::Duel, on: hero, with: Some(enemy), ..shot.clone() });
             }
-            ways.retain(|s| s.view != View::Model || self.best_above(s).1 >= FROM_ABOVE);
+            // Trouble all along a short row, such as a smoke around the fight, takes one view for all of it.
+            if end - start < seconds(4.0) && to - from < end - start {
+                ways.extend(ways.clone().into_iter().map(|s| Shot { frames: start..end, ..s }));
+            }
+            // A poor view from above still beats seeing nothing, at a price.
+            let poor = |s: &Shot| if s.view == View::Model { (FROM_ABOVE - self.best_above(s).1).max(0.0) * 100.0 } else { 0.0 };
+            ways.retain(|s| poor(s) < 60.0);
             ways.retain(|s| s.view != View::Watch || self.best_spot(s).1 >= 0.6);
             // A cut more has to be worth it.
             let now = sum(&faults);
             let tried = ways.into_iter().map(|new| {
+                let poor = poor(&new);
                 let row = self.row(&spliced(&row.shots, new));
-                (sum(&self.faults(&row)) + 1.0, row)
+                (sum(&self.faults(&row)) + 1.0 + poor, row)
             });
-            if let Some((better, mended)) = tried.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|t| t.0 < now) {
-                row = mended;
+            // Mending one kill can spoil another, which is mended next.
+            let most = now + if kill { 2.0 } else { 0.0 };
+            if let Some((better, mended)) = tried.min_by(|a, b| a.0.total_cmp(&b.0)).filter(|t| t.0 < most) {
+                let before = std::mem::replace(&mut row, mended);
+                if best.as_ref().is_none_or(|b| now < b.0) {
+                    best = Some((now, before));
+                }
                 if better <= 1.0 {
                     break;
                 }
             }
         }
-        row
+        match best {
+            Some((faults, best)) if faults < sum(&self.faults(&row)) => best,
+            _ => row,
+        }
     }
 
     /// Films shots that run into each other: chooses the ways, looks at the
@@ -1182,8 +1210,13 @@ impl Set<'_> {
             let least = if p == usize::from(on) { 75.0 } else { 45.0 };
             pose.as_ref().is_some_and(|pose| length(sub(if p == usize::from(on) { head(pose) } else { chest(pose) }, eye)) < least)
         };
-        let fills = |pose: &Pose| self.framing.fills(&cameras[i], pose) > LARGEST && self.world.sees(eye, chest(pose));
-        self.stage.poses[frame].iter().enumerate().any(near) || self.stage.poses[frame].iter().flatten().any(fills) || inside(self.world, eye)
+        self.stage.poses[frame].iter().enumerate().any(near) || self.filled(frame, &cameras[i]) || inside(self.world, eye)
+    }
+
+    /// Whether somebody fills the picture.
+    fn filled(&self, frame: usize, camera: &Camera) -> bool {
+        let fills = |pose: &Pose| self.framing.fills(camera, pose) > LARGEST && self.world.sees(camera.eye, chest(pose));
+        self.stage.poses[frame].iter().flatten().any(fills)
     }
 
     /// Films a stretch without a cut.
