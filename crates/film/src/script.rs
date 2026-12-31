@@ -1368,9 +1368,10 @@ impl<'a> Telling<'a> {
     fn tell_mistake(&self, writer: &mut Writer, m: &Mistake, out: &mut Vec<Written>) {
         let facts = self.mistake_facts(m);
         let mut setup = self.round_facts(m.from);
-        setup.0.extend(facts.0.get("expensive").map(|f| ("expensive", f.clone())));
-        self.push(out, self.part, m.from, 0, writer.say(MISTAKE_SETUP, &setup));
         let fair = m.avoidable < CLEARLY_AVOIDABLE;
+        // What is called small later isn't called expensive now.
+        setup.0.extend(facts.0.get("expensive").filter(|_| !fair).map(|f| ("expensive", f.clone())));
+        self.push(out, self.part, m.from, 0, writer.say(MISTAKE_SETUP, &setup));
         let mut said = 0;
         if fair {
             let draft = writer.say(EXCUSED, &facts).or_else(|| writer.say(FAIR, &facts));

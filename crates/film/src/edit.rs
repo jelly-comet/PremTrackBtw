@@ -11,6 +11,7 @@ use std::ops::Range;
 
 use cs2_analysis::replay::Kill;
 
+use crate::claim::Claim;
 use crate::pick::{Best, Moments};
 use crate::plan::{Line, Part, Plan, Scene};
 use crate::take::Take;
@@ -119,6 +120,8 @@ struct Said {
     at: i32,
     /// Whether `at` is a kill or a death: the words wait for the shots.
     fight: bool,
+    /// Whether the hero dies right after: the words belong on the way there.
+    last_words: bool,
     /// Film seconds between it and the words.
     pause: f64,
     lines: Vec<Line>,
@@ -192,6 +195,18 @@ impl Cutter<'_> {
                 continue;
             };
             let me = take.replay.player_index(self.hero);
+            // What went wrong just before the hero's death is said before it, not over the body.
+            let fall = take.replay.kills.iter().find(|k| Some(k.victim) == me).map(|k| k.tick);
+            let tells = |line: &Line| line.claims.iter().any(|c| matches!(c, Claim::Killed { victim, .. } if *victim == self.hero));
+            if let Some(fall) = fall.filter(|fall| stretch.part == Part::Mistake && about < *fall && fall - about <= SAME && !tells(&line)) {
+                let at = (fall - SAME).max(from);
+                match pass.last_mut() {
+                    Some(said) if said.last_words => said.lines.push(line),
+                    Some(said) if said.at >= at => said.lines.push(line),
+                    _ => pass.push(Said { at, fight: false, last_words: true, pause: 0.0, lines: vec![line] }),
+                }
+                continue;
+            }
             // Words about a fight are about the kill in it, the hero's death before all.
             // How a round stands at the start is no fight, whoever falls just then.
             let own = |k: &Kill| k.killer == me || Some(k.victim) == me;
@@ -207,9 +222,9 @@ impl Cutter<'_> {
             let pause = if !fight { 0.0 } else if decides { self.pace.landing } else { AFTER_KILL };
             let before = pass.last().map(|s| s.at);
             match before {
-                Some(before) if f64::from(before - about) > rate => passes.push(vec![Said { at: about, fight, pause, lines: vec![line] }]),
+                Some(before) if f64::from(before - about) > rate => passes.push(vec![Said { at: about, fight, last_words: false, pause, lines: vec![line] }]),
                 Some(before) if about <= before + 4 => pass.last_mut().expect("has one").lines.push(line),
-                _ => pass.push(Said { at: about, fight, pause, lines: vec![line] }),
+                _ => pass.push(Said { at: about, fight, last_words: false, pause, lines: vec![line] }),
             }
         }
         // The kill that decides is a moment of its own, even without a word.
@@ -217,7 +232,7 @@ impl Cutter<'_> {
         if let (Some(at), Some(pass)) = (decisive, passes.first_mut().filter(|p| !p.is_empty())) {
             if pass.iter().all(|s| (s.at - at).abs() > 8) {
                 let place = pass.partition_point(|s| s.at < at);
-                pass.insert(place, Said { at, fight: true, pause: self.pace.landing, lines: vec![] });
+                pass.insert(place, Said { at, fight: true, last_words: false, pause: self.pace.landing, lines: vec![] });
             }
         }
         // Long talk about a death that has been shown: watch it once more.
@@ -241,7 +256,7 @@ impl Cutter<'_> {
         if let Some((at, lines)) = again {
             (self.pace.lead, self.pace.tail) = (0.2, roomy.tail);
             let from = at - ((speech(&lines) as f32 * 0.55).min(4.5) * take.replay.tickrate) as i32;
-            self.pass(stretch, from.max(ends.start)..to, lines, vec![Said { at, fight: true, pause: AFTER_KILL, lines: vec![] }]);
+            self.pass(stretch, from.max(ends.start)..to, lines, vec![Said { at, fight: true, last_words: false, pause: AFTER_KILL, lines: vec![] }]);
         }
         self.pace = roomy;
     }
@@ -253,7 +268,7 @@ impl Cutter<'_> {
         let game = |seconds: f64| (seconds * rate) as i32;
         if said.is_empty() {
             let Some(&key) = stretch.keys.last() else { return };
-            said.push(Said { at: key.clamp(ticks.start, ticks.end), fight: true, pause: AFTER_KILL, lines: vec![] });
+            said.push(Said { at: key.clamp(ticks.start, ticks.end), fight: true, last_words: false, pause: AFTER_KILL, lines: vec![] });
         }
         // A death that isn't part of the story isn't run into by accident.
         let me = take.replay.player_index(self.hero);
@@ -289,7 +304,8 @@ impl Cutter<'_> {
                 continue;
             }
             let even = (marks[i + 1].1 * before - marks[i].1 * after) / (after + before);
-            early[i] = even.clamp(0.0, 0.75 * said[i].lines.first().map_or(0.0, |l| f64::from(l.end)));
+            let most = if said[i].last_words { speech(&said[i].lines) } else { said[i].lines.first().map_or(0.0, |l| f64::from(l.end)) };
+            early[i] = even.clamp(0.0, 0.75 * most);
             marks[i].1 += early[i];
             marks[i + 1].1 -= early[i];
         }
@@ -719,6 +735,28 @@ pub(crate) mod tests {
         let lines = vec![line(Part::Best, 0, None, 3.0), line(Part::Best, 0, Some(2000), 4.0), line(Part::Best, 0, Some(2100), 5.0)];
         let plan = plan(7, "de_test", &takes, &stretches, lines);
         assert!(plan.scenes.iter().flat_map(|s| &s.time).all(|t| t.1 < 2150.0));
+    }
+
+    #[test]
+    fn what_went_wrong_is_said_before_the_death_it_led_to() {
+        let mut takes = vec![take(&[2000]), take(&[3000])];
+        (takes[1].replay.kills[0].killer, takes[1].replay.kills[0].victim) = (Some(1), 0);
+        let stretches = [
+            Stretch { part: Part::Best, take: 0, from: 800, to: 2100, keys: vec![2000] },
+            Stretch { part: Part::Mistake, take: 1, from: 2000, to: 3200, keys: vec![3000] },
+        ];
+        let death = Claim::Killed { round: 1, tick: 3000, killer: 8, victim: 7, weapon: "ak47".into(), headshot: true };
+        let lines = vec![
+            line(Part::Best, 0, Some(2000), 4.0),
+            line(Part::Mistake, 1, None, 4.0),
+            line(Part::Mistake, 1, Some(2999), 4.0),
+            line(Part::Mistake, 1, Some(2999), 2.0),
+            Line { claims: vec![death], ..line(Part::Mistake, 1, Some(3000), 3.0) },
+        ];
+        let plan = plan(7, "de_test", &takes, &stretches, lines);
+        let shown = |second| plan.at(second).unwrap().1;
+        assert!(shown(plan.lines[3].end) < 3000.0, "all said while the hero lives");
+        assert!(shown(plan.lines[4].start) >= 3000.0, "the death is told once it is seen");
     }
 
     #[test]

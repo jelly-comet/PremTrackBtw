@@ -210,9 +210,32 @@ def dead_drawn_alive(facts, film):
     return out
 
 
+# Said to somebody who can still do something about it.
+IN_TIME = re.compile(r"^(?:stop (?:there|it there)|pause|look (?:at|around|where)|watch your feet|check your pockets|before you step out|white screen|here\b|one step out|you step out)|'s still out\b|still in your hands")
+SMALL = re.compile(r"a small thing|looked for something worse|won't call this a blunder|\bpicky\b|being fussy|it's a detail|can't be too hard on you|i'd forgive it")
+
+
+def over_the_body(facts, film):
+    """Sentences of the mistake that stop the player in time, said while they already lie there: `(second, words)`."""
+    out, hero = [], film["plan"]["hero"]
+    for line in film["plan"]["lines"]:
+        if line["part_of"] != "Mistake" or not (m := IN_TIME.search(plain(line["text"]))):
+            continue
+        shot = film["frames"][min(int(line["start"] * film["fps"]), len(film["frames"]) - 1)]
+        r = facts.rounds.get(shot["round"])
+        if r and any(d["victim"] == hero and d["tick"] <= shot["tick"] for d in r.deaths):
+            out.append((line["start"], line["text"]))
+    return out
+
+
 def pictures(facts, film):
-    """Both of the above in words: `(kind, how many pictures or places, about the first)`."""
+    """All of these in words: `(kind, how many pictures or places, about the first)`."""
     for second, seconds, tick in standing_still(film, int(facts.ticks[-1])):
         yield "stands still", 1, f"for {seconds:.1f} s from {second:.1f} s on, at tick {tick:.0f}"
     if dead := dead_drawn_alive(facts, film):
         yield "dead drawn alive", len(dead), f"{len(dead)} times in {len({d[0] for d in dead})} pictures, first at {dead[0][0] / film['fps']:.1f} s, tick {dead[0][1]:.1f}"
+    for second, words in over_the_body(facts, film) if "plan" in film else ():
+        yield "said over the body", 1, f"{words!r} at {second:.1f} s"
+    said = [plain(line["text"]) for line in film["plan"]["lines"] if line["part_of"] == "Mistake"] if "plan" in film else []
+    if any(EXPENSIVE.search(t) for t in said) and (small := next((t for t in said if SMALL.search(t)), None)):
+        yield "expensive and small at once", 1, small
