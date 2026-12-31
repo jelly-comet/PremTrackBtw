@@ -2,7 +2,7 @@
 //! Made here from noise, no pictures needed.
 
 use super::palette::Stuff;
-use super::wide::{Whole, Wide, byte, whole};
+use super::wide::{LANES, Whole, Wide, byte, whole};
 
 /// A picture that repeats: `SIDE` dots cover [`SPAN`] game units.
 pub const SIDE: usize = 512;
@@ -195,17 +195,29 @@ impl Textures {
         let (left, right) = (whole(|n| i[n] as u32 & mask[n]), whole(|n| (i[n] as u32).wrapping_add(1) & mask[n]));
         let row = |step: u32| whole(|n| first[n] + ((j[n] as u32).wrapping_add(step) & mask[n]) * (mask[n] + 1));
         let (top, bottom) = (row(0), row(1));
-        let get = |row: &Whole, column: &Whole| whole(|n| self.dots[(row[n] + column[n]) as usize]);
-        let dots = [get(&top, &left), get(&top, &right), get(&bottom, &left), get(&bottom, &right)];
-        let channel = |c: u32| {
-            let [a, b, c, d] = [0, 1, 2, 3].map(|k| byte(&dots[k], c * 8));
-            a.mix(b, u).mix(c.mix(d, u), v)
-        };
+        let four = [self.pick(&top, &left), self.pick(&top, &right), self.pick(&bottom, &left), self.pick(&bottom, &right)];
         [
-            (channel(0) - Wide::of(128.0)) * (1.0 / 128.0),
-            channel(1) * (1.0 / 255.0),
-            (channel(2) - Wide::of(128.0)) * (1.0 / 90.0),
-            (channel(3) - Wide::of(128.0)) * (1.0 / 90.0),
+            (between(&four, 0, u, v) - Wide::of(128.0)) * (1.0 / 128.0),
+            between(&four, 8, u, v) * (1.0 / 255.0),
+            (between(&four, 16, u, v) - Wide::of(128.0)) * (1.0 / 90.0),
+            (between(&four, 24, u, v) - Wide::of(128.0)) * (1.0 / 90.0),
         ]
     }
+
+    #[inline(always)]
+    fn pick(&self, row: &Whole, column: &Whole) -> Whole {
+        let mut out = [0; LANES];
+        for (n, out) in out.iter_mut().enumerate() {
+            *out = self.dots[(row[n] + column[n]) as usize];
+        }
+        out
+    }
+}
+
+/// One byte of four dots, evened out between them. A function of its own, as
+/// a closure would not get the wide instructions.
+#[inline(always)]
+fn between(four: &[Whole; 4], shift: u32, u: Wide, v: Wide) -> Wide {
+    let top = byte(&four[0], shift).mix(byte(&four[1], shift), u);
+    top.mix(byte(&four[2], shift).mix(byte(&four[3], shift), u), v)
 }

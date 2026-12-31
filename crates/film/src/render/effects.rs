@@ -404,6 +404,30 @@ pub fn finish(light: &Light, palette: &Palette, exposure: f32, out: &mut Picture
 }
 
 #[inline(always)]
+fn eight(row: &[V3], columns: &[i32; LANES], step: usize) -> Wide3 {
+    let mut out = [[0.0; LANES]; 3];
+    for i in 0..LANES {
+        let v = row[columns[i] as usize + step];
+        for k in 0..3 {
+            out[k][i] = v[k];
+        }
+    }
+    Wide3(Wide(out[0]), Wide(out[1]), Wide(out[2]))
+}
+
+/// Numbers from 0 to 1 for eight pixels in a row, without a pattern.
+#[inline(always)]
+fn grain(x: u32, y: u32) -> Wide {
+    let mut out = [0.0; LANES];
+    for (i, out) in (0u32..).zip(&mut out) {
+        let h = (x + i).wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77);
+        let h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+        *out = (h >> 16) as i32 as f32 * (1.0 / 65536.0);
+    }
+    Wide(out)
+}
+
+#[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn develop_body(light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette: &Palette, exposure: f32, y: usize, height: usize, out: &mut [[u8; 4]]) {
     let width = out.len();
@@ -418,8 +442,7 @@ fn develop_body(light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette
         let from = (Wide::from(|i| n(i) as f32) * 0.25 - Wide::of(0.375)).between(0.0, above.len() as f32 - 1.001);
         let left = from.floor();
         let (tx, column) = (from - left, left.whole());
-        let get = |row: &[V3], step: usize| Wide3::from(|i| row[column[i] as usize + step]);
-        let bright = get(above, 0).mix(get(above, 1), tx).mix(get(below, 0).mix(get(below, 1), tx), Wide::of(ty));
+        let bright = eight(above, &column, 0).mix(eight(above, &column, 1), tx).mix(eight(below, &column, 0).mix(eight(below, &column, 1), tx), Wide::of(ty));
         let dx = Wide::from(|i| (n(i) as f32 + 0.5) / width as f32 - 0.5);
         let rim = Wide::of(1.0) - (dx * dx * 0.9 + Wide::of(dy * dy * 0.75)).min(Wide::of(0.5));
         c = c.add(bright.times(Wide::of(0.55))).times(rim * (palette.exposure * exposure * 0.62));
@@ -436,11 +459,7 @@ fn develop_body(light: &[[f32; 4]], above: &[V3], below: &[V3], ty: f32, palette
         let grey = r * 0.30 + g * 0.55 + b * 0.15;
         let (r, g, b) = (grey.mix(r, Wide::of(1.10)), grey.mix(g, Wide::of(1.10)), grey.mix(b, Wide::of(1.10)));
         // A half step to and fro keeps slow gradients free of bands.
-        let noise = Wide::from(|i| {
-            let h = ((x0 + i) as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
-            let h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
-            (h >> 16) as f32 / 65536.0
-        });
+        let noise = grain(x0 as u32, y as u32);
         let byte = |v: Wide| (v.between(0.0, 1.0) * 254.4 + noise).whole();
         let (r, g, b) = (byte(r), byte(g), byte(b));
         for i in 0..LANES.min(width - x0) {

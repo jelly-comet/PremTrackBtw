@@ -8,6 +8,7 @@ use std::path::Path;
 use rayon::prelude::*;
 
 use super::palette::{Coat, Palette, Stuff};
+use super::wide::{Wide, Whole, whole};
 use crate::world::{V3, World, add, cross, dot, length, scale, sub, unit};
 
 /// Grow this when the light would come out differently, so that kept files
@@ -208,48 +209,61 @@ impl Shadow {
         if low > z + 90.0 {
             return 0.0;
         }
-        self.edge(x, y, z, normal)
+        let mut lit = 0.0;
+        edge(self, [x, y, z], normal, &mut lit);
+        lit
     }
 
-    #[inline(never)]
-    fn edge(&self, x: f32, y: f32, z: f32, normal: V3) -> f32 {
-        // The wall itself comes nearer to the sun on one side of the spot.
-        let lean = 1.0 / (dot(normal, self.way).abs().max(0.12) * self.dots);
-        let (lx, ly) = (-dot(normal, self.right) * lean, -dot(normal, self.up) * lean);
-        let slack = 0.35 * (lx.abs() + ly.abs());
-        // How far away the walls in the way are.
-        let (mut sum, mut count) = (0.0, 0.0);
-        let at = |x: f32, y: f32| {
-            let (x, y) = ((x.max(0.0) as usize).min(SHADOW - 2), (y.max(0.0) as usize).min(SHADOW - 2));
-            y * SHADOW + x
-        };
-        for [dx, dy] in DISC.iter().step_by(2) {
-            let (dx, dy) = (dx * 5.0, dy * 5.0);
-            let far = self.near[at(x + dx, y + dy)] - (z + dx * lx + dy * ly + 2.0 * slack);
-            if far > 0.0 {
-                sum += far;
-                count += 1.0;
-            }
-        }
-        if count == 0.0 {
-            return 1.0;
-        }
-        let wide = (sum / count * 0.020 * self.dots).clamp(0.9, 7.0);
-        let mut lit = 0.0;
-        for [dx, dy] in DISC {
-            let (dx, dy) = (dx * wide, dy * wide);
-            let (px, py) = (x + dx - 0.5, y + dy - 0.5);
-            let n = at(px, py);
-            let (u, v) = (px - px.floor(), py - py.floor());
-            let z = z + dx * lx + dy * ly + slack;
-            let is = |n: usize| if self.near[n] <= z { 1.0 } else { 0.0 };
-            let top = is(n) * (1.0 - u) + is(n + 1) * u;
-            let bottom = is(n + SHADOW) * (1.0 - u) + is(n + SHADOW + 1) * u;
-            lit += top * (1.0 - v) + bottom * v;
-        }
-        lit / DISC.len() as f32
+    /// The dots of eight places in the shadow picture, kept inside it.
+    #[inline(always)]
+    fn dots(&self, x: Wide, y: Wide) -> Whole {
+        let most = SHADOW as f32 - 2.0;
+        let (x, y) = (x.between(0.0, most).whole(), y.between(0.0, most).whole());
+        whole(|i| (y[i] * SHADOW as i32 + x[i]) as u32)
+    }
+
+    #[inline(always)]
+    fn at(&self, dots: &Whole, step: usize) -> Wide {
+        Wide::from(|i| self.near[dots[i] as usize + step])
     }
 }
+
+/// How much of the sun gets past an edge to a place in the shadow picture.
+#[inline(always)]
+fn edge_body(shadow: &Shadow, [x, y, z]: V3, normal: V3, out: &mut f32) {
+    // The wall itself comes nearer to the sun on one side of the spot.
+    let lean = 1.0 / (dot(normal, shadow.way).abs().max(0.12) * shadow.dots);
+    let (lx, ly) = (-dot(normal, shadow.right) * lean, -dot(normal, shadow.up) * lean);
+    let slack = 0.35 * (lx.abs() + ly.abs());
+    // How far away the walls in the way are.
+    let (dx, dy) = (Wide::from(|i| DISC[2 * i][0] * 5.0), Wide::from(|i| DISC[2 * i][1] * 5.0));
+    let far = shadow.at(&shadow.dots(dx + x, dy + y), 0) - (dx * lx + dy * ly + (z + 2.0 * slack));
+    let (mut sum, mut count) = (0.0, 0.0);
+    for far in far.0 {
+        if far > 0.0 {
+            sum += far;
+            count += 1.0;
+        }
+    }
+    if count == 0.0 {
+        *out = 1.0;
+        return;
+    }
+    let wide = (sum / count * 0.020 * shadow.dots).clamp(0.9, 7.0);
+    let one = Wide::of(1.0);
+    let mut lit = Wide::of(0.0);
+    for part in [0, 8] {
+        let (dx, dy) = (Wide::from(|i| DISC[part + i][0] * wide), Wide::from(|i| DISC[part + i][1] * wide));
+        let (px, py) = ((dx + (x - 0.5)).max(Wide::of(0.0)), (dy + (y - 0.5)).max(Wide::of(0.0)));
+        let n = shadow.dots(px, py);
+        let (u, v) = (px - px.floor(), py - py.floor());
+        let z = dx * lx + dy * ly + (z + slack);
+        let is = |step: usize| z.at_least(shadow.at(&n, step)).pick(one, Wide::of(0.0));
+        lit = lit + is(0).mix(is(1), u).mix(is(SHADOW).mix(is(SHADOW + 1), u), v);
+    }
+    *out = lit.0.iter().sum::<f32>() / 16.0;
+}
+super::widely!(edge, edge_wide, edge_body, (shadow: &Shadow, place: V3, normal: V3, out: &mut f32));
 
 /// Draws a triangle into a shadow picture that starts at row `from`, keeping
 /// what is nearest to the sun.
@@ -288,11 +302,9 @@ pub fn cast(near: &mut [f32], wide: usize, rows: usize, from: f32, [a, b, c]: [V
 }
 
 /// Places spread evenly over a disc.
-static DISC: [[f32; 2]; 20] = [
-    [0.158, 0.0], [-0.202, 0.185], [0.031, -0.352], [0.254, 0.332], [-0.467, -0.083],
-    [0.443, -0.282], [-0.150, 0.550], [-0.282, -0.543], [0.605, 0.223], [-0.626, 0.293],
-    [0.281, -0.667], [0.245, 0.717], [-0.680, -0.397], [0.779, -0.177], [-0.455, 0.697],
-    [-0.137, -0.859], [0.693, 0.568], [-0.921, 0.042], [0.650, -0.660], [-0.020, 0.980],
+static DISC: [[f32; 2]; 16] = [
+    [0.177, 0.0], [-0.226, 0.207], [0.035, -0.394], [0.284, 0.371], [-0.522, -0.093], [0.495, -0.315], [-0.168, 0.615], [-0.315, -0.607],
+    [0.676, 0.249], [-0.700, 0.328], [0.314, -0.746], [0.274, 0.802], [-0.760, -0.444], [0.871, -0.198], [-0.509, 0.779], [-0.153, -0.960],
 ];
 
 /// Turns a map into charts, works out their light, or reads it from the last
