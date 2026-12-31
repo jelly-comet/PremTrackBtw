@@ -30,6 +30,8 @@ const REACH: f32 = 18.0;
 /// The radius of a position's mark: of the usual ones, and of the others.
 const USUAL: f32 = 9.0;
 const OTHER: f32 = 6.5;
+/// The names of two throws this close beside each other would overlap, in screen pixels.
+const NAME: f32 = 34.0;
 /// Half as wide as what a position watches is drawn, in radians.
 const CONE: f32 = 0.07;
 
@@ -48,6 +50,8 @@ pub struct Guide {
     index: usize,
     radar: Radar,
     level: Level,
+    /// Showing the lower level, on a map with two.
+    lower: bool,
     throws: Load<Arc<LineUps>>,
     /// The finder's throw for each of the playbook, by its place in the kind's list.
     found: Vec<(&'static Throw, usize)>,
@@ -73,6 +77,7 @@ impl Guide {
             index,
             radar,
             level,
+            lower: false,
             throws: Load::Loading,
             found: Vec::new(),
             side: Side::Ct,
@@ -88,7 +93,7 @@ impl Guide {
     /// The map's throws, which take longer to read than the rest.
     pub fn set_throws(&mut self, throws: Load<Arc<LineUps>>, cx: &mut Context<Self>) {
         if let Load::Ready(all) = &throws {
-            self.found = self.book.throws().filter_map(|throw| Some((throw, throw.find(all)?))).collect();
+            self.found = self.book.throws().filter_map(|throw| Some((throw, self.book.find(throw, all)?))).collect();
         }
         self.throws = throws;
         cx.notify();
@@ -96,12 +101,31 @@ impl Guide {
 
     fn pick_position(&mut self, position: Option<usize>, cx: &mut Context<Self>) {
         (self.position, self.case, self.throw) = (position, 0, None);
+        if let Some(p) = self.position() {
+            self.lower = self.book.lower(p.at);
+        }
         cx.notify();
     }
 
     fn pick_plan(&mut self, plan: usize, cx: &mut Context<Self>) {
-        (self.plan, self.step, self.throw) = (plan, 0, None);
+        self.plan = plan;
+        self.pick_step(0, cx);
+    }
+
+    /// Opens a step of the plan, on the level where most of it happens.
+    fn pick_step(&mut self, step: usize, cx: &mut Context<Self>) {
+        (self.step, self.throw) = (step, None);
+        let step = &self.book.plans[self.plan].steps[step];
+        let points = self.book.step_routes(step).into_iter().flatten().chain(&step.players).copied();
+        let points = points.chain(self.book.step_throws(step).into_iter().map(|throw| throw.to));
+        let lower: Vec<bool> = points.map(|point| self.book.lower(point)).collect();
+        self.lower = 2 * lower.iter().filter(|lower| **lower).count() > lower.len();
         cx.notify();
+    }
+
+    /// Whether the level shown has a point.
+    fn shows(&self, point: Point) -> bool {
+        self.book.lower(point) == self.lower
     }
 
     fn position(&self) -> Option<&'static Position> {
@@ -117,7 +141,7 @@ impl Guide {
     }
 
     /// Where a point is on the map, as a share of its width and height.
-    fn place(&self, at: Point) -> (f32, f32) {
+    fn place(&self, at: [f64; 2]) -> (f32, f32) {
         let (x, y) = self.radar.to_image(at[0] as f32, at[1] as f32);
         (x / self.level.size(), y / self.level.size())
     }
@@ -131,10 +155,10 @@ impl Guide {
         };
         let at = pointer - area.origin;
         let away = |to: Point| {
-            let (x, y) = self.place(to);
+            let (x, y) = self.place(to.at);
             (area.size.width.as_f32() * x - at.x.as_f32()).hypot(area.size.height.as_f32() * y - at.y.as_f32())
         };
-        let near = marks.into_iter().map(|(mark, to)| (mark, away(to))).filter(|(_, away)| *away <= REACH);
+        let near = marks.into_iter().filter(|(_, to)| self.shows(*to)).map(|(mark, to)| (mark, away(to))).filter(|(_, away)| *away <= REACH);
         near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(mark, _)| mark)
     }
 
@@ -152,39 +176,55 @@ impl Guide {
     fn filters(&self, cx: &mut Context<Self>) -> Div {
         let sides = [("CT side", Side::Ct), ("T side", Side::T)];
         let sides = ui::segments("guide-sides", sides, self.side, |guide: &mut Guide, side, cx| {
-            (guide.side, guide.throw) = (side, None);
+            guide.side = side;
+            // The level goes with what shows there.
+            match (side, guide.position) {
+                (Side::T, _) => guide.pick_step(guide.step, cx),
+                (Side::Ct, Some(position)) => guide.pick_position(Some(position), cx),
+                (Side::Ct, None) => (guide.lower, guide.throw) = (false, None),
+            }
             cx.notify();
         }, cx);
+        let levels = [("Upper level", false), ("Lower level", true)];
+        let levels = self.level.lower.is_some().then(|| ui::segments("guide-levels", levels, self.lower, |guide: &mut Guide, lower, cx| {
+            guide.lower = lower;
+            cx.notify();
+        }, cx));
         let plans = (self.side == Side::T).then(|| buttons("plan", self.book.plans.iter().map(|plan| plan.name.as_str()), self.plan, Guide::pick_plan, cx));
-        v_flex().gap_3().child(h_flex().child(sides)).children(plans)
+        v_flex().gap_3().child(h_flex().flex_wrap().gap_3().child(sides).children(levels)).children(plans)
     }
 
     fn map(&self, side: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
-        let (image, bounds) = (self.level.image(false).clone(), self.bounds.clone());
-        let ways = |ways: &[&[Point]]| -> Vec<Vec<(f32, f32)>> { ways.iter().map(|way| way.iter().map(|at| self.place(*at)).collect()).collect() };
+        let (image, bounds) = (self.level.image(self.lower).clone(), self.bounds.clone());
+        // The parts of the ways that are on the level shown.
+        let ways = |ways: &[&[Point]]| -> Vec<Vec<(f32, f32)>> {
+            let parts = ways.iter().flat_map(|way| way.chunk_by(|a, b| self.book.lower(*a) == self.book.lower(*b)));
+            parts.filter(|part| self.shows(part[0])).map(|part| part.iter().map(|point| self.place(point.at)).collect()).collect()
+        };
         let step = &self.book.plans[self.plan].steps[self.step];
         let ct = self.side == Side::Ct;
         let position = self.position().filter(|_| ct);
+        let watching = position.filter(|p| self.shows(p.at));
         let (routes, players) = match position {
             Some(p) => (ways(&[&p.cases[self.case].go]), Vec::new()),
             None if ct => (Vec::new(), Vec::new()),
-            None => (ways(&self.book.step_routes(step)), step.players.iter().map(|at| self.place(*at)).collect()),
+            None => (ways(&self.book.step_routes(step)), step.players.iter().filter(|at| self.shows(**at)).map(|at| self.place(at.at)).collect()),
         };
-        let watched: Vec<_> = position.iter().flat_map(|p| p.aim.iter().map(|to| (self.place(p.at), self.place(*to)))).collect();
+        let watched: Vec<_> = watching.iter().flat_map(|p| p.aim.iter().map(|to| (self.place(p.at.at), self.place(to.at)))).collect();
         // Those of a position would hide its marks: only the open one shows.
-        let throws = self.shown_throws().into_iter().enumerate().filter(|(i, _)| !ct || self.throw == Some(*i));
+        let throws = self.shown_throws().into_iter().enumerate().filter(|(i, throw)| self.shows(throw.to) && (!ct || self.throw == Some(*i)));
         let throws: Vec<_> = throws
             .map(|(i, throw)| {
                 let found = self.found(throw);
                 let from = found.map(|(throws, t)| throws.spot(t).feet).map(|feet| self.place([feet[0], feet[1]]));
-                let to = found.map_or(throw.to, |(_, t)| [t.at[0], t.at[1]]);
+                let to = found.map_or(throw.to.at, |(_, t)| [t.at[0], t.at[1]]);
                 let (radius, color) = if throw.kind == Kind::Fire { (FIRE_RADIUS, PICKED) } else { (SMOKE_RADIUS, 0xffffff) };
                 (from, self.place(to), radius / self.radar.scale / self.level.size(), color, throw.on.as_str(), self.throw == Some(i))
             })
             .collect();
         let positions: Vec<_> = if ct {
-            let all = self.book.positions.iter().enumerate();
-            all.map(|(i, p)| (self.place(p.at), p.name.as_str(), p.usual, self.position == Some(i))).collect()
+            let all = self.book.positions.iter().enumerate().filter(|(_, p)| self.shows(p.at));
+            all.map(|(i, p)| (self.place(p.at.at), p.name.as_str(), p.usual, self.position == Some(i))).collect()
         } else {
             Vec::new()
         };
@@ -226,8 +266,14 @@ impl Guide {
                     chart::dot(window, at(*place), r, color.opacity(alpha), None);
                 }
                 // The names last, so nothing covers them.
+                let mut named: Vec<gpui_kit::Point<Pixels>> = Vec::new();
                 for (_, to, _, _, on, open) in &throws {
-                    text(on, below(at(*to), 8.0), *open, 1.0, window, cx);
+                    let place = below(at(*to), 8.0);
+                    // A smoke wall's are close together: every other one goes higher.
+                    let taken = named.iter().any(|other| (other.x - place.x).as_f32().abs() < NAME && (other.y - place.y).as_f32().abs() < 14.0);
+                    let place = if taken { below(place, -17.0) } else { place };
+                    text(on, place, *open, 1.0, window, cx);
+                    named.push(place);
                 }
                 for (place, name, _, on) in &positions {
                     text(name, below(at(*place), 25.0), *on, if picked && !on { 0.6 } else { 1.0 }, window, cx);
@@ -321,10 +367,7 @@ impl Guide {
             let words = v_flex().flex_1().min_w_0().gap_1().child(title).when(open, |d| d.child(ui::paragraph(&step.text)));
             let number = ui::digits(format!("{}.", i + 1)).flex_none().text_color(cx.theme().muted_foreground);
             let row = h_flex().items_start().px_4().py_3().gap_3().text_sm().child(number).child(words);
-            let row = ui::clickable(("step", i), row, cx).when(open, |d| d.bg(cx.theme().list_active)).on_click(cx.listener(move |guide, _, _, cx| {
-                (guide.step, guide.throw) = (i, None);
-                cx.notify();
-            }));
+            let row = ui::clickable(("step", i), row, cx).when(open, |d| d.bg(cx.theme().list_active)).on_click(cx.listener(move |guide, _, _, cx| guide.pick_step(i, cx)));
             ui::keyboard(row, cx)
         });
         let rows = ui::boxed(rows.collect::<Vec<_>>(), cx);
@@ -426,6 +469,12 @@ impl Render for Guide {
             (Side::Ct, Some(_)) => "The cones are what to watch, the dashed line is where to go.",
             (Side::T, _) => "Arrows are the ways to go and dots are players in place. A smoke is as large as it is in the game, with a line from where it is thrown.",
         };
+        let ways = match (self.side, self.position()) {
+            (Side::Ct, position) => position.map(|p| p.cases[self.case].go.as_slice()).into_iter().collect(),
+            (Side::T, _) => self.book.step_routes(&self.book.plans[self.plan].steps[self.step]),
+        };
+        let crosses = ways.iter().any(|way| way.iter().any(|at| self.shows(*at)) && !way.iter().all(|at| self.shows(*at)));
+        let about = if crosses { format!("{about} A way here goes on on the other level.") } else { about.to_string() };
         let advice = match (self.side, self.position()) {
             (Side::Ct, None) => self.positions(cx),
             (Side::Ct, Some(position)) => self.position_detail(position, cx),

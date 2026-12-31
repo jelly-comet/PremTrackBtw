@@ -13,21 +13,52 @@ use std::sync::LazyLock;
 use cs2_analysis::thrown::Kind;
 use serde::Deserialize;
 
-use crate::finder::LineUps;
+use crate::finder::{Level, LineUps, Place};
 
-/// A point on the map, seen from above, in the game's coordinates.
-pub type Point = [f64; 2];
+/// A point on the map in the game's coordinates, written as `[x, y]`. On a map
+/// with two levels, those on the lower one have their height too, `[x, y, z]`,
+/// and so do throws that have to land on the floor and not on the box above it.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(try_from = "Vec<f64>")]
+pub struct Point {
+    /// Where it is, seen from above.
+    pub at: [f64; 2],
+    z: Option<f64>,
+}
+
+impl TryFrom<Vec<f64>> for Point {
+    type Error = &'static str;
+
+    fn try_from(numbers: Vec<f64>) -> Result<Point, &'static str> {
+        match numbers[..] {
+            [x, y] => Ok(Point { at: [x, y], z: None }),
+            [x, y, z] => Ok(Point { at: [x, y], z: Some(z) }),
+            _ => Err("a point is [x, y] or [x, y, z]"),
+        }
+    }
+}
 
 /// The maps with a playbook.
 static PLAYBOOKS: LazyLock<BTreeMap<&str, Playbook>> = LazyLock::new(|| {
-    [("de_dust2", include_str!("../playbooks/de_dust2.toml")), ("de_mirage", include_str!("../playbooks/de_mirage.toml"))]
-        .map(|(map, text)| (map, toml::from_str(text).unwrap_or_else(|e| panic!("the tests check the playbook of {map}: {e}"))))
-        .into()
+    [
+        ("de_ancient", include_str!("../playbooks/de_ancient.toml")),
+        ("de_anubis", include_str!("../playbooks/de_anubis.toml")),
+        ("de_cache", include_str!("../playbooks/de_cache.toml")),
+        ("de_dust2", include_str!("../playbooks/de_dust2.toml")),
+        ("de_inferno", include_str!("../playbooks/de_inferno.toml")),
+        ("de_mirage", include_str!("../playbooks/de_mirage.toml")),
+        ("de_nuke", include_str!("../playbooks/de_nuke.toml")),
+    ]
+    .map(|(map, text)| (map, toml::from_str(text).unwrap_or_else(|e| panic!("the tests check the playbook of {map}: {e}"))))
+    .into()
 });
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Playbook {
+    /// The height between the levels of a map that has two.
+    #[serde(default)]
+    split: Option<f64>,
     /// The throws and the ways to go, by the names that positions and steps use.
     throws: BTreeMap<String, Throw>,
     routes: BTreeMap<String, Vec<Point>>,
@@ -47,13 +78,6 @@ pub struct Throw {
     /// The map's name for the place it is thrown in.
     from: String,
     pub to: Point,
-}
-
-impl Throw {
-    /// The best throw of the map for this, by its place in the kind's list.
-    pub fn find(&self, throws: &LineUps) -> Option<usize> {
-        throws.thrown_in(self.kind, &self.from, self.to)
-    }
 }
 
 /// A place a CT holds.
@@ -114,6 +138,20 @@ pub struct Step {
 }
 
 impl Playbook {
+    /// Whether a point is on the lower level of a map with two.
+    pub fn lower(&self, point: Point) -> bool {
+        self.split.zip(point.z).is_some_and(|(split, z)| z < split)
+    }
+
+    fn place(&self, point: Point) -> Place {
+        Place { at: point.at, level: self.split.map(|split| Level { split, lower: self.lower(point) }) }
+    }
+
+    /// The best throw of the map for one of the playbook, by its place in the kind's list.
+    pub fn find(&self, throw: &Throw, throws: &LineUps) -> Option<usize> {
+        throws.thrown_in(throw.kind, &throw.from, self.place(throw.to), throw.to.z)
+    }
+
     /// Every throw.
     pub fn throws(&self) -> impl Iterator<Item = &Throw> {
         self.throws.values()
@@ -207,20 +245,20 @@ mod tests {
         for (map, book) in PLAYBOOKS.iter() {
             let list = finder::listed(map);
             for p in &book.positions {
-                let off = list.off_ground(Some(&p.place), p.at);
+                let off = list.off_ground(Some(&p.place), book.place(p.at));
                 assert!(off < NEAR, "{map}: {} is {off:.0} units from {}", p.name, p.place);
                 for to in &p.aim {
-                    assert!((to[0] - p.at[0]).hypot(to[1] - p.at[1]) < LONGEST, "{map}: {} aims too far", p.name);
+                    assert!((to.at[0] - p.at.at[0]).hypot(to.at[1] - p.at.at[1]) < LONGEST, "{map}: {} aims too far", p.name);
                 }
             }
             let players = book.plans.iter().flat_map(|plan| &plan.steps).flat_map(|step| &step.players);
             for at in players {
-                let off = list.off_ground(None, *at);
+                let off = list.off_ground(None, book.place(*at));
                 assert!(off < NEAR, "{map}: a player at {at:?} is {off:.0} units from the ground");
             }
             let ways = book.routes.values().chain(book.positions.iter().flat_map(|p| &p.cases).map(|case| &case.go));
             for at in ways.flatten() {
-                let off = list.off_ground(None, *at);
+                let off = list.off_ground(None, book.place(*at));
                 assert!(off < NEAR_WAY, "{map}: a way at {at:?} is {off:.0} units from the ground");
             }
         }
@@ -231,16 +269,19 @@ mod tests {
         for (map, book) in PLAYBOOKS.iter() {
             let list = finder::listed(map);
             for (name, throw) in &book.throws {
-                let found = throw.find(&list).unwrap_or_else(|| panic!("{map}: no throw for {name}"));
+                let found = book.find(throw, &list).unwrap_or_else(|| panic!("{map}: no throw for {name}"));
                 let t = list.get(throw.kind, found);
-                println!("{map}: {name}: {}, {}", list.title(t), list.about(t));
+                // A fire on a box or a roof burns nobody on the floor.
+                let off = list.off_floor(t, book.place(throw.to).level);
+                assert!(throw.kind != Kind::Fire || throw.to.z.is_some() || off < 40.0, "{map}: {name} burns {off:.0} units above the floor");
+                println!("{map}: {name}: {}, {}, lands at {:?}", list.title(t), list.about(t), t.at);
             }
         }
     }
 
     #[test]
     fn only_maps_with_a_playbook_have_one() {
-        assert!(playbook("de_dust2").is_some() && playbook("de_mirage").is_some());
+        assert!(playbook("de_mirage").is_some());
         assert!(playbook("de_nowhere").is_none());
     }
 }

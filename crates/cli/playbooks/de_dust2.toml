@@ -48,7 +48,7 @@ to = [-1310, 2690]
 kind = "fire"
 on = "Platform"
 from = "Upper Tunnel"
-to = [-2070, 2890]
+to = [-1980, 2645, 45]
 
 [throws.corner-from-long]
 kind = "fire"

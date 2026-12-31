@@ -72,13 +72,13 @@ to = [230, -1580]
 kind = "fire"
 on = "Apartments exit"
 from = "Bombsite B"
-to = [-1950, 680]
+to = [-1950, 680, -46]
 
 [throws.apartments-from-shop]
 kind = "fire"
 on = "Apartments exit"
 from = "Shop"
-to = [-1950, 680]
+to = [-1950, 680, -46]
 
 # The ways Ts go, by the name the plans use.
 [routes]
@@ -338,7 +338,7 @@ dos = [
 avoid = [
     "Avoid reloading or throwing in the open while they come out.",
 ]
-go = [[-2500, 170], [-2350, -180], [-2330, -450], [-2050, -560]]
+go = [[-2500, 170], [-2380, 110], [-2350, -180], [-2330, -450], [-2050, -560]]
 
 [[positions.cases]]
 when = "Smokes on Shop"
@@ -349,7 +349,7 @@ dos = [
 avoid = [
     "Avoid waiting in the middle of the site.",
 ]
-go = [[-2500, 170], [-2350, -180], [-2330, -450]]
+go = [[-2500, 170], [-2380, 110], [-2350, -180], [-2330, -450]]
 
 [[positions.cases]]
 when = "They hit A"
@@ -360,7 +360,7 @@ dos = [
 avoid = [
     "Avoid running past Shop's window without a look at Short.",
 ]
-go = [[-2500, 170], [-2330, -300], [-1750, -560], [-1600, -1000], [-1560, -2050], [-1300, -2330]]
+go = [[-2500, 170], [-2380, 110], [-2350, -180], [-2330, -450], [-2050, -530], [-1750, -560], [-1600, -1000], [-1560, -2050], [-1300, -2330]]
 
 [[positions.cases]]
 when = "Bomb planted on B"

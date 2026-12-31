@@ -1,0 +1,665 @@
+# How to play Cache: where CTs stand and what they do there as a round goes
+# on, and the T side's plans, step by step. For the Guide on the app's Maps page.
+#
+# All points are the game's own coordinates (x, y), as the console's getpos
+# prints them. `place` and `from` are the map's own place names, as in
+# `knowledge/de_cache.toml`. The tests check that every point can be stood on
+# and that the finder has every throw.
+
+# The throws, by the name the rest uses. The app looks up the best one that is
+# thrown in `from` without running and lands at `to`.
+[throws.connector]
+kind = "smoke"
+on = "Connector"
+from = "TYard"
+to = [-315, -30]
+
+[throws.highway]
+kind = "smoke"
+on = "Highway"
+from = "Mid"
+to = [-195, 1045]
+
+[throws.truck]
+kind = "smoke"
+on = "Truck"
+from = "Long A"
+to = [-545, 1325]
+
+[throws.quad]
+kind = "fire"
+on = "Quad"
+from = "AMain"
+to = [-255, 2165]
+
+[throws.a-site]
+kind = "fire"
+on = "A boxes"
+from = "AMain"
+to = [90, 1606, 1686]
+
+[throws.b-tree]
+kind = "smoke"
+on = "Tree Room"
+from = "BMain"
+to = [-515, -860]
+
+[throws.b-heaven]
+kind = "smoke"
+on = "Heaven"
+from = "BMain"
+to = [-405, -690]
+
+[throws.b-checkers]
+kind = "smoke"
+on = "Checkers"
+from = "BHalls"
+to = [-90, -405]
+
+[throws.b-headshot]
+kind = "fire"
+on = "Headshot"
+from = "BMain"
+to = [-380, -1300]
+
+[throws.a-main-from-site]
+kind = "fire"
+on = "A Main"
+from = "Bombsite A"
+to = [575, 1597]
+
+[throws.a-main-from-truck]
+kind = "smoke"
+on = "A Main"
+from = "Truck"
+to = [567, 1630]
+
+[throws.b-main-from-site]
+kind = "fire"
+on = "B Main"
+from = "Bombsite B"
+to = [280, -680]
+
+[throws.b-main-smoke]
+kind = "smoke"
+on = "B Main"
+from = "Tree Room"
+to = [335, -648]
+
+[throws.garage-from-highway]
+kind = "fire"
+on = "Garage door"
+from = "Highway"
+to = [826, 196, 1614]
+
+[throws.garage-from-connector]
+kind = "fire"
+on = "Garage door"
+from = "Connector"
+to = [783, 161, 1614]
+
+# The ways Ts go, by the name the plans use.
+[routes]
+a-wait = [[2500, 100], [2000, 450], [1700, 650], [1000, 700], [740, 740], [690, 1050]]
+a-main = [[690, 1050], [670, 1500], [560, 1680], [330, 1720], [150, 1650]]
+squeaky-wait = [[1700, 650], [1180, 850], [1180, 1580], [1080, 1800], [960, 2150], [600, 2180]]
+squeaky = [[600, 2180], [250, 2180], [60, 2130], [-50, 2000]]
+mid-wait = [[2500, 100], [2000, 200], [1650, 200], [1320, 60], [950, 0]]
+mid = [[950, 0], [860, 180], [600, 200], [250, 200]]
+mid-to-a = [[250, 200], [-180, 330], [-190, 700], [-190, 1000], [-160, 1250], [-250, 1500]]
+mid-to-b = [[250, 200], [-200, 180], [-280, 60], [-420, 60], [-460, 240], [-640, 270], [-820, 200], [-840, -100], [-640, -280]]
+b-wait = [[2500, -100], [2350, -650], [1700, -700], [1250, -700], [960, -760], [900, -1000]]
+b-main = [[900, -1000], [600, -1020], [430, -900], [340, -660]]
+onto-b = [[340, -660], [150, -650], [30, -900], [-60, -1050]]
+
+# Where CTs stand. The `usual` ones are the default setup; the others are to
+# switch to. `aim` is what to watch from there, `go` the way to take.
+[[positions]]
+name = "A site"
+place = "Bombsite A"
+at = [-330, 1960]
+usual = true
+aim = [[520, 1690], [130, 2150]]
+job = "The anchor on A. Has A Main in front and Squeaky at the side."
+throws = ["a-main-from-site"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Aim at the door from A Main and keep an ear on Squeaky: nobody opens it quietly.",
+    "Change your box from round to round.",
+]
+avoid = [
+    "Avoid a spot that both doors can see.",
+]
+
+[[positions.cases]]
+when = "They come A Main"
+dos = [
+    "Burn the door when you hear a group, and call it.",
+    "Take the first one from cover, then move while Highway shoots.",
+]
+avoid = [
+    "Avoid peeking the door again from the same edge.",
+]
+
+[[positions.cases]]
+when = "Squeaky opens"
+dos = [
+    "Turn and take the one in the door. It is narrow, so they come one by one.",
+    "Ask Highway to watch A Main for you meanwhile.",
+]
+avoid = [
+    "Avoid turning if it only squeaks: they do that to make you look.",
+]
+
+[[positions.cases]]
+when = "Smokes on Truck and Highway"
+dos = [
+    "Your help can't see in. It is a full hit, so say so.",
+    "Go back behind Quad and make the plant slow. Shoot when they stop looking.",
+]
+avoid = [
+    "Avoid running through the smokes to your team.",
+]
+go = [[-330, 1960], [-400, 2060], [-380, 2220]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Stay until the bomb is seen there. Highway goes before you.",
+    "Then go past Truck and down CT Lane to Tree Room.",
+]
+avoid = [
+    "Avoid cutting through mid.",
+]
+go = [[-330, 1960], [-420, 1600], [-520, 1300], [-960, 1250], [-980, 800], [-900, 450], [-880, 100], [-900, -300], [-850, -650], [-700, -900]]
+
+[[positions]]
+name = "Highway"
+place = "Highway"
+at = [-190, 930]
+usual = true
+aim = [[-170, 420]]
+job = "Between A and mid. The second A player and the one who stops a walk from mid."
+throws = ["garage-from-highway"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Look into mid from the end of Highway, with the way to A behind you.",
+    "Burn the garage door early now and then, so they can't run out.",
+]
+avoid = [
+    "Avoid standing in mid itself.",
+]
+
+[[positions.cases]]
+when = "They come through mid"
+dos = [
+    "Go back to the corner at the A end and hold the lane from there.",
+    "Tell Connector which side of mid they are on.",
+]
+avoid = [
+    "Avoid fighting in the lane, where there is no cover.",
+]
+go = [[-190, 930], [-170, 1180], [-350, 1300]]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Step up to the site and shoot at the door from A Main while they look at Quad.",
+    "Look back into Highway once: a split comes from here.",
+]
+avoid = [
+    "Avoid running across the site.",
+]
+go = [[-190, 930], [-160, 1250], [-250, 1450]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "You go first from A. Past Truck and down CT Lane is safe.",
+    "Go through mid only if Connector says that it is clear.",
+]
+avoid = [
+    "Avoid leaving A alone before the bomb is seen.",
+]
+go = [[-190, 930], [-170, 1180], [-520, 1300], [-960, 1250], [-980, 800], [-900, 450], [-880, 100], [-900, -300], [-850, -650], [-700, -900]]
+
+[[positions]]
+name = "Connector"
+place = "Connector"
+at = [-460, 130]
+usual = true
+aim = [[250, 120]]
+job = "Holds mid from the CT side, often with the AWP. The nearest to both sites."
+throws = ["garage-from-connector"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Take one shot at whoever leaves Garage, then step back from the window.",
+    "Tell the others how many came out, and whether they went up toward the boost.",
+]
+avoid = [
+    "Avoid staying in the window after a shot.",
+]
+
+[[positions.cases]]
+when = "Smoke on Connector"
+dos = [
+    "You see nothing, so they are walking now. Tell Highway and B.",
+    "Go back to the stairs and hold the way in from there.",
+]
+avoid = [
+    "Avoid jumping out through the smoke.",
+]
+go = [[-460, 130], [-470, 240], [-650, 270]]
+
+[[positions.cases]]
+when = "They come through mid"
+dos = [
+    "Shoot from the side when they turn to Highway or Checkers.",
+    "If they turn to you, go back to CT Lane and hold the stairs.",
+]
+avoid = [
+    "Avoid letting them get between you and CT Lane.",
+]
+go = [[-460, 130], [-470, 240], [-650, 270], [-850, 200]]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Go through CT Lane to Truck, or by Highway if mid is empty.",
+    "You arrive first, so wait for a shot from the site before you go in.",
+]
+avoid = [
+    "Avoid leaving mid when Garage was full a moment ago.",
+]
+go = [[-460, 130], [-470, 240], [-650, 270], [-850, 300], [-960, 600], [-980, 1100], [-900, 1280], [-560, 1300]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Go down to Bear and look onto the site from behind.",
+    "Wait for Heaven or the others before you step out.",
+]
+avoid = [
+    "Avoid going through Checkers alone.",
+]
+go = [[-460, 130], [-470, 240], [-650, 270], [-850, 200], [-840, -150], [-640, -280]]
+
+[[positions]]
+name = "B site"
+place = "Bombsite B"
+at = [-60, -1440]
+usual = true
+aim = [[250, -640]]
+job = "The anchor on B. Holds the door from B Main from the back of the site."
+throws = ["b-main-from-site"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Aim at the door from behind a box, and change the box from round to round.",
+    "Keep the molotov for the first group you hear in B Main.",
+]
+avoid = [
+    "Avoid going into B Main alone.",
+]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Burn the door and call how many you hear.",
+    "Shoot together with Heaven: they can't look up and at you.",
+]
+avoid = [
+    "Avoid fighting after you are the last one here. Hide and wait for help.",
+]
+
+[[positions.cases]]
+when = "Smokes on Heaven and Tree Room"
+dos = [
+    "You are alone now. Say that it is a full hit.",
+    "Stay close to the smoke at Tree Room, so you can leave through it.",
+]
+avoid = [
+    "Avoid staying at Headshot: they burn it.",
+]
+go = [[-60, -1440], [-380, -1480], [-390, -1050], [-420, -900]]
+
+[[positions.cases]]
+when = "They come Checkers"
+dos = [
+    "Tell Heaven to look down at the door from mid, and keep B Main yourself.",
+    "Go to Tree Room's side if they come from both.",
+]
+avoid = [
+    "Avoid turning your back on B Main.",
+]
+go = [[-60, -1440], [-380, -1480], [-390, -1050]]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Stay until the bomb is seen on A.",
+    "Then go through Tree Room and CT Lane to Truck, after Heaven.",
+]
+avoid = [
+    "Avoid going through mid behind them.",
+]
+go = [[-60, -1440], [-380, -1480], [-390, -1050], [-450, -900], [-700, -900], [-850, -650], [-900, -300], [-880, 100], [-900, 450], [-980, 800], [-900, 1280], [-560, 1300]]
+
+[[positions]]
+name = "Heaven"
+place = "Heaven"
+at = [-560, -620]
+usual = true
+aim = [[230, -660]]
+job = "Looks down on B. The second B player, with a safe way back to CT Lane."
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Watch the door from B Main over the site player's head.",
+    "Listen for Checkers below you.",
+]
+avoid = [
+    "Avoid going out onto Rafters without a plan: there is no cover.",
+]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Wait until they look at the site player, then shoot.",
+    "Step back after every shot and come again somewhere else.",
+]
+avoid = [
+    "Avoid dropping down onto the site.",
+]
+
+[[positions.cases]]
+when = "Smoke on Heaven"
+dos = [
+    "They come now. Go down to Tree Room and look at the site from its door.",
+    "Smoke or burn B Main on the way, if you still can.",
+]
+avoid = [
+    "Avoid waiting above the smoke while the site falls.",
+]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "You go first, down and through CT Lane to Truck.",
+    "Tell the site player that they are alone on B now.",
+]
+avoid = [
+    "Avoid leaving on noise alone.",
+]
+
+[[positions]]
+name = "Truck"
+place = "Truck"
+at = [-900, 1300]
+aim = [[-330, 1500]]
+job = "The CT way onto A. Safe, and where the retake starts."
+throws = ["a-main-from-truck"]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Smoke A Main from here, so those who are not out yet have to wait.",
+    "Shoot at whoever crosses the site to Quad.",
+]
+avoid = [
+    "Avoid walking onto the site before Highway is with you.",
+]
+
+[[positions.cases]]
+when = "Bomb planted on A"
+dos = [
+    "One group comes from here, the other from Highway, at the same time.",
+    "Clear Quad and the boxes first, then A Main's door.",
+]
+avoid = [
+    "Avoid forgetting Squeaky: one of them may wait behind it.",
+]
+go = [[-900, 1300], [-520, 1320], [-380, 1500], [-330, 1960]]
+
+[[positions]]
+name = "Quad"
+place = "Quad"
+at = [-330, 2220]
+aim = [[520, 1690]]
+job = "The back corner of A. Good for a late shot, with no way out."
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Let them come in and look at Highway first, then shoot.",
+    "Take one with you and make the plant late.",
+]
+avoid = [
+    "Avoid showing yourself early: they will burn you out.",
+]
+
+[[positions]]
+name = "Checkers"
+place = "Checkers"
+at = [-150, -280]
+aim = [[380, -330]]
+job = "Between mid and B. Hears Vents and stops the shortest way from mid to B."
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Listen for Vents and hold its end from here.",
+    "Help the B players through the door behind you.",
+]
+avoid = [
+    "Avoid staying when mid is lost.",
+]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Look through the door at those who come out of B Main. They have their side to you.",
+    "Go back toward Bear when they turn round.",
+]
+avoid = [
+    "Avoid running out into the middle of the site.",
+]
+go = [[-150, -280], [-360, -320]]
+
+[[positions]]
+name = "Tree Room"
+place = "Tree Room"
+at = [-780, -930]
+aim = [[-200, -900]]
+job = "The CT way onto B. Holds the door and starts the retake."
+throws = ["b-main-smoke"]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Smoke B Main from here and hold the door.",
+    "Shoot at whoever plants, and step back.",
+]
+avoid = [
+    "Avoid standing in the door.",
+]
+
+[[positions.cases]]
+when = "Bomb planted on B"
+dos = [
+    "Meet here. One goes in by Checkers or Heaven, the others through this door.",
+    "Flash over the site, and clear Headshot and the boxes first.",
+]
+avoid = [
+    "Avoid going in as you arrive, one by one.",
+]
+go = [[-780, -930], [-450, -900], [-280, -1000]]
+
+# The T side's plans. `players` are where they stand in a step, `next` the plans
+# that go on from it.
+[[plans]]
+name = "Default"
+about = "Spread out, look for mid, and decide late. The start of most rounds."
+
+[[plans.steps]]
+title = "Spread out"
+text = "Two toward A Main, two in Garage, one toward B. The one at B makes noise and stays alive."
+routes = ["a-wait", "mid-wait", "b-wait"]
+
+[[plans.steps]]
+title = "Take what is free"
+text = "Smoke Connector from the yard, so the AWP in its window sees nothing. Then step out of Garage as a pair."
+throws = ["connector"]
+players = [[690, 1050], [740, 760], [900, 180], [950, 0], [900, -1000]]
+
+[[plans.steps]]
+title = "Read the CTs"
+text = "Is somebody at Highway? Then A has one player less on the site. Did B Main burn early? Then it can't when you come."
+players = [[690, 1050], [740, 760], [600, 200], [760, 100], [900, -1000]]
+
+[[plans.steps]]
+title = "Decide"
+text = "Mid lets you split A by Highway. Without it, go A or B with everybody but one."
+next = ["Take mid", "A execute", "B execute"]
+
+[[plans]]
+name = "Take mid"
+about = "Mid cuts the CTs in two: Highway leads to A, Connector to the back of B."
+
+[[plans.steps]]
+title = "Smoke Connector"
+text = "Thrown from T Yard, before you go into Garage. It takes away the window that sees the whole of mid."
+routes = ["mid-wait"]
+throws = ["connector"]
+
+[[plans.steps]]
+title = "Out of Garage"
+text = "Flash over the door and go as a pair. The first looks to Highway, the second to Sandbags and the roof."
+routes = ["mid"]
+throws = ["connector"]
+
+[[plans.steps]]
+title = "Hold it"
+text = "One watches Highway, one the smoke at Connector, one stays at the garage door. Don't cross until you know who is left."
+players = [[430, 420], [250, 200], [860, 180]]
+
+[[plans.steps]]
+title = "Now use it"
+text = "Up Highway together with A Main, or through Connector to B from behind together with B Main."
+next = ["A split", "B split"]
+
+[[plans]]
+name = "A execute"
+about = "A Main and Squeaky at once, with Truck and Highway smoked off."
+
+[[plans.steps]]
+title = "Gather"
+text = "Two or three in A Main, one or two at Squeaky, one in mid. Nobody opens the door yet."
+routes = ["a-wait", "squeaky-wait"]
+players = [[600, 200]]
+
+[[plans.steps]]
+title = "Smoke"
+text = "Truck from Long A and Highway from mid. Now only the players on the site can see you."
+throws = ["truck", "highway"]
+players = [[690, 1050], [690, 1250], [600, 2180]]
+
+[[plans.steps]]
+title = "Burn and go"
+text = "A molotov on Quad and a flash over the wall. Squeaky opens first and makes them look, A Main comes a moment later."
+routes = ["a-main", "squeaky"]
+throws = ["truck", "highway", "quad"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "One in A Main, one at Squeaky, one at Quad, one at the forklift. Help comes by Truck and Highway."
+players = [[600, 1500], [250, 2180], [-330, 2220], [440, 1450]]
+
+[[plans]]
+name = "A split"
+about = "A Main and Highway at once. Needs mid first."
+
+[[plans.steps]]
+title = "Take mid first"
+text = "Smoke Connector and go out of Garage with two or three. Two walk into A Main and wait."
+routes = ["mid", "a-wait"]
+throws = ["connector"]
+
+[[plans.steps]]
+title = "Smoke Truck"
+text = "Leave Highway open, because your own players come through it. Truck is the way for all the help from B."
+throws = ["truck"]
+players = [[690, 1050], [690, 1250], [250, 200], [430, 420]]
+
+[[plans.steps]]
+title = "Hit from both sides"
+text = "A Main starts with a flash. Highway comes up behind those who look at the door. A molotov on the boxes in front keeps anyone from hiding there."
+routes = ["a-main", "mid-to-a"]
+throws = ["truck", "a-site"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "One stays in Highway, one in A Main, two on the site. The one in Highway stops half of the retake."
+players = [[-190, 1000], [600, 1500], [-330, 2220], [440, 1450]]
+
+[[plans]]
+name = "B execute"
+about = "Out of B Main with Heaven and Tree Room smoked off."
+
+[[plans.steps]]
+title = "Gather in the halls"
+text = "Walk in quietly and wait before the corner to B Main. One stays in Garage and keeps mid busy."
+routes = ["b-wait"]
+players = [[860, 180]]
+
+[[plans.steps]]
+title = "Smoke"
+text = "Heaven and Tree Room from B Main, Checkers from the halls. With all three, only the site itself can shoot."
+throws = ["b-heaven", "b-tree", "b-checkers"]
+players = [[600, -1020], [700, -950]]
+
+[[plans.steps]]
+title = "Burn and go"
+text = "A molotov on Headshot, a flash over the door, and out together. The first goes left to the boxes, the second right, the third watches the smokes."
+routes = ["b-main", "onto-b"]
+throws = ["b-heaven", "b-tree", "b-headshot"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "One in B Main, one at Headshot, two behind the boxes. They come from Tree Room, Checkers and above, so don't all look at one."
+players = [[340, -660], [-390, -1300], [-60, -1440], [150, -1200]]
+
+[[plans]]
+name = "B split"
+about = "B Main in front and Connector from behind. Needs mid first."
+
+[[plans.steps]]
+title = "Take mid first"
+text = "Smoke Connector and go out of Garage with two. The others walk into the B halls and wait."
+routes = ["mid", "b-wait"]
+throws = ["connector"]
+
+[[plans.steps]]
+title = "Smoke Heaven"
+text = "Heaven is the CTs' best place on B. Smoke Checkers as well, if nobody of yours comes through it."
+throws = ["b-heaven", "b-checkers"]
+players = [[600, -1020], [430, -900], [700, -950], [250, 200], [100, 250]]
+
+[[plans.steps]]
+title = "Hit from both sides"
+text = "B Main starts. The two from mid go through Connector to Bear and catch those who fall back, and the help from A."
+routes = ["b-main", "onto-b", "mid-to-b"]
+throws = ["b-heaven"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "The two at Bear stay there: every CT from A has to pass them. The others hold from B Main and the boxes."
+players = [[-640, -280], [-850, -100], [340, -660], [-60, -1440]]
