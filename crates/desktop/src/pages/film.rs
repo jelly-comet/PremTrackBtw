@@ -167,18 +167,14 @@ impl Render for MatchFilm {
     }
 }
 
-/// The name of the file of `r`'s film, one of the match's `players`.
-pub fn file_name(map: &str, played_at: i64, r: &PlayerReport, players: &[PlayerReport], tall: bool) -> String {
-    let clean = |name: &str| -> String {
-        // What Windows doesn't allow in a file's name.
-        name.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect()
-    };
-    let mut player = clean(&r.name);
-    if players.iter().any(|p| p.steamid != r.steamid && clean(&p.name) == player) {
-        player = format!("{player} {:04}", r.steamid % 10_000);
-    }
+/// The name of the file of a player's film, one of the match's `players`. It
+/// goes where the film goes, so nobody is named: `me` has no mark, and the
+/// others have a number.
+pub fn file_name(map: &str, played_at: i64, steamid: u64, me: Option<u64>, players: &[PlayerReport], tall: bool) -> String {
+    let number = 1 + players.iter().filter(|p| p.steamid < steamid).count();
+    let player = if me == Some(steamid) { String::new() } else { format!(" player {number}") };
     let shape = if tall { "9x16" } else { "16x9" };
-    format!("{} {} {player} {shape}.mp4", map_name(map), file_time(played_at))
+    format!("{} {}{player} {shape}.mp4", map_name(map), file_time(played_at))
 }
 
 #[cfg(test)]
@@ -187,10 +183,10 @@ mod tests {
     // GPUI has a `test` of its own.
     use core::prelude::v1::test;
 
-    fn player(steamid: u64, name: &str) -> PlayerReport {
+    fn player(steamid: u64) -> PlayerReport {
         PlayerReport {
             steamid,
-            name: name.into(),
+            name: "someone".into(),
             rounds_won: 0,
             rounds_lost: 0,
             result: cs2_analysis::MatchResult::Tie,
@@ -203,13 +199,12 @@ mod tests {
     }
 
     #[test]
-    fn a_films_file_has_a_name_every_system_takes() {
-        let players = [player(1, "a/b:c?"), player(76_561_190_000_001_234, "a_b_c_"), player(3, "d")];
-        let name = |i: usize, tall| file_name("de_mirage", 1_700_000_000, &players[i], &players, tall);
-        assert!(name(2, false).starts_with("Mirage 2023-11-1") && name(2, false).ends_with(" d 16x9.mp4"));
-        assert!(name(2, true).ends_with(" d 9x16.mp4"));
-        // Two players never share a film.
-        assert!(name(0, false).ends_with(" a_b_c_ 0001 16x9.mp4"));
-        assert!(name(1, false).ends_with(" a_b_c_ 1234 16x9.mp4"));
+    fn a_films_file_names_nobody() {
+        let players = [player(30), player(10), player(20)];
+        let name = |steamid, tall| file_name("de_mirage", 1_700_000_000, steamid, Some(10), &players, tall);
+        assert!(name(10, false).starts_with("Mirage 2023-11-1"));
+        assert!(!name(10, false).contains("player") && name(10, false).ends_with(" 16x9.mp4"));
+        assert!(name(20, true).ends_with(" player 2 9x16.mp4"));
+        assert!(name(30, false).ends_with(" player 3 16x9.mp4"));
     }
 }

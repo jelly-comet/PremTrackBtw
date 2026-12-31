@@ -158,9 +158,9 @@ impl MatchPage {
     fn film(&mut self, cx: &mut Context<Self>) -> Option<Entity<MatchFilm>> {
         let (picked, Load::Ready(data)) = (self.picked?, &self.data) else { return None };
         if self.film.as_ref().is_none_or(|(of, _)| *of != picked) {
-            let r = data.m.players.iter().find(|p| p.steamid == picked)?;
             let (state, m, demo) = (self.state.clone(), &data.m, data.demo.clone());
-            let names = [false, true].map(|tall| file_name(&m.map, m.played_at, r, &m.players, tall));
+            let me = data.summary.as_ref().map(|s| s.steamid);
+            let names = [false, true].map(|tall| file_name(&m.map, m.played_at, picked, me, &m.players, tall));
             let map = m.map.clone();
             self.film = Some((picked, cx.new(|cx| MatchFilm::new(state, picked, map, demo, names, cx))));
         }
