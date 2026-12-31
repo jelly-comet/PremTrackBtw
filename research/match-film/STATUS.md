@@ -1,6 +1,6 @@
 # Where this stands
 
-30 December 2026, at work again. The goal: `crates/film` turns a match into a one-minute film in 3D with a coach's voice: the player's best round and their most costly mistake. On the player's own computer, without the game, nothing uploaded. 16:9 by default (the owner's wish: a desktop app), 9:16 as a choice.
+31 December 2026, at work. The goal: `crates/film` turns a match into a one-minute film in 3D with a coach's voice: the player's best round and their most costly mistake. On the player's own computer, without the game, nothing uploaded. 16:9 by default (the owner's wish: a desktop app), 9:16 as a choice.
 
 The first whole 16:9 film with the voice is made (58 s, Mirage). It and films from Dust2, Inferno and Nuke are on the owner's private page (`page/index.html` is its template).
 
@@ -8,27 +8,36 @@ The first whole 16:9 film with the voice is made (58 s, Mirage). It and films fr
 | --- | --- | --- |
 | Reading a round, choosing the moments | `take.rs`, `pick.rs` | Works. A match without a clear mistake gets a second good round instead |
 | Script and what it claims | `script.rs`, `claim.rs`, `words.rs` | Works, 125 to 145 words |
-| Edit and camera | `edit.rs`, `camera.rs` | Made for each shape and measured on four maps with the real voice: 59.5 s at most, every kill shown. One Mirage film stands still for 8 s, because its recording ends with the last kill |
+| Edit and camera | `edit.rs`, `camera.rs` | Made for each shape and measured on four maps with the real voice: 59.5 s at most, every kill shown. The exam found frames in a wall, kills not shown and a hidden hero: being fixed on `film-camera` |
 | 3D pictures | `render/` | Works on an ordinary processor |
 | The same on a graphics card | `crates/trainer/src/film/` | Works with software Vulkan; no real card has drawn yet. wgpu, the layer under Bevy, with the processor as the fallback. If a card fails partway, the processor should take over: untested |
 | Captions, score, encoder | `overlay/`, `encode.rs` | Works. OpenH264 by Cisco, AAC by `ruaac` |
 | Sound, voice | `sound/`, `voice/`, `VOICE.md` | Works, -14 LUFS. The download at first use works, and says so without a network. "Queue up" is misheard by a recogniser |
 | Button in the app | `crates/desktop/src/films.rs`, `pages/film.rs` | Works on Linux in every state. On Windows only compiled |
-| Checkers | `check.py`, `check_written.py`, `spoil.py` | Finished; catch all of 9,155 lies put in on purpose |
+| Checkers | `check.py`, `check_written.py`, `spoil.py` | Catch all of 9,155 lies put in on purpose. What only the exam's reader noticed is being added on `film-check` |
 
 ## Targets
 | What | Target | State |
 | --- | --- | --- |
-| Player positions against the demo | within 1 unit at every recorded tick shown | 0.000 units in 20 films |
-| Frames with the camera inside a wall | 0 | 0 of 325,788 in 184 films (92 players, both shapes, four maps) |
-| Spoken facts the match contradicts | 0 in 200 films | 0 in 92 scripts of ten development demos |
+| Player positions against the demo | within 1 unit at every recorded tick shown | First exam: 72 of 100,479 over, worst 3.9, all at the end of a recording; fixed since |
+| Frames with the camera inside a wall | 0 | 1 of 436,863 in the first exam (16:9), 0 in 9:16 |
+| Spoken facts the match contradicts | 0 in 200 films | 2 films of 249 in the first exam, both causes fixed since; 0 in 92 development scripts |
 | Time for one film | under 5 minutes on 4 cores, no gaming card | 271 s in the cloud, with other work running; not measured on a laptop |
 | Cost, uploads | $0, none | by design |
 | Real viewers | 20 players, 60% prefer it to a kill clip, 70% agree with the mistake | needs the owner |
 
+## The first exam (release candidate `066bdd8`): not passed
+249 films of 25 sealed matches, six maps. No crash, none over 60 s, 0 wrong written pictures of 436,863. Failures, and what was done:
+- 2 films with a false sentence (health lost told too early; a blinded enemy counted as seeing the player): fixed.
+- 26 films praised the player over their own death, 105 said "that's the round" too early: the end is now told as it was.
+- Unfair remarks (quick change of an AWP called a knife, "I'd have saved" with their own bomb ticking, defending a site alone, tiny mistakes called expensive): fixed.
+- 5 films stood still where the match's last round ended: that round is now read three seconds further.
+- 4 kills not shown, the hero hidden in 2 films, 1 frame in a wall, the camera in smoke in 2: with the camera's builder.
+Every sealed Valve match has been used: the next exam needs new ones, set aside by the examiner.
+
 ## Next
-1. The button in the app, tried on Windows and with a real graphics card.
-2. The examiner's run on sealed matches: false sentences, positions, camera.
+1. The camera's fixes and the checker's new tests, then a second exam on matches nobody has seen.
+2. The button in the app is built and merged; it still has to be tried on Windows and with a real graphics card.
 3. Speed on real computers, with and without a card.
 4. Viewers.
 
