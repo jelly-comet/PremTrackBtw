@@ -318,7 +318,7 @@ impl Stage {
             replay.frames.get(frame).and_then(|f| f.states.iter().find(|s| s.player == p)).map(|s| s.gear)
         };
         // The last tick of a match can come before its last kill is noted.
-        let fell = |p: &&Pose| replay.kills.iter().any(|k| k.victim == p.player && f64::from(k.tick) <= tick);
+        let fell = |p: &&Pose| crate::pick::died_since(replay, p.player, now.tick, tick);
         for pose in now.poses.iter().filter(|p| !fell(p)) {
             let after = next.poses.iter().find(|p| p.player == pose.player).unwrap_or(pose);
             let mut figure = self.figure(pose, after, i, t);

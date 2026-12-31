@@ -73,7 +73,7 @@ const ALL_FACTS: &[&str] = &[
     // The round.
     "round", "score", "numbers", "place", "chance", "won", "lost", "unlikely", "exploded", "ran_out", "bad_part", "good_too",
     // How it went on after their best moment.
-    "decided", "later", "more", "fell_after", "got_back", "paid_off", "total", "fell_later", "could_save",
+    "decided", "later", "more", "fell_after", "after_all", "got_back", "paid_off", "total", "fell_later", "could_save",
     // All the player did in it.
     "kills", "span", "versus", "against", "clutch_won", "lived", "long_rest", "many", "health_left",
     // One beat, or a few in one breath.
@@ -85,7 +85,7 @@ const ALL_FACTS: &[&str] = &[
     "same_enemy", "all_theirs", "damage", "health", "bomb_down", "no_bomb", "clock", "bomb_time", "ahead", "alone", "alone_metres", "two_angles", "enemies_n",
     "unused", "nades", "low", "mates", "running", "knife", "grenade_out", "bomb_out", "blind", "own_flash", "crosshair", "degrees",
     // What speaks for them.
-    "trade_time", "got_one", "bomb_against", "hurry", "last_alive", "alone_numbers", "flashed", "bomb_lost",
+    "thrown", "lead", "trade_time", "got_one", "bomb_against", "hurry", "last_alive", "alone_numbers", "flashed", "bomb_lost",
 ];
 
 // The hook: the first thing heard, over the best moment.
@@ -267,6 +267,12 @@ const FELL: &[Say] = &[
     Say("And then it's your turn to go down. Worth it.", &["got_back", "paid_off"]),
     Say("You don't get to enjoy it for long. They get you, too.", &["got_back"]),
     Say("You don't walk away from it yourself. I'll allow it.", &["fell_after"]),
+];
+
+/// Or once everything is over, by no enemy's hand.
+const FELL_AFTER_ALL: &[Say] = &[
+    Say("It's all over by the time you go down. Doesn't count.", &["after_all"]),
+    Say("You go down as well, after it's over. I'm not counting that.", &["after_all"]),
 ];
 
 /// Won with enemies still alive.
@@ -525,6 +531,12 @@ const FAIR: &[Say] = &[
     Say("I won't call this a blunder. It's just the one that stung.", &["death"]),
 ];
 
+/// There is no other round to show, and nothing to point at in this one.
+const BLAMELESS: &[Say] = &[
+    Say("I looked for a mistake to pick on. This isn't one. It's just the one that hurt.", &["death"]),
+    Say("I went looking for something to blame you for, and I've got nothing. Watch it anyway.", &["death"]),
+];
+
 /// The same with what speaks for the player.
 const EXCUSED: &[Say] = &[
     Say("I'm not going to shout about this one. The bomb was ticking, somebody had to go.", &["death", "bomb_against"]),
@@ -582,6 +594,15 @@ const COST: &[Say] = &[
     Say("{from_chance} percent down to {to_chance}. Somebody else had to fix that.", &["fell", "won", "in_trouble"]),
     Say("{from_chance} percent becomes {to_chance}. Your team drags it back without you.", &["fell", "won", "in_trouble"]),
     Say("Your team still won it. I'd not make a habit of that.", &["won"]),
+];
+
+/// Instead, when they were well ahead: the chance hardly moved, and it was
+/// the start of losing the round.
+const THROWN: &[Say] = &[
+    Say("You had {lead} than they did, and they still took the round.", &["thrown", "lost"]),
+    Say("That was a round with {lead} on your side. They won it anyway.", &["thrown", "lost"]),
+    Say("Doesn't sound like much, with {lead}. And they still took the round.", &["thrown", "lost"]),
+    Say("{lead} than them, and it still ends up theirs. It has to start somewhere.", &["thrown", "lost"]),
 ];
 
 /// After a death that was hardly avoidable. Only opinions.
@@ -774,6 +795,17 @@ const ENCORE_SETUP: &[Say] = &[
     Say("No lecture today. I looked, believe me. Round {round}, {score}.", &[]),
 ];
 
+/// The same when some death did cost the round a lot, and nothing in it could
+/// be held against the player.
+const ENCORE_UNLUCKY: &[Say] = &[
+    Say("Some of your deaths hurt. None of them were on you. So: round {round}, {numbers}.", &[]),
+    Say("I wanted to blame you for something. I couldn't. Round {round}, {score}.", &[]),
+    Say("A few painful deaths, and not one I'd pin on you. Have round {round} instead, {score}.", &[]),
+    Say("The deaths that hurt weren't your doing. So: round {round}, {numbers}.", &[]),
+    Say("I looked for someone to blame. It wasn't you. Here's round {round}, {score}.", &[]),
+    Say("I wanted a mistake to point at. You didn't give me one. Round {round} instead.", &[]),
+];
+
 /// Picks templates: which one follows from the match, none is used twice.
 struct Writer {
     state: u64,
@@ -880,21 +912,9 @@ pub fn least_needed(lines: &[Line]) -> Option<usize> {
     detail.or_else(ended).or_else(advice)
 }
 
-/// What there is to learn from a mistake: the reason it is told with.
-fn lesson(m: &Mistake) -> Option<&Reason> {
-    m.reasons.iter().find(|r| !beside_the_point(m, r))
-}
-
-/// Whoever had to go had no one to wait for, and no time.
-fn beside_the_point(m: &Mistake, reason: &Reason) -> bool {
-    m.avoidable < CLEARLY_AVOIDABLE
-        && (m.excuses.pressed || m.excuses.last_alive)
-        && matches!(reason, Reason::Ahead | Reason::Alone { .. } | Reason::TwoAngles { .. } | Reason::Low { .. })
-}
-
 fn outro(moments: &Moments, writer: &mut Writer, out: &mut Vec<Written>) {
     let nothing = Facts::default();
-    let reason = moments.mistake.as_ref().and_then(lesson);
+    let reason = moments.mistake.as_ref().and_then(Mistake::lesson);
     let take = moments.takes.len() - 1;
     let about = out.iter().rev().find_map(|w| w.line.about);
     let (sum_up, spared) = match (&moments.mistake, &moments.encore) {
@@ -1059,7 +1079,9 @@ impl<'a> Telling<'a> {
         if more > 0 {
             facts.add("more", words::number(more), vec![Claim::KillsBetween { player: self.moments.hero, from: last + 1, to: end, count: more }]);
         }
-        if let Some(fell) = best.fell {
+        if let Some(fell) = best.fell.filter(|&fell| pick::after_it_all(replay, self.me(), fell)) {
+            facts.add("after_all", "", vec![self.killed(fell)]);
+        } else if let Some(fell) = best.fell {
             facts.add("fell_after", "", vec![self.killed(fell)]);
             let theirs = replay.kills[fell].killer.is_some_and(|k| pick::side_of(replay, k) != self.side());
             if theirs {
@@ -1115,9 +1137,8 @@ impl<'a> Telling<'a> {
         if let Some(won) = facts.0.get("won").cloned() {
             facts.add("clutch_won", "", [vec![claim.clone()], won.claims].concat());
             // The bomb can win it for someone already dead.
-            let (replay, me) = (&self.take().replay, self.me());
-            let dead = replay.kills.iter().any(|k| k.victim == me && k.tick <= replay.end_tick);
-            if let Some(pose) = self.pose(me, replay.end_tick).filter(|_| !dead) {
+            let replay = &self.take().replay;
+            if let Some(pose) = self.pose(self.me(), replay.end_tick) {
                 facts.add("lived", "", vec![Claim::Health { tick: replay.end_tick, player: self.moments.hero, health: pose.health }]);
             }
         }
@@ -1189,7 +1210,7 @@ impl<'a> Telling<'a> {
     }
 
     fn tell_encore(&self, writer: &mut Writer, best: &Best, out: &mut Vec<Written>) {
-        self.push(out, self.part, best.from, 0, writer.say(ENCORE_SETUP, &self.round_facts(best.from)));
+        self.push(out, self.part, best.from, 0, writer.say(if self.moments.unlucky { ENCORE_UNLUCKY } else { ENCORE_SETUP }, &self.round_facts(best.from)));
         self.tell_beats(writer, best, out);
         let mut facts = self.round_facts(best.from);
         self.sum(best, &mut facts);
@@ -1205,7 +1226,7 @@ impl<'a> Telling<'a> {
         let last = best.beats.last().map_or(best.to, |b| b.tick);
         // Their own death is on screen: it can't go without a word.
         let about = best.fell.map_or(last, |fell| replay.kills[fell].tick);
-        self.push(out, self.part, about, 0, writer.say(FELL, &facts));
+        self.push(out, self.part, about, 0, writer.say(FELL_AFTER_ALL, &facts).or_else(|| writer.say(FELL, &facts)));
         // Decided when the time was up: the bomb or the clock did it.
         let (_, left) = pick::alive(replay, self.me(), end);
         let clock = replay.clock_at(end.into());
@@ -1220,7 +1241,7 @@ impl<'a> Telling<'a> {
             ];
             facts.add(if on_bomb { "exploded" } else { "ran_out" }, "", claims);
         }
-        if let Some(pose) = self.pose(self.me(), end).filter(|p| p.health <= 40) {
+        if let Some(pose) = self.pose(self.me(), end).filter(|p| p.health <= 40 && best.fell.is_none()) {
             let claim = Claim::Health { tick: end, player: self.moments.hero, health: pose.health };
             facts.add("health_left", words::number(pose.health as usize), vec![claim]);
         }
@@ -1455,7 +1476,9 @@ impl<'a> Telling<'a> {
         setup.0.extend(facts.0.get("expensive").filter(|_| !fair).map(|f| ("expensive", f.clone())));
         self.push(out, self.part, m.from, 0, writer.say(MISTAKE_SETUP, &setup));
         let mut said = 0;
-        if fair {
+        if fair && m.lesson().is_none() {
+            self.push(out, self.part, m.choice, 0, writer.say(BLAMELESS, &facts));
+        } else if fair {
             let draft = writer.say(EXCUSED, &facts).or_else(|| writer.say(FAIR, &facts));
             // Blind is something they are only by the end.
             let blind = draft.as_ref().is_some_and(|d| d.claims.iter().any(|c| matches!(c, Claim::Blind { .. })));
@@ -1464,12 +1487,12 @@ impl<'a> Telling<'a> {
             self.push(out, self.part, self.about(m, reason), 0, writer.say(choice(reason), &facts));
             said = 1;
         }
-        let first = lesson(m);
+        let first = m.lesson();
         // Not the health twice, and nobody aims a knife.
         let covered = |r: &Reason| match r {
             Reason::Low { .. } => matches!(first, Some(Reason::SameEnemy { .. })),
             Reason::CrosshairOff { .. } => m.reasons.iter().any(|r| matches!(r, Reason::NoGun { .. })),
-            _ => beside_the_point(m, r),
+            _ => m.beside_the_point(r),
         };
         // The picture doesn't go back: what can be seen first is said first.
         // The one the advice is about stays. More than one more would leave the
@@ -1488,7 +1511,7 @@ impl<'a> Telling<'a> {
         }
         self.push(out, self.part, m.death, 0, writer.say(GOT_ONE, &facts));
         self.push(out, self.part, m.death, 4, writer.say(BOMB_LOST, &facts));
-        self.push(out, self.part, m.death, 0, writer.say(COST, &facts));
+        self.push(out, self.part, m.death, 0, writer.say(THROWN, &facts).or_else(|| writer.say(COST, &facts)));
         self.push(out, self.part, m.death, 0, writer.say(TRADED, &facts));
         let nothing = Facts::default();
         let judged = if fair && first.is_some() { PICKY } else { verdict(first) };
@@ -1537,7 +1560,7 @@ impl<'a> Telling<'a> {
             }
             facts.add("fell", "", fell);
         }
-        if matches!(kill.weapon.as_str(), "ak47" | "awp" | "aug" | "mp9" | "mp7" | "mp5sd" | "m4a1" | "m4a1_silencer" | "xm1014" | "g3sg1" | "scar20") {
+        if matches!(cs2_analysis::weapons::short_name(&kill.weapon), "ak47" | "awp" | "aug" | "mp9" | "mp7" | "mp5sd" | "m4a1" | "m4a1_silencer" | "xm1014" | "g3sg1" | "scar20") {
             facts.add("an", "", vec![killed.clone()]);
         }
         let others = pick::alive(replay, me, m.death).0 > 0;
@@ -1550,6 +1573,12 @@ impl<'a> Telling<'a> {
             facts.add("stepped_out", "", vec![claim]);
         }
         self.add_excuses(&mut facts, m);
+        let (own, enemies) = pick::alive(replay, me, m.death - 1);
+        if let Some(lost) = facts.0.get("lost").cloned().filter(|_| m.thrown > 0.0 && from - to < EXPENSIVE && own >= enemies + 2) {
+            let claim = Claim::Alive { tick: m.death - 1, player: hero, own, enemies };
+            facts.add("lead", format!("{} more", words::counted(own - enemies, "player")), vec![claim]);
+            facts.add("thrown", "", lost.claims);
+        }
         let (own, enemies) = pick::alive(replay, me, m.choice);
         if own > 1 {
             let claim = Claim::Alive { tick: m.choice, player: hero, own, enemies };
@@ -1739,8 +1768,8 @@ mod tests {
             Reason::CrosshairOff { degrees: 0.0 },
         ];
         let told = [
-            CLUTCH_HOOK, HOOK, BEST_SETUP, ALSO_SETUP, RISE, KILL, LAST_KILL, GROUP, PLANT, DEFUSE, HURT, CLUTCH, ENDED, BEST_END, WON_LATER, TOTAL, FELL, SAVED, MISTAKE_SETUP, FAIR, EXCUSED, DEATH, KILLER, GOT_ONE,
-            BOMB_LOST, TRADED, COST, ENCORE_SETUP,
+            CLUTCH_HOOK, HOOK, BEST_SETUP, ALSO_SETUP, RISE, KILL, LAST_KILL, GROUP, PLANT, DEFUSE, HURT, CLUTCH, ENDED, BEST_END, WON_LATER, TOTAL, FELL, FELL_AFTER_ALL, SAVED, MISTAKE_SETUP, FAIR, EXCUSED, DEATH, KILLER, GOT_ONE,
+            BOMB_LOST, TRADED, COST, THROWN, BLAMELESS, ENCORE_SETUP, ENCORE_UNLUCKY,
         ];
         let mut out: Vec<(Say, bool)> = told.concat().into_iter().map(|s| (s, false)).collect();
         out.extend([PRAISE, SPOTLESS, CLUTCH_PRAISE, SMALL_PRAISE, SMALL_HOOK, PICKY, SIGN_OFF, SUM_UP, NO_SECOND, next(None), verdict(None), why(None)].concat().into_iter().map(|s| (s, true)));
@@ -1862,14 +1891,14 @@ mod tests {
     #[test]
     fn the_advice_is_about_something_that_was_said() {
         let mistake = |reasons, avoidable, pressed| Mistake {
-            take: 0, from: 0, to: 0, choice: 0, contact: None, stepped_out: true, death: 0, kill: 0, before: 0.5, after: 0.2,
+            take: 0, from: 0, to: 0, choice: 0, contact: None, stepped_out: true, death: 0, kill: 0, before: 0.5, after: 0.2, thrown: 0.0,
             reasons, avoidable, excuses: pick::Excuses { pressed, ..Default::default() },
         };
         let alone = Reason::Alone { teammate: 1, units: 2000.0 };
-        assert_eq!(lesson(&mistake(vec![alone.clone(), Reason::Unused], 0.6, false)), Some(&alone));
+        assert_eq!(mistake(vec![alone.clone(), Reason::Unused], 0.6, false).lesson(), Some(&alone));
         // Someone who had to go isn't told to wait for a teammate.
-        assert_eq!(lesson(&mistake(vec![alone.clone(), Reason::Unused], 0.2, true)), Some(&Reason::Unused));
-        assert_eq!(lesson(&mistake(vec![alone], 0.2, true)), None);
+        assert_eq!(mistake(vec![alone.clone(), Reason::Unused], 0.2, true).lesson(), Some(&Reason::Unused));
+        assert_eq!(mistake(vec![alone], 0.2, true).lesson(), None);
     }
 
     #[test]

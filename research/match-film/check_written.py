@@ -30,16 +30,18 @@ def clock_text(seconds):
 def board(facts, r, hero, tick, said):
     side = facts.side(r, hero)
     own, enemies = facts.counts(tick, hero)
-    score = list(facts.score(r, hero))
+    # Unknown where the recording lacks a round before this one.
+    score = facts.score(r, hero)
+    score = list(score) if score else [None, None]
     over = tick >= r.end
     won = SIDES[r.winner] == side if over else None
-    if over:
+    if over and None not in score:
         score[0 if won else 1] += 1
     kind, seconds = facts.clock(min(tick, r.end))
     bomb = kind == "bomb" and not (r.defused and r.defused[0] <= tick)
     true = {"own": own, "enemies": enemies, "score": score, "on_bomb": bomb, "won": won}
     for name, value in true.items():
-        if said[name] != value:
+        if said[name] != value and value != [None, None]:
             yield f"{name}: {said[name]!r}, but {value!r}"
     # The parsers put the start of a round up to twelve ticks apart.
     if said["clock"] not in (clock_text(seconds - 0.25), clock_text(seconds + 0.25)):

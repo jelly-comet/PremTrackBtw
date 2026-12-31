@@ -19,7 +19,7 @@ CHEAP = 0.10
 STILL = 1.5  # Seconds of film.
 SNAPSHOT = 2  # Ticks between two pictures of a demo: within one of them nothing new is seen.
 
-ENCORE = re.compile(r"went looking for an expensive mistake|usually complain|red pen|no lecture today|instead\b")
+ENCORE = re.compile(r"went looking for an expensive mistake|usually complain|red pen|no lecture today|instead\b|deaths hurt\. none|wanted to blame you|painful deaths|deaths that hurt weren't|someone to blame|wanted a mistake to point at")
 UNRESERVED = re.compile(
     r"\bno notes\b|to moan about\. nothing|(?:clean\. )?not much left for me to do|i've got nothing\b|i'd like to complain, but|one word in my notes"
     r"|nothing to (?:add|fix|complain about)|\bflawless\b|\bspotless\b")
@@ -40,6 +40,11 @@ FAR_OFF = re.compile(
     r"nearest teammate|turn around|that far out|the gap\b|catch up\b|waited for company|taken a friend|stayed near the others|who's coming with me|two together, always"
     r"|find your nearest|close enough to a teammate|like independence")
 EXPENSIVE = re.compile(r"\bexpensive one\b|\bfor the bill\b|\bhere's the bill\b|\bcomes the bill\b|\bcostly one\b")
+
+
+GENTLE = re.compile(r"death i'd pick on|looked for something worse|won't call this a blunder|not going to shout about|hard to be cross|somebody had to go|only picking at how|i'll be gentle|so, gently")
+THROWN = re.compile(r"players? more")
+FAULTS = {"nearest_teammate", "grenades", "seen_by", "speed", "first_shot", "holding", "crosshair_off", "damage", "health", "alive", "bomb_down", "blind"}
 
 
 class Story:
@@ -64,12 +69,14 @@ class Story:
             if lines and (r := self.f.rounds.get(lines[0][1]["round"])):
                 yield from self.over_a_death(lines, r)
                 yield from self.not_yet_decided(lines, r)
+                yield from self.alive_again(lines)
         yield from self.saving()
         yield from self.fires()
         if self.death:
             yield from self.knife()
             yield from self.on_their_site()
             yield from self.expensive()
+            yield from self.names_the_fault()
 
     # The good round.
     def last_told(self, lines, r):
@@ -105,6 +112,14 @@ class Story:
             if m := DECIDED.search(text):
                 if not LATER.search(text) and left * SECOND > JUST_NOW:
                     yield i, "round not decided yet", False, m[0], f"it is decided {left:.1f} s later"
+
+    def alive_again(self, lines):
+        """Health to spare, after a sentence that had the player die."""
+        dead = False
+        for i, _, text in lines:
+            if dead and (m := re.search(r"\bhealth left\b", text)):
+                yield i, "alive again", False, m[0], "an earlier sentence has the player die"
+            dead |= bool(DIES.search(text))
 
     def saving(self):
         for i, line, text in self.lines:
@@ -167,6 +182,15 @@ class Story:
                 yield i, "not expensive", False, words, "the round was over already"
             else:
                 yield i, "not expensive", None if fell is None else fell >= CHEAP, words, "no win chance to go by" if fell is None else f"it moved the win chance by {fell:.2f}"
+
+    def names_the_fault(self):
+        """A death picked on, however gently, comes with what was wrong about it."""
+        told = self.part("Mistake")
+        first = next((n for n, x in enumerate(told) if GENTLE.search(x[2])), None)
+        if first is None:
+            return
+        says = {c["says"] for _, line, text in told[first + 1:] if line["about"] <= self.death["tick"] for c in line["claims"] if not THROWN.search(text)}
+        yield told[first][0], "gentle about what", True if says & FAULTS else False, told[first][2], "nothing said was wrong with it"
 
     def fell_by(self):
         """How far the player's chance fell with the death, by the app's engine: asked for the checker, or else as the claims have it."""
@@ -280,6 +304,10 @@ def out_of_date(facts, film):
             _, b = when_said(line, 0, stop.start() if stop else len(text))
             if shown(b + HEARD)["tick"] < max(kills):
                 out.append((b, text, "that kill is still to come"))
+            here = shown(line["start"])
+            fell = next((d["tick"] for d in facts.rounds[here["round"]].deaths if d["victim"] == hero), None) if here["round"] in facts.rounds else None
+            if fell and line["about"] <= max(kills) < fell <= here["tick"]:
+                out.append((line["start"], text, "the player already dead"))
     return out
 
 

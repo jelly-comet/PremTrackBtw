@@ -19,9 +19,9 @@ The first whole 16:9 film with the voice is made (58 s, Mirage). It and films fr
 ## Targets
 | What | Target | State |
 | --- | --- | --- |
-| Player positions against the demo | within 1 unit at every recorded tick shown | 0 of 3.0 million over in the third exam |
-| Frames with the camera inside a wall | 0 | 1 of 436,863 in the first exam, 0 of 604,574 in the second, 0 of 538,716 in the third |
-| Spoken facts the match contradicts | 0 in 200 films | 2 films of 249 in the first exam, 8 of 287 in the second, 4 of 248 in the third |
+| Player positions against the demo | within 1 unit at every recorded tick shown | 0 of 2.7 million over in the fourth exam |
+| Frames with the camera inside a wall | 0 | 1 of 436,863 in the first exam, 0 of 604,574 in the second, 0 of 538,716 in the third, 11 of 381,051 in the fourth |
+| Spoken facts the match contradicts | 0 in 200 films | 2 films of 249 in the first exam, 8 of 287 in the second, 4 of 248 in the third, 5 of 220 in the fourth |
 | Time for one film | under 5 minutes on 4 cores, no gaming card | 181 to 307 s in the cloud, with other work running; not measured on a laptop |
 | Cost, uploads | $0, none | by design |
 | Real viewers | 20 players, 60% prefer it to a kill clip, 70% agree with the mistake | needs the owner |
@@ -68,8 +68,24 @@ Open: a near stand-still of 4.5 to 7.5 s (8 films), the hero hidden for up to 3 
 
 Open: near stand-stills of 4 to 6 s before a mistake (7 films); the last kill told only after the player has died on screen.
 
+## The fourth exam (`81a2e6d`): not passed
+220 films in 16:9 and 44 in 9:16, of 22 matches nobody had opened, 13 of them ordinary; 2 more gave no film. Positions (0 of 2.7 million over), smoke, sound, length (59.5 s at most) and speed (169 s for a whole film) pass, and both recordings that failed the third exam now give right films.
+| Found | Done |
+| --- | --- |
+| 2 matches of 2023 refused with "the player never hurt an enemy" | The recordings lack the list that names the game's events, so nothing in them can be told apart. The film now says that. Reading them would need such a list for every build of the game |
+| Whoever took over a bot after dying stayed dead: wrong counts on the board and in 3 films' words | A death counts only when it is newer than the picture (`pick::died_since`), and the checkers read bots too. Tested with made-up rounds only: no development match has a takeover |
+| 2 films with "you don't walk away from it yourself" over a death after the round | A death after the round that no enemy caused is said to be just that |
+| Clear mistakes passed over in about 50 of 187 films, mostly up on players in a round then lost | A death that gives a lead away counts for its share of the round (`pick::thrown_away`), and is told so. Where there is nothing to blame anyone for, the coach says that rather than "found none worth your time" |
+| Mistakes: right in 18 of 33, partly in 14, wrong in 1, which never said what was wrong | Told only with a fault to name, else as nobody's fault |
+| 11 pictures from inside a wall in one film | The camera comes closer until it is out of it |
+| 8 of 751 kills not shown | The top of a head behind a crate no longer counts as shown |
+| "AK47_TXZ16" in the kill list | A platform's skins go by the gun's own name, in the whole app |
+
+Open: the last kill told only after the player has died on screen (9 films), near stand-stills of 4 to 5 s (3).
+Over 92 development films since: nothing false, 0 of 160,266 pictures from inside a wall, the hero never hidden, all 323 kills and 117 deaths shown; 2 kills told over the player's death, 6 stretches that hardly move for 4 to 5.5 s.
+
 ## Next
-1. The fourth exam, on matches nobody has seen: running. Over 92 development films the checkers find nothing false, no picture in a wall, the hero hidden in 6 of 160,468 pictures; one kill in an opening is not shown, five mistakes crawl for 4 to 5 s.
+1. The fifth exam, on matches nobody has seen.
 2. The button in the app is built and merged; it still has to be tried on Windows and with a real graphics card.
 3. Speed on real computers, with and without a card.
 4. Viewers.

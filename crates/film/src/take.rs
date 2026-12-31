@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Context, Result};
 use awpy::{Entity, Parser};
 use cs2_analysis::engagements::{CONTROLLER, Origin, PAWN, spaced, wrap_degrees};
-use cs2_analysis::replay::{Demo, Replay, State};
+use cs2_analysis::replay::{Demo, Kill, Replay, State};
 
 /// One living player at one tick. `player` indexes [`Replay::players`].
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -94,7 +94,7 @@ impl Take {
                 hitgroup: d.hitgroup_name.clone(),
             })
         });
-        cut_to_health(hits.collect())
+        cut_to_health(hits.collect(), &replay.kills)
     }
 
     fn of(demo: &Demo, replay: Replay, bodies: &[(i32, Vec<Body>)], places: Vec<String>) -> Take {
@@ -116,7 +116,9 @@ impl Take {
 
     /// Every living player at a moment, between the two nearest ticks.
     pub fn poses_at(&self, tick: f64) -> Vec<Pose> {
-        let fell = |p: &Pose| self.replay.kills.iter().any(|k| k.victim == p.player && f64::from(k.tick) <= tick);
+        let shown = self.instants.partition_point(|n| f64::from(n.tick) <= tick).saturating_sub(1);
+        let shown = self.instants.get(shown).map_or(i32::MIN, |n| n.tick);
+        let fell = |p: &Pose| crate::pick::died_since(&self.replay, p.player, shown, tick);
         self.recorded_at(tick).into_iter().filter(|p| !fell(p)).collect()
     }
 
@@ -163,11 +165,13 @@ impl Pose {
     }
 }
 
-/// Damage counts only up to the health that was left: 100 at the round's start.
-fn cut_to_health(mut hits: Vec<Hit>) -> Vec<Hit> {
-    let mut left: HashMap<u8, i32> = HashMap::new();
+/// Damage counts only up to the health that was left: 100 at the round's
+/// start, and again for who takes over a bot after their death.
+fn cut_to_health(mut hits: Vec<Hit>, kills: &[Kill]) -> Vec<Hit> {
+    let mut left: HashMap<(u8, usize), i32> = HashMap::new();
     for hit in &mut hits {
-        let left = left.entry(hit.who).or_insert(100);
+        let deaths = kills.iter().filter(|k| k.victim == hit.who && k.tick < hit.tick).count();
+        let left = left.entry((hit.who, deaths)).or_insert(100);
         hit.damage = hit.damage.clamp(0, *left);
         *left -= hit.damage;
     }
@@ -348,10 +352,24 @@ mod tests {
         assert_eq!(take.poses_at(99.0)[0].at[0], 4.0);
     }
 
+    fn kill(victim: u8, tick: i32) -> Kill {
+        Kill { tick, killer: None, victim, weapon: "ak47".into(), headshot: false, x: 0.0, y: 0.0, z: 0.0 }
+    }
+
+    #[test]
+    fn who_takes_over_a_bot_is_alive_again() {
+        let mut replay = replay();
+        replay.kills = vec![kill(1, 12), kill(1, 30)];
+        let pose = |player| Pose { player, ..Default::default() };
+        let at = |tick, who: &[u8]| Instant { tick, poses: who.iter().map(|p| pose(*p)).collect() };
+        let instants = vec![at(11, &[0, 1]), at(12, &[0]), at(20, &[0, 1]), at(29, &[0, 1]), at(31, &[0])];
+        let take = Take { replay, instants, places: vec![String::new()], hits: vec![], blinded: vec![] };
+        assert_eq!([11.0, 12.0, 20.0, 29.5, 30.0].map(|tick| take.poses_at(tick).len()), [2, 1, 2, 2, 1]);
+    }
+
     #[test]
     fn nobody_stands_after_their_death_even_where_the_recording_ends() {
         let mut replay = replay();
-        let kill = |victim, tick| cs2_analysis::replay::Kill { tick, killer: None, victim, weapon: "ak47".into(), headshot: false, x: 0.0, y: 0.0, z: 0.0 };
         replay.kills = vec![kill(1, 12)];
         let pose = |player| Pose { player, ..Default::default() };
         let instants = vec![Instant { tick: 10, poses: vec![pose(0), pose(1)] }];
@@ -362,7 +380,9 @@ mod tests {
     #[test]
     fn damage_beyond_the_health_left_does_not_count() {
         let hit = |tick, damage| Hit { tick, by: Some(1), who: 0, damage, weapon: "awp".into(), hitgroup: "chest".into() };
-        let cut = cut_to_health(vec![hit(1, 60), hit(2, 100), hit(3, 20)]);
-        assert_eq!(cut.iter().map(|h| h.damage).collect::<Vec<_>>(), [60, 40, 0]);
+        let cut = |kills: &[Kill]| cut_to_health(vec![hit(1, 60), hit(2, 100), hit(3, 20)], kills).iter().map(|h| h.damage).collect::<Vec<_>>();
+        assert_eq!(cut(&[]), [60, 40, 0]);
+        // Dead, and on as a bot.
+        assert_eq!(cut(&[kill(0, 2)]), [60, 40, 20]);
     }
 }

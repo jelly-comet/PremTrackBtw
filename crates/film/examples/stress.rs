@@ -176,7 +176,7 @@ fn moments(hero: u64, takes: Vec<Take>) -> Option<Moments> {
         Beat { tick, act: Act::Kill(i), since: before, before: pick::chance(replay, side, before), after: pick::chance(replay, side, after.max(tick)) }
     }).collect();
     let from = (beats[0].tick - second(4.0)).max(replay.live_tick);
-    let best = Best { take: 0, from, to: (last + second(2.5)).min(replay.last_tick), beats, won: replay.winner == Some(side), clutch: None, fell: None };
+    let best = Best { take: 0, from, to: (last + second(2.5)).min(replay.last_tick), beats, won: replay.winner == Some(side), clutch: None, fell: None, contested_defuse: false };
     let mistake = takes.get(1).and_then(|take| {
         let replay = &take.replay;
         let me = replay.player_index(hero)?;
@@ -192,11 +192,11 @@ fn moments(hero: u64, takes: Vec<Take>) -> Option<Moments> {
             to: (death + (2.5 * replay.tickrate) as i32).min(replay.last_tick),
             choice, contact: None, stepped_out: true, death, kill,
             before: pick::chance(replay, side, choice), after: pick::chance(replay, side, pick::around(replay, death).1.max(death)),
-            reasons, avoidable: 0.6, excuses: Excuses::default(),
+            thrown: 0.0, reasons, avoidable: 0.6, excuses: Excuses::default(),
         })
     });
     let scores = vec![(3, 4); takes.len()];
-    Some(Moments { hero, takes, best, mistake, encore: None, scores })
+    Some(Moments { hero, takes, best, mistake, encore: None, unlucky: false, scores })
 }
 
 /// SplitMix64.

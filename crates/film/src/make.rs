@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::sync_channel;
 use std::time::Instant;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use cs2_analysis::replay::Demo;
 use serde::Serialize;
 
@@ -117,6 +117,10 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
 
     progress("Reading the match", 0.0);
     let demo = Demo::open(demo)?;
+    if demo.rounds() > 0 && demo.events().kills.is_empty() && demo.events().damages.is_empty() {
+        // Some recordings of 2023 lack the list that names the game's events.
+        bail!("this recording doesn't say who shot whom, so it can't be made into a film. Try a newer one");
+    }
     let world = World::read(&options.maps_dir.join(format!("{}.mesh", demo.map())))?;
     timer.done("read the demo and the map");
 
@@ -130,13 +134,20 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     // The edit sorts and drops lines: the words are how a voice finds its line.
     let mut voices: HashMap<String, Speech> = HashMap::new();
     let mut unfit: HashSet<&'static str> = HashSet::new();
+    let mut in_the_way: Vec<(Option<i32>, u8)> = Vec::new();
     let mut tries = 0;
     let cut = loop {
         let mut lines = script::write(&moments, &unfit);
+        lines.retain(|l| !in_the_way.contains(&(l.about, l.spare)));
         speak(&mut lines, &coach, &mut voices, options)?;
         let mut cut = edit::plan(hero, demo.map(), &moments.takes, &stretches, lines.clone());
         // What isn't so while it is said is told in other words.
         let wrong = timely::untimely(&cut, &moments.takes);
+        if let Some(i) = timely::in_the_way(&cut).filter(|_| tries < MOST_TRIES) {
+            in_the_way.push((cut.lines[i].about, cut.lines[i].spare));
+            tries += 1;
+            continue;
+        }
         if wrong.is_empty() {
             break cut;
         }

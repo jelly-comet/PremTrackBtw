@@ -2,11 +2,53 @@
 
 /// Strip the `weapon_` prefix that `weapon_fire` events carry, and the
 /// `_off` of a silencer taken off, so shot, damage and kill rows all use the
-/// same short name (`ak47`, `hegrenade`, `m4a1_silencer`).
+/// same short name (`ak47`, `hegrenade`, `m4a1_silencer`). Some platforms add
+/// the name of a skin (`AK47_TXZ16`), which goes too.
 pub fn short_name(weapon: &str) -> &str {
     let w = weapon.strip_prefix("weapon_").unwrap_or(weapon);
-    w.strip_suffix("_off").unwrap_or(w)
+    let w = w.strip_suffix("_off").unwrap_or(w);
+    let known = |name: &str| GUNS.iter().find(|g| g.0.eq_ignore_ascii_case(name)).map(|g| g.0);
+    let cut = |end: usize| known(&w[..end]);
+    known(w).or_else(|| w.rmatch_indices('_').find_map(|(end, _)| cut(end))).unwrap_or(w)
 }
+
+/// Every gun by its short name, and the name the game shows for it.
+const GUNS: [(&str, &str); 34] = [
+    ("ak47", "AK-47"),
+    ("m4a1", "M4A4"),
+    ("m4a1_silencer", "M4A1-S"),
+    ("galilar", "Galil AR"),
+    ("famas", "FAMAS"),
+    ("aug", "AUG"),
+    ("sg556", "SG 553"),
+    ("awp", "AWP"),
+    ("ssg08", "SSG 08"),
+    ("g3sg1", "G3SG1"),
+    ("scar20", "SCAR-20"),
+    ("mp9", "MP9"),
+    ("mac10", "MAC-10"),
+    ("mp7", "MP7"),
+    ("mp5sd", "MP5-SD"),
+    ("ump45", "UMP-45"),
+    ("p90", "P90"),
+    ("bizon", "PP-Bizon"),
+    ("m249", "M249"),
+    ("negev", "Negev"),
+    ("nova", "Nova"),
+    ("xm1014", "XM1014"),
+    ("mag7", "MAG-7"),
+    ("sawedoff", "Sawed-Off"),
+    ("glock", "Glock-18"),
+    ("hkp2000", "P2000"),
+    ("usp_silencer", "USP-S"),
+    ("p250", "P250"),
+    ("elite", "Dual Berettas"),
+    ("fiveseven", "Five-SeveN"),
+    ("tec9", "Tec-9"),
+    ("cz75a", "CZ75-Auto"),
+    ("deagle", "Desert Eagle"),
+    ("revolver", "R8 Revolver"),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -40,44 +82,8 @@ pub fn kind(weapon: &str) -> Kind {
 
 /// The name the game shows for a gun's short name (`m4a1_silencer` → `M4A1-S`).
 pub fn display_name(weapon: &str) -> String {
-    let name = match short_name(weapon) {
-        "ak47" => "AK-47",
-        "m4a1" => "M4A4",
-        "m4a1_silencer" => "M4A1-S",
-        "galilar" => "Galil AR",
-        "famas" => "FAMAS",
-        "aug" => "AUG",
-        "sg556" => "SG 553",
-        "awp" => "AWP",
-        "ssg08" => "SSG 08",
-        "g3sg1" => "G3SG1",
-        "scar20" => "SCAR-20",
-        "mp9" => "MP9",
-        "mac10" => "MAC-10",
-        "mp7" => "MP7",
-        "mp5sd" => "MP5-SD",
-        "ump45" => "UMP-45",
-        "p90" => "P90",
-        "bizon" => "PP-Bizon",
-        "m249" => "M249",
-        "negev" => "Negev",
-        "nova" => "Nova",
-        "xm1014" => "XM1014",
-        "mag7" => "MAG-7",
-        "sawedoff" => "Sawed-Off",
-        "glock" => "Glock-18",
-        "hkp2000" => "P2000",
-        "usp_silencer" => "USP-S",
-        "p250" => "P250",
-        "elite" => "Dual Berettas",
-        "fiveseven" => "Five-SeveN",
-        "tec9" => "Tec-9",
-        "cz75a" => "CZ75-Auto",
-        "deagle" => "Desert Eagle",
-        "revolver" => "R8 Revolver",
-        other => return other.to_uppercase(),
-    };
-    name.to_string()
+    let name = short_name(weapon);
+    GUNS.iter().find(|g| g.0 == name).map_or_else(|| name.to_uppercase(), |g| g.1.to_string())
 }
 
 /// Full-auto weapons, where recoil control over a spray matters, by short name.
@@ -165,6 +171,9 @@ mod tests {
         assert_eq!(kind("weapon_incgrenade"), Kind::Grenade(Grenade::Fire));
         assert_eq!(kind("weapon_taser"), Kind::Other);
         assert_eq!(short_name("weapon_m4a1_silencer_off"), "m4a1_silencer");
+        // A platform's own skins.
+        assert_eq!(["AK47_TXZ16", "m4a1_silencer_x_1", "knife_t"].map(short_name), ["ak47", "m4a1_silencer", "knife_t"]);
+        assert_eq!(display_name("AK47_TXZ16"), "AK-47");
         assert!(is_automatic("weapon_m4a1_silencer_off"), "with its silencer off, still a rifle");
     }
 

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-VERSION = 6
+VERSION = 7
 CT, T = 3, 2
 PAWN = "CCSPlayerPawn"
 RULES = "CCSGameRulesProxy.CCSGameRules"
@@ -36,6 +36,8 @@ ITEM = {
     "highexplosivegrenade": "hegrenade", "molotov": "molotov", "incendiarygrenade": "incgrenade", "decoygrenade": "decoy", "c4explosive": "c4",
     "zeusx27": "taser",
 }
+# Named the same everywhere.
+SAME = {"awp", "aug", "famas", "mp7", "mp9", "p90", "p250", "nova", "negev", "m249", "g3sg1", "scar20", "inferno", "hegrenade"}
 KNIFE = re.compile(r"knife|bayonet|karambit|daggers|kukri|talon|falchion")
 
 
@@ -46,7 +48,15 @@ def short(name):
     name = name.lower().removeprefix("weapon_")
     if KNIFE.search(name):
         return "knife"
-    return ITEM.get(re.sub(r"[^a-z0-9]", "", name), name)
+    if name in SAME or name in ITEM.values():
+        return name
+    plain = ITEM.get(re.sub(r"[^a-z0-9]", "", name))
+    if plain:
+        return plain
+    # A platform's own skins: "AK47_TXZ16".
+    parts = name.split("_")
+    cuts = ("_".join(parts[:n]) for n in range(len(parts) - 1, 0, -1))
+    return next((cut for cut in cuts if cut in SAME or cut in ITEM.values()), name)
 
 
 def _read(path):
@@ -63,12 +73,13 @@ def _read(path):
                 raise
             out["events"][name] = []
     table = parser.parse_ticks(list(PROPS))
-    ids = sorted({int(i) for i in table.steamid.dropna().unique() if int(i)})
+    ids = sorted({int(i) for i in table.steamid.dropna().unique()})
     ticks = np.unique(table.tick.to_numpy())
     row = np.searchsorted(ticks, table.tick.to_numpy())
     column = np.searchsorted(ids, table.steamid.fillna(0).to_numpy(dtype=np.uint64))
-    keep = np.isin(table.steamid.fillna(0).to_numpy(dtype=np.uint64), np.array(ids, dtype=np.uint64))
+    keep = table.steamid.notna().to_numpy() & np.isin(table.steamid.fillna(0).to_numpy(dtype=np.uint64), np.array(ids, dtype=np.uint64))
     out.update(ids=ids, ticks=ticks, grid={}, words={})
+    standing = (table["health"].fillna(0) > 0).to_numpy()
     for prop, name in PROPS.items():
         values = table[prop]
         grid = np.full((len(ticks), len(ids)), np.nan, np.float32)
@@ -80,7 +91,9 @@ def _read(path):
             values = values.astype(np.float64).to_numpy() if name in ("time", "round_start") else values.astype(np.float32).to_numpy()
         if name in ("time", "round_start"):
             grid = grid.astype(np.float64)
-        grid[row[keep], column[keep]] = values[keep]
+        # Who took over a bot is there twice: the living one counts.
+        for some in (keep & ~standing, keep & standing):
+            grid[row[some], column[some]] = values[some]
         out["grid"][name] = grid
     out["names"] = sorted({str(n) for n in table.name.dropna().unique()})
     deaths = [e["tick"] for e in out["events"]["player_death"]]
@@ -95,8 +108,9 @@ def _read(path):
 
 def number(value):
     """A Steam ID out of an event, or None for the world."""
+    # A bot's is 0, written as such; the world's is missing.
     try:
-        return int(value) or None
+        return int(value)
     except (TypeError, ValueError):
         return None
 
@@ -140,7 +154,9 @@ class Facts:
 
     def _rounds(self):
         """The rounds that count, by the game's own counter: a restart or a knife round is overwritten by what follows."""
-        ends = sorted((int(e["tick"]), e.get("winner"), e.get("reason")) for e in self.events["round_end"] if e.get("winner") in ("CT", "T"))
+        # Older recordings give the winner as a number.
+        side = {"CT": "CT", "T": "T", "3": "CT", "2": "T", "3.0": "CT", "2.0": "T"}
+        ends = sorted((int(e["tick"]), side[str(e.get("winner"))], e.get("reason")) for e in self.events["round_end"] if str(e.get("winner")) in side)
         starts = sorted({int(e["tick"]) for e in self.events["round_freeze_end"] if not e.get("is_warmup_period")})
         found = {}
         for i, live in enumerate(starts):
@@ -160,14 +176,18 @@ class Facts:
 
     def _hurts(self):
         """Health really taken: a killing blow counts for what was left."""
-        out, left, last_round = [], {}, None
+        out, left, died, last_round = [], {}, {}, None
         for e in sorted(self.events["player_hurt"], key=lambda e: e["tick"]):
             tick, who = int(e["tick"]), number(e["user_steamid"])
             this = self.round_at(tick)
             if this is not last_round:
-                left, last_round = {}, this
+                left, died, last_round = {}, {}, this
+            if left.get(who) == 0 and tick > died.get(who, tick):
+                del left[who]  # On as a bot.
             before = left.get(who, 100)
             left[who] = max(int(e["health"]), 0)
+            if not left[who]:
+                died[who] = tick
             # A fall takes health without an event: only a killing blow is cut to what was left.
             took = int(e["dmg_health"]) if left[who] else min(int(e["dmg_health"]), before)
             out.append({"tick": tick, "by": number(e["attacker_steamid"]), "who": who, "damage": took, "weapon": short(e["weapon"])})
@@ -195,7 +215,9 @@ class Facts:
     def lives(self, tick, who):
         """Alive once everything at `tick` has happened."""
         r = self.round_at(tick)
-        dead = r and any(d["victim"] == who and d["tick"] <= tick for d in r.deaths)
+        # Who takes over a bot is alive again: only a death since then counts.
+        shown = int(self.ticks[self.row(tick)])
+        dead = r and any(d["victim"] == who and shown <= d["tick"] <= tick for d in r.deaths)
         return bool(self.get("alive", tick, who)) and not dead
 
     def side(self, r, who):

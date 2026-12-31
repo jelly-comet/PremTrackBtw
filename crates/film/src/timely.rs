@@ -12,11 +12,24 @@ use crate::words::number;
 
 /// A word and what it is about are together when they are this close, in seconds.
 const HEARD: f32 = 0.25;
+/// Told more than this many seconds of the round after it, a kill is told late.
+const LATE: f64 = 0.7;
 
 /// The places in [`Plan::lines`] of what is said at the wrong moment.
 pub fn untimely(plan: &Plan, takes: &[Take]) -> Vec<usize> {
     let told = |l: &Line| matches!(l.part_of, Some(Part::Best | Part::Mistake));
     (0..plan.lines.len()).filter(|&i| told(&plan.lines[i]) && !fits(plan, &takes[plan.lines[i].take].replay, &plan.lines[i])).collect()
+}
+
+/// The place of a remark that makes the coach late for a kill: what is said
+/// before the kill can wait, or go.
+pub fn in_the_way(plan: &Plan) -> Option<usize> {
+    let late = |line: &Line| {
+        let kill = line.claims.iter().any(|c| matches!(c, Claim::Killed { tick, killer, .. } if *killer == plan.hero && Some(*tick) >= line.about));
+        let (Some(about), Some((_, tick))) = (line.about, plan.at(line.start)) else { return false };
+        kill && tick - f64::from(about) > LATE * 64.0
+    };
+    (1..plan.lines.len()).find(|&i| plan.lines[i - 1].spare >= 3 && plan.lines[i - 1].part_of == plan.lines[i].part_of && late(&plan.lines[i])).map(|i| i - 1)
 }
 
 fn fits(plan: &Plan, replay: &Replay, line: &Line) -> bool {
@@ -67,5 +80,11 @@ mod tests {
         let kill = |start| line("You take one down. Nice.", start, vec![Claim::Killed { round: 1, tick: 2000, killer: 7, victim: 8, weapon: "ak47".into(), headshot: false }]);
         let plan = Plan { hero: 7, map: "de_test".into(), shape: Default::default(), scenes: vec![scene], lines: vec![count(2.0), count(12.0), kill(5.0), kill(10.2)], seconds: 20.0 };
         assert_eq!(untimely(&plan, &takes), [1, 2]);
+
+        // Told at twelve seconds, over tick 2128, with a remark before it.
+        let kill = |start| Line { about: Some(2000), ..kill(start) };
+        let remark = Line { spare: 3, ..line("Look at that.", 8.0, vec![]) };
+        let late = Plan { lines: vec![remark.clone(), kill(12.0)], ..plan.clone() };
+        assert_eq!((in_the_way(&late), in_the_way(&Plan { lines: vec![remark, kill(10.0)], ..plan })), (Some(0), None));
     }
 }

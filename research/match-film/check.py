@@ -179,6 +179,14 @@ ENDINGS = {
     "and smile. it's a game.",
     "i believe in you. it's in my contract.",
     'end of lecture. go play.',
+    "i looked for a mistake to pick on. this isn't one. it's just the one that hurt.",
+    "i went looking for something to blame you for, and i've got nothing. watch it anyway.",
+    "some of your deaths hurt. none of them were on you.",
+    "i wanted to blame you for something. i couldn't.",
+    "a few painful deaths, and not one i'd pin on you.",
+    "the deaths that hurt weren't your doing.",
+    "i looked for someone to blame. it wasn't you.",
+    "i wanted a mistake to point at. you didn't give me one.",
     'one match at a time. see you soon.',
     'if it works, it was my idea.',
     "normally there's a second half, where i complain. i went looking. there's nothing in there worth your time.",
@@ -502,6 +510,8 @@ class Sentence:
         for m in self.find(r"(?:then )?(?:somebody|someone) gets you back|they get you (?:straight|right) after|(?:and )?then it's your turn to go down|they get you, too|you don't walk away from it(?: yourself)?"):
             by = theirs or "walk away" in m[0]
             self.say("fell after", m, by and last <= death["tick"] <= last + 256, death and f"dies {(death['tick'] - last) / 64:.1f} s after their last kill", fell)
+        for m in self.find(r"it's all over by the time you go down\. doesn't count|you go down as well, after it's over\. i'm not counting that"):
+            self.say("fell after it was over", m, death and death["tick"] >= r.end and not theirs, death and f"dies {(death['tick'] - r.end) / 64:.1f} s after the end", fell)
         for m in self.find(r"they do get you before the end|you don't see the end of it"):
             self.say("fell later", m, theirs and self.t <= death["tick"] < r.end, death and f"dies {(r.end - death['tick']) / 64:.1f} s before the end", fell)
         for m in self.find(rf"\b{N} more from you|\byou add {N} more"):
@@ -629,6 +639,9 @@ class Sentence:
             mates = f.counts(self.t, h)[0] - 1
             self.say("teammates", m, n == mates, mates, lambda c: c["says"] == "alive" and c["player"] == h and c["own"] == n + 1)
 
+        for m in self.find(rf"{N} players? more\b(?: than they did| on your side| than them)?"):
+            own, enemies = f.counts(at - 1, h)
+            self.say("lead", m, own - enemies == value(m[1]), f"{own} against {enemies}", lambda c: c["says"] == "alive" and c["player"] == h and c["own"] - c["enemies"] == value(m[1]))
         for m in self.find(rf"nearest teammate(?: is|:) {N} metres?(?: away| off)?|{N} metres? to your nearest teammate"):
             n = value(m[1] or m[2])
             away = lambda t: (lambda near: near and near[0] / METRE)(f.nearest_mate(t, h))

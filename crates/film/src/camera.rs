@@ -279,6 +279,7 @@ pub fn film(plan: &Plan, takes: &[Take], world: &World) -> Filmed {
             }
         }
         row = set.improved(row);
+        set.out_of_walls(&mut row);
         // Filmed apart from what came before, so the camera jumps.
         if let Some(first) = row.shots.first_mut() {
             first.cut = true;
@@ -378,16 +379,11 @@ struct Fight {
 
 impl Stage {
     fn new(plan: &Plan, takes: &[Take]) -> Stage {
-        let last_seen: Vec<Vec<f64>> = takes
-            .iter()
-            .map(|take| {
-                let mut last = vec![f64::MIN; take.replay.players.len()];
-                for instant in &take.instants {
-                    instant.poses.iter().for_each(|p| last[usize::from(p.player)] = f64::from(instant.tick));
-                }
-                last
-            })
-            .collect();
+        // Where someone was last seen alive, up to a tick.
+        let lay = |take: &Take, player: usize, tick: f64| -> Option<Pose> {
+            let until = take.instants.partition_point(|n| f64::from(n.tick) <= tick);
+            take.instants[..until].iter().rev().find_map(|n| n.poses.iter().find(|p| usize::from(p.player) == player)).cloned()
+        };
         let mut stage = Stage { ticks: vec![], scenes: vec![], poses: vec![], alive: vec![], fights: vec![] };
         for frame in 0..plan.frames() {
             let second = frame as f32 / FPS as f32;
@@ -398,8 +394,8 @@ impl Stage {
             take.poses_at(tick).into_iter().for_each(|p| { let i = usize::from(p.player); poses[i] = Some(p) });
             let alive = poses.iter().map(Option::is_some).collect();
             for (player, pose) in poses.iter_mut().enumerate() {
-                if pose.is_none() && last_seen[scene.take][player] > f64::MIN {
-                    *pose = take.pose_at(player as u8, last_seen[scene.take][player].min(tick)).map(|p| Pose { health: 0, ..p });
+                if pose.is_none() {
+                    *pose = lay(take, player, tick).map(|p| Pose { health: 0, ..p });
                 }
             }
             stage.ticks.push(tick);
@@ -1149,7 +1145,7 @@ impl Set<'_> {
                     let camera = &row.cameras[i];
                     // Nothing to see, or nothing but a back, is worse than a jerk.
                     weight += if inside(self.world, camera.eye) {
-                        40.0
+                        UNSEEN_KILL
                     } else if behind(self.world, camera.eye) {
                         12.0
                     } else if self.stage.clouded(&self.takes[shot.take], frame, camera.eye) && !self.stage.clouded(&self.takes[shot.take], frame, self.head(frame, hero)) || self.filled(frame, camera) {
@@ -1181,7 +1177,9 @@ impl Set<'_> {
                 if let Some(fight) = killed {
                     let at = self.head(frame, fight.other);
                     let shows = self.framing.shows(&row.cameras[i], at, 0.02);
-                    if !shows || !self.world.sees(row.cameras[i].eye, at) {
+                    // The very top of a head behind a crate is not enough.
+                    let seen = [0.0, -6.0].iter().all(|z| self.world.sees(row.cameras[i].eye, add(at, [0.0, 0.0, *z])));
+                    if !shows || !seen {
                         // Nothing else is worth a kill nobody sees.
                         weight += UNSEEN_KILL;
                     }
@@ -1295,6 +1293,18 @@ impl Set<'_> {
         match best {
             Some((faults, best)) if faults < sum(&self.faults(&row)) => best,
             _ => row,
+        }
+    }
+
+    /// Whatever else a picture shows, it is never taken from inside a wall:
+    /// where no better way was found, the camera comes closer until it is out.
+    fn out_of_walls(&self, row: &mut Row) {
+        let start = row.shots[0].frames.start;
+        for shot in &row.shots {
+            let frames: Vec<usize> = shot.frames.clone().collect();
+            let heads: Vec<V3> = frames.iter().map(|&f| self.head(f, shot.on)).collect();
+            let cameras = &mut row.cameras[frames[0] - start..=frames[frames.len() - 1] - start];
+            come_out(self.world, &heads, cameras);
         }
     }
 
@@ -1620,6 +1630,27 @@ fn walled(world: &World, at: V3) -> bool {
     behind(world, at) || inside(world, at)
 }
 
+/// Brings cameras that are in a wall closer to the head each hangs on, and
+/// those around them a little, so that it is a move and no jump.
+fn come_out(world: &World, heads: &[V3], cameras: &mut [Camera]) {
+    let at = |i: usize, share: f32| add(heads[i], scale(sub(cameras[i].eye, heads[i]), share));
+    let fine = |i: usize, share: f32| !walled(world, at(i, share)) && world.sees(heads[i], at(i, share));
+    let steps = || (0..=18).map(|n| 1.0 - n as f32 * 0.05);
+    let most: Vec<f32> = (0..cameras.len()).map(|i| if inside(world, cameras[i].eye) { steps().find(|s| fine(i, *s)).unwrap_or(1.0) } else { 1.0 }).collect();
+    if most.iter().all(|m| *m == 1.0) {
+        return;
+    }
+    let eyes: Vec<V3> = below(&most, 10).into_iter().enumerate().map(|(i, share)| {
+        // On the way back out only where there is no wall either.
+        let share = if share < 1.0 && inside(world, at(i, share)) { most[i] } else { share };
+        at(i, share)
+    }).collect();
+    for (camera, eye) in cameras.iter_mut().zip(eyes) {
+        camera.target = add(eye, sub(camera.target, camera.eye));
+        camera.eye = eye;
+    }
+}
+
 /// What a program finds wrong with a film's cameras.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Checks {
@@ -1815,6 +1846,19 @@ mod tests {
     fn walls_show_their_back_from_outside() {
         assert!(!inside(&room(), [300.0, 200.0, 60.0]));
         assert!(inside(&room(), [-20.0, 200.0, 60.0]));
+    }
+
+    #[test]
+    fn a_camera_in_a_wall_comes_out_of_it() {
+        let world = room();
+        let heads = vec![[100.0, 200.0, 60.0]; 60];
+        let camera = |x: f32| Camera { eye: [x, 200.0, 60.0], target: [x + 100.0, 200.0, 60.0], roll: 0.0, fov: 60.0 };
+        // Through the wall for ten pictures.
+        let mut cameras: Vec<Camera> = (0..60).map(|i| camera(if (25..35).contains(&i) { -20.0 } else { 40.0 })).collect();
+        assert!(inside(&world, cameras[30].eye) && !inside(&world, cameras[0].eye));
+        come_out(&world, &heads, &mut cameras);
+        assert!(cameras.iter().all(|c| !inside(&world, c.eye)));
+        assert_eq!((cameras[0].eye[0], cameras[30].target[0] - cameras[30].eye[0]), (40.0, 100.0));
     }
 
     #[test]
