@@ -82,10 +82,10 @@ Open: near stand-stills of 4 to 6 s before a mistake (7 films); the last kill to
 | "AK47_TXZ16" in the kill list | A platform's skins go by the gun's own name, in the whole app |
 
 Open: the last kill told only after the player has died on screen (9 films), near stand-stills of 4 to 5 s (3).
-Over 92 development films since: nothing false, 0 of 160,266 pictures from inside a wall, the hero never hidden, all 323 kills and 117 deaths shown; 2 kills told over the player's death, 6 stretches that hardly move for 4 to 5.5 s.
+Over 92 development films since: nothing false, 0 of 160,408 pictures from inside a wall, the hero never hidden, all 320 kills and 115 deaths shown; 2 kills told over the player's death, 7 stretches that hardly move for 4 to 6 s.
 
 ## Next
-1. The fifth exam, on matches nobody has seen.
+1. The fifth exam, on matches nobody has seen: running, on `9b30929`.
 2. The button in the app is built and merged; it still has to be tried on Windows and with a real graphics card.
 3. Speed on real computers, with and without a card.
 4. Viewers.
