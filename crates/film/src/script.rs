@@ -32,6 +32,8 @@ const EXPENSIVE: f64 = 0.15;
 const DECIDED_SECONDS: f32 = 1.0;
 /// Only a round that goes on for this long still "takes a while".
 const LONG_REST_SECONDS: f32 = 8.0;
+/// It takes about this long to say that a kill was made.
+const SAID_IN_SECONDS: f32 = 1.5;
 /// So many groups of beats are told; the ones that moved least are only shown.
 const MOST_GROUPS: usize = 3;
 
@@ -75,14 +77,14 @@ const ALL_FACTS: &[&str] = &[
     // How it went on after their best moment.
     "decided", "later", "more", "fell_after", "after_all", "got_back", "paid_off", "total", "fell_later", "could_save",
     // All the player did in it.
-    "kills", "span", "versus", "against", "clutch_won", "lived", "long_rest", "many", "health_left",
+    "kills", "span", "versus", "against", "clutch_won", "lived", "long_rest", "fell_soon", "many", "health_left",
     // One beat, or a few in one breath.
     "kill", "weapon", "victim_place", "metres", "headshot", "first_kill", "last_kill", "after", "gap", "avenged", "group", "group_span", "group_last", "group_two",
     "planted", "defused", "time_left", "hurt",
     "rise_from", "rise_to", "blind_kill", "own_health",
     // The mistake.
     "stepped_out", "death", "killer_weapon", "killer_metres", "killer_place", "from_chance", "to_chance", "fell", "in_trouble", "expensive", "untraded", "an",
-    "same_enemy", "all_theirs", "damage", "health", "bomb_down", "no_bomb", "clock", "bomb_time", "ahead", "up", "pushing", "alone", "alone_metres", "two_angles", "enemies_n",
+    "same_enemy", "all_theirs", "damage", "health", "bomb_down", "no_bomb", "clock", "bomb_time", "ahead", "up", "pushing", "their_move", "on_the_move", "alone", "alone_metres", "two_angles", "enemies_n",
     "unused", "nades", "low", "mates", "running", "knife", "grenade_out", "bomb_out", "blind", "own_flash", "crosshair", "degrees",
     // What speaks for them.
     "thrown", "lead", "trade_time", "got_one", "bomb_against", "hurry", "last_alive", "alone_numbers", "flashed", "bomb_lost",
@@ -118,7 +120,7 @@ const HOOK: &[Say] = &[
     Say("You get two compliments today. Here comes the first.", &["good_too"]),
     Say("{kills} inside {span}. And there's another round after it.", &["good_too"]),
     Say("{kills} in one round. I've got a second one, too.", &["good_too"]),
-    Say("Bring this up next time somebody blames you. There are two of them.", &["good_too"]),
+    Say("Two for your scrapbook. This is the first.", &["good_too"]),
     Say("Two rounds I'd show the others. This is the first.", &["good_too"]),
     Say("Good news first. Then we need to talk.", &["bad_part"]),
     Say("First the one you'll want to show people. Then the one you won't.", &["bad_part"]),
@@ -190,6 +192,13 @@ const KILL: &[Say] = &[
     Say("One with the {weapon}, {victim_place}.", &[]),
     Say("You take one down. {after}.", &["kill"]),
     Say("You take one down.", &["kill"]),
+];
+
+/// When their own death comes before anyone could have said it.
+const GOING_DOWN: &[Say] = &[
+    Say("One down {victim_place}, before they get you.", &["kill", "fell_soon"]),
+    Say("You take one down before they get you.", &["kill", "fell_soon"]),
+    Say("{group} kills inside {group_span}, before they get you.", &["fell_soon"]),
 ];
 
 const LAST_KILL: &[Say] = &[
@@ -270,10 +279,10 @@ const TOTAL: &[Say] = &[
 
 /// The hero dies right after their best moment.
 const FELL: &[Say] = &[
-    Say("Then somebody gets you back. I'd still sign for that trade.", &["got_back", "paid_off"]),
+    Say("Then somebody gets you back. I'd still sign for that trade.", &["got_back", "paid_off", "kill"]),
     Say("They get you straight after. You'd made them pay first.", &["got_back", "kill"]),
-    Say("And then it's your turn to go down. Worth it.", &["got_back", "paid_off"]),
-    Say("You don't get to enjoy it for long. They get you, too.", &["got_back"]),
+    Say("And then it's your turn to go down. Worth it.", &["got_back", "paid_off", "kill"]),
+    Say("You don't get to enjoy it for long. They get you, too.", &["got_back", "kill"]),
     Say("You don't walk away from it yourself. I'll allow it.", &["fell_after"]),
 ];
 
@@ -325,7 +334,6 @@ const SPOTLESS: &[Say] = &[
     Say("No notes. Enjoy that, it won't last.", &[]),
     Say("I tried to find something to moan about. Nothing.", &[]),
     Say("Clean. Not much left for me to do here.", &[]),
-    Say("I'd like to complain, but I'd have to make something up.", &[]),
     Say("I've got nothing. Honestly, nothing. Next.", &[]),
     Say("I wrote one word in my notes. It's yes.", &[]),
     Say("If it's always like that, I'm overpaid.", &[]),
@@ -403,7 +411,8 @@ fn choice(reason: &Reason) -> &'static [Say] {
             Say("Pause. More of you than of them. They have to take the risk here, and you take it for them.", &["up", "stepped_out"]),
         ],
         Reason::Pushing { .. } => &[
-            Say("Stop there. {ahead}. They have to come to you, and you're running at them.", &["pushing"]),
+            Say("Stop there. {ahead}. They have to come to you, and you're running at them.", &["pushing", "their_move"]),
+            Say("{ahead}, and you're running at them. It isn't a race.", &["pushing"]),
             Say("{ahead}. You could sit down with a coffee. You run at them instead.", &["pushing"]),
             Say("Look at your feet. {ahead}, no hurry at all, and you're running.", &["pushing"]),
             Say("Pause. More of you than of them, and you're the one in a hurry.", &["pushing", "up"]),
@@ -429,6 +438,8 @@ fn choice(reason: &Reason) -> &'static [Say] {
         Reason::Low { .. } => &[
             Say("Stop there. You're on {health} health, with {mates} still alive. And you're the one stepping out.", &["low", "stepped_out"]),
             Say("{health} health. {mates} still up. I'd let somebody else go first. You step out.", &["low", "stepped_out"]),
+            Say("{health} health, with {mates} still alive. That's for hiding, and you're out for a walk.", &["low", "on_the_move"]),
+            Say("Look at your health. {health}. You've got {mates} for this, and you keep moving.", &["low", "on_the_move"]),
         ],
         Reason::Running { .. } => &[
             Say("Stop there. That's your first shot, and you're still running.", &["running"]),
@@ -1117,7 +1128,7 @@ impl<'a> Telling<'a> {
                     facts.add("kill", "", vec![self.killed(kill)]);
                 }
                 // Nobody calls it a good trade that lost the round.
-                if best.won || pick::alive(replay, self.me(), replay.kills[fell].tick).0 > 0 {
+                if best.won {
                     facts.add("paid_off", "", vec![self.numbers(replay.kills[fell].tick).1]);
                 }
             }
@@ -1326,6 +1337,7 @@ impl<'a> Telling<'a> {
         if clutch.is_some_and(|c| best.beats.iter().any(|b| (c.tick..c.tick + blink).contains(&b.tick))) {
             clutch = None;
         }
+        let soon = (SAID_IN_SECONDS * self.take().replay.tickrate) as i32;
         let biggest = groups.iter().map(|g| rise(g)).max_by(f64::total_cmp).unwrap_or_default();
         let mut told: Option<i32> = None;
         for group in groups {
@@ -1336,7 +1348,12 @@ impl<'a> Telling<'a> {
             let (says, facts) = self.group(group, told);
             told = group.last().filter(|b| matches!(b.act, Act::Kill(_))).map(|b| b.tick);
             // Without the special case, the plain one.
-            let draft = writer.say(says, &facts).or_else(|| writer.say(KILL, &facts));
+            let mut facts = facts;
+            let down = best.fell.filter(|&fell| (0..=soon).contains(&(self.take().replay.kills[fell].tick - group[group.len() - 1].tick)));
+            if let Some(fell) = down {
+                facts.add("fell_soon", "", vec![self.killed(fell)]);
+            }
+            let draft = writer.say(GOING_DOWN, &facts).or_else(|| writer.say(says, &facts)).or_else(|| writer.say(KILL, &facts));
             self.push(out, self.part, group[0].tick, 0, draft);
             if rise(group) >= biggest {
                 self.push(out, self.part, group[group.len() - 1].tick, 3, writer.say(RISE, &self.rise_facts(group)));
@@ -1708,6 +1725,10 @@ impl<'a> Telling<'a> {
             Reason::Ahead | Reason::Pushing { .. } => {
                 if let Reason::Pushing { speed } = reason {
                     facts.add("pushing", "", vec![Claim::Speed { tick: m.choice, player: hero, speed: *speed }]);
+                    let planted = replay.bomb.iter().find(|b| b.action == BombAction::Planted && b.tick <= m.choice).map(|b| b.tick);
+                    if planted.is_some() == (self.side() == Side::T) {
+                        facts.add("their_move", "", vec![Claim::BombDown { tick: m.choice, planted_at: planted }]);
+                    }
                 }
                 let (numbers, claim) = self.numbers(m.choice);
                 facts.add("ahead", numbers, vec![claim.clone()]);
@@ -1735,6 +1756,9 @@ impl<'a> Telling<'a> {
                 self.add_health(facts, m.choice);
                 if let Some(health) = facts.0.get("health").cloned() {
                     facts.add("low", "", health.claims);
+                    if let Some(pose) = self.pose(me, m.choice).filter(|p| pick::speed(p) >= pick::ON_THE_MOVE) {
+                        facts.add("on_the_move", "", vec![Claim::Speed { tick: m.choice, player: hero, speed: pick::speed(&pose) }]);
+                    }
                 }
             }
             Reason::Running { shot, speed } => {
@@ -1804,6 +1828,7 @@ mod tests {
             Reason::SameEnemy { enemy: 0, hurt_from: 0, hurt_to: 0, damage: 0 },
             Reason::TimeWasTheirs,
             Reason::Ahead,
+            Reason::Pushing { speed: 0.0 },
             Reason::Alone { teammate: 0, units: 0.0 },
             Reason::TwoAngles { enemies: vec![] },
             Reason::Unused,
@@ -1816,7 +1841,7 @@ mod tests {
             Reason::CrosshairOff { degrees: 0.0 },
         ];
         let told = [
-            CLUTCH_HOOK, HOOK, BEST_SETUP, ALSO_SETUP, RISE, KILL, LAST_KILL, GROUP, PLANT, DEFUSE, HURT, CLUTCH, ENDED, BEST_END, WON_LATER, TOTAL, FELL, FELL_AFTER_ALL, SAVED, MISTAKE_SETUP, FAIR, EXCUSED, DEATH, KILLER, GOT_ONE,
+            CLUTCH_HOOK, HOOK, BEST_SETUP, ALSO_SETUP, RISE, KILL, GOING_DOWN, LAST_KILL, GROUP, PLANT, DEFUSE, HURT, CLUTCH, ENDED, BEST_END, WON_LATER, TOTAL, FELL, FELL_AFTER_ALL, SAVED, MISTAKE_SETUP, FAIR, EXCUSED, DEATH, KILLER, GOT_ONE,
             BOMB_LOST, TRADED, COST, THROWN, BLAMELESS, ENCORE_SETUP,
         ];
         let mut out: Vec<(Say, bool)> = told.concat().into_iter().map(|s| (s, false)).collect();
@@ -1903,7 +1928,7 @@ mod tests {
         ("get one first", &["got_one"]),
         ("a teammate gets", &["trade_time"]),
         ("take one down", &["kill"]),
-        ("get you", &["got_back", "fell_later"]),
+        ("get you", &["got_back", "fell_later", "fell_soon"]),
         ("expensive one", &["expensive"]),
         ("would save", &["could_save"]),
     ];

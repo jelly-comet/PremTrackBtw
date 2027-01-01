@@ -96,9 +96,14 @@ Over 92 development films since: nothing false, 0 of 160,408 pictures from insid
 | Mistakes: right in 39 of 62, partly in 22, wrong in 1 | The crosshair isn't blamed on who is blind, has a grenade in hand or has just won another fight; with 20 health or less, that comes first |
 | Two openings in 39% of the films; "fix that" after nothing was wrong | Ten openings; goodbyes that need a mistake are said only after one |
 
-Over 92 development films since: nothing false among 1,952 claims and 2,179 facts, 259 claims nothing here can check, 0 of 160,564 pictures in a wall, all 319 kills and 115 deaths shown; 2 kills told over the player's death, 5 stretches that hardly move for 4 to 6 s. The recordings with the faults themselves are the examiner's to try again.
+The examiner tried the faulty recordings again on `cba5a7c`: the one without names gives ten right films (160 of 160 deaths, 735 of 735 hits, 129 of 129 blinds by its own reading), and whoever joins mid-round no longer counts. Two things were left:
+| Found | Done |
+| --- | --- |
+| "Gets you back ... that trade" without a kill | Every such sentence needs the kill, and a won round |
+| Only 3 of 20 passed-over mistakes told | A grenade in hand for 1.75 s counts at any numbers, a knife for 1.25 s when ahead; running at the enemy needs half a second; with 35 health or less and two up, being on the move counts; two up, a kill 1.5 s ago no longer excuses the next death. To be tried on those matches |
+| A kill told after the player has died on screen | "... before they get you" where the death comes within 1.5 s |
 
-Open: the last kill told only after the player has died on screen (9 films); one film stands still for 6.6 s. `demo_facts.py` counts a taken-over bot as dead, so its complaints in such matches are to be looked at by hand.
+Over 92 development films since: nothing false among 1,955 claims and 2,183 facts, 269 claims nothing here can check, 0 of 160,848 pictures in a wall, all 317 kills and 120 deaths shown, no kill told over the player's death; 5 stretches that hardly move for 4 to 5 s. `demo_facts.py` counts a taken-over bot as dead, so its complaints in such matches are to be looked at by hand.
 The public sources of ordinary matches are used up: a sixth exam needs the owner's own recordings.
 
 ## Next

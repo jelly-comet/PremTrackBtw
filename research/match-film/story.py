@@ -323,7 +323,7 @@ def out_of_date(facts, film):
                 out.append((b, text, "that kill is still to come"))
             here = shown(line["start"])
             fell = next((d["tick"] for d in facts.rounds[here["round"]].deaths if d["victim"] == hero), None) if here["round"] in facts.rounds else None
-            if fell and line["about"] <= max(kills) < fell <= here["tick"]:
+            if fell and "before they get you" not in text.lower() and line["about"] <= max(kills) < fell <= here["tick"]:
                 out.append((line["start"], text, "the player already dead"))
     return out
 

@@ -210,6 +210,10 @@ const AT_ONCE_SECONDS: f32 = 2.0;
 const BUSY_SECONDS: f32 = 4.0;
 /// Alone for less than this before the round is decided is no clutch.
 const SHORTEST_CLUTCH_SECONDS: f32 = 2.0;
+/// Two players up, a fight won this long ago is over, and the next one is a choice.
+const OVER_SECONDS: f32 = 1.5;
+/// Faster than this nobody is hiding, in units per second.
+pub const ON_THE_MOVE: f32 = 100.0;
 /// How many deaths are looked at closely.
 const DEATHS_LOOKED_AT: usize = 10;
 
@@ -638,19 +642,20 @@ fn mistake_of(take: &Take, world: Option<&World>, hero: u64) -> Option<Mistake> 
     let excuses = excuses(take, me, kill, choice);
     let found = Scene { take, eyes, me, killer, death, contact, choice, stepped_out }.reasons();
     let unseen = contact.is_none_or(|c| death - c < seconds(0.25)) && !stepped_out;
+    let (own, enemies) = alive(replay, me, choice);
+    let settled = own >= enemies + 2 && excuses.got_one.is_some_and(|k| death - replay.kills[k].tick >= seconds(OVER_SECONDS));
     // Not to have seen it coming excuses nobody who had no need to be there, or no gun in hand all along.
-    let unseen = unseen && !found.iter().any(|r| r.0 >= CLEARLY_AVOIDABLE && matches!(r.1, Reason::Alone { .. } | Reason::Pushing { .. } | Reason::NoGun { .. }));
+    let unseen = unseen && !found.iter().any(|r| r.0 >= CLEARLY_AVOIDABLE && matches!(r.1, Reason::Alone { .. } | Reason::Pushing { .. } | Reason::Low { .. } | Reason::NoGun { .. }));
     let counts = |applies: bool, factor: f64| if applies { factor } else { 1.0 };
     // Being blind is only an excuse for who didn't walk on.
     let flashed = excuses.flashed.is_some() && !found.iter().any(|r| matches!(r.1, Reason::Blind { .. }));
     let excuse = counts(excuses.trade.is_some(), 0.5)
         * counts(unseen, 0.6)
-        * counts(excuses.got_one.is_some(), 0.7)
+        * counts(excuses.got_one.is_some() && !settled, 0.7)
         * counts(excuses.last_alive, 0.6)
         * counts(flashed, 0.5);
     // Up on players, in a round then lost, and nobody got the killer: a gift.
-    let (own, enemies) = alive(replay, me, choice);
-    let gift = own > enemies && excuses.trade.is_none() && excuses.got_one.is_none() && !excuses.won;
+    let gift = own > enemies && excuses.trade.is_none() && (excuses.got_one.is_none() || settled) && !excuses.won;
     let excuse = excuse * counts(gift, 1.25);
     let avoidable = (excuse * (1.0 - found.iter().map(|(weight, _)| 1.0 - weight).product::<f64>())).min(1.0);
     let avoidable = if only_gently(&excuses, stepped_out, after) { avoidable.min(CLEARLY_AVOIDABLE * 0.9) } else { avoidable };
@@ -775,6 +780,9 @@ impl Scene<'_> {
             }
         } else if own >= enemies + 2 && own > 2 && !self.just_won() {
             out.extend(self.pushing());
+            // Next to dead and far ahead, the place to be is out of sight.
+            let moving = self.pose(self.me, self.choice).filter(|p| p.health <= 35 && speed(p) >= ON_THE_MOVE);
+            out.extend(moving.map(|p| (if p.health <= 20 { 0.5 } else { 0.4 }, Reason::Low { health: p.health })));
         }
         out.sort_by(|a, b| b.0.total_cmp(&a.0));
         out
@@ -783,7 +791,9 @@ impl Scene<'_> {
     /// They had killed someone moments before, and the fight may still have been on.
     fn just_won(&self) -> bool {
         let replay = &self.take.replay;
-        let since = self.death - (JUST_BEFORE_SECONDS * replay.tickrate) as i32;
+        let (own, enemies) = alive(replay, self.me, self.choice);
+        let seconds = if own >= enemies + 2 { OVER_SECONDS } else { JUST_BEFORE_SECONDS };
+        let since = self.death - (seconds * replay.tickrate) as i32;
         replay.kills.iter().any(|k| counts(replay, k, self.me) && (since..self.death).contains(&k.tick))
     }
 
@@ -794,7 +804,8 @@ impl Scene<'_> {
         let second = |s: f32| (s * replay.tickrate) as i32;
         let hurried = match side_of(replay, self.me) {
             Side::Ct => bomb_down(replay, self.choice),
-            Side::T => !bomb_down(replay, self.choice),
+            // With time on the clock, two players more can walk.
+            Side::T => !bomb_down(replay, self.choice) && !matches!(replay.clock_at(self.choice.into()), cs2_analysis::replay::Clock::Round(left) if left >= 40.0),
         };
         // Whoever has to take a site or a bomb back has to run.
         if hurried || replay.seconds_at(self.death.into()) < EARLY_SECONDS {
@@ -804,10 +815,10 @@ impl Scene<'_> {
             let (a, b) = (self.pose(self.me, tick)?, self.pose(self.killer, tick)?);
             let way = sub(b.at, a.at);
             let closing = (a.velocity[0] * way[0] + a.velocity[1] * way[1]) / way[0].hypot(way[1]).max(1.0);
-            (closing >= 100.0).then_some(speed(&a))
+            (closing >= 80.0).then_some(speed(&a))
         };
-        let run = (0..=4).map(|i| towards(self.choice - second(0.25) * i)).collect::<Option<Vec<f32>>>()?;
-        (run.iter().all(|s| *s >= 150.0)).then_some((0.4, Reason::Pushing { speed: run[0] }))
+        let run = (0..=2).map(|i| towards(self.choice - second(0.25) * i)).collect::<Option<Vec<f32>>>()?;
+        (run.iter().all(|s| *s >= 140.0)).then_some((0.4, Reason::Pushing { speed: run[0] }))
     }
 
     /// Planting or defusing, or just done with the plant: hands full, and in the right place.
@@ -958,8 +969,11 @@ impl Scene<'_> {
         let warned = self.take.hits.iter().any(|h| {
             h.who == self.me && h.by == Some(self.killer) && weapons::kind(&h.weapon) == Kind::Gun && (self.death - second(6.0)..self.death - second(1.0)).contains(&h.tick)
         });
-        // Up on players, and nothing to shoot with for two whole seconds: that was theirs to choose.
-        let idle = own > enemies && own > 1 && (self.death - second(2.0)..self.death).step_by(8).all(|t| held(t).is_some_and(empty));
+        // Nothing to shoot with for that long was theirs to choose: sooner so with more
+        // players than they have. A knife is how everyone runs about, a grenade isn't.
+        let held_for = |seconds: f32| (self.death - second(seconds)..self.death).step_by(8).all(|t| held(t).is_some_and(empty));
+        let grenade = matches!(weapons::kind(weapon), Kind::Grenade(_));
+        let idle = if own > enemies && own > 1 { held_for(1.25) } else { grenade && held_for(1.75) };
         let surprised = surprised && !warned && !idle;
         (late && empty_handed && !surprised).then_some((0.45, Reason::NoGun { weapon }))
     }

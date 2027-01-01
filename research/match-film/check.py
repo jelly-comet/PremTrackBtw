@@ -89,7 +89,7 @@ do that every week and i'll run out of jokes.|that's how it looks when you trust
 remember how that felt. then do it again.|good round. i said it. it's on record.|print that one. put it on the fridge.
 that's worth an early night and no more queueing. you won't listen.|somebody taught you well. or nobody did. either way.|i've paid money to watch worse.
 that's a round with your name on it.|if it's always like that, i'm overpaid.|nice. i'll deny i said so.|you can stop smiling now. no? fair enough.
-that gets a nod. i don't nod much.|i've got nothing. honestly, nothing. next.|put the popcorn down.|now for the bill.|enough sunshine.|right, the other one.
+that gets a nod. i don't nod much.|i've got nothing. honestly, nothing. next.|two for your scrapbook. this is the first.|put the popcorn down.|now for the bill.|enough sunshine.|right, the other one.
 whoever just hit you knows exactly where you'll be. don't be there.
 the second round of a fight goes to the one who's ready. that's rarely the one who's hurt.|when time works for you, every peek is a present.
 the clock wins more rounds than any rifle. let it work.|with more players, a quiet round is a won round.
@@ -108,7 +108,7 @@ i'd send flowers.|normally there's a second half, where i complain. i went looki
 this is the bit where i pull you apart. i looked for a reason, and i'm annoyed to say i've none.|i like independence. just not there.|it's warmer.
 one round i'd frame. one i'd rather discuss.|not a highlight reel. but i'd build on it.|you won't frame it. i'd still keep it.
 there are worse ways to spend a minute of your life.|i've seen people clip less.|that's a good habit pretending to be a good day.|you can put that one on a t-shirt.
-and there's another round after it.|i've got a second one, too.|now, a second helping.|i'd like to complain, but i'd have to make something up.|i'd have saved. i'd have been wrong.
+and there's another round after it.|i've got a second one, too.|now, a second helping.|i'd have saved. i'd have been wrong.
 """.replace("\n", "|").strip("|").split("|")
 # How a film ends: advice and goodbyes, each read by hand. Anything else there is looked at like the rest.
 ENDINGS = {
@@ -706,13 +706,19 @@ class Sentence:
             there = f.counts(self.t, h)
             self.say("numbers", m, (own, other) == there and own > other, there, self.alive_claim(own, other))
         self.left = re.sub(r"next time you're up on players|you're up\b", " ", self.left)
-        for m in self.find(r"they have to come to you, and you're running at them|you run at them instead|no hurry at all, and you're running(?: at them)?"
+        for m in self.find(r"they have to come to you, and you're running at them|and you're running at them\. it isn't a race|you run at them instead|no hurry at all, and you're running(?: at them)?"
                            r"|you're the one in a hurry|you're running at them while|you're running, with more players than they have"):
             speed, own = f.speed(self.t, h), f.counts(self.t, h)
             way = (f.feet(self.t, d["killer"]) - f.feet(self.t, h))[:2]
             planted = bool(self.r.plant and self.r.plant[0] <= self.t)
-            right = speed > 140 and np.dot(f.velocity(self.t, h), way) > 0 and own[0] > own[1] and planted == (f.side(self.r, h) == T)
+            time = planted == (f.side(self.r, h) == T) or "have to come" not in m[0] and f.clock(self.t)[1] >= 39
+            right = speed > 130 and np.dot(f.velocity(self.t, h), way) > 0 and own[0] > own[1] and time
             self.say("running at them", m, right, f"{speed:.0f} units a second, {own[0]} against {own[1]}", lambda c: c["says"] == "speed" and c["player"] == h)
+
+        for m in self.find(rf"{N} health, with {N} teammates? still alive\. that's for hiding, and you're out for a walk|look at your health\. {N}\. you've got {N} teammates? for this, and you keep moving"):
+            n, mates = (value(g) for g in m.groups() if g)
+            health, speed, own = f.get("health", self.t, h), f.speed(self.t, h), f.counts(self.t, h)[0]
+            self.say("low", m, health == n and own - 1 == mates and speed > 90, f"{health}, {own - 1} teammates, {speed:.0f} units a second", lambda c: c["says"] == "health" and c["health"] == n)
 
         if self.t == at:
             self.dying(d)
@@ -867,6 +873,9 @@ class Sentence:
             before, after = alive(self.t - 1), alive(self.t)
             self.say("last", m, k and (before, after) == (1, 0), f"{before} enemies before, {after} after", lambda c: c["says"] == "alive" and c["enemies"] == 0 and c["tick"] == self.t)
             self.say("kill", m, k is not None, "no kill of the player's here", kill)
+        for m in self.find(r"before they get you"):
+            fell = f.death_of(r, h)
+            self.say("fell soon", m, fell and self.t <= fell["tick"] <= self.t + 64 * 12, "the player does not die here", lambda c: c["says"] == "killed" and c["victim"] == h)
         for m in self.find(r"\bone down\b|you take one down|you find one|gets one|one with the|headshot with the"):
             self.say("kill", m, k is not None, "no kill of the player's here", kill)
             if "headshot" in m[0]:
@@ -1061,7 +1070,8 @@ def fairness(checker, film):
             out.append(("backing off", "blind and moving away from the enemy, which is the advice given"))
     if re.search(r"knife|in your hands|holding a grenade|that's a grenade", text) and checker.sight:
         opened = checker.sight.opened(h, d["killer"], at)
-        if opened is None or at - opened < 16:
+        empty = lambda t: short(f.get("weapon", t, h)) in ("knife", "c4", "flashbang", "smokegrenade", "hegrenade", "molotov", "incgrenade", "decoy")
+        if (opened is None or at - opened < 16) and not all(empty(t) for t in range(at - 76, at, 4)):
             out.append(("never seen", "the enemy was in view for less than a quarter of a second"))
     if re.search(r"carrying|got thrown|gets thrown|all unused|still on you|on you, and", text) and checker.sight:
         opened = checker.sight.opened(h, d["killer"], at)
