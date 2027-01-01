@@ -19,9 +19,9 @@ The first whole 16:9 film with the voice is made (58 s, Mirage). It and films fr
 ## Targets
 | What | Target | State |
 | --- | --- | --- |
-| Player positions against the demo | within 1 unit at every recorded tick shown | 0 over in the fourth exam (2.7 million) and the fifth |
-| Frames with the camera inside a wall | 0 | 1 of 436,863 in the first exam, 0 of 604,574 in the second, 0 of 538,716 in the third, 11 of 381,051 in the fourth, 0 of 503,292 in the fifth |
-| Spoken facts the match contradicts | 0 in 200 films | 2 films of 249 in the first exam, 8 of 287 in the second, 4 of 248 in the third, 5 of 220 in the fourth, 1 of 243 in the fifth |
+| Player positions against the demo | within 1 unit at every recorded tick shown | 0 over in the fourth exam (2.7 million), the fifth and the sixth (3.1 million) |
+| Frames with the camera inside a wall | 0 | 1 of 436,863 in the first exam, 0 of 604,574 in the second, 0 of 538,716 in the third, 11 of 381,051 in the fourth, 0 of 503,292 in the fifth, 0 of 575,016 in the sixth |
+| Spoken facts the match contradicts | 0 in 200 films | 2 films of 249 in the first exam, 8 of 287 in the second, 4 of 248 in the third, 5 of 220 in the fourth, 1 of 243 in the fifth, 7 of 330 in the sixth |
 | Time for one film | under 5 minutes on 4 cores, no gaming card | 127 s on 4 cores of an i7-14700K (up to 5.5 GHz), without a card. With an RTX 4080: 14 s, or 23 s with 4 cores. Not measured on a laptop |
 | Cost, uploads | $0, none | by design |
 | Real viewers | 20 players, 60% prefer it to a kill clip, 70% agree with the mistake | needs the owner |
@@ -137,8 +137,24 @@ The film program of the first 320 lacked only the earlier start of such words; t
 A slip: the saved statistics page of one of the 33 was opened in the app by mistake, not its recording.
 The owner saw four of these films (Ancient, Inferno, Anubis, Dust2), would post them, and calls all four mistakes real. They were picked by the builder, each for another kind of mistake, so this is no sample. The voice is good and stays.
 
+## The sixth exam (`451b544`): not passed
+330 films in 16:9 of the 33 matches of the owner's set aside before, by an examiner who built nothing. Positions (0 of 3.1 million over), walls (0 of 575,016 pictures), smoke, all 1,193 kills and 391 deaths shown, the hero never hidden, length (59.5 s at most) pass; none refused, no stand-still, no name said, no hint at cheating. Facts fail.
+| Found | Exam 6 | Exam 5 |
+| --- | --- | --- |
+| Films with a false sentence | 7 of 330 (2.1%); the checkers saw 3 | 1 of 243 (0.4%) |
+| Mistakes right, partly, wrong | 123, 54, 7 of 184 (67% right) | 39, 22, 1 of 62 (63%) |
+| Films without a fault a viewer would mind | 236 of 330 (72%) | 201 of 243 (83%) |
+| Clear mistakes passed over, in films that tell none | 9 of 40 looked at (23%) | 31 of 180 (17%) |
+| Second good rounds worth showing | 121 of 146 (83%) | not counted |
+
+The last four are one examiner's opinion, and not the same examiner's.
+False: "you step out" or "looking for them" over someone who did not (4), "again to the same enemy" over a single burst (1), a count of players told too early (1), a distance 3 m off (1). Two of the checkers' complaints were their own fault.
+Partly right or wrong, mostly: the player hardly moved and the enemy came to them; shot by someone they couldn't see; attacking with teammates, when they had to go in some time; something else was the main reason. Unused grenades: 0 of 4 right. The weak second rounds are a single ordinary kill. Six films say the same sentence about a kill twice.
+Not judged: pictures and sound (nothing was drawn), the win chances, 9:16, and whether a told mistake was the worst one.
+The examiner's notes on single matches are in `~/film/work/exam6` on the owner's computer, closed to builders. These matches are used up as an exam.
+
 ## Next
-1. The sixth exam, on the owner's own matches: 33 of 65 were set aside by file hash before any was opened.
+1. "You step out" only when the player really moved into view, and a checker that asks the same. Then the other kinds above, on the 32 practice matches, and a seventh exam on new recordings of the owner's.
 2. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
 3. Viewers.
 
