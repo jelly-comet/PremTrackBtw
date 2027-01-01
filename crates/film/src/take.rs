@@ -111,6 +111,7 @@ impl Take {
         let hits = Take::hits(demo, &replay);
         let blinded = blinds.collect();
         let instants = bodies.iter().filter(|(tick, _)| shown(*tick)).map(|(tick, bodies)| instant(&replay, *tick, bodies)).collect();
+        let instants = with_speed(instants, replay.tickrate);
         Take { instants, places, hits, blinded, replay }
     }
 
@@ -176,6 +177,41 @@ fn cut_to_health(mut hits: Vec<Hit>, kills: &[Kill]) -> Vec<Hit> {
         *left -= hit.damage;
     }
     hits
+}
+
+/// This many ticks to either side say how fast someone moves.
+const SPEED_TICKS: i32 = 2;
+/// Nobody gets further in a tick: they were put somewhere else, as on taking over a bot.
+const FURTHEST_IN_A_TICK: f32 = 64.0;
+
+/// Older recordings have everyone's speed as zero: then it comes from where
+/// they were just before and after.
+fn with_speed(mut instants: Vec<Instant>, tickrate: f32) -> Vec<Instant> {
+    if instants.iter().flat_map(|n| &n.poses).any(|p| p.velocity != [0.0; 3]) {
+        return instants;
+    }
+    let speeds: Vec<Vec<[f32; 3]>> = (0..instants.len())
+        .map(|i| {
+            let here = instants[i].tick;
+            let near = |j: &usize| (instants[*j].tick - here).abs() <= SPEED_TICKS;
+            let first = (0..=i).rev().take_while(near).last().unwrap_or(i);
+            let last = (i..instants.len()).take_while(near).last().unwrap_or(i);
+            let speed = |pose: &Pose| {
+                let at = |j: usize| instants[j].poses.iter().find(|p| p.player == pose.player).map(|p| (instants[j].tick, p.at));
+                // Before they came or after they fell, the side that is known.
+                let (from, to) = (at(first).unwrap_or((here, pose.at)), at(last).unwrap_or((here, pose.at)));
+                let ticks = (to.0 - from.0) as f32;
+                let way = [0, 1, 2].map(|k| to.1[k] - from.1[k]);
+                let far = way[0].hypot(way[1]) > FURTHEST_IN_A_TICK * ticks;
+                if ticks == 0.0 || far { [0.0; 3] } else { way.map(|d| d / ticks * tickrate) }
+            };
+            instants[i].poses.iter().map(speed).collect()
+        })
+        .collect();
+    for (instant, speeds) in instants.iter_mut().zip(speeds) {
+        instant.poses.iter_mut().zip(speeds).for_each(|(pose, speed)| pose.velocity = speed);
+    }
+    instants
 }
 
 /// What a player's own entity says of them at one tick.
@@ -350,6 +386,14 @@ mod tests {
         assert_eq!(between[1].at[0], 5.0, "gone at the next tick: stays where it was");
         assert_eq!(take.poses_at(0.0).len(), 2);
         assert_eq!(take.poses_at(99.0)[0].at[0], 4.0);
+    }
+
+    #[test]
+    fn a_recording_without_speeds_gets_them_from_the_positions() {
+        let at = |tick: i32, speed: f32| Instant { tick, poses: vec![Pose { at: [tick as f32 * 2.0, 0.0, 0.0], velocity: [speed, 0.0, 0.0], ..Default::default() }] };
+        let speeds = |recorded: f32| with_speed((0..6).map(|t| at(t, recorded)).collect(), 64.0).iter().map(|n| n.poses[0].velocity[0]).collect::<Vec<_>>();
+        assert_eq!(speeds(0.0), [128.0; 6]);
+        assert_eq!(speeds(7.0), [7.0; 6], "what the recording says counts");
     }
 
     fn kill(victim: u8, tick: i32) -> Kill {

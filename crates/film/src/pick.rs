@@ -786,7 +786,7 @@ impl Scene<'_> {
                 out.extend(self.pushing());
             }
             // Next to dead and far ahead, the place to be is out of sight.
-            let moving = self.pose(self.me, self.choice).filter(|p| p.health <= 35 && speed(p) >= ON_THE_MOVE);
+            let moving = self.pose(self.me, self.choice).filter(|p| p.health <= 35 && speed(p) >= ON_THE_MOVE && self.moved());
             out.extend(moving.map(|p| (if p.health <= 20 { 0.5 } else { 0.4 }, Reason::Low { health: p.health })));
         }
         out.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -812,7 +812,7 @@ impl Scene<'_> {
     fn moved(&self) -> bool {
         let quarter = (0.25 * self.take.replay.tickrate) as i32;
         let moving = |i: &i32| self.pose(self.me, self.death - quarter * i).is_some_and(|p| speed(&p) >= ON_THE_MOVE);
-        (1..=12).filter(moving).count() >= 6
+        (1..=12).filter(moving).count() >= 7
     }
 
     /// They had killed someone moments before, and the fight may still have been on.
@@ -906,7 +906,7 @@ impl Scene<'_> {
         let just_won = self.just_won();
         // With three or fewer left to watch, nobody needs to hold a place of their own.
         let lead = self.lead();
-        let few = enemies <= 3 && (lead >= 2 || lead >= 1 && defends && units >= 25.0 * UNITS_PER_METRE) && !just_won && (self.stepped_out || self.moved());
+        let few = enemies <= 3 && (lead >= 2 || lead >= 1 && defends && units >= 25.0 * UNITS_PER_METRE) && !just_won && (self.stepped_out || self.moved() || lead >= 2 && enemies <= 2);
         if defends && (on_site || !self.stepped_out && !few) {
             return None;
         }

@@ -105,7 +105,9 @@ The examiner tried the faulty recordings again on `cba5a7c`: the one without nam
 
 On `1ebb347` 5 of those 20 heard of a mistake (4 right, 1 partly); the examiner withdrew 3, calls 5 arguable, and 7 clear ones were still missed. "You've got more players" was said while it was still four against four. Since then a lead has to have lasted 2.5 s, running is looked for over the last three seconds rather than up to the contact, a defender one up counts when far from everyone or low on the move, and a grenade in hand on a site before the plant is fine. To be tried on those matches again.
 
-Over 92 development films since: nothing false among 1,945 claims and 2,182 facts, 276 claims nothing here can check, 0 of 160,655 pictures in a wall, all 317 kills and 123 deaths shown, no kill told over the player's death; 5 stretches that hardly move for 4 to 5 s. `demo_facts.py` counts a taken-over bot as dead, so its complaints in such matches are to be looked at by hand.
+On `36ecc12` none of the nine missed cases was told, and the examiner found why: **recordings of older builds (patch 14029 to 14088; 14129 has them) store every player's speed as zero.** Nobody stepped out, ran or pushed there, so 7 of its 11 matches had 5 mistakes in 70 films. All ten development matches have speeds, which is how it stayed hidden. Speed now comes from the positions when a recording has none (`take::with_speed`). With the speeds blanked in the development matches all 92 films choose the same moments. The app's own reports read the same field for stopping before a shot and for the win chance, and are not changed yet.
+
+Over 92 development films since: nothing false among 1,950 claims and 2,189 facts, 276 claims nothing here can check, 0 of 160,655 pictures in a wall, all 317 kills and 123 deaths shown, no kill told over the player's death; 5 stretches that hardly move for 4 to 5 s. `demo_facts.py` counts a taken-over bot as dead, so its complaints in such matches are to be looked at by hand.
 The public sources of ordinary matches are used up: a sixth exam needs the owner's own recordings.
 
 ## Next
