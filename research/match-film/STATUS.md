@@ -109,7 +109,9 @@ On `36ecc12` none of the nine missed cases was told, and the examiner found why:
 
 On `7f70a2c` the same 109 films of 11 matches: 44 of 70 from older recordings tell a mistake (5 before), 11 of 39 from newer ones; 38 right, 16 partly, 1 wrong. 101 of 109 have no fault a viewer would mind, where the fifth exam's version had 83; the examiner knows these matches well by now, so only new ones can confirm it. Since then: running on a shot isn't blamed from nearer than 8 m, long before the death or with 20 health or less; unused grenades not in the first 40 s and only after any other reason; a kill 1.5 s before the death takes "time was theirs" and "alone" off the table; the crosshair and two enemies in view count only for the last second; words about a shot or lost health wait for it; a remark goes when the picture would hang for 4 s.
 
-Over 92 development films since: nothing false among 1,950 claims and 2,189 facts, 276 claims nothing here can check, 0 of 160,655 pictures in a wall, all 317 kills and 123 deaths shown, no kill told over the player's death; 5 stretches that hardly move for 4 to 5 s. `demo_facts.py` counts a taken-over bot as dead, so its complaints in such matches are to be looked at by hand.
+On `a3d09f6`, the same 109 films: 49 mistakes told, 39 right, 10 partly, 0 wrong; one clearly right one was lost to the 1 s limit on the crosshair. 108 of 109 have no fault a viewer would mind, no false sentence, 0 of 188,393 pictures in a wall, all 375 kills shown, the longest stand-still 5.1 s. The rules were tuned on these matches, so this shows progress, not the score of an exam.
+
+Over 92 development films: nothing false among 1,956 claims and 2,185 facts, 246 claims nothing here can check, 0 of 159,828 pictures in a wall, all 318 kills and 104 deaths shown, no kill told over the player's death; 3 stretches that hardly move for 4 to 5 s; 38 tell a mistake. `demo_facts.py` counts a taken-over bot as dead, so its complaints in such matches are to be looked at by hand.
 The public sources of ordinary matches are used up: a sixth exam needs the owner's own recordings.
 
 ## Next
