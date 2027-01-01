@@ -13,9 +13,11 @@ use crate::world::{V3, World, add, cross, dot, length, scale, sub, unit};
 
 /// Grow this when the light would come out differently, so that kept files
 /// are made anew.
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 /// The size of a dot of baked light, in game units.
 const DOT: f32 = 8.0;
+/// Two walls that look the same way, this close behind each other, are layers of one.
+const LAYER: f32 = 6.0;
 /// The sun's shadow picture is this many dots wide and high.
 const SHADOW: usize = 4096;
 /// Shadow dots in one block that is known to be all lit or all dark.
@@ -612,6 +614,20 @@ impl Layout {
         best.into_iter().filter(|b| b.1.normal != [0.0; 3]).map(|b| b.1).collect()
     }
 
+    /// How deep a spot lies under other layers of its own wall. Rough maps have
+    /// some with gaps in them, and what shows there is lit like the wall around it.
+    fn under(&self, world: &World, at: V3, normal: V3) -> f32 {
+        let mut deep = 0.0;
+        for _ in 0..3 {
+            let Some(stop) = world.ray(add(at, scale(normal, deep + 0.05)), normal, LAYER) else { break };
+            if dot(self.normals[stop.triangle as usize], normal) < 0.9 {
+                break;
+            }
+            deep += stop.distance + 0.05;
+        }
+        deep
+    }
+
     /// Works out all light, in two rounds: the second round's walls shine
     /// with what the first round found.
     fn light(&self, world: &World, palette: &Palette, shadow: &Shadow) -> Vec<Dot> {
@@ -728,7 +744,7 @@ impl Layout {
                     let i = (spot.dot - chart.first) as usize;
                     let (x, y) = (i as u32 % chart.wide, i as u32 / chart.wide);
                     let turn = TURNS[(y % 4 * 4 + x % 4) as usize];
-                    let from = add(spot.at, scale(normal, 0.8));
+                    let from = add(spot.at, scale(normal, 0.8 + self.under(world, spot.at, normal)));
                     let (mut sum, mut open, mut backs) = ([0.0; 3], 0.0, 0);
                     for r in 0..rays {
                         let (l, o, back) = seen(over_dome(normal, r, rays, turn), from);

@@ -997,15 +997,17 @@ class Sentence:
         run = [t for t in mine + done if self.t - 12 * 64 <= t]
         chance = lambda said, ticks: lambda c: c["says"] == "win_chance" and c["player"] == self.hero and percent(c["chance"]) == said and any(a <= c["tick"] <= b for a, b in ticks)
         size = lambda said: said[1] + {"under ": -1, "over ": 1}.get(said[0], 0)
-        self.say("chance before", m, self.estimate(*was) and size(was) < size(now), "does not rise", chance(was, [(t - 8, t - 1) for t in run]))
+        began = lambda t: next((self.f.fight_began(self.r, self.hero, k["victim"], t) for k in self.kills if k["tick"] == t), (t - 8, t - 1))
+        self.say("chance before", m, self.estimate(*was) and size(was) < size(now), "does not rise", chance(was, [began(t) for t in run]))
         self.say("chance after", m, self.estimate(*now), "not said as an estimate", chance(now, [(self.t, self.t + 8)]))
 
     def fell(self, m, was, now):
         at = self.death["tick"]
+        began = self.f.fight_began(self.r, self.death["killer"], self.hero, at)
         mine = lambda c, said: c["says"] == "win_chance" and c["player"] == self.hero and percent(c["chance"]) == said
         size = lambda said: said[1] + {"under ": -1, "over ": 1}.get(said[0], 0)
         self.say("chance before", m, self.estimate(*was) and size(was) > size(now), "does not fall",
-                 lambda c: mine(c, was) and at - 8 <= c["tick"] < at)
+                 lambda c: mine(c, was) and began[0] <= c["tick"] <= began[1])
         self.say("chance after", m, self.estimate(*now) or now == ("", 0) and self.f.counts(at, self.hero)[0] == 0, "not said as an estimate",
                  lambda c: mine(c, now) and at <= c["tick"] <= at + 8)
 

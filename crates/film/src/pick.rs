@@ -382,6 +382,22 @@ pub fn around(replay: &Replay, tick: i32) -> (i32, i32) {
     (replay.frames[before].tick, replay.frames.get(after).map_or(replay.last_tick, |f| f.tick))
 }
 
+/// Hits no further apart than this are one fight.
+const SAME_FIGHT_SECONDS: f32 = 0.75;
+
+/// The last frame before `shooter` began to hit `victim` in the fight that ended
+/// at `tick`: what the fight was worth is counted from there, not from the last
+/// bullet. But not from before something else that changed the round.
+pub fn fight_began(take: &Take, shooter: u8, victim: u8, tick: i32) -> i32 {
+    let replay = &take.replay;
+    let gap = (SAME_FIGHT_SECONDS * replay.tickrate) as i32;
+    let hits = take.hits.iter().rev().filter(|h| h.by == Some(shooter) && h.who == victim && h.tick <= tick);
+    let first = hits.map(|h| h.tick).try_fold(tick, |first, hit| if first - hit <= gap { Ok(hit) } else { Err(first) }).unwrap_or_else(|first| first);
+    let events = replay.kills.iter().map(|k| k.tick).chain(replay.bomb.iter().map(|b| b.tick));
+    let other = events.filter(|t| *t < tick).max().map_or(replay.first_tick, |t| around(replay, t).1);
+    around(replay, first).0.max(other.min(around(replay, tick).0))
+}
+
 /// A kill of the other side, before the round is decided.
 fn counts(replay: &Replay, kill: &Kill, by: u8) -> bool {
     kill.killer == Some(by) && side_of(replay, by) != side_of(replay, kill.victim) && kill.tick <= replay.end_tick
@@ -1414,6 +1430,27 @@ mod tests {
         let calm = duel(&died, 40.0, (150.0, 0.0), vec![hit(300, "ak47")], vec![]);
         let busy = duel(&died, 40.0, (150.0, 0.0), vec![hit(300, "ak47"), other(480)], vec![]);
         assert!(busy.avoidable < calm.avoidable, "{} {}", busy.avoidable, calm.avoidable);
+    }
+
+    #[test]
+    fn a_fight_begins_with_its_first_bullet() {
+        let take = |kills: &[(u8, u8, i32)], hits: &[i32]| Take {
+            instants: vec![], places: vec![], blinded: vec![], replay: replay(Side::Ct, kills),
+            hits: hits.iter().map(|&t| hit(t, "ak47")).collect(),
+        };
+        let began = |kills: &[(u8, u8, i32)], hits: &[i32]| {
+            let take = take(kills, hits);
+            fight_began(&take, 2, 0, 640)
+        };
+        let alone = [(2, 0, 10)];
+        let before = |t: i32| around(&take(&alone, &[]).replay, t).0;
+        assert_eq!(began(&alone, &[640]), before(640));
+        assert_eq!(began(&alone, &[600, 620, 640]), before(600));
+        assert_eq!(began(&alone, &[500, 620, 640]), before(620), "an older hit was another fight");
+        assert_eq!(began(&alone, &[]), before(640));
+        // A teammate who falls in between isn't what the fight cost.
+        let both = [(3, 1, 9), (2, 0, 10)];
+        assert!(began(&both, &[570, 600, 640]) > 576);
     }
 
     #[test]

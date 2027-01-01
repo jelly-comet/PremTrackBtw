@@ -247,6 +247,18 @@ class Facts:
         first, last = first or r.live, min(r.end, last if last is not None else r.end)
         return [d for d in r.deaths if d["killer"] == who and first <= d["tick"] <= last and self.enemies(r, who, d["victim"])]
 
+    def fight_began(self, r, shooter, victim, tick):
+        """The first and last tick at which the chance before a fight may be asked: right before the first hit, with
+        no more than three quarters of a second between two, or else right after what last changed the round."""
+        first = tick
+        for h in sorted((h for h in self.hurts if h["by"] == shooter and h["who"] == victim and r.live <= h["tick"] <= tick), key=lambda h: -h["tick"]):
+            if first - h["tick"] > 0.75 * self.rate:
+                break
+            first = h["tick"]
+        others = [d["tick"] for d in r.deaths if d["tick"] < tick] + ([r.plant[0]] if r.plant and r.plant[0] < tick else [])
+        last = max(others, default=0)
+        return (last, min(last + 8, tick - 1)) if last >= first - 2 else (max(first - 8, last), first - 1)
+
     def death_of(self, r, who):
         return next((d for d in r.deaths if d["victim"] == who), None)
 

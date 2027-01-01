@@ -268,14 +268,18 @@ impl<'a> Overlay<'a> {
         self.hero(take).map_or(Side::T, |h| pick::side_of(&take.replay, h))
     }
 
-    /// The chance of the hero's side every half second, and after everything
-    /// that moves it, until the round is decided.
+    /// The chance of the hero's side every half second, after everything that
+    /// moves it and where the voice names it, until the round is decided.
     fn asked(&self, take: &Take) -> Vec<(i32, f64)> {
         let (replay, side) = (&take.replay, self.hero_side(take));
         let step = ((replay.tickrate / 2.0) as usize).max(1);
         let events = replay.kills.iter().map(|k| k.tick).chain(replay.bomb.iter().map(|b| b.tick));
         let mut ticks: Vec<i32> = (replay.first_tick..replay.end_tick).step_by(step).chain(events.map(|t| pick::around(replay, t).1)).collect();
-        ticks.retain(|t| *t < replay.end_tick);
+        ticks.extend(self.plan.lines.iter().flat_map(|l| &l.claims).filter_map(|c| match c {
+            Claim::WinChance { round, tick, .. } if *round == replay.round => Some(*tick),
+            _ => None,
+        }));
+        ticks.retain(|t| (replay.first_tick..replay.end_tick).contains(t));
         ticks.sort_unstable();
         ticks.dedup();
         ticks.into_iter().map(|tick| (tick, pick::chance(replay, side, tick))).collect()

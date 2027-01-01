@@ -1359,7 +1359,12 @@ impl<'a> Telling<'a> {
         let mut facts = Facts::default();
         let replay = &self.take().replay;
         let after = pick::around(replay, group[group.len() - 1].tick).1;
-        let ((from, from_claim), (to, to_claim)) = (self.chance(group[0].since), self.chance(after));
+        // A kill counts from the first bullet on.
+        let since = match group[0].act {
+            Act::Kill(i) => pick::fight_began(self.take(), self.me(), replay.kills[i].victim, group[0].tick),
+            _ => group[0].since,
+        };
+        let ((from, from_claim), (to, to_claim)) = (self.chance(since), self.chance(after));
         // What followed from a few hits is anyone's guess.
         let theirs = !matches!(group[0].act, Act::Hurt { .. });
         if theirs && to - from >= WORTH_SAYING && after < replay.end_tick {
@@ -1600,7 +1605,7 @@ impl<'a> Telling<'a> {
         if let Some((place, at)) = self.place(killer, m.death - 1) {
             facts.add("killer_place", place, vec![killed.clone(), at]);
         }
-        let (before, after) = pick::around(replay, m.death);
+        let (before, after) = (pick::fight_began(self.take(), killer, me, m.death), pick::around(replay, m.death).1);
         let ((from, from_claim), (to, to_claim)) = (self.chance(before), self.chance(after));
         // "From five percent to under five" says nothing.
         if words::percent(from) != words::percent(to) && from - to >= 0.05 {

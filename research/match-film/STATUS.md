@@ -184,11 +184,20 @@ What changed: who is found isn't told they went looking; less blame while others
 166 of the 412 films came out different. In all of them: no false sentence, every kill and death shown, at most 4 pictures called "wall" that turn out to be a clear view from above the roofs, and 9 in thin smoke. Lies put into 92 films: 10,804 of 10,924 caught, what was missed mostly win chances. None of these were drawn.
 This is practice on matches the rules were made with, and no proof.
 
-Four more films of the owner's matches were then drawn and shown (three Dust2, one Nuke), picked by lot from the practice films of the owner that name a mistake (11 of 32), without the four matches shown before. The owner calls all four mistakes real. The blind judges had called two of these right and two partly right, so they are the stricter ones. The stills were looked at, nobody but the owner has listened. Seen and not looked into: a small black wedge on the wall at B doors on Dust2, and on Nuke the bar at the top says 64% just before the death where the coach says about fifty.
+Four more films of the owner's matches were then drawn and shown (three Dust2, one Nuke), picked by lot from the practice films of the owner that name a mistake (11 of 32), without the four matches shown before. The owner calls all four mistakes real. The blind judges had called two of these right and two partly right, so they are the stricter ones. The stills were looked at, nobody but the owner has listened.
+
+Two things seen in these films, both fixed:
+| Seen | Cause | Now |
+| --- | --- | --- |
+| A black wedge on the wall at B doors on Dust2, with and without the card | The outer layer of the wall has a gap there, and the inner one, 4 units behind it, was lit as if sealed in | What lies up to 6 units under a layer of the same wall is lit like that wall. The same black gaps are gone on Cache, Nuke, Ancient and Inferno; the light of a map is worked out anew once |
+| The bar said 64% just before the death, the coach about fifty | The coach's number was asked right before the last bullet, with 81 of 100 health already gone | The chance before a death or a kill is asked before the first bullet of that fight (no more than 0.75 s between two hits, and not from before another death or the plant). The bar is asked at the same tick. Of 143 told deaths, 22 had been 10 points or more off within the last second. Which mistakes are told hasn't changed |
+
+All 412 films planned anew: no false sentence, all 1,426 kills and 367 deaths shown, the hero never hidden. Of 714,158 pictures 4 are called "wall" and 26 "smoke"; stills of each place show a clear view or thin haze. Two films have a picture that hardly moves for 4.7 and 4.3 s, as before. Lies put into 92 films: 10,814 of 10,946 caught, what was missed mostly win chances. Only stills were drawn with the fixes, no whole film.
+
 
 ## Next
 1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone and the coach is fairer.
-2. Clear mistakes passed over, weak second rounds, and the same sentence about a kill twice. The two things seen in the last four films.
+2. Clear mistakes passed over, weak second rounds, and the same sentence about a kill twice.
 3. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
 4. Viewers.
 

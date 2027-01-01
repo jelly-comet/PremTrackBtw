@@ -214,8 +214,9 @@ class Story:
         at, side = self.death["tick"], self.f.side(self.round, self.hero)
         asked = {t: c if side == T else 1 - c for n, t, c in self.film.get("t_chances", ()) if n == self.round.number}
         claimed = {c["tick"]: c["chance"] for line in self.film["lines"] for c in line["claims"] if c["says"] == "win_chance" and c["player"] == self.hero}
+        low, high = self.f.fight_began(self.round, self.death["killer"], self.hero, at)
         for chances in (asked, claimed):
-            before = [t for t in chances if at - 16 <= t < at]
+            before = [t for t in chances if low <= t <= high]
             after = [t for t in chances if at <= t <= at + 16]
             if before and after:
                 return chances[max(before)] - chances[min(after)]
