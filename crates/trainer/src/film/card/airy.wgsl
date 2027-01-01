@@ -66,6 +66,11 @@ fn span(p: Puff, way: vec3f) -> vec2f {
 const STEPS = 22.0;
 // How near something must be to darken a corner, in game units.
 const REACH = 34.0;
+// How far off a place may be, as a share of its distance: the picture keeps 1
+// over the distance in 16 bits. Without room for that, flat walls get stripes.
+const ROUNDED = 1.0 / 2048.0;
+// So many pixels apart are the places that tell which way a surface faces.
+const ASIDE = 8;
 
 // How much light the air throws back along a way: only where the sun gets
 // past the walls, so that beams stand in windows and doors.
@@ -184,16 +189,17 @@ fn openness(in: Sheet) -> @location(0) vec4f {
     }
     let at = solid_at(pixel);
     // Of the neighbours on both sides, the ones on the same surface.
-    let right = solid_at(pixel + vec2i(2, 0)) - at;
-    let left = at - solid_at(pixel - vec2i(2, 0));
-    let below = solid_at(pixel + vec2i(0, 2)) - at;
-    let above = at - solid_at(pixel - vec2i(0, 2));
+    let right = solid_at(pixel + vec2i(ASIDE, 0)) - at;
+    let left = at - solid_at(pixel - vec2i(ASIDE, 0));
+    let below = solid_at(pixel + vec2i(0, ASIDE)) - at;
+    let above = at - solid_at(pixel - vec2i(0, ASIDE));
     let across = select(left, right, dot(right, right) < dot(left, left));
     let down = select(above, below, dot(below, below) < dot(above, above));
     var normal = normalize(cross(down, across));
     if dot(normal, at) > 0.0 {
         normal = -normal;
     }
+    let slack = abs(dot(normal, at)) * ROUNDED;
     let reach = REACH * near / frame.across.w;
     let turn = grain(in.clip.xy) * PI / 3.0;
     let shift = fract(grain(in.clip.xy + 17.0) + 0.5);
@@ -206,7 +212,7 @@ fn openness(in: Sheet) -> @location(0) vec4f {
             let part = (f32(j) + shift + 0.15) / 4.0;
             let to = solid_at(pixel + vec2i(way * part * part + sign(way) * 1.5)) - at;
             let far = length(to);
-            most = max(most, (dot(to, normal) / max(far, 0.01) - 0.10) * clamp(1.0 - far / REACH, 0.0, 1.0));
+            most = max(most, ((dot(to, normal) - slack) / max(far, 0.01) - 0.10) * clamp(1.0 - far / REACH, 0.0, 1.0));
         }
         hidden += most;
     }
