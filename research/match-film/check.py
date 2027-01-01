@@ -392,11 +392,13 @@ class Claims:
             return False, "no clear line then"
         clear = [t for t in range(tick - 62, tick - 4, 2) if self.sight.line(t, a, b)]
         mine, theirs = self.sight.across(tick, a, b), self.sight.across(tick, b, a)
-        stepped = mine >= 60 and mine > theirs
+        moved = self.f.came(a, tick, tick + 640)
+        stepped = mine >= 60 and mine > theirs and moved >= 0.9
         if clear:
             return False, f"the line was clear already {(tick - clear[0]) / 64:.1f} s before"
         close = abs(mine - theirs) < 15 or abs(mine - 60) < 8
-        return stepped == c["stepped_out"] or close, f"across: {mine:.0f} against {theirs:.0f}"
+        # Not claimed is not denied: whose steps it was can be open.
+        return stepped or close and moved >= 0.9 or not c["stepped_out"], f"across: {mine:.0f} against {theirs:.0f}, came {moved:.1f} m"
 
     def seen_by(self, c):
         if self.sight is None:
@@ -663,6 +665,9 @@ class Sentence:
             away = lambda t: (lambda near: near and near[0] / METRE)(f.nearest_mate(t, h))
             ok, now = self.near(away, lambda v: v is not None and abs(v - n) <= 0.6)
             self.say("nearest teammate", m, ok, now and round(now, 1), lambda c: c["says"] == "nearest_teammate" and c["player"] == h and round(c["units"] / METRE) == n)
+        for m in self.find(r"(?:and )?no teammate's anywhere near"):
+            near = f.nearest_mate(self.t, h)
+            self.say("nobody near", m, near is None or near[0] / METRE >= 17, near and round(near[0] / METRE, 1), lambda c: c["says"] == "nearest_teammate" and c["player"] == h)
         self.left = re.sub(r"before you step out, check who's with you|(?:look at the gap|look around you)", " ", self.left)
 
         for m in self.find(rf"count who has a line to you\. {N} of them|{N} enemies can see you at once|in view of {N} enemies(?: together| at once)?|and {N} of them can see you"):
@@ -676,7 +681,7 @@ class Sentence:
             self.say("seen by", m, any(len(s) == n for s in able), f"{len(able[2])}, and {len(sets[2]) - len(able[2])} blind",
                      lambda c: c["says"] == "seen_by" and c["player"] == h and len(c["enemies"]) == n)
 
-        for m in self.find(r"(?:and )?(?:you're the one |you )?(?:step(?:ping)? out(?: first| anyway| on your own)?|go looking for them)(?: and offer it)?|one step out|than your team steps out"):
+        for m in self.find(r"(?:and )?(?:you're the one |you )?(?:step(?:ping)? out(?: first| anyway| on your own)?|go looking for them)(?: and offer it)?|one step out|than your team steps out|you take it for them"):
             opened = self.fight()
             if self.sight is None:
                 self.say("stepped out", m, None, "no map")
@@ -684,10 +689,20 @@ class Sentence:
                 self.say("stepped out", m, False, "never had a clear line to the killer")
             else:
                 mine, theirs = self.sight.across(opened, h, killer), self.sight.across(opened, killer, h)
-                by_me, by_them = self.sight.who_opened(h, killer, opened)
-                self.say("stepped out", m, mine >= 50 and (by_me or not by_them),
-                         f"across {mine:.0f}, the enemy {theirs:.0f}; " + ("the enemy's own steps opened the line" if by_them and not by_me else "the player's steps open it" if by_me else "both moved"),
+                # Over the last quarter of a second, and over the last second.
+                whose = [self.sight.who_opened(h, killer, opened, back) for back in (16, 64)]
+                theirs_alone = any(by_them and not by_me for by_me, by_them in whose)
+                came = f.came(h, opened, at)
+                self.say("stepped out", m, mine >= 50 and came >= 0.9 and not theirs_alone,
+                         f"across {mine:.0f}, the enemy {theirs:.0f}; came {came:.1f} m; " + ("the enemy's own steps opened the line" if theirs_alone else "the player's steps open it" if whose[0][0] else "both moved"),
                          lambda c: c["says"] == "line_opened" and c["stepped_out"] and c["enemy"] == killer and abs(c["tick"] - opened) <= 8)
+
+                if "looking for them" in m[0]:
+                    far, nearer = f.went(h, killer, opened)
+                    self.say("went looking", m, far >= 2.8 and nearer >= 0.45 * far, f"{far:.1f} m in the 2 s before, {nearer:.1f} of it towards them")
+            if opened is not None and re.search(r"\bagain\b|same (?:one|player)", self.text):
+                last = max((x["tick"] for x in hurts if x["tick"] < opened), default=None)
+                self.say("another fight", m, last is not None and opened - last >= 120, "never hit before" if last is None else f"last hit {(opened - last) / 64:.1f} s before: one fight")
 
         self.hands_and_feet(d)
         self.carried(d)
@@ -932,7 +947,11 @@ class Sentence:
             if m[0] == "and you win it":
                 self.say("won it themselves", m, f.lives(r.end, h), "the player was dead by then")
             if re.search("without you|somebody else", m[0]):
-                self.say("without them", m, f.death_of(r, h) is not None, "the player lived")
+                fell = f.death_of(r, h)
+                self.say("without them", m, fell is not None, "the player lived")
+                if fell:
+                    left = f.counts(fell["tick"], h)[0]
+                    self.say("somebody else", m, left > 0, f"{left} teammates left after the death")
 
     def alive_claim(self, own, other, tick=None):
         return lambda c: c["says"] == "alive" and c["player"] == self.hero and (c["own"], c["enemies"]) == (own, other) and (tick is None or abs(c["tick"] - tick) <= 1)

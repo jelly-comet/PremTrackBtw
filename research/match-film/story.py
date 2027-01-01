@@ -7,7 +7,7 @@ from the app's engine, because the demo has none.
 """
 import re
 
-from demo_facts import CT, T, short
+from demo_facts import CT, METRE, T, short
 from said import N, plain, value
 
 SECOND = 64
@@ -38,7 +38,7 @@ SAVING = re.compile(r"\b(?:most (?:people|players)|anyone else|i)(?: would|'d)(?
 KNIFE = re.compile(r"knife(?:'s)?(?: is)?(?: still)? (?:out|in (?:your )?hand)|\ba knife\.|very sporting|holding a knife|knife out")
 FIRES = re.compile(r"\b(?:(molotov)s?|(incendiar)(?:y|ies))\b")
 FAR_OFF = re.compile(
-    r"nearest teammate|turn around|that far out|the gap\b|catch up\b|waited for company|taken a friend|stayed near the others|who's coming with me|two together, always"
+    r"nearest teammate|no teammate's anywhere near|turn around|that far out|the gap\b|catch up\b|waited for company|taken a friend|stayed near the others|who's coming with me|two together, always"
     r"|find your nearest|close enough to a teammate|like independence")
 EXPENSIVE = re.compile(r"\bexpensive one\b|\bfor the bill\b|\bhere's the bill\b|\bcomes the bill\b|\bcostly one\b")
 
@@ -271,6 +271,13 @@ def over_the_body(facts, film):
 
 NUMBERS = re.compile(rf"\b{N} against {N}\b")
 BOMB_DOWN = re.compile(r"\bbomb's (?:down|planted)\b|\bthe bomb down\b")
+# Other words for how many are left, and when they are so: the player's side and the enemies.
+COUNTED = [
+    (r"everyone else on your side is gone|last teammate's gone|\bit's just you\b|\byou're alone\b|you're the last one left", lambda m, own, enemies: own == 1),
+    (rf"\b{N} teammates? (?:still (?:alive|up)|for this)", lambda m, own, enemies: own - 1 == value(m[1])),
+    (r"more of you than of them|you've got more players than they have|with more players than they have", lambda m, own, enemies: own > enemies),
+]
+MATE_AWAY = re.compile(rf"nearest teammate(?: is|:) {N} metres?|{N} metres? to your nearest teammate|\bteammate is {N} metres? off")
 HEARD = 0.3  # Seconds of film: a word and what it is about are together when they are this close.
 
 
@@ -308,6 +315,23 @@ def out_of_date(facts, film):
                 out.append((a, m[0], "nobody left to count against"))
             elif said not in [tuple(t) for t in there]:
                 out.append((a, m[0], f"{there[0][0]} against {there[0][1]}"))
+        for pattern, so in COUNTED:
+            for m in re.finditer(pattern, text.lower()):
+                a, b = when_said(line, m.start(), m.end())
+                there = [facts.counts(int(shown(a + i / fps)["tick"]), hero) for i in range(int((b + HEARD - a) * fps) + 1)]
+                if not any(so(m, *t) for t in there):
+                    out.append((a, m[0], f"{there[0][0]} against {there[0][1]}"))
+        if m := MATE_AWAY.search(text.lower()):
+            metres = value(m[1] or m[2] or m[3])
+            ticks = {int(shown(line["start"] + i / fps)["tick"]) for i in range(int((line["end"] + HEARD - line["start"]) * fps) + 1)}
+            away = [near[0] / METRE for t in ticks if (near := facts.nearest_mate(t, hero))]
+            # Half a metre of it is the rounding.
+            if not any(abs(x - metres) <= 2.1 for x in away):
+                out.append((line["start"], m[0], f"{min(away):.1f} to {max(away):.1f} metres" if away else "no teammate left"))
+        if "no teammate's anywhere near" in text.lower():
+            near = facts.nearest_mate(int(shown(line["start"])["tick"]), hero)
+            if near and near[0] / METRE < 12 and (facts.nearest_mate(int(shown(line["end"])["tick"]), hero) or (99 * METRE,))[0] / METRE < 15:
+                out.append((line["start"], "no teammate near", f"{near[0] / METRE:.1f} metres"))
         if m := BOMB_DOWN.search(text.lower()):
             a, _ = when_said(line, m.start(), m.end())
             shot = shown(a + HEARD)

@@ -1,9 +1,7 @@
 //! Finds sentences the picture contradicts: true of the match, but said before
 //! it happens or after it has changed. Only the finished edit knows that.
 
-use cs2_analysis::replay::Replay;
-
-use crate::claim::Claim;
+use crate::claim::{Claim, UNITS_PER_METRE};
 use crate::overlay::written;
 use crate::pick;
 use crate::plan::{Line, Part, Plan, Scene};
@@ -14,13 +12,15 @@ use crate::words::number;
 const HEARD: f32 = 0.25;
 /// Hardly moving for longer than this, the film seems to hang, in seconds.
 const LONGEST_STILL: f32 = 4.0;
+/// A distance may be this much off what is shown, in metres.
+const ABOUT: f32 = 1.5;
 /// Told more than this many seconds of the round after it, a kill is told late.
 const LATE: f64 = 0.7;
 
 /// The places in [`Plan::lines`] of what is said at the wrong moment.
 pub fn untimely(plan: &Plan, takes: &[Take]) -> Vec<usize> {
     let told = |l: &Line| matches!(l.part_of, Some(Part::Best | Part::Mistake));
-    (0..plan.lines.len()).filter(|&i| told(&plan.lines[i]) && !fits(plan, &takes[plan.lines[i].take].replay, &plan.lines[i])).collect()
+    (0..plan.lines.len()).filter(|&i| told(&plan.lines[i]) && !fits(plan, &takes[plan.lines[i].take], &plan.lines[i])).collect()
 }
 
 /// The place of a remark that makes the coach late for a kill: what is said
@@ -49,18 +49,26 @@ pub fn stuck(plan: &Plan) -> Option<usize> {
     })
 }
 
-fn fits(plan: &Plan, replay: &Replay, line: &Line) -> bool {
+fn fits(plan: &Plan, take: &Take, line: &Line) -> bool {
+    let replay = &take.replay;
     let Some(me) = replay.player_index(plan.hero) else { return true };
     let shown = |second: f32| plan.at(second).map_or(0, |(_, tick)| tick as i32);
+    let during = |from: f32, to: f32| (0..).map(move |i| from + i as f32 * 0.03).take_while(move |t| *t <= to).map(shown);
     let words = written(line);
     let bare = |word: &str| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
     let holds = |claim: &Claim| match claim {
         Claim::Alive { own, enemies, .. } => {
             let said = [number(*own), "against".into(), number(*enemies)];
-            let Some(at) = words.windows(3).find(|w| w.iter().zip(&said).all(|(w, s)| bare(&w.2) == *s)) else { return true };
-            let (from, to) = (at[0].0, at[2].1 + HEARD);
-            (0..).map(|i| from + i as f32 * 0.03).take_while(|t| *t <= to).any(|t| pick::alive(replay, me, shown(t)) == (*own, *enemies))
+            let Some(at) = words.windows(3).find(|w| w.iter().zip(&said).all(|(w, s)| bare(&w.2) == *s)) else {
+                // Nobody left, or how many: their own side is what is told.
+                let told = words.iter().find(|w| matches!(bare(&w.2).as_str(), "gone" | "alone" | "teammate" | "teammates"));
+                return told.is_none_or(|w| during(w.0, w.1 + HEARD).any(|tick| pick::alive(replay, me, tick).0 == *own));
+            };
+            during(at[0].0, at[2].1 + HEARD).any(|tick| pick::alive(replay, me, tick) == (*own, *enemies))
         }
+        // The picture may still be on its way there, but not long past it.
+        Claim::NearestTeammate { units, .. } if line.text.contains("metre") => during(line.start, line.end + HEARD)
+            .any(|tick| pick::nearest_teammate(take, me, tick).is_some_and(|(_, now)| (now - units).abs() <= ABOUT * UNITS_PER_METRE)),
         Claim::BombDown { planted_at: Some(planted), .. } | Claim::Planted { tick: planted, .. } => {
             words.iter().find(|w| w.2.to_lowercase().contains("bomb")).is_none_or(|w| shown(w.0 + HEARD / 2.0) >= *planted)
         }
@@ -81,6 +89,20 @@ mod tests {
     use super::*;
     use crate::plan::Scene;
     use cs2_analysis::replay::{Frame, State};
+
+    #[test]
+    fn a_distance_is_said_while_it_is_shown() {
+        let mut take = crate::edit::tests::take(&[2000]);
+        // The teammate walks off, a metre in ten ticks.
+        let pose = |player: u8, x: f32| crate::take::Pose { player, at: [x, 0.0, 0.0], health: 100, ..Default::default() };
+        take.instants = (1000..2600).map(|tick| crate::take::Instant { tick, poses: vec![pose(0, 0.0), pose(1, UNITS_PER_METRE * (tick - 1000) as f32 / 10.0)] }).collect();
+        take.replay.players[1].side = take.replay.players[0].side;
+        let units = pick::nearest_teammate(&take, 0, 1300).expect("a teammate").1;
+        let line = |start: f32| Line { part_of: Some(Part::Mistake), start, end: start + 1.0, text: "Nearest teammate: three metres away.".into(), claims: vec![Claim::NearestTeammate { tick: 1300, player: 7, teammate: 9, units }], ..Default::default() };
+        let scene = Scene { part: Part::Mistake, take: 0, start: 0.0, end: 20.0, time: vec![(0.0, 1000.0), (20.0, 2280.0)] };
+        let plan = Plan { hero: 7, map: "de_test".into(), shape: Default::default(), scenes: vec![scene], lines: vec![line(4.0), line(7.0)], seconds: 20.0 };
+        assert_eq!(untimely(&plan, &[take]), [1]);
+    }
 
     #[test]
     fn numbers_and_kills_are_said_while_they_are_so() {

@@ -83,7 +83,7 @@ const ALL_FACTS: &[&str] = &[
     "planted", "defused", "time_left", "hurt",
     "rise_from", "rise_to", "blind_kill", "own_health",
     // The mistake.
-    "stepped_out", "death", "killer_weapon", "killer_metres", "killer_place", "from_chance", "to_chance", "fell", "in_trouble", "expensive", "untraded", "an",
+    "stepped_out", "went_looking", "death", "killer_weapon", "killer_metres", "killer_place", "from_chance", "to_chance", "fell", "in_trouble", "expensive", "untraded", "an",
     "same_enemy", "all_theirs", "damage", "health", "bomb_down", "no_bomb", "clock", "bomb_time", "ahead", "up", "pushing", "their_move", "on_the_move", "alone", "alone_metres", "two_angles", "enemies_n",
     "unused", "nades", "low", "mates", "running", "knife", "grenade_out", "bomb_out", "blind", "own_flash", "crosshair", "degrees",
     // What speaks for them.
@@ -397,7 +397,7 @@ fn choice(reason: &Reason) -> &'static [Say] {
         ],
         Reason::TimeWasTheirs => &[
             Say("Stop there. The bomb's down, {bomb_time} left on it. They have to come to you. You step out anyway.", &["bomb_down", "stepped_out"]),
-            Say("The bomb's down. The clock is on your side. And you go looking for them.", &["bomb_down", "stepped_out"]),
+            Say("The bomb's down. The clock is on your side. And you go looking for them.", &["bomb_down", "went_looking"]),
             Say("Pause. The bomb's planted and ticking. You can let them come. You step out.", &["bomb_down", "stepped_out"]),
             Say("{clock} on the clock, no bomb down. They have to hurry. You step out first.", &["no_bomb", "stepped_out"]),
             Say("Pause. No bomb down, {clock} left. Time's on your side, and you step out.", &["no_bomb", "stepped_out"]),
@@ -423,6 +423,8 @@ fn choice(reason: &Reason) -> &'static [Say] {
             Say("Before you step out, check who's with you. Nearest teammate: {alone_metres} away.", &["stepped_out"]),
             Say("Stop there. {alone_metres} to your nearest teammate. That's a long way to run for a trade.", &["alone"]),
             Say("Look around you. The nearest teammate is {alone_metres} away.", &["alone"]),
+            // Without the number, for when it changes too soon.
+            Say("Stop there. Look around you. No teammate's anywhere near.", &["alone"]),
         ],
         Reason::TwoAngles { .. } => &[
             Say("Stop there. You step out, and count who has a line to you. {enemies_n} of them.", &["stepped_out", "two_angles"]),
@@ -528,6 +530,7 @@ fn also(reason: &Reason) -> &'static [Say] {
         Reason::Alone { .. } => &[
             Say("Nearest teammate: {alone_metres} away.", &[]),
             Say("And your nearest teammate is {alone_metres} off.", &[]),
+            Say("And no teammate's anywhere near.", &["alone"]),
         ],
         Reason::Unused => &[
             Say("With {nades} still on you.", &["unused"]),
@@ -1619,8 +1622,11 @@ impl<'a> Telling<'a> {
         if words::percent(from) != words::percent(to) && from - to >= 0.05 {
             facts.add("from_chance", words::percent(from), vec![from_claim.clone()]);
             facts.add("to_chance", words::percent(to), vec![to_claim.clone()]);
-            if to < 0.5 {
-                facts.add("in_trouble", "", vec![to_claim.clone()]);
+            // With nobody left there is no one else who could put it right.
+            let (own, enemies) = pick::alive(replay, me, m.death);
+            if to < 0.5 && own > 0 {
+                let left = Claim::Alive { tick: m.death, player: hero, own, enemies };
+                facts.add("in_trouble", "", vec![to_claim.clone(), left]);
             }
             let fell = vec![from_claim, to_claim];
             if let Some(lost) = facts.0.get("lost").cloned().filter(|_| from - to >= EXPENSIVE) {
@@ -1638,6 +1644,9 @@ impl<'a> Telling<'a> {
         }
         if let Some(contact) = m.contact.filter(|_| m.stepped_out) {
             let claim = Claim::LineOpened { tick: contact, player: hero, enemy: self.id(killer), stepped_out: true };
+            if pick::went_for(self.take(), me, killer, contact) {
+                facts.add("went_looking", "", vec![claim.clone()]);
+            }
             facts.add("stepped_out", "", vec![claim]);
         }
         self.add_excuses(&mut facts, m);
@@ -1890,7 +1899,7 @@ mod tests {
         ("round lost", &["lost"]),
         ("step out", &["stepped_out"]),
         ("stepping out", &["stepped_out"]),
-        ("go looking", &["stepped_out"]),
+        ("go looking", &["went_looking"]),
         ("trades it", &["untraded", "trade_time"]),
         ("bomb's down", &["bomb_down", "planted", "bomb_against"]),
         ("bomb's planted", &["bomb_down"]),

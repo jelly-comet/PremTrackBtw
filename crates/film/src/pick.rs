@@ -544,6 +544,12 @@ const JUST_NOW_SECONDS: f32 = 0.25;
 const STEPPING_OUT: f32 = 60.0;
 /// And by this much faster than the other one does.
 const CLEARLY_FASTER: f32 = 15.0;
+/// Who comes less far than this, in units, has shuffled and not stepped out.
+const A_STEP: f32 = 1.0 * UNITS_PER_METRE;
+/// Going for someone: so far in the two seconds before, and at least half of it towards them.
+const A_WALK: f32 = 3.0 * UNITS_PER_METRE;
+/// A fight this long after the last hit is another fight, in seconds.
+const ANOTHER_FIGHT_SECONDS: f32 = 2.0;
 
 pub fn eye(pose: &Pose) -> V3 {
     add(pose.at, [0.0, 0.0, 64.0 - 18.0 * pose.crouch])
@@ -583,10 +589,13 @@ impl Eyes<'_> {
     /// Whether `a` opened the line to `b` that is clear at `contact`: it isn't
     /// there with only `b` moved on from where both were just before.
     fn opened_by(&self, a: u8, b: u8, contact: i32) -> bool {
-        let before = contact - (JUST_NOW_SECONDS * self.take.replay.tickrate) as i32;
         let at = |player: u8, tick: i32| self.take.pose_at(player, tick.into());
         let line = |a: Option<Pose>, b: Option<Pose>| a.zip(b).is_some_and(|(a, b)| self.line(contact, &a, &b));
-        line(at(a, contact), at(b, before)) || !line(at(a, before), at(b, contact))
+        // A swing in place opens it in the last moment, and the enemy's walk over the last second.
+        [JUST_NOW_SECONDS, 1.0].into_iter().all(|seconds| {
+            let before = contact - (seconds * self.take.replay.tickrate) as i32;
+            line(at(a, contact), at(b, before)) || !line(at(a, before), at(b, contact))
+        })
     }
 
     /// When the line from `a` to `b` opened that was still open just before `tick`.
@@ -609,6 +618,25 @@ impl Eyes<'_> {
 /// Speed over the ground.
 pub fn speed(pose: &Pose) -> f32 {
     pose.velocity[0].hypot(pose.velocity[1])
+}
+
+/// How far `who` comes at most from where they were in the second before `contact`.
+fn came(take: &Take, who: u8, contact: i32, death: i32) -> f32 {
+    let rate = take.replay.tickrate;
+    let end = (contact + (JUST_NOW_SECONDS * rate) as i32).min(death - 1).max(contact);
+    let Some(there) = take.pose_at(who, end.into()) else { return 0.0 };
+    let from = (contact - rate as i32..=contact).step_by(4).filter_map(|tick| take.pose_at(who, tick.into()));
+    from.map(|p| (there.at[0] - p.at[0]).hypot(there.at[1] - p.at[1])).fold(0.0, f32::max)
+}
+
+/// Whether `who` walked towards the enemy they then met at `contact`.
+pub fn went_for(take: &Take, who: u8, enemy: u8, contact: i32) -> bool {
+    let at = |player: u8, tick: i32| take.pose_at(player, tick.into());
+    let (Some(here), Some(them)) = (at(who, contact), at(enemy, contact)) else { return false };
+    let Some(before) = at(who, contact - (2.0 * take.replay.tickrate) as i32) else { return false };
+    let (way, line) = (sub(here.at, before.at), sub(them.at, here.at));
+    let far = way[0].hypot(way[1]);
+    far >= A_WALK && (way[0] * line[0] + way[1] * line[1]) / line[0].hypot(line[1]).max(1.0) >= far / 2.0
 }
 
 /// How fast `a` goes across the view of `b`, either way.
@@ -650,7 +678,10 @@ fn mistake_of(take: &Take, world: Option<&World>, hero: u64) -> Option<Mistake> 
     });
     // Dead in the same blink, nobody can say who stepped out.
     let stepped_out = stepped_out && contact.is_some_and(|c| death - c >= seconds(0.12));
+    // Who had to go is excused for less than what is called stepping out.
+    let went = stepped_out;
     let stepped_out = stepped_out && contact.zip(eyes.as_ref()).is_some_and(|(c, eyes)| eyes.opened_by(me, killer, c));
+    let stepped_out = stepped_out && contact.is_some_and(|c| came(take, me, c, death) >= A_STEP);
     let excuses = excuses(take, me, kill, choice);
     let found = Scene { take, eyes, me, killer, death, contact, choice, stepped_out }.reasons();
     let unseen = contact.is_none_or(|c| death - c < seconds(0.25)) && !stepped_out;
@@ -670,7 +701,7 @@ fn mistake_of(take: &Take, world: Option<&World>, hero: u64) -> Option<Mistake> 
     let gift = own > enemies && excuses.trade.is_none() && (excuses.got_one.is_none() || settled) && !excuses.won;
     let excuse = excuse * counts(gift, 1.25);
     let avoidable = (excuse * (1.0 - found.iter().map(|(weight, _)| 1.0 - weight).product::<f64>())).min(1.0);
-    let avoidable = if only_gently(&excuses, stepped_out, after) { avoidable.min(CLEARLY_AVOIDABLE * 0.9) } else { avoidable };
+    let avoidable = if only_gently(&excuses, went, after) { avoidable.min(CLEARLY_AVOIDABLE * 0.9) } else { avoidable };
     Some(Mistake {
         take: 0,
         from: (choice - seconds(5.0)).max(replay.live_tick),
@@ -691,8 +722,8 @@ fn mistake_of(take: &Take, world: Option<&World>, hero: u64) -> Option<Mistake> 
 
 /// Whoever had to go is not told off for going, and a round that was never in
 /// danger is no reason to raise one's voice. `after` is the chance after the death.
-fn only_gently(excuses: &Excuses, stepped_out: bool, after: f64) -> bool {
-    excuses.pressed && stepped_out || excuses.won && after >= 0.5
+fn only_gently(excuses: &Excuses, went: bool, after: f64) -> bool {
+    excuses.pressed && went || excuses.won && after >= 0.5
 }
 
 fn excuses(take: &Take, me: u8, kill: usize, choice: i32) -> Excuses {
@@ -902,6 +933,11 @@ impl Scene<'_> {
         hits().find(|h| weapons::kind(&h.weapon) == Kind::Gun)?;
         let damage: i32 = hits().map(|h| h.damage).sum();
         let (hurt_from, hurt_to) = (hits().next()?.tick, hits().next_back()?.tick);
+        // One burst with a wall in between is still the same fight, also when it goes on up to the contact.
+        let last = self.take.hits.iter().filter(|h| h.who == self.me && h.by == Some(self.killer) && h.tick < contact).map(|h| h.tick).max()?;
+        if ((contact - last) as f32) < ANOTHER_FIGHT_SECONDS * replay.tickrate {
+            return None;
+        }
         (damage >= 20).then_some((0.65, Reason::SameEnemy { enemy: self.killer, hurt_from, hurt_to, damage }))
     }
 
@@ -1235,6 +1271,30 @@ mod tests {
         // Moving fast, but away from the wall's end: the enemy came round it.
         let m = duel(&died, 180.0, (-200.0, 100.0), vec![], vec![]);
         assert!(m.contact.is_some_and(|c| (606..=616).contains(&c)) && !m.stepped_out, "{:?}", m.contact);
+    }
+
+    #[test]
+    fn who_only_shuffles_has_not_stepped_out() {
+        // Across the view at the same speed, for a sixth of a second and for longer.
+        let pose = |player, y: f32, v: f32| Pose { player, at: [if player == 0 { 0.0 } else { 600.0 }, y, 0.0], velocity: [0.0, v, 0.0], health: 100, ..Pose::default() };
+        let came = |ticks: i32| {
+            let mut replay = replay(Side::Ct, &[(2, 0, 10)]);
+            replay.last_tick = 700;
+            let y = |tick: i32| 150.0 / 64.0 * (tick - 600).clamp(0, ticks) as f32;
+            let instants = (0..700).map(|tick| crate::take::Instant { tick, poses: vec![pose(0, y(tick), 150.0), pose(2, 0.0, 0.0)] }).collect();
+            super::came(&Take { instants, places: vec![String::new()], hits: vec![], blinded: vec![], replay }, 0, 620, 680)
+        };
+        assert!(came(10) < A_STEP && came(40) >= A_STEP, "{} {}", came(10), came(40));
+    }
+
+    #[test]
+    fn one_burst_is_no_second_fight() {
+        let back = |m: &Mistake| m.reasons.iter().any(|r| matches!(r, Reason::SameEnemy { .. }));
+        let died = [(2, 0, 10)];
+        assert!(back(&duel(&died, 40.0, (150.0, 0.0), vec![hit(400, "ak47")], vec![])));
+        assert!(!back(&duel(&died, 40.0, (150.0, 0.0), vec![hit(520, "ak47")], vec![])));
+        // The first hits are long ago, but it never stopped.
+        assert!(!back(&duel(&died, 40.0, (150.0, 0.0), vec![hit(300, "ak47"), hit(600, "ak47")], vec![])));
     }
 
     #[test]

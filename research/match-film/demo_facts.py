@@ -123,6 +123,9 @@ class Round:
         self.deaths, self.plant, self.exploded, self.defused = [], None, None, None
 
 
+METRE = 52.5  # Units.
+
+
 class Facts:
     def __init__(self, path, cache):
         path = Path(path)
@@ -261,6 +264,21 @@ class Facts:
         away = [(self.distance(tick, who, mate), mate) for mate in self.living(tick, side) if mate != who]
         away = [a for a in away if a[0] is not None]
         return min(away) if away else None
+
+    def came(self, who, tick, death):
+        """Metres they came at most, from anywhere in the second before `tick` to a quarter second after it, if they lived."""
+        fell = min([d["tick"] for d in self.deaths if d["victim"] == who and d["tick"] > tick] + [death])
+        there = self.feet(max(tick, min(tick + 16, fell - 1)), who)
+        back = [self.feet(t, who) for t in range(tick - 64, tick + 1)]
+        return max((float(np.hypot(*(there - b)[:2])) for b in back if b is not None and there is not None), default=0.0) / METRE
+
+    def went(self, who, other, tick):
+        """Metres from where they were 2 s before, and how much of it towards `other`."""
+        before, here, them = self.feet(tick - 128, who), self.feet(tick, who), self.feet(tick, other)
+        if before is None or here is None or them is None:
+            return 0.0, 0.0
+        way, line = (here - before)[:2], (them - here)[:2]
+        return float(np.hypot(*way)) / METRE, float(np.dot(way, line)) / max(float(np.hypot(*line)), 1.0) / METRE
 
     def velocity(self, tick, who):
         """Over the ground, from where they were a tick before and a tick after."""

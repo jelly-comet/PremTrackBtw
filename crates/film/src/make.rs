@@ -154,10 +154,14 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
         }
         tries += 1;
         if tries > MOST_TRIES {
-            // Better unsaid than untrue.
-            let wrong: Vec<String> = wrong.iter().map(|&i| cut.lines[i].text.clone()).collect();
-            lines.retain(|l| !wrong.contains(&l.text));
-            cut = edit::plan(hero, demo.map(), &moments.takes, &stretches, lines);
+            // Better unsaid than untrue. Without them the others are said at other moments.
+            let mut wrong = wrong;
+            while !wrong.is_empty() {
+                let unsaid: Vec<String> = wrong.iter().map(|&i| cut.lines[i].text.clone()).collect();
+                lines.retain(|l| !unsaid.contains(&l.text));
+                cut = edit::plan(hero, demo.map(), &moments.takes, &stretches, lines.clone());
+                wrong = timely::untimely(&cut, &moments.takes);
+            }
             break cut;
         }
         unfit.extend(wrong.iter().map(|&i| cut.lines[i].template));

@@ -153,10 +153,24 @@ Partly right or wrong, mostly: the player hardly moved and the enemy came to the
 Not judged: pictures and sound (nothing was drawn), the win chances, 9:16, and whether a told mistake was the worst one.
 The examiner's notes on single matches are in `~/film/work/exam6` on the owner's computer, closed to builders. These matches are used up as an exam.
 
+## After the sixth exam: the false sentences
+Worked out on the 32 practice matches only; the examiner's notes stayed closed.
+| Kind | Cause | Now |
+| --- | --- | --- |
+| "You step out" | A moment of speed across the view was enough, 20 cm of it too | They come a metre or more, and it wasn't the enemy's walk over the last second that opened the line. "Looking for them": 3 m in 2 s, at least half of it towards them |
+| "To them again" | Nothing asked for a break after the last hit | 2 s without a hit from that enemy |
+| A count told too early | No example in practice. Likely: after 8 tries the wrong sentences are cut out, which moves the others, and that cut was not looked at again | Looked at until nothing is wrong |
+| Distance to a teammate | Never compared with the picture | Within 1.5 m of what is shown while it is said, else without a number |
+| "Somebody else had to fix that" | | Only with a teammate left |
+
+The checkers ask the same from the recording, in code of their own. They find these faults in 15 of the 320 practice films that had passed before, and in none of the 320 new ones, nor in 92 of the development demos. 149 of the 320 tell a mistake, before 157. Still there: one death blamed though the bomb ticked against them (40 s left), one picture that hardly moves for 4.7 s and one for 4.3 s.
+This is practice, tuned on these matches, and no proof.
+
 ## Next
-1. "You step out" only when the player really moved into view, and a checker that asks the same. Then the other kinds above, on the 32 practice matches, and a seventh exam on new recordings of the owner's.
-2. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
-3. Viewers.
+1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone.
+2. The coach's judgement: mistakes only partly fair, clear ones passed over, weak second rounds, the same sentence about a kill twice.
+3. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
+4. Viewers.
 
 ## Needed from the owner
 Help finding 20 viewers, and a test on a normal Windows PC.
