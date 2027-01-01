@@ -6,12 +6,14 @@ use cs2_analysis::replay::Replay;
 use crate::claim::Claim;
 use crate::overlay::written;
 use crate::pick;
-use crate::plan::{Line, Part, Plan};
+use crate::plan::{Line, Part, Plan, Scene};
 use crate::take::Take;
 use crate::words::number;
 
 /// A word and what it is about are together when they are this close, in seconds.
 const HEARD: f32 = 0.25;
+/// Hardly moving for longer than this, the film seems to hang, in seconds.
+const LONGEST_STILL: f32 = 4.0;
 /// Told more than this many seconds of the round after it, a kill is told late.
 const LATE: f64 = 0.7;
 
@@ -32,6 +34,21 @@ pub fn in_the_way(plan: &Plan) -> Option<usize> {
     (1..plan.lines.len()).find(|&i| plan.lines[i - 1].spare >= 3 && plan.lines[i - 1].part_of == plan.lines[i].part_of && late(&plan.lines[i])).map(|i| i - 1)
 }
 
+/// A remark over a picture that hardly moves for too long before a mistake.
+pub fn stuck(plan: &Plan) -> Option<usize> {
+    let step = 0.1;
+    let still = |from: f32| {
+        let (a, b) = (plan.at(from)?, plan.at(from + LONGEST_STILL)?);
+        (a.0.part == Part::Mistake && b.0.part == Part::Mistake && a.0.take == b.0.take && (0.0..16.0).contains(&(b.1 - a.1))).then_some(from)
+    };
+    let from = (0..(plan.seconds / step) as usize).find_map(|i| still(i as f32 * step))?;
+    // The last that can go and is heard while it stands.
+    (0..plan.lines.len()).rev().find(|&i| {
+        let line = &plan.lines[i];
+        line.spare >= 2 && line.part_of == Some(Part::Mistake) && line.start < from + LONGEST_STILL && line.end > from
+    })
+}
+
 fn fits(plan: &Plan, replay: &Replay, line: &Line) -> bool {
     let Some(me) = replay.player_index(plan.hero) else { return true };
     let shown = |second: f32| plan.at(second).map_or(0, |(_, tick)| tick as i32);
@@ -50,7 +67,9 @@ fn fits(plan: &Plan, replay: &Replay, line: &Line) -> bool {
         // A kill has been seen when the first sentence is over.
         Claim::Killed { tick, killer, .. } if *killer == plan.hero => {
             let end = words.iter().find(|w| w.2.ends_with(['.', '!', '?'])).map_or(line.end, |w| w.1);
-            shown(end + HEARD) >= *tick
+            // Or earlier on: the picture may have gone back since.
+            let seen = |s: &Scene| s.take == line.take && Some(s.part) == line.part_of && s.time.iter().any(|t| t.0 <= end && t.1 >= f64::from(*tick));
+            shown(end + HEARD) >= *tick || plan.scenes.iter().any(seen)
         }
         _ => true,
     };

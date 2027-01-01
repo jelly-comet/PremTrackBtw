@@ -144,7 +144,7 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
         let mut cut = edit::plan(hero, demo.map(), &moments.takes, &stretches, lines.clone());
         // What isn't so while it is said is told in other words.
         let wrong = timely::untimely(&cut, &moments.takes);
-        if let Some(i) = timely::in_the_way(&cut).filter(|_| tries < MOST_TRIES) {
+        if let Some(i) = timely::in_the_way(&cut).or_else(|| timely::stuck(&cut)).filter(|_| tries < MOST_TRIES) {
             in_the_way.push((cut.lines[i].about, cut.lines[i].spare));
             tries += 1;
             continue;

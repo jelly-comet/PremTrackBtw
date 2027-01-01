@@ -204,10 +204,20 @@ const JUST_BEFORE_SECONDS: f32 = 5.0;
 const HURRY_SECONDS: f32 = 20.0;
 /// This early in a round nobody has had the time to use what they bought.
 const EARLY_SECONDS: f64 = 20.0;
+/// Grenades are for later than that.
+const SAVED_SECONDS: f64 = 40.0;
+/// With a kill this short a while before, it was all one fight.
+const ONE_FIGHT_SECONDS: f32 = 1.5;
+/// What was so when the enemy came into view says little about a fight that went on for longer.
+const STILL_COUNTS_SECONDS: f32 = 1.0;
+/// Nearer than this, standing still to shoot is no longer the point, in metres.
+const CLOSE_METRES: f32 = 8.0;
+/// This close to dead, how they fought matters less than that they did.
+pub const NEARLY_DEAD: i32 = 20;
 /// A killer killed this quickly was no gift to the enemy: they went in together.
 const AT_ONCE_SECONDS: f32 = 2.0;
 /// After planting this long ago, or while at it, they were where they had to be.
-const BUSY_SECONDS: f32 = 4.0;
+const BUSY_SECONDS: f32 = 8.0;
 /// Alone for less than this before the round is decided is no clutch.
 const SHORTEST_CLUTCH_SECONDS: f32 = 2.0;
 /// Two players up, a fight won this long ago is over, and the next one is a choice.
@@ -760,7 +770,9 @@ impl Scene<'_> {
         out.extend(self.no_gun());
         out.extend(self.blind());
         out.extend(self.unused());
+        let one_fight = self.killed_within(ONE_FIGHT_SECONDS);
         if own > 1
+            && !one_fight
             && let Some(alone) = self.alone()
         {
             out.push(alone);
@@ -768,7 +780,7 @@ impl Scene<'_> {
         if self.stepped_out {
             out.extend(self.two_angles());
             out.extend(self.crosshair());
-            if self.time_was_theirs(enemies) {
+            if !one_fight && self.time_was_theirs(enemies) {
                 out.push((0.5, Reason::TimeWasTheirs));
             } else if lead >= 2 && own > 2 {
                 out.push((0.35, Reason::Ahead));
@@ -779,7 +791,7 @@ impl Scene<'_> {
             let health = self.pose(self.me, self.choice).map_or(100, |p| p.health);
             if health <= 35 && own > 1 {
                 // Next to dead, that comes before how far away the others are.
-                out.push((if health <= 20 { 0.5 } else { 0.35 }, Reason::Low { health }));
+                out.push((if health <= NEARLY_DEAD { 0.5 } else { 0.35 }, Reason::Low { health }));
             }
         } else if (lead >= 2 || lead >= 1 && self.defends()) && own > 1 && !self.just_won() {
             if lead >= 2 && own > 2 {
@@ -787,9 +799,11 @@ impl Scene<'_> {
             }
             // Next to dead and far ahead, the place to be is out of sight.
             let moving = self.pose(self.me, self.choice).filter(|p| p.health <= 35 && speed(p) >= ON_THE_MOVE && self.moved());
-            out.extend(moving.map(|p| (if p.health <= 20 { 0.5 } else { 0.4 }, Reason::Low { health: p.health })));
+            out.extend(moving.map(|p| (if p.health <= NEARLY_DEAD { 0.5 } else { 0.4 }, Reason::Low { health: p.health })));
         }
-        out.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // Grenades left over come after whatever else there is to say.
+        let last = |r: &Reason| matches!(r, Reason::Unused);
+        out.sort_by(|a, b| last(&a.1).cmp(&last(&b.1)).then(b.0.total_cmp(&a.0)));
         out
     }
 
@@ -817,9 +831,12 @@ impl Scene<'_> {
 
     /// They had killed someone moments before, and the fight may still have been on.
     fn just_won(&self) -> bool {
+        let (own, enemies) = alive(&self.take.replay, self.me, self.choice);
+        self.killed_within(if own >= enemies + 2 { OVER_SECONDS } else { JUST_BEFORE_SECONDS })
+    }
+
+    fn killed_within(&self, seconds: f32) -> bool {
         let replay = &self.take.replay;
-        let (own, enemies) = alive(replay, self.me, self.choice);
-        let seconds = if own >= enemies + 2 { OVER_SECONDS } else { JUST_BEFORE_SECONDS };
         let since = self.death - (seconds * replay.tickrate) as i32;
         replay.kills.iter().any(|k| counts(replay, k, self.me) && (since..self.death).contains(&k.tick))
     }
@@ -866,6 +883,11 @@ impl Scene<'_> {
             p.weapon == Some("c4") && speed(&p) < 30.0 && self.take.place_of(&p).is_some_and(|p| p.starts_with("Bombsite"))
         });
         before.any(defusing) || replay.bomb.iter().any(own_plant) || planting
+    }
+
+    /// The fight had moved on since this tick.
+    fn long_ago(&self, tick: i32) -> bool {
+        (self.death - tick) as f32 > STILL_COUNTS_SECONDS * self.take.replay.tickrate
     }
 
     /// The killer had taken a good part of their health earlier, and they went back.
@@ -924,6 +946,9 @@ impl Scene<'_> {
     }
 
     fn two_angles(&self) -> Option<(f64, Reason)> {
+        if self.contact.is_some_and(|c| self.long_ago(c)) {
+            return None;
+        }
         // A moment after stepping out, with both feet in it.
         let tick = two_angles_tick(self.contact?, self.death, self.take.replay.tickrate);
         let enemies = self.eyes.as_ref()?.seen_by(tick, self.me);
@@ -943,7 +968,7 @@ impl Scene<'_> {
         let replay = &self.take.replay;
         let second = |s: f32| (s * replay.tickrate) as i32;
         let since = |s: f32| self.death - second(s);
-        let early = replay.seconds_at(self.death.into()) < EARLY_SECONDS;
+        let early = replay.seconds_at(self.death.into()) < SAVED_SECONDS || self.killed_within(2.0);
         let at_once = traded_within(replay, self.killer, side_of(replay, self.me), self.death, AT_ONCE_SECONDS);
         let in_hand = [0.05, 0.5].iter().any(|s| {
             self.pose(self.me, since(*s)).and_then(|p| p.weapon).is_some_and(|w| matches!(weapons::kind(w), Kind::Grenade(_)))
@@ -973,6 +998,10 @@ impl Scene<'_> {
             return None;
         }
         let pose = self.pose(self.me, shot)?;
+        let away = length(sub(self.pose(self.killer, shot)?.at, pose.at)) / UNITS_PER_METRE;
+        if away < CLOSE_METRES || self.long_ago(shot) || pose.health <= NEARLY_DEAD {
+            return None;
+        }
         // Nobody stops for a shot they can't see.
         let running = !pose.blinded && speed(&pose) >= 130.0 && pose.weapon.is_some_and(needs_standing);
         running.then_some((0.45, Reason::Running { shot, speed: speed(&pose) }))
@@ -1038,7 +1067,7 @@ impl Scene<'_> {
         let contact = self.contact?;
         let mine = self.pose(self.me, contact)?;
         // Blind, with a grenade in hand or fresh from another fight, the crosshair isn't the story.
-        if mine.blinded || self.just_won() || !mine.weapon.is_some_and(|w| weapons::kind(w) == Kind::Gun) {
+        if mine.blinded || self.long_ago(contact) || self.just_won() || !mine.weapon.is_some_and(|w| weapons::kind(w) == Kind::Gun) {
             return None;
         }
         let (degrees, on_screen) = crosshair_off(&mine, &self.pose(self.killer, contact)?);
@@ -1169,9 +1198,9 @@ mod tests {
         assert!(!traded(&replay(Side::T, &[(2, 0, 10), (1, 3, 12)]), 2, Side::T, 640));
     }
 
-    /// Player 0 dies to player 2 after 10 s, on either side of a wall at x `wall`
-    /// that ends at y 200. `y` gives where each is on the way there: 0 stands
-    /// at x 0, 2 at x 200.
+    /// Player 0 dies to player 2 after 10 s, on either side of a wall at x three
+    /// times `wall` that ends at y 200. `y` gives where each is on the way there:
+    /// 0 stands at x 0, 2 at x 600.
     fn duel(kills: &[(u8, u8, i32)], wall: f32, speeds: (f32, f32), hits: Vec<Hit>, shots: Vec<i32>) -> Mistake {
         let share = wall / 200.0;
         // The line passes the wall's end at tick 610.
@@ -1183,9 +1212,10 @@ mod tests {
         let poses = |tick: i32| {
             let (mine, theirs) = y(tick);
             let pose = |player, x, y, speed| Pose { player, at: [x, y, 0.0], velocity: [0.0, speed, 0.0], health: 60, weapon: Some("ak47"), ..Default::default() };
-            vec![pose(0, 0.0, mine, speeds.0), pose(1, -5000.0, 0.0, 0.0), pose(2, 200.0, theirs, speeds.1), pose(3, 9000.0, 0.0, 0.0)]
+            vec![pose(0, 0.0, mine, speeds.0), pose(1, -5000.0, 0.0, 0.0), pose(2, 600.0, theirs, speeds.1), pose(3, 9000.0, 0.0, 0.0)]
         };
-        let corners = vec![[wall, -900.0, -10.0], [wall, 200.0, -10.0], [wall, 200.0, 300.0], [wall, -900.0, 300.0]];
+        let at = wall * 3.0;
+        let corners = vec![[at, -900.0, -10.0], [at, 200.0, -10.0], [at, 200.0, 300.0], [at, -900.0, 300.0]];
         let world = World::new(corners, vec![[0, 1, 2], [0, 2, 3]]);
         let mut replay = replay(Side::Ct, kills);
         replay.shots = shots.into_iter().map(|tick| cs2_analysis::replay::Shot { tick, player: 0 }).collect();

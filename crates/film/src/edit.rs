@@ -319,8 +319,8 @@ impl Cutter<'_> {
         for i in 0..said.len() {
             let after = marks.get(i + 2).map_or(0.0, |m| f64::from(m.0 - marks[i + 1].0));
             let before = f64::from(marks[i + 1].0 - marks[i].0);
-            // Nobody says that the bomb is down before it is.
-            let fresh = |c: &Claim| matches!(c, Claim::Planted { tick: planted, .. } | Claim::Defused { tick: planted, .. } | Claim::BombDown { planted_at: Some(planted), .. } if f64::from(said[i].at - planted) < 8.0 * rate);
+            // Nobody says that the bomb is down before it is, nor that they are hurt, nor that they shoot.
+            let fresh = |c: &Claim| matches!(c, Claim::Planted { tick: planted, .. } | Claim::Defused { tick: planted, .. } | Claim::BombDown { planted_at: Some(planted), .. } | Claim::Damage { to: planted, .. } | Claim::FirstShot { tick: planted, .. } if f64::from(said[i].at - planted) < 8.0 * rate);
             let fresh = said[i].lines.iter().flat_map(|l| &l.claims).any(fresh);
             if fresh || said[i].fight || after + before <= 0.0 || after == 0.0 {
                 continue;
