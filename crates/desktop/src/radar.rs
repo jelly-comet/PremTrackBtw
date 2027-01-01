@@ -1,13 +1,16 @@
-//! A map's radar as pictures to paint: under the heatmaps and the replay.
+//! A map's radar as pictures to paint: under the heatmaps, the guide, the
+//! finder and the replay.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use cs2_cli::maps::Radar;
+use gpui_kit::component::tab::TabBar;
 use image::{Frame, RgbaImage};
 
 use crate::prelude::*;
+use crate::ui;
 
 /// How far smoke reaches around where it lands, and fire, in the game's units.
 pub const SMOKE_RADIUS: f32 = 144.0;
@@ -58,6 +61,26 @@ impl Level {
     pub fn size(&self) -> f32 {
         i32::from(self.image.size(0).width) as f32
     }
+
+    /// Where a point of the game is on the images, as a share of their width and height.
+    pub fn place(&self, radar: &Radar, x: f32, y: f32) -> (f32, f32) {
+        let (x, y) = radar.to_image(x, y);
+        (x / self.size(), y / self.size())
+    }
+
+    /// The buttons to change the level shown, on a map with two.
+    pub fn switch<V: 'static>(&self, id: &'static str, lower: bool, set: fn(&mut V, bool, &mut Context<V>), cx: &mut Context<V>) -> Option<TabBar> {
+        self.lower.is_some().then(|| ui::segments(id, [("Upper level", false), ("Lower level", true)], lower, set, cx))
+    }
+}
+
+/// Of `marks`, given where they are on a map as a share of its width and
+/// height, the one closest to the pointer, if that is within `reach` pixels.
+pub fn nearest<T>(area: Bounds<Pixels>, pointer: gpui_kit::Point<Pixels>, marks: impl Iterator<Item = (T, (f32, f32))>, reach: f32) -> Option<T> {
+    let at = pointer - area.origin;
+    let away = |(x, y): (f32, f32)| (area.size.width.as_f32() * x - at.x.as_f32()).hypot(area.size.height.as_f32() * y - at.y.as_f32());
+    let near = marks.map(|(mark, place)| (mark, away(place))).filter(|(_, away)| *away <= reach);
+    near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(mark, _)| mark)
 }
 
 fn open(path: &Path) -> Result<Arc<RenderImage>> {
@@ -71,6 +94,13 @@ pub fn picture(mut image: RgbaImage) -> Arc<RenderImage> {
         pixel.0.swap(0, 2);
     }
     Arc::new(RenderImage::new(vec![Frame::new(image)]))
+}
+
+/// Paint a map to draw on: dimmed by this much, so what goes on it stands out.
+pub fn backdrop(window: &mut Window, bounds: Bounds<Pixels>, image: &Arc<RenderImage>, dim: f32) {
+    window.paint_quad(fill(bounds, rgb(0x141417)));
+    paint(window, bounds, image);
+    window.paint_quad(fill(bounds, rgb(0x141417).opacity(dim)));
 }
 
 /// Paint `image` over `bounds`.

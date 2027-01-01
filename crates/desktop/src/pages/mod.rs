@@ -7,6 +7,7 @@ mod economy;
 mod film;
 mod finder;
 mod gear;
+mod guide;
 mod hand;
 mod lesson;
 mod maps;
@@ -304,4 +305,19 @@ fn beside(width: Pixels, main: impl FnOnce(Pixels) -> Div, side: Div) -> Div {
         return v_flex().gap(GAP).child(main(width)).child(side);
     }
     h_flex().items_start().gap(GAP).child(main(width - SIDE - GAP).flex_1().min_w_0()).child(side.flex_none().w(SIDE))
+}
+
+/// A map on a page is at most this wide and high.
+const MAP: Pixels = px(620.);
+
+/// `map`, given its width, with `side` to its right, or under it where the map
+/// would get too small.
+fn beside_map(window: &Window, map: impl FnOnce(Pixels) -> Div, side: Div) -> Div {
+    const SIDE: Pixels = px(320.);
+    const GAP: Pixels = px(24.);
+    let width = ui::content_width(window, WIDTH);
+    let beside = width >= px(720.);
+    let (both, room) = if beside { (h_flex().items_start().gap(GAP), width - SIDE - GAP) } else { (v_flex().gap_5(), width) };
+    let room = room.min(MAP);
+    both.child(map(room).flex_none().w(room).gap_2()).child(side.flex_1().min_w_0())
 }

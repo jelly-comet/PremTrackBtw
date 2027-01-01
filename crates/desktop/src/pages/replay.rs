@@ -880,11 +880,7 @@ fn draw(round: &Round, view: View, area: Bounds<Pixels>, window: &mut Window, cx
             let a = angle + 0.35 * step as f32 / 4.0;
             at + offset(a.cos() * (radius + 16.0), a.sin() * (radius + 16.0))
         }));
-        let mut path = PathBuilder::fill();
-        path.add_polygon(&wedge, true);
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color(hex, 0.35 * alpha));
-        }
+        chart::polygon(window, &wedge, color(hex, 0.35 * alpha));
         if me {
             chart::dot(window, at, radius + 4.0, color(0xffffff, alpha), Some(2.0));
         }
@@ -927,7 +923,7 @@ fn direction(s: &Now) -> (f32, f32) {
     (yaw.cos(), -yaw.sin())
 }
 
-fn side_color(side: Side) -> u32 {
+pub(super) fn side_color(side: Side) -> u32 {
     match side {
         Side::T => T_COLOR,
         Side::Ct => CT_COLOR,
@@ -957,7 +953,7 @@ pub fn weapon_name(weapon: &str) -> String {
 }
 
 /// A name over a player, centred and with a shadow so it reads on any part of the map.
-fn text(s: &str, bottom: gpui_kit::Point<Pixels>, bold: bool, alpha: f32, window: &mut Window, cx: &mut App) {
+pub(super) fn text(s: &str, bottom: gpui_kit::Point<Pixels>, bold: bool, alpha: f32, window: &mut Window, cx: &mut App) {
     let height = px(15.);
     let size = if bold { 12.0 } else { 11.0 };
     for (shift, color) in [(px(1.), black().opacity(0.8 * alpha)), (px(0.), white().opacity(alpha))] {

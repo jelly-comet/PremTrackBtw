@@ -1,6 +1,7 @@
 //! Maps: your record and numbers on every map you have played, and for the
-//! one picked, a briefing for your next match there, and a heatmap of where
-//! you got your kills and where you died.
+//! one picked, in tabs: a briefing for your next match there with a heatmap of
+//! where you got your kills and where you died, a guide to playing it, and the
+//! finder for throws.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -8,9 +9,12 @@ use std::sync::Arc;
 
 use cs2_analysis::trends::Unit;
 use cs2_cli::briefing::{self, Briefing};
+use cs2_cli::finder::LineUps;
+use cs2_cli::playbook::{Found, playbook};
 use cs2_cli::{habits, maps::Radar};
 use cs2_view::data::{self, EventKind, MapEvent, MapStats, Maps as Data, Side, Summary};
 use cs2_view::format::{date, fmt, map_name};
+use cs2_view::settings::MapsTab;
 use image::{Rgba, RgbaImage};
 
 use crate::ai::{self, MatchNames, Panel, Text};
@@ -20,6 +24,7 @@ use crate::state::{Load, State, background, follow, load};
 use crate::ui::{self, Number};
 use crate::chart;
 use super::finder::Finder;
+use super::guide::Guide;
 
 /// Kills and deaths keep these colours wherever they show; told apart by
 /// shape too (a dot and a cross).
@@ -35,8 +40,6 @@ const GRID: usize = 128;
 const SPREAD: f32 = 95.0;
 /// Pick up the mark this close to the pointer, in screen pixels.
 const HOVER: f32 = 12.0;
-/// The heatmap is at most this wide and high.
-const HEATMAP: Pixels = px(620.);
 const TILES: [&str; 6] = ["rating", "kd", "adr", "kast", "hs_kills", "opening_win"];
 
 pub struct Maps {
@@ -47,8 +50,13 @@ pub struct Maps {
     briefing: Option<Entity<Panel<Briefing>>>,
     /// `None` without a radar image for the map.
     heat: Load<Option<Entity<Heat>>>,
+    /// Ready with `heat`. `None` for maps without a playbook, or without a
+    /// radar image.
+    guide: Option<Entity<Guide>>,
     /// `None` for maps without a list of throws, or without a radar image.
     finder: Load<Option<Entity<Finder>>>,
+    /// The guide's throws, once `finder` is ready.
+    found: Option<(Arc<LineUps>, Found)>,
     _load: [Task<()>; 3],
     _reload: Subscription,
 }
@@ -62,7 +70,9 @@ impl Maps {
             picked: 0,
             briefing: None,
             heat: Load::Loading,
+            guide: None,
             finder: Load::Loading,
+            found: None,
             _load: [Task::ready(()), Task::ready(()), Task::ready(())],
             _reload: reload,
         };
@@ -98,22 +108,36 @@ impl Maps {
             move || {
                 let Some(radar) = drawn.filter(|_| cs2_cli::finder::has(&map)) else { return Ok(None) };
                 let Some(throws) = data::line_ups(&db, steamid, &map)? else { return Ok(None) };
-                Ok(Some((Arc::new(throws), Level::load(&radar)?, radar)))
+                let found = playbook(&map).map(|book| book.find(&throws, radar.split())).unwrap_or_default();
+                Ok(Some((Arc::new(throws), found, Level::load(&radar)?, radar)))
             }
         });
-        self.finder = Load::Loading;
-        self._load[2] = load(cx, throws, |page, throws, cx| {
-            page.finder = throws.map(|throws| {
-                let (throws, level, radar) = throws.as_ref().as_ref()?;
+        (self.finder, self.found) = (Load::Loading, None);
+        self._load[2] = load(cx, throws, |page, read, cx| {
+            page.finder = read.map(|read| {
+                let (throws, found, level, radar) = read.as_ref().as_ref()?;
+                page.found = Some((throws.clone(), found.clone()));
                 Some(cx.new(|cx| Finder::new(page.state.clone(), throws.clone(), radar.clone(), level.clone(), cx)))
             });
+            page.share_throws(cx);
         });
         self.heat = Load::Loading;
+        // The same map read again, after a sync: its guide stays open where it was.
+        self.guide.take_if(|guide| guide.read(cx).map_name() != map);
         self._load[1] = load(cx, level, move |page, level, cx| {
+            let before = page.guide.take();
             page.heat = level.map(|level| {
                 let (level, radar) = level.as_ref().as_ref()?;
+                page.guide = playbook(&maps.maps[index].map).map(|book| match before {
+                    Some(guide) => {
+                        guide.update(cx, |guide, cx| guide.refresh(maps.clone(), index, radar.clone(), level.clone(), cx));
+                        guide
+                    }
+                    None => cx.new(|cx| Guide::new(page.state.clone(), book, maps.clone(), index, radar.clone(), level.clone(), cx)),
+                });
                 Some(cx.new(|cx| Heat::new(maps, index, radar.clone(), level.clone(), cx)))
             });
+            page.share_throws(cx);
         });
         self.state.update(cx, |state, _| {
             if state.settings.maps_map.as_ref() != Some(&map) {
@@ -123,11 +147,31 @@ impl Maps {
         cx.notify();
     }
 
-    /// The finder; nothing for maps without a list.
-    fn throws(&self, m: &MapStats, cx: &App) -> Option<Div> {
-        if !cs2_cli::finder::has(&m.map) {
-            return None;
+    /// Give the guide the finder's throws, once both are there.
+    fn share_throws(&self, cx: &mut Context<Self>) {
+        let Some(guide) = &self.guide else { return };
+        let throws = match (&self.finder, &self.found) {
+            (Load::Failed(why), _) => Load::Failed(why.clone()),
+            (_, Some(found)) => Load::Ready(found.clone()),
+            _ => return,
+        };
+        guide.update(cx, |guide, cx| guide.set_throws(throws, cx));
+    }
+
+    /// What there is to show of a map.
+    fn tabs(m: &MapStats) -> Vec<(&'static str, MapsTab)> {
+        let mut tabs = vec![("Your numbers", MapsTab::Numbers)];
+        if playbook(&m.map).is_some() {
+            tabs.push(("Guide", MapsTab::Guide));
         }
+        if cs2_cli::finder::has(&m.map) {
+            tabs.push(("Find a throw", MapsTab::Throws));
+        }
+        tabs
+    }
+
+    /// The finder.
+    fn throws(&self, cx: &App) -> Div {
         let content = match &self.finder {
             Load::Loading => ui::boxed([ui::working("Getting the throws ready", None, cx)], cx).into_any_element(),
             Load::Ready(Some(finder)) => finder.clone().into_any_element(),
@@ -135,11 +179,40 @@ impl Maps {
             Load::Failed(why) => ui::dim(format!("Couldn't get the throws ready: {why}"), cx).into_any_element(),
         };
         let about = "Click a spot on the map to see how to smoke it, flash it or burn it";
-        Some(ui::group("Find a throw", Some(about.into()), content, cx))
+        ui::group("Find a throw", Some(about.into()), content, cx)
     }
 
-    /// The picked map: its numbers, a briefing, the heatmap, then the finder.
-    fn detail(&self, m: &MapStats, radar_error: Option<&str>, width: Pixels, cx: &App) -> Div {
+    /// How to play the map.
+    fn guide(&self, m: &MapStats, radar_error: Option<&str>, cx: &App) -> Div {
+        let content = match &self.guide {
+            Some(guide) => guide.clone().into_any_element(),
+            None => without_radar(&self.heat, m, radar_error, cx),
+        };
+        ui::group("Guide", Some("Where to stand and what to do as CT, and the T side's plans step by step".into()), content, cx)
+    }
+
+    /// The picked map: its tabs, and what the one shown has.
+    fn detail(&self, m: &MapStats, radar_error: Option<&str>, width: Pixels, cx: &mut Context<Self>) -> Div {
+        let tabs = Self::tabs(m);
+        let tab = self.state.read(cx).settings.maps_tab;
+        // A map without the tab shows its numbers; the next one with it is on it again.
+        let tab = if tabs.iter().any(|(_, t)| *t == tab) { tab } else { MapsTab::Numbers };
+        let bar = (tabs.len() > 1).then(|| {
+            ui::segments("map-tabs", tabs, tab, |page: &mut Maps, tab, cx| {
+                page.state.update(cx, |state, _| state.remember(|settings| settings.maps_tab = tab));
+                cx.notify();
+            }, cx)
+        });
+        let content = match tab {
+            MapsTab::Numbers => self.numbers(m, radar_error, width, cx),
+            MapsTab::Guide => self.guide(m, radar_error, cx),
+            MapsTab::Throws => self.throws(cx),
+        };
+        v_flex().gap_4().child(ui::section_title(map_name(&m.map))).children(bar.map(|bar| h_flex().child(bar))).child(content)
+    }
+
+    /// The numbers on a map, a briefing and the heatmap.
+    fn numbers(&self, m: &MapStats, radar_error: Option<&str>, width: Pixels, cx: &App) -> Div {
         let p = &m.played;
         let number = |key: &str| {
             let metric = super::known(key);
@@ -159,27 +232,17 @@ impl Maps {
             ui::dim("No positions recorded for your matches on this map yet.", cx).into_any_element()
         } else {
             match &self.heat {
-                Load::Loading => div().h(HEATMAP).child(ui::spinner_page()).into_any_element(),
                 Load::Ready(Some(heat)) => heat.clone().into_any_element(),
-                Load::Ready(None) => {
-                    let why = match radar_error {
-                        Some(e) => format!("Couldn't download the radar images: {e}"),
-                        None => format!("There is no radar image for {}.", m.map),
-                    };
-                    ui::dim(why, cx).into_any_element()
-                }
-                Load::Failed(why) => ui::dim(format!("Couldn't load the radar image: {why}"), cx).into_any_element(),
+                heat => without_radar(heat, m, radar_error, cx),
             }
         };
         let about = "How to play both sides here, for your next match";
         v_flex()
             .gap_4()
-            .child(ui::section_title(map_name(&m.map)))
             .child(ui::grid(ui::fitting(width, px(150.), 5), tiles))
             .children(self.briefing.clone().map(|panel| ui::group("Briefing", Some(about.into()), panel, cx)))
             .child(ui::section_title("Kills and deaths"))
             .child(heat)
-            .children(self.throws(m, cx))
     }
 }
 
@@ -209,6 +272,18 @@ impl Render for Maps {
             .child(self.detail(picked, maps.radar_error.as_deref(), width, cx));
         ui::page("maps", super::WIDTH, content)
     }
+}
+
+/// What stands where a map would be, until its radar image is there or for
+/// want of one.
+fn without_radar(heat: &Load<Option<Entity<Heat>>>, m: &MapStats, radar_error: Option<&str>, cx: &App) -> AnyElement {
+    let why = match (heat, radar_error) {
+        (Load::Loading, _) => return div().h(super::MAP).child(ui::spinner_page()).into_any_element(),
+        (Load::Failed(why), _) => format!("Couldn't load the radar image: {why}"),
+        (Load::Ready(_), Some(e)) => format!("Couldn't download the radar images: {e}"),
+        (Load::Ready(_), None) => format!("There is no radar image for {}.", m.map),
+    };
+    ui::dim(why, cx).into_any_element()
 }
 
 fn percent(v: Option<f64>) -> String {
@@ -412,15 +487,8 @@ impl Heat {
 
     /// The shown event closest to the pointer, if one is within reach.
     fn nearest(&self, pointer: gpui_kit::Point<Pixels>) -> Option<usize> {
-        let bounds = self.bounds.get();
-        let k = bounds.size.width.as_f32() / self.level.size();
-        let distance = |e: &MapEvent| {
-            let (x, y) = self.radar.to_image(e.at[0], e.at[1]);
-            let at = pointer - bounds.origin;
-            (x * k - at.x.as_f32()).hypot(y * k - at.y.as_f32())
-        };
-        let near = self.shown().map(|(i, e)| (i, distance(e))).filter(|(_, d)| *d <= HOVER);
-        near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
+        let marks = self.shown().map(|(i, e)| (i, self.level.place(&self.radar, e.at[0], e.at[1])));
+        radar::nearest(self.bounds.get(), pointer, marks, HOVER)
     }
 
     /// What a mark is: "Died to AK-47 at Long Doors".
@@ -446,32 +514,27 @@ impl Heat {
             heat.side = side;
             heat.update(cx);
         }, cx);
-        let levels = [("Upper level", false), ("Lower level", true)];
-        let levels = self.level.lower.is_some().then(|| ui::segments("levels", levels, self.lower, |heat: &mut Heat, lower, cx| {
-                heat.lower = lower;
-                heat.update(cx);
-            }, cx));
+        let levels = self.level.switch("levels", self.lower, |heat: &mut Heat, lower, cx| {
+            heat.lower = lower;
+            heat.update(cx);
+        }, cx);
         h_flex().flex_wrap().gap_3().child(kinds).child(sides).children(levels)
     }
 
     fn map(&self, side: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let image = self.level.image(self.lower).clone();
         let (layers, bounds, hover) = (self.layers.clone(), self.bounds.clone(), self.hover);
-        let size = self.level.size();
         let marks: Vec<(f32, f32, EventKind, bool)> = self
             .shown()
             .map(|(i, e)| {
-                let (x, y) = self.radar.to_image(e.at[0], e.at[1]);
-                (x / size, y / size, e.kind, Some(i) == hover)
+                let (x, y) = self.level.place(&self.radar, e.at[0], e.at[1]);
+                (x, y, e.kind, Some(i) == hover)
             })
             .collect();
         let area = canvas(
             move |area, _, _| bounds.set(area),
             move |area, _, window, _| {
-                window.paint_quad(fill(area, rgb(0x141417)));
-                radar::paint(window, area, &image);
-                // Dimmed, so the heat stands out from the map's own colours.
-                window.paint_quad(fill(area, rgb(0x141417).opacity(0.4)));
+                radar::backdrop(window, area, &image, 0.4);
                 for layer in layers.iter().flatten() {
                     radar::paint(window, area, layer);
                 }
@@ -517,10 +580,6 @@ impl Heat {
 
 impl Render for Heat {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = ui::content_width(window, super::WIDTH);
-        // The places go under the map where it would get too small beside them.
-        let beside = width >= px(720.);
-        let side = (if beside { width - px(320.) - px(24.) } else { width }).min(HEATMAP);
         let legend = |mark: &'static str, color: u32, name: &str, kind: EventKind| {
             self.includes(kind).then(|| {
                 h_flex().gap_1().text_sm().child(div().text_color(rgb(color)).child(mark)).child(format!("{name} · {}", self.count(kind)))
@@ -538,9 +597,8 @@ impl Render for Heat {
             .gap_5()
             .children(self.includes(EventKind::Death).then(|| self.places(EventKind::Death, "Where you die most", cx)).flatten())
             .children(self.includes(EventKind::Kill).then(|| self.places(EventKind::Kill, "Where you get most kills", cx)).flatten());
-        let map = v_flex().flex_none().w(side).gap_2().child(self.map(side, cx)).child(legend).child(ui::caption(about, cx));
-        let both = if beside { h_flex().items_start().gap(px(24.)) } else { v_flex().gap_5() };
-        v_flex().gap_4().child(self.filters(cx)).child(both.child(map).child(places.flex_1().min_w_0()))
+        let both = super::beside_map(window, |side| v_flex().child(self.map(side, cx)).child(legend).child(ui::caption(about, cx)), places);
+        v_flex().gap_4().child(self.filters(cx)).child(both)
     }
 }
 

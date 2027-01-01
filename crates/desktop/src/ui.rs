@@ -604,19 +604,20 @@ pub fn insights<'a>(list: impl IntoIterator<Item = &'a Insight>, empty: &'static
 }
 
 /// One of the filters: what there is to pick, and which is `picked`.
-pub fn segments<V: 'static, T: Copy + PartialEq + 'static, const N: usize>(
+pub fn segments<V: 'static, T: Copy + PartialEq + 'static>(
     id: &'static str,
-    choices: [(&'static str, T); N],
+    choices: impl IntoIterator<Item = (&'static str, T)>,
     picked: T,
     set: fn(&mut V, T, &mut Context<V>),
     cx: &mut Context<V>,
 ) -> TabBar {
+    let (names, values): (Vec<_>, Vec<_>) = choices.into_iter().unzip();
     TabBar::new(id)
         .segmented()
         .small()
-        .selected_index(choices.iter().position(|(_, value)| *value == picked).unwrap_or(0))
-        .children(choices.map(|(name, _)| name))
-        .on_click(cx.listener(move |view, i: &usize, _, cx| set(view, choices[*i].1, cx)))
+        .selected_index(values.iter().position(|value| *value == picked).unwrap_or(0))
+        .children(names)
+        .on_click(cx.listener(move |view, i: &usize, _, cx| set(view, values[*i], cx)))
 }
 
 /// Has `button` copy console commands that put a player somewhere with an aim.

@@ -508,6 +508,28 @@ pub struct MapStats {
     pub radar: Option<cs2_cli::maps::Radar>,
 }
 
+/// How a player's fights on one side of a map went.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Fights {
+    pub kills: usize,
+    pub deaths: usize,
+}
+
+impl MapStats {
+    /// The player's kills and deaths on `side`, all over the map or in the
+    /// place with that name.
+    pub fn fights(&self, side: Side, place: Option<&str>) -> Fights {
+        let mut fights = Fights::default();
+        for e in self.events.iter().filter(|e| e.side == side && (place.is_none() || e.place.as_deref() == place)) {
+            match e.kind {
+                EventKind::Kill => fights.kills += 1,
+                EventKind::Death => fights.deaths += 1,
+            }
+        }
+        fights
+    }
+}
+
 pub struct Maps {
     /// Most played first.
     pub maps: Vec<MapStats>,
@@ -995,6 +1017,36 @@ pub fn is_empty(db: &Path) -> Result<bool> {
 mod tests {
     use super::*;
     use cs2_analysis::timeline::{Death, RoundInfo, RoundPlayer, Timeline};
+
+    #[test]
+    fn fights_are_counted_by_side_and_place() {
+        let event = |kind, side, place: Option<&str>| MapEvent {
+            kind,
+            at: [0.0; 3],
+            side,
+            place: place.map(String::from),
+            weapon: "ak47".into(),
+            round: 1,
+            played_at: 0,
+        };
+        let stats = MapStats {
+            map: "de_mirage".into(),
+            played: Played::of(&[]),
+            t: SideRounds::default(),
+            ct: SideRounds::default(),
+            events: vec![
+                event(EventKind::Kill, Side::Ct, Some("Connector")),
+                event(EventKind::Death, Side::Ct, Some("Connector")),
+                event(EventKind::Death, Side::Ct, Some("Jungle")),
+                event(EventKind::Death, Side::Ct, None),
+                event(EventKind::Death, Side::T, Some("Connector")),
+            ],
+            radar: None,
+        };
+        assert_eq!(stats.fights(Side::Ct, Some("Connector")), Fights { kills: 1, deaths: 1 });
+        assert_eq!(stats.fights(Side::Ct, None), Fights { kills: 1, deaths: 3 });
+        assert_eq!(stats.fights(Side::T, Some("Jungle")), Fights::default());
+    }
 
     #[test]
     fn map_events_follow_the_player_across_sides() {

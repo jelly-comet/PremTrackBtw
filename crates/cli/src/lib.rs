@@ -16,6 +16,7 @@ pub mod knowledge;
 pub mod local;
 pub mod maps;
 pub mod models;
+pub mod playbook;
 pub mod profile;
 pub mod report;
 pub mod review;

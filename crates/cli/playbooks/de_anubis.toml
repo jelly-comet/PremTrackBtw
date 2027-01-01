@@ -1,0 +1,664 @@
+# How to play Anubis: where CTs stand and what they do there as a round goes
+# on, and the T side's plans, step by step. For the Guide on the app's Maps page.
+#
+# All points are the game's own coordinates (x, y), as the console's getpos
+# prints them. `place` and `from` are the map's own place names, as in
+# `knowledge/de_anubis.toml`: B is in the west, with Outside Long as its main
+# way in, A in the north-east. The tests check that every point can be stood on
+# and that the finder has every throw.
+
+# The throws, by the name the rest uses. The app looks up the best one that is
+# thrown in `from` without running and lands at `to`.
+[throws.mid]
+kind = "smoke"
+on = "Top of mid"
+from = "Street"
+to = [215, 1555]
+
+[throws.window]
+kind = "smoke"
+on = "Mid ledge"
+from = "TSpawn"
+to = [-60, 815]
+
+[throws.a-heaven]
+kind = "smoke"
+on = "Heaven"
+from = "Main"
+to = [845, 1830]
+
+[throws.a-walkway]
+kind = "smoke"
+on = "Walkway"
+from = "Canal"
+to = [860, 1470]
+
+[throws.a-back]
+kind = "fire"
+on = "Back of A"
+from = "Main"
+to = [1420, 2165]
+
+[throws.b-alley]
+kind = "smoke"
+on = "Alley"
+from = "Ruins"
+to = [-1230, 1015]
+
+[throws.b-bricks]
+kind = "smoke"
+on = "Bricks"
+from = "Outside Long"
+to = [-925, 1110]
+
+[throws.b-corner]
+kind = "fire"
+on = "Left corner"
+from = "Outside Long"
+to = [-1470, 730]
+
+[throws.main-from-site]
+kind = "fire"
+on = "A main"
+from = "Bombsite A"
+to = [1670, 1300]
+
+[throws.main-smoke]
+kind = "smoke"
+on = "A main"
+from = "Heaven"
+to = [1700, 1160]
+
+[throws.long-from-site]
+kind = "fire"
+on = "B main"
+from = "Bombsite B"
+to = [-1625, 335]
+
+[throws.long-from-alley]
+kind = "fire"
+on = "B main"
+from = "Alley"
+to = [-1590, 310]
+
+[throws.doors]
+kind = "fire"
+on = "Mid Doors"
+from = "Middle"
+to = [240, 605]
+
+[throws.connector]
+kind = "fire"
+on = "Connector"
+from = "Back of B"
+to = [-695, 145]
+
+# The ways Ts go, by the name the plans use.
+[routes]
+long-wait = [[-600, -1450], [-930, -1260], [-1080, -1000], [-950, -650], [-1080, -400], [-1150, -100]]
+long = [[-1150, -100], [-1500, 130], [-1620, 330], [-1450, 480], [-1300, 560]]
+bridge-wait = [[-600, -1450], [-930, -1260], [-1080, -1000], [-900, -780], [-560, -430], [-300, -250]]
+mid = [[-300, -250], [-110, -80], [-110, 480], [180, 520], [250, 620]]
+mid-up = [[250, 620], [250, 1000], [230, 1350]]
+mid-to-a = [[230, 1350], [480, 1310], [800, 1330], [1050, 1420], [1200, 1620]]
+mid-to-b = [[230, 1350], [180, 1570], [-120, 1570], [-220, 1350], [-250, 1120], [-700, 1120], [-920, 1100], [-1020, 850]]
+main-wait = [[200, -1400], [580, -1100], [620, -700], [950, -450], [1400, -400], [1410, 100], [1400, 480]]
+main = [[1400, 480], [1240, 650], [1240, 860], [1500, 870], [1680, 1050], [1690, 1450], [1450, 1650], [1250, 1720]]
+canal-wait = [[200, -1400], [580, -1100], [620, -700], [850, -420], [800, -180], [790, 90]]
+connector = [[790, 90], [400, 90], [-60, 200], [-420, 200], [-680, 200], [-780, 330], [-1000, 400]]
+
+# Where CTs stand. The `usual` ones are the default setup; the others are to
+# switch to. `aim` is what to watch from there, `go` the way to take.
+[[positions]]
+name = "A site"
+place = "Bombsite A"
+at = [1430, 2120]
+usual = true
+aim = [[1680, 1350]]
+job = "The anchor on A. Holds the way out of A main from the back of the site."
+throws = ["main-from-site"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Aim at the edge of A main from cover, and change your spot from round to round.",
+    "Wait with the molotov until you hear a group in A main.",
+]
+avoid = [
+    "Avoid a spot that A main and Walkway can both see.",
+]
+
+[[positions.cases]]
+when = "They hit A main"
+dos = [
+    "Burn the way out and call it. They have to wait or take damage.",
+    "Shoot the first one, then change your spot while Heaven keeps them busy.",
+]
+avoid = [
+    "Avoid staying at the back once they know: a molotov follows.",
+]
+go = [[1430, 2120], [1250, 2000], [1000, 1700]]
+
+[[positions.cases]]
+when = "They come from mid"
+dos = [
+    "Turn to Walkway's stairs and let them come up to you.",
+    "Tell Mid to stay behind them if they still can.",
+]
+avoid = [
+    "Avoid going down to Walkway to meet them.",
+]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Stay until the bomb is seen there. It is a long way round.",
+    "Then go by Heaven and the tunnel to CT Spawn, and join at Alley.",
+]
+avoid = [
+    "Avoid cutting through mid if you don't know who has it.",
+]
+go = [[1430, 2120], [1250, 1750], [1080, 1450], [850, 1430], [810, 1750], [780, 1980], [560, 1950], [330, 2150], [300, 2520], [-100, 2650], [-450, 2350], [-780, 2050], [-780, 1700], [-950, 1540], [-1200, 1450]]
+
+[[positions]]
+name = "Heaven"
+place = "Heaven"
+at = [850, 1990]
+usual = true
+aim = [[1550, 1600]]
+job = "Sees the whole of A from above. The second A player, and the quicker one to leave."
+throws = ["main-smoke"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Look at the part of the site your teammate can't see.",
+    "Smoke A main from here when it gets loud, and save the molotov for later.",
+]
+avoid = [
+    "Avoid showing yourself the whole time: they learn where you are.",
+]
+
+[[positions.cases]]
+when = "They hit A main"
+dos = [
+    "Let them come out and shoot from above while they look at the site.",
+    "Step back after each shot and come again from the other end.",
+]
+avoid = [
+    "Avoid jumping down to help.",
+]
+
+[[positions.cases]]
+when = "Smoke on Heaven"
+dos = [
+    "They are coming now, and you can't see. Call it.",
+    "Go down to Walkway and look at the site from its stairs.",
+]
+avoid = [
+    "Avoid waiting behind the smoke until it is over.",
+]
+go = [[850, 1990], [810, 1720], [860, 1450], [1050, 1420]]
+
+[[positions.cases]]
+when = "They come through mid"
+dos = [
+    "Hold Walkway from above. They come out right below you.",
+    "Tell the site player to look at the stairs.",
+]
+avoid = [
+    "Avoid letting them go under you to the tunnel.",
+]
+go = [[850, 1990], [810, 1720]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "You go first. Take the tunnel to CT Spawn, or mid if your team has it.",
+    "Meet the others at Alley and go in together.",
+]
+avoid = [
+    "Avoid leaving before the bomb is seen if A main was loud.",
+]
+go = [[850, 1990], [780, 1980], [560, 1950], [330, 2150], [300, 2520], [-100, 2650], [-450, 2350], [-780, 2050], [-780, 1700], [-950, 1540], [-1200, 1450]]
+
+[[positions]]
+name = "Mid"
+place = "Middle"
+at = [330, 1600]
+usual = true
+aim = [[250, 700]]
+job = "Holds mid from its far end, often with the AWP. While you live, both sites have only one way in."
+throws = ["doors"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Aim down at the doors and take one shot at whoever shows.",
+    "Step to the side after it. You have cover left and right.",
+]
+avoid = [
+    "Avoid going down to the doors without a flash.",
+]
+
+[[positions.cases]]
+when = "Smoke on mid"
+dos = [
+    "They want to walk up behind it. Tell both sites.",
+    "Go back to Palace or Walkway, whichever nobody holds, and wait for them to come through.",
+]
+avoid = [
+    "Avoid standing in the open behind the smoke when it fades.",
+]
+go = [[330, 1600], [180, 1570], [-120, 1570], [-220, 1650]]
+
+[[positions.cases]]
+when = "They come through mid"
+dos = [
+    "Burn the doors to hold them, then fall back to one side.",
+    "Say which way they turn: Walkway means A, Palace means B.",
+]
+avoid = [
+    "Avoid fighting three of them in the open.",
+]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Come up Walkway behind them. You are there before anybody else.",
+    "Wait for Heaven's shot before you show yourself.",
+]
+avoid = [
+    "Avoid giving up mid while someone can still walk to B.",
+]
+go = [[330, 1600], [260, 1350], [480, 1310], [800, 1330], [1050, 1420]]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Go through Palace to Bricks.",
+    "Hold there until the player on the site or Alley is ready.",
+]
+avoid = [
+    "Avoid dropping onto the site alone.",
+]
+go = [[330, 1600], [180, 1570], [-120, 1570], [-220, 1350], [-250, 1120], [-700, 1120], [-900, 1110]]
+
+[[positions]]
+name = "B site"
+place = "Bombsite B"
+at = [-1480, 790]
+usual = true
+aim = [[-1620, 350]]
+job = "The anchor on B. Makes the way out of B main slow and expensive."
+throws = ["long-from-site"]
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Hold the way in from an angle, not straight in front of it.",
+    "Change between the left corner, the pillar and the back.",
+]
+avoid = [
+    "Avoid going out to B main alone without a flash.",
+]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Burn the way in when you hear them, and shoot as they jump over it.",
+    "Take one and get behind the pillar. Bricks shoots next.",
+]
+avoid = [
+    "Avoid staying in the left corner: it is the first thing they burn.",
+]
+go = [[-1480, 790], [-1230, 930], [-1080, 940]]
+
+[[positions.cases]]
+when = "Smokes on Alley and Bricks"
+dos = [
+    "You are alone for a while. Say that it is a full hit.",
+    "Leave through the smoke at Alley if you can, and help in the retake.",
+]
+avoid = [
+    "Avoid waiting for help that can't see in.",
+]
+go = [[-1480, 790], [-1300, 920], [-1230, 1150], [-1200, 1450]]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "Stay until the bomb is seen on A. Bricks goes before you.",
+    "Then go through Alley and CT Spawn into the tunnel.",
+]
+avoid = [
+    "Avoid leaving because it is quiet: it often is, before they come.",
+]
+go = [[-1480, 790], [-1300, 920], [-1200, 1450], [-950, 1540], [-780, 1700], [-780, 2050], [-450, 2350], [-100, 2650], [300, 2520], [330, 2150], [560, 1950], [780, 1980]]
+
+[[positions]]
+name = "Bricks"
+place = "Bricks"
+at = [-920, 1080]
+usual = true
+aim = [[-1500, 480]]
+job = "The second B player. Looks over the site from above, with Palace behind."
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Watch the way in over the site player's head, so you can trade them.",
+    "Look back at Palace now and then, if mid is quiet.",
+]
+avoid = [
+    "Avoid peeking at the same time as the site player from the same side.",
+]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Wait for the site player's shot, then shoot from above.",
+    "Fall back into Palace when they turn to you.",
+]
+avoid = [
+    "Avoid jumping down onto the site.",
+]
+go = [[-920, 1080], [-700, 1120], [-300, 1120]]
+
+[[positions.cases]]
+when = "They come Connector"
+dos = [
+    "Move to the back of B and look down at the way out.",
+    "Tell the site player: they look the other way.",
+]
+avoid = [
+    "Avoid leaving Palace open if mid is gone too.",
+]
+go = [[-920, 1080], [-780, 900], [-620, 800]]
+
+[[positions.cases]]
+when = "They come through mid"
+dos = [
+    "Turn round and hold Palace from here.",
+    "Ask the site player to watch both B main and Connector for a moment.",
+]
+avoid = [
+    "Avoid letting them come up behind you.",
+]
+
+[[positions.cases]]
+when = "They hit A"
+dos = [
+    "You go first, through Palace and mid if they are clear.",
+    "Come up Walkway together with Mid.",
+]
+avoid = [
+    "Avoid running through mid without a call.",
+]
+go = [[-920, 1080], [-700, 1120], [-250, 1120], [-220, 1350], [-120, 1570], [180, 1570], [260, 1350], [480, 1310], [800, 1330]]
+
+[[positions]]
+name = "Palace"
+place = "Palace Interior"
+at = [-220, 1420]
+aim = [[60, 1560]]
+job = "Between mid and B. A good place for a fifth player who helps where it burns."
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Stay close to mid, so you can trade the player there.",
+    "Listen for both sides and call.",
+]
+avoid = [
+    "Avoid looking into mid at the same moment as your teammate.",
+]
+
+[[positions.cases]]
+when = "They come through mid"
+dos = [
+    "Let them walk past to Walkway and shoot them from behind.",
+    "If they turn to you, go back round the corner toward Bricks.",
+]
+avoid = [
+    "Avoid standing in the doorway.",
+]
+go = [[-220, 1420], [-250, 1120], [-700, 1120]]
+
+[[positions]]
+name = "Alley"
+place = "Alley"
+at = [-1210, 1420]
+aim = [[-1230, 950]]
+job = "The CT way to B. Safe, and where the retake starts."
+throws = ["long-from-alley"]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Burn the way in from here: those who are not out yet have to wait.",
+    "Come down only as far as you can still go back.",
+]
+avoid = [
+    "Avoid running down into all of them.",
+]
+
+[[positions.cases]]
+when = "Bomb planted on B"
+dos = [
+    "One group comes down here, the other from Bricks, at the same time.",
+    "Flash, and clear the left corner and B main's edge before you defuse.",
+]
+avoid = [
+    "Avoid going in one by one as you arrive.",
+]
+go = [[-1210, 1420], [-1230, 1000], [-1300, 650]]
+
+[[positions]]
+name = "Back of B"
+place = "Back of B"
+at = [-640, 780]
+aim = [[-900, 380]]
+job = "Behind the site, above Connector. For rounds when they like to come that way."
+throws = ["connector"]
+
+[[positions.cases]]
+when = "They come Connector"
+dos = [
+    "Burn the bottom of it when you hear water and steps.",
+    "Shoot the first one out from above.",
+]
+avoid = [
+    "Avoid dropping down into it.",
+]
+
+[[positions.cases]]
+when = "They hit B"
+dos = [
+    "Shoot from behind the pillar when they look at the site player.",
+    "Go back by Bricks before they surround you.",
+]
+avoid = [
+    "Avoid staying here when Bricks is gone: there is no other way out.",
+]
+go = [[-640, 780], [-780, 900], [-920, 1080], [-700, 1120]]
+
+[[positions]]
+name = "A main"
+place = "Main"
+at = [1700, 1450]
+aim = [[1550, 900]]
+job = "A step forward to meet them in A main. Only as a surprise."
+
+[[positions.cases]]
+when = "Round start"
+dos = [
+    "Go with a flash over the wall, take the first one, and leave.",
+    "Have Heaven look at the way back for you.",
+]
+avoid = [
+    "Avoid doing it twice in a row.",
+]
+go = [[1700, 1450], [1550, 1650], [1430, 2120]]
+
+# The T side's plans. `players` are where they stand in a step, `next` the plans
+# that go on from it.
+[[plans]]
+name = "Default"
+about = "Spread out, look for mid, and decide late. The start of most rounds."
+
+[[plans.steps]]
+title = "Spread out"
+text = "Two toward B main, one or two at the bridge, one or two toward A main. Everybody has a teammate close enough to trade."
+routes = ["long-wait", "bridge-wait", "main-wait"]
+
+[[plans.steps]]
+title = "Take what is free"
+text = "Smoke the top of mid from the street, so the AWP at its end sees nothing. Then cross the bridge to the doors."
+throws = ["mid"]
+players = [[-1150, -100], [-1080, -400], [-110, 200], [-300, -250], [1400, 300]]
+
+[[plans.steps]]
+title = "Read the CTs"
+text = "Is mid empty? Then somebody plays closer to a site. Did B burn its entrance early? Then it can't do so again when you hit."
+players = [[-1150, -100], [-1080, -400], [180, 520], [-110, 480], [1400, 480]]
+
+[[plans.steps]]
+title = "Decide"
+text = "With mid you can split either site. Without it, leave one player there and hit A or B with the rest."
+next = ["Take mid", "A execute", "B execute"]
+
+[[plans]]
+name = "Take mid"
+about = "Mid leads to Walkway on A and through Palace to B. Most rounds here are won or lost in it."
+
+[[plans.steps]]
+title = "Smoke mid"
+text = "One smoke at the top of mid, one on the ledge left of the doors. Both can be thrown before you are near."
+routes = ["bridge-wait"]
+throws = ["mid", "window"]
+
+[[plans.steps]]
+title = "Over the bridge"
+text = "Cross close to each other and get to the doors. The first looks through them, the second up at the ledge."
+routes = ["mid"]
+throws = ["mid", "window"]
+
+[[plans.steps]]
+title = "Go up and hold it"
+text = "Flash through the doors and walk up together. Then one watches Palace, one Walkway, one the end of mid."
+routes = ["mid-up"]
+players = [[120, 850]]
+
+[[plans.steps]]
+title = "Now use it"
+text = "Walkway together with A main, or Palace together with B main. The CTs have to guess, so don't wait too long."
+next = ["A split", "B split"]
+
+[[plans]]
+name = "A execute"
+about = "Out of A main with Heaven and Walkway smoked off."
+
+[[plans.steps]]
+title = "Gather in A main"
+text = "Four walk in by the upper side and wait before the corner. One stays at the bridge and makes the CTs in mid nervous."
+routes = ["main-wait"]
+players = [[-110, 200]]
+
+[[plans.steps]]
+title = "Smoke"
+text = "Walkway from the canal first, then Heaven from A main. Now only the players on the site can see you."
+throws = ["a-walkway", "a-heaven"]
+players = [[1500, 870], [1600, 950], [1690, 1100]]
+
+[[plans.steps]]
+title = "Burn and go"
+text = "A molotov to the back of A, a flash over the wall, and go together. One clears the fountain on the right, the others the site."
+routes = ["main"]
+throws = ["a-walkway", "a-heaven", "a-back"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "One in A main, one at the fountain, one in Heaven, one near the bomb. Help comes up Walkway or through the tunnel to Heaven."
+players = [[1690, 1300], [1700, 1700], [850, 1990], [1430, 2120]]
+
+[[plans]]
+name = "A split"
+about = "A main and Walkway at once. Needs mid first."
+
+[[plans.steps]]
+title = "Take mid first"
+text = "Smoke the top of mid and go up with two or three. The other two walk into A main and wait without a sound."
+routes = ["mid-up", "main-wait"]
+throws = ["mid"]
+
+[[plans.steps]]
+title = "Smoke Heaven"
+text = "Heaven sees both of your groups. With it smoked, the CTs on the site have to turn between you."
+throws = ["a-heaven"]
+players = [[1690, 1100], [1600, 950], [480, 1310], [260, 1350]]
+
+[[plans.steps]]
+title = "Hit from both sides"
+text = "A main flashes and starts. Walkway comes up the stairs a moment later and takes them from the side."
+routes = ["main", "mid-to-a"]
+throws = ["a-heaven"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "Leave one on Walkway: the help from B comes through there. The others hold from A main, the fountain and the back."
+players = [[850, 1430], [1690, 1300], [1700, 1700], [1430, 2120]]
+
+[[plans]]
+name = "B execute"
+about = "Out of B main with Alley and Bricks smoked off."
+
+[[plans.steps]]
+title = "Gather in B main"
+text = "Walk in through the ruins and wait before the corner. One stays at the bridge, so mid can't leave."
+routes = ["long-wait"]
+players = [[-110, 200]]
+
+[[plans.steps]]
+title = "Smoke"
+text = "Alley from the ruins, Bricks from B main. That keeps both the second player and the rotation out."
+throws = ["b-alley", "b-bricks"]
+players = [[-1150, -100], [-1250, 0], [-1400, 80]]
+
+[[plans.steps]]
+title = "Burn and go"
+text = "A molotov into the left corner, a flash over the entrance, and all go. One goes left, one to the pillar, one looks at the back of B."
+routes = ["long"]
+throws = ["b-alley", "b-bricks", "b-corner"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "One in B main, one in Connector, two on the site. Alley and Bricks are where they come from, often at the same time."
+players = [[-1650, 200], [-780, 330], [-1480, 790], [-1350, 420]]
+
+[[plans]]
+name = "B split"
+about = "B main and Palace at once, with Connector as an extra. Needs mid first."
+
+[[plans.steps]]
+title = "Take mid first"
+text = "Smoke the top of mid and go up with two. Two wait in B main, one goes along the canal toward Connector."
+routes = ["mid-up", "long-wait", "canal-wait"]
+throws = ["mid"]
+
+[[plans.steps]]
+title = "Smoke Alley"
+text = "Alley is the way from CT Spawn. With it closed and your players in Palace, nobody can help B."
+throws = ["b-alley"]
+players = [[-1150, -100], [-1250, 0], [-220, 1350], [-120, 1570], [-420, 200]]
+
+[[plans.steps]]
+title = "Hit from all sides"
+text = "B main flashes and starts. Palace comes out at Bricks, behind whoever stands there, and Connector takes the ones who hide at the back."
+routes = ["long", "mid-to-b", "connector"]
+throws = ["b-alley"]
+
+[[plans.steps]]
+title = "Plant and hold"
+text = "Keep one in Palace and one in B main. The retake then comes through Alley alone, and you are ready for it."
+players = [[-500, 1120], [-1650, 200], [-1480, 790], [-780, 330]]
