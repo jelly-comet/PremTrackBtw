@@ -35,8 +35,9 @@ struct Request {
     draft: bool,
     /// Leaves the card alone.
     processor: bool,
-    /// Takes a card that is only imitated by the processor, for tests.
-    software: bool,
+    /// `--software` takes a card that is only imitated by the processor, and
+    /// `--lose 20` loses the card after 20 pictures: for tests.
+    trial: drawer::Trial,
     /// Draws only the pictures at these seconds, as `OUT-SECOND.ppm`.
     stills: Vec<f32>,
 }
@@ -61,7 +62,8 @@ impl Request {
                 "--tall" => request.tall = true,
                 "--draft" => request.draft = true,
                 "--processor" => request.processor = true,
-                "--software" => request.software = true,
+                "--software" => request.trial.software = true,
+                "--lose" => request.trial.lose = Some(value()?.to_str().and_then(|n| n.parse().ok()).context("--lose needs a number of pictures")?),
                 "--stills" => {
                     let seconds = value()?;
                     let seconds = seconds.to_str().context("--stills needs seconds")?.split(',').map(str::parse);
@@ -96,14 +98,14 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> u8 {
 
 fn film(request: Request) -> Result<()> {
     let last = Mutex::new(String::new());
-    let software = request.software;
+    let trial = request.trial;
     let options = Options {
         maps_dir: request.maps,
         voice_dir: request.voice,
         cache_dir: request.cache,
         out: request.out,
         shape: if request.tall { Shape::Tall } else { Shape::Wide },
-        drawer: (!request.processor).then(|| Box::new(move |world: &_, map: &str, size, cache: &_| drawer::new(world, map, size, cache, software)) as _),
+        drawer: (!request.processor).then(|| Box::new(move |world: &_, map: &str, size, cache: &_| drawer::new(world, map, size, cache, trial)) as _),
         draft: request.draft,
         progress: Box::new(move |what, share| {
             let line = format!("{share:.2} {what}");

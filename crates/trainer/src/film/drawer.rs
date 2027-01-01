@@ -2,6 +2,7 @@
 //! way; when no card works, or one stops working, the processor draws.
 
 use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -26,14 +27,34 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// only while they are the same.
 const _: fn(wgpu::Device) -> bevy::render::renderer::RenderDevice = bevy::render::renderer::RenderDevice::new;
 
+/// For tests of what happens then.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Trial {
+    /// Takes a card that is only imitated by the processor, too.
+    pub software: bool,
+    /// Loses the card after so many pictures were asked for.
+    pub lose: Option<usize>,
+}
+
+/// What `work` comes to; a panic in it, as `wgpu` has for some errors, is one more.
+fn caught<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|why| {
+        let why = why.downcast_ref::<String>().cloned().or_else(|| why.downcast_ref::<&str>().map(|why| why.to_string()));
+        Err(anyhow!("{}", why.unwrap_or_else(|| "its driver panicked".into())))
+    })
+}
+
 /// Gets the best card ready for a map. Without one it fails, and says why.
-/// `software` takes one that is only imitated, too.
-pub fn new(world: &World, map: &str, size: [usize; 2], cache: &Path, software: bool) -> Result<Box<dyn Drawer>> {
+pub fn new(world: &World, map: &str, size: [usize; 2], cache: &Path, trial: Trial) -> Result<Box<dyn Drawer>> {
+    Ok(Box::new(films(world, map, size, cache, trial)?))
+}
+
+fn films(world: &World, map: &str, size: [usize; 2], cache: &Path, trial: Trial) -> Result<Films> {
     let about = wgpu::InstanceDescriptor { backends: wgpu::Backends::PRIMARY | wgpu::Backends::GL, ..wgpu::InstanceDescriptor::new_without_display_handle_from_env() };
     let instance = wgpu::Instance::new(about);
     let mut adapters = block_on(instance.enumerate_adapters(wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all())));
     // An imitation is slower than the film's own drawing on the processor.
-    adapters.retain(|a| software || a.get_info().device_type != wgpu::DeviceType::Cpu);
+    adapters.retain(|a| trial.software || a.get_info().device_type != wgpu::DeviceType::Cpu);
     adapters.sort_by_key(|a| {
         let about = a.get_info();
         let kind = match about.device_type {
@@ -52,10 +73,10 @@ pub fn new(world: &World, map: &str, size: [usize; 2], cache: &Path, software: b
     for adapter in adapters {
         let about = adapter.get_info();
         let name = format!("{} ({})", about.name, about.backend);
-        match OnCard::open(&adapter, &setting, size) {
+        match caught(|| OnCard::open(&adapter, &setting, size)) {
             Ok(on_card) => {
                 eprintln!("Drawn by {name}");
-                return Ok(Box::new(Films { setting, size, on_card: Some(on_card), asked: VecDeque::new(), instead: None, map: map.into(), cache: cache.into() }));
+                return Ok(Films { setting, size, on_card: Some(on_card), asked: VecDeque::new(), instead: None, map: map.into(), cache: cache.into(), lose: trial.lose });
             }
             Err(why) => whys.push(format!("{name}: {why:#}")),
         }
@@ -73,12 +94,28 @@ struct Films {
     instead: Option<Renderer>,
     map: String,
     cache: std::path::PathBuf,
+    /// As in [`Trial`].
+    lose: Option<usize>,
+}
+
+impl Films {
+    /// Goes on without the card.
+    fn give_up(&mut self, why: &anyhow::Error) {
+        eprintln!("The card stopped, the processor goes on: {why:#}");
+        // Taking down a card that hangs may hang as well, and the program ends soon.
+        std::mem::forget(self.on_card.take());
+    }
 }
 
 impl Drawer for Films {
     fn ask(&mut self, moment: Moment, camera: &Camera) -> Result<()> {
         if let Some(on_card) = &mut self.on_card {
-            on_card.ask(&self.setting, &moment, camera);
+            if self.lose.is_some_and(|after| on_card.asked == after) {
+                on_card.device.destroy();
+            }
+            if let Err(why) = caught(|| on_card.ask(&self.setting, &moment, camera)) {
+                self.give_up(&why);
+            }
         }
         self.asked.push_back((moment, *camera));
         Ok(())
@@ -87,12 +124,9 @@ impl Drawer for Films {
     fn next(&mut self) -> Result<Picture> {
         let (moment, camera) = self.asked.pop_front().context("no picture was asked for")?;
         if let Some(on_card) = &mut self.on_card {
-            match on_card.next() {
+            match caught(|| on_card.next()) {
                 Ok(picture) => return Ok(picture),
-                Err(why) => {
-                    eprintln!("The card stopped, the processor goes on: {why:#}");
-                    self.on_card = None;
-                }
+                Err(why) => self.give_up(&why),
             }
         }
         let renderer = self.instead.get_or_insert_with(|| Renderer::new(&self.setting.world, &self.map, &self.cache));
@@ -127,6 +161,8 @@ struct OnCard {
     card: Card,
     picture: wgpu::Texture,
     coming: VecDeque<Coming>,
+    /// How many pictures were asked for.
+    asked: usize,
     /// Buffers that are free again.
     free: Vec<wgpu::Buffer>,
     /// Seconds spent on putting things in their places, on telling the card
@@ -153,7 +189,7 @@ impl OnCard {
         };
         let (error, lost) = (note(&wrong), note(&wrong));
         device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| error(e.to_string())));
-        device.set_device_lost_callback(move |_, why| lost(why));
+        device.set_device_lost_callback(move |_, why| lost(format!("the card was lost. {why}")));
         let card = Card::new(&device, &queue, setting, size, FORMAT);
         let picture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("picture"),
@@ -165,7 +201,7 @@ impl OnCard {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let on_card = OnCard { device, queue, card, picture, coming: VecDeque::new(), free: Vec::new(), spent: [0.0; 4], wrong };
+        let on_card = OnCard { device, queue, card, picture, coming: VecDeque::new(), asked: 0, free: Vec::new(), spent: [0.0; 4], wrong };
         on_card.device.poll(wgpu::PollType::wait_indefinitely())?;
         on_card.check()?;
         Ok(on_card)
@@ -189,7 +225,8 @@ impl OnCard {
         (self.picture.width() * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
     }
 
-    fn ask(&mut self, setting: &Setting, moment: &Moment, camera: &Camera) {
+    fn ask(&mut self, setting: &Setting, moment: &Moment, camera: &Camera) -> Result<()> {
+        self.asked += 1;
         let start = Instant::now();
         let scenery = setting.scenery(moment, camera);
         self.spent[0] += start.elapsed().as_secs_f32();
@@ -211,6 +248,7 @@ impl OnCard {
         buffer.map_async(wgpu::MapMode::Read, .., move |done| drop(send.send(done)));
         self.coming.push_back(Coming { buffer, submission, ready });
         self.spent[1] += start.elapsed().as_secs_f32();
+        self.check()
     }
 
     fn next(&mut self) -> Result<Picture> {
@@ -241,6 +279,8 @@ mod tests {
 
     use super::*;
 
+    const IMITATED: Trial = Trial { software: true, lose: None };
+
     /// A square yard with a wall across it.
     fn yard() -> World {
         let (mut points, mut triangles) = (vec![], vec![]);
@@ -265,7 +305,7 @@ mod tests {
         let (world, size) = (yard(), [320, 180]);
         let camera = Camera { eye: [-200.0, 30.0, 90.0], target: [100.0, 0.0, 40.0], roll: 0.0, fov: 60.0 };
         let moment = Moment { figures: vec![Figure { hero: true, ..Figure::default() }], ..Moment::default() };
-        let Ok(mut card) = new(&world, "de_test", size, &cache, true) else {
+        let Ok(mut card) = films(&world, "de_test", size, &cache, IMITATED) else {
             eprintln!("no card here, not even an imitated one: nothing to compare");
             return;
         };
@@ -283,5 +323,46 @@ mod tests {
             assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 16.0), "{rows:?}: {a:?} {b:?}");
         }
         std::fs::remove_dir_all(cache).unwrap();
+    }
+
+    #[test]
+    fn the_processor_goes_on_when_the_card_is_lost() {
+        let cache = std::env::temp_dir().join(format!("prem-track-film-lost-{}", std::process::id()));
+        let (world, size) = (yard(), [320, 180]);
+        let cameras = [60.0, 50.0, 40.0, 30.0, 20.0].map(|fov| Camera { eye: [-200.0, 30.0, 90.0], target: [100.0, 0.0, 40.0], roll: 0.0, fov });
+        let mut renderer = Renderer::new(&world, "de_test", &cache);
+        // Lost before the first, with pictures under way, and while none is.
+        for lose in [0, 2, 4] {
+            let Ok(mut card) = films(&world, "de_test", size, &cache, Trial { lose: Some(lose), ..IMITATED }) else {
+                eprintln!("no card here, not even an imitated one: nothing to lose");
+                return;
+            };
+            let mut drawn = Vec::new();
+            for (i, camera) in cameras.iter().enumerate() {
+                card.ask(Moment::default(), camera).unwrap();
+                if i >= AHEAD - 1 {
+                    drawn.push(card.next().unwrap());
+                }
+            }
+            drawn.extend([card.next().unwrap(), card.next().unwrap()]);
+            assert!(card.on_card.is_none(), "still on the card, {lose}");
+            assert!(card.next().is_err());
+            // Every picture is there, in its place, and those after the loss are the processor's.
+            for (i, (picture, camera)) in drawn.iter().zip(&cameras).enumerate() {
+                let mut slow = Picture::new(size[0], size[1]);
+                renderer.draw(&Moment::default(), camera, &mut slow);
+                let (a, b) = (mean(picture, 0..180), mean(&slow, 0..180));
+                assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 16.0), "{lose}, {i}: {a:?} {b:?}");
+                assert!(i < lose || picture.pixels == slow.pixels, "{lose}, {i}");
+            }
+        }
+        std::fs::remove_dir_all(cache).unwrap();
+    }
+
+    #[test]
+    fn a_panic_is_an_error_like_any_other() {
+        assert_eq!(caught(|| Ok(3)).unwrap(), 3);
+        assert_eq!(caught::<()>(|| panic!("lost {}", 1)).unwrap_err().to_string(), "lost 1");
+        assert_eq!(caught::<()>(|| panic!("lost")).unwrap_err().to_string(), "lost");
     }
 }
