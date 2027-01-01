@@ -181,12 +181,14 @@ So: fewer unfair mistakes, hardly fewer missed ones, and the weak second rounds 
 
 What changed: who is found isn't told they went looking; less blame while others are still shooting, after a duel nearly won, or with a round that is safe; low health counts only if it was low for 2.5 s; a shot on the run only when really running and with time for another; a knife in hand counts less against a sniper; grenades left over are a remark, never the main thing. What the judges still don't like: distance to teammates named where something else decided the fight, and a second, bigger mistake left out.
 
-166 of the 412 films came out different. In all of them: no false sentence, every kill and death shown, at most 4 pictures called "wall" that turn out to be a clear view from above the roofs, and 9 in thin smoke. Lies put into 92 films: 10,804 of 10,924 caught, what was missed mostly win chances. Not drawn, not listened to.
+166 of the 412 films came out different. In all of them: no false sentence, every kill and death shown, at most 4 pictures called "wall" that turn out to be a clear view from above the roofs, and 9 in thin smoke. Lies put into 92 films: 10,804 of 10,924 caught, what was missed mostly win chances. None of these were drawn.
 This is practice on matches the rules were made with, and no proof.
+
+Four more films of the owner's matches were then drawn and shown (three Dust2, one Nuke), picked by lot from the practice films of the owner that name a mistake (11 of 32), without the four matches shown before. The owner calls all four mistakes real. The blind judges had called two of these right and two partly right, so they are the stricter ones. The stills were looked at, nobody but the owner has listened. Seen and not looked into: a small black wedge on the wall at B doors on Dust2, and on Nuke the bar at the top says 64% just before the death where the coach says about fifty.
 
 ## Next
 1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone and the coach is fairer.
-2. Clear mistakes passed over, weak second rounds, and the same sentence about a kill twice.
+2. Clear mistakes passed over, weak second rounds, and the same sentence about a kill twice. The two things seen in the last four films.
 3. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
 4. Viewers.
 
