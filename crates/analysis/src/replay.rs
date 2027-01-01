@@ -12,7 +12,7 @@ use cs2_engine::Primary;
 use serde::{Deserialize, Serialize};
 
 use crate::grenades::{self, Thrown};
-use crate::timeline;
+use crate::{speed, timeline};
 
 /// Sample player states every this many ticks (2 ticks ≈ 31 ms at 64 tick).
 pub const TICK_STEP: i32 = 2;
@@ -418,6 +418,25 @@ impl Positions {
         all
     }
 
+    /// Recordings that say nobody moves get the speeds from the positions.
+    fn with_speeds(mut self, tickrate: f32) -> Positions {
+        if self.rows.iter().any(|r| r.state.gear.velocity != [0.0; 2]) {
+            return self;
+        }
+        let mut of: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (i, row) in self.rows.iter().enumerate().filter(|(_, r)| r.state.health > 0) {
+            of.entry(self.players[usize::from(row.state.player)].steamid).or_default().push(i);
+        }
+        for rows in of.values() {
+            let spot = |&i: &usize| (self.rows[i].tick, [self.rows[i].state.x, self.rows[i].state.y].map(f64::from));
+            let spots: Vec<_> = rows.iter().map(spot).collect();
+            for (&i, speed) in rows.iter().zip(speed::from_positions(&spots, tickrate.into())) {
+                self.rows[i].state.gear.velocity = speed.map(|v| v as f32);
+            }
+        }
+        self
+    }
+
     /// The rows from tick `first` to `last`.
     fn between(&self, first: i32, last: i32) -> &[Row] {
         let from = self.rows.partition_point(|r| r.tick < first);
@@ -483,7 +502,7 @@ impl Demo {
             ))
         })?;
         let windows: Vec<(i32, i32)> = (1..).map_while(|round| window(&rounds, round, tickrate)).collect();
-        let positions = Positions::join(positions, &windows);
+        let positions = Positions::join(positions, &windows).with_speeds(tickrate);
         Ok(Demo { parser, map, tickrate, rounds, timers: Timers::of(&convars), events, thrown, positions })
     }
 
@@ -656,6 +675,19 @@ impl Demo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recording_without_speeds_gets_them_from_the_positions() {
+        let read = |recorded: f32| {
+            let gear = Gear { velocity: [recorded, 0.0], ..Default::default() };
+            let mut all = Positions::default();
+            let player = all.player(7, "a", Side::T);
+            all.rows = (0..4).map(|i| Row { tick: i * 2, state: State { gear, ..state(player, i as f32 * 4.0, 0.0) } }).collect();
+            all.with_speeds(64.0).rows.iter().map(|r| r.state.gear.velocity[0]).collect::<Vec<_>>()
+        };
+        assert_eq!(read(0.0), [128.0; 4]);
+        assert_eq!(read(5.0), [5.0; 4]);
+    }
 
     fn state(player: u8, x: f32, yaw: f32) -> State {
         State { player, x, y: 0.0, z: 0.0, yaw, health: 100, blinded: false, weapon: None, gear: Gear::default() }

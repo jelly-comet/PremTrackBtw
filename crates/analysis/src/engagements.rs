@@ -16,7 +16,7 @@ use awpy::geometry::VisibilityMesh;
 use awpy::{CELL_SIZE, Entity, GameEvent, Parser, Serializer, WORLD_HALF, cell_to_world};
 use serde::{Deserialize, Serialize};
 
-use crate::rank;
+use crate::{rank, speed};
 
 pub const PAWN: &str = "CCSPlayerPawn";
 pub const CONTROLLER: &str = "CCSPlayerController";
@@ -218,6 +218,8 @@ pub struct Positions {
     pub motions: HashMap<u64, Vec<(i32, Motion)>>,
     /// Who sat in each player slot, from which tick on: tick, slot, SteamID64.
     pub seats: Vec<(i32, i32, u64)>,
+    /// Where each was for each of their `motions`, until the speeds are known.
+    spots: HashMap<u64, Vec<[f32; 2]>>,
 }
 
 impl Positions {
@@ -245,10 +247,13 @@ impl Positions {
                 f
             }));
             all.controllers.extend(part.controllers);
+            let mut spots = part.spots;
             for (id, motions) in part.motions {
                 let known = all.motions.entry(id).or_default();
                 let last = known.last().map_or(i32::MIN, |m| m.0);
-                known.extend(motions.into_iter().filter(|m| m.0 > last));
+                let twice = motions.partition_point(|m| m.0 <= last);
+                known.extend(motions.into_iter().skip(twice));
+                all.spots.entry(id).or_default().extend(spots.remove(&id).unwrap_or_default().into_iter().skip(twice));
             }
             // Each part names everyone again.
             for seat in part.seats {
@@ -258,6 +263,27 @@ impl Positions {
             }
         }
         all
+    }
+
+    /// Recordings that say nobody moves get the speeds from the positions.
+    fn with_speeds(mut self, tickrate: f32) -> Positions {
+        let spots = std::mem::take(&mut self.spots);
+        if self.motions.values().flatten().any(|m| m.1.velocity != [0.0; 2]) {
+            return self;
+        }
+        for (id, motions) in &mut self.motions {
+            let spots: Vec<(i32, [f64; 2])> = motions.iter().zip(&spots[id]).map(|(m, at)| (m.0, at.map(f64::from))).collect();
+            for (motion, speed) in motions.iter_mut().zip(speed::from_positions(&spots, tickrate.into())) {
+                motion.1.velocity = speed.map(|v| v as f32);
+            }
+        }
+        self
+    }
+
+    /// A player's speed at a tick, while they lived.
+    pub fn speed(&self, steamid: u64, tick: i32) -> Option<[f32; 2]> {
+        let motions = self.motions.get(&steamid)?;
+        Some(motions[motions.binary_search_by_key(&tick, |m| m.0).ok()?].1.velocity)
     }
 }
 
@@ -272,7 +298,7 @@ pub fn frames(parser: &Parser) -> Result<(Vec<Frame>, Vec<String>)> {
 /// the game is in it every now and then, so a part can start at such a place.
 pub fn positions(parser: &Parser) -> Result<Positions> {
     let parts = parser.map_segments(true, |segment| positions_in(parser, segment))?;
-    Ok(Positions::join(parts))
+    Ok(Positions::join(parts).with_speeds(parser.tickrate()))
 }
 
 /// Read one part of the demo, by where it starts and its last tick, or all of it.
@@ -284,6 +310,7 @@ fn positions_in(parser: &Parser, segment: Option<(Option<usize>, i32)>) -> awpy:
     let mut out = Vec::new();
     let mut controllers = rank::Reader::default();
     let mut motions: HashMap<u64, Vec<(i32, Motion)>> = HashMap::new();
+    let mut spots: HashMap<u64, Vec<[f32; 2]>> = HashMap::new();
     let mut seats: Vec<(i32, i32, u64)> = Vec::new();
     let mut seated: HashMap<i32, u64> = HashMap::new();
     let on_tick = |ctx: &awpy::Context| {
@@ -312,7 +339,9 @@ fn positions_in(parser: &Parser, segment: Option<(Option<usize>, i32)>) -> awpy:
             if alive {
                 let free = e.get_i64(k.flags) & 1 != 0 && e.get_f32(k.duck) == 0.0 && e.get_f32(k.slowed) >= 1.0;
                 let motion = Motion { velocity: k.velocity.map(|v| e.get_f32(v)), free, scoped: e.get_bool(k.scoped) };
+                let here = k.origin.of(e).unwrap_or_default();
                 motions.entry(steamid).or_default().push((tick, motion));
+                spots.entry(steamid).or_default().push([here[0], here[1]]);
             }
             if tick % TICK_STEP != 0 {
                 continue;
@@ -346,7 +375,7 @@ fn positions_in(parser: &Parser, segment: Option<(Option<usize>, i32)>) -> awpy:
         None => parser.run_to_end_filtered(&classes, on_tick)?,
         Some((start, last_tick)) => parser.decode_segment(start, last_tick, &classes, on_tick)?,
     }
-    Ok(Positions { frames: out, places, controllers: controllers.out, motions, seats })
+    Ok(Positions { frames: out, places, controllers: controllers.out, motions, seats, spots })
 }
 
 /// The value an event has under `name`.
@@ -626,6 +655,24 @@ mod tests {
         ]);
         let read: Vec<(i32, &str)> = all.frames.iter().map(|f| (f.tick, all.places[usize::from(f.pawns[0].place)].as_str())).collect();
         assert_eq!(read, [(2, "Ramp"), (4, "Mid"), (6, "Mid"), (8, "Shop"), (10, "")]);
+    }
+
+    #[test]
+    fn a_recording_without_speeds_gets_them_from_the_positions() {
+        let read = |recorded: f32| {
+            let motion = Motion { velocity: [recorded, 0.0], free: true, scoped: false };
+            let part = |ticks: std::ops::Range<i32>| Positions {
+                motions: [(7, ticks.clone().map(|t| (t, motion)).collect())].into(),
+                spots: [(7, ticks.map(|t| [t as f32 * 2.0, 0.0]).collect())].into(),
+                ..Default::default()
+            };
+            // The second part repeats the last tick of the first.
+            let all = Positions::join(vec![part(0..5), part(4..8)]).with_speeds(64.0);
+            assert_eq!(all.motions[&7].len(), 8);
+            [0, 4, 7].map(|tick| all.speed(7, tick).expect("alive")[0])
+        };
+        assert_eq!(read(0.0), [128.0; 3]);
+        assert_eq!(read(5.0), [5.0; 3], "what the recording says counts");
     }
 
     fn seen(frames: &[Frame], mesh: &VisibilityMesh, smokes: &[Smoke]) -> Vec<Sighting> {

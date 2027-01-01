@@ -27,6 +27,7 @@ pub mod insights;
 pub mod metrics;
 pub mod named;
 pub mod replay;
+mod speed;
 pub mod stats;
 pub mod story;
 pub mod rank;
@@ -43,7 +44,7 @@ pub use metrics::PlayerMetrics;
 pub use stats::PlayerStats;
 
 /// Bump when metrics or insights change, so stored matches get re-analyzed.
-pub const ANALYSIS_VERSION: i32 = 25;
+pub const ANALYSIS_VERSION: i32 = 26;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -143,6 +144,18 @@ impl MatchReport {
     }
 }
 
+/// The speeds of recordings that say nobody moves: see [`speed`].
+fn fill_speeds(snapshots: &mut HashMap<(i32, u64), awpy::PlayerState>, positions: &engagements::Positions) {
+    if snapshots.values().any(|s| s.velocity_x.unwrap_or_default() != 0.0 || s.velocity_y.unwrap_or_default() != 0.0) {
+        return;
+    }
+    for ((tick, steamid), state) in snapshots {
+        if let Some([x, y]) = positions.speed(*steamid, *tick) {
+            (state.velocity_x, state.velocity_y) = (Some(x), Some(y));
+        }
+    }
+}
+
 /// Analyze a demo. `maps_dir` holds map meshes (`<map>.mesh`); without one
 /// for the demo's map, line-of-sight metrics are left empty.
 pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
@@ -221,12 +234,13 @@ pub fn analyze(path: &Path, maps_dir: Option<&Path>) -> Result<MatchReport> {
     ticks.extend(rounds.iter().map(|r| timeline::live_tick(r)));
     ticks.extend(rounds.iter().filter_map(|r| r.start_tick));
     ticks.extend(thrown::ticks_before(&events.kills, tickrate));
-    let snapshots: HashMap<(i32, u64), awpy::PlayerState> = parser
+    let mut snapshots: HashMap<(i32, u64), awpy::PlayerState> = parser
         .snapshots_query(None, &ticks, 0, i32::MAX)
         .context("reading player snapshots")?
         .into_iter()
         .filter_map(|s| Some(((s.tick, s.steamid?), s)))
         .collect();
+    fill_speeds(&mut snapshots, &positions);
 
     let live_windows = timeline::live_windows(&all_rounds);
     let inputs = inputs.inspect_err(|e| eprintln!("prem-track-btw: the input data of {}: {e:#}", path.display())).ok();
