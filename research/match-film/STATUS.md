@@ -115,9 +115,9 @@ Over 92 development films: nothing false among 1,956 claims and 2,185 facts, 246
 The public sources of ordinary matches are used up: a sixth exam needs the owner's own recordings.
 
 ## Next
-1. The sixth exam, on matches nobody has seen.
-2. The button in the app is built and merged; it still has to be tried on Windows and with a real graphics card.
-3. Speed on real computers, with and without a card.
+1. A real graphics card: none has drawn a picture yet. Then the speed with and without one.
+2. The sixth exam, on matches nobody has seen: the owner's own.
+3. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on Windows.
 4. Viewers.
 
 ## Needed from the owner
@@ -128,4 +128,6 @@ Ten or more of their own recent demos, help finding 20 viewers, their opinion of
 - Never commit demos, player names, account IDs, Valve's map files, voices or films.
 
 ## Making it again
-Data lives outside the repository and went with the cloud machine. `~/film/demos`: the two Mirage matches of awpy-fixtures, and `fetch.py dev 8 ~/film/demos`. `~/film/maps`: `geometry.zip` of awpy-data's release 2000955. Then `cargo run --release -p cs2-film --example film -- --help`.
+Data lives outside the repository and went with the cloud machine. `~/film/demos`: the two Mirage matches of awpy-fixtures, and `fetch.py dev 8 ~/film/demos`. `~/film/maps`: `geometry.zip` of awpy-data's release 2000955. Then `cargo run --release -p cs2-film --example film -- --help`; the voice and the encoder are downloaded at first use. `prem-track-trainer film` draws on the graphics card.
+
+The checkers need Python with demoparser2 0.42, numpy, pandas, pyarrow and numba. `all.py` plans the films of a whole folder of demos, without drawing, and runs every checker over them.
