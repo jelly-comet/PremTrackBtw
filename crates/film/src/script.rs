@@ -1124,7 +1124,10 @@ impl<'a> Telling<'a> {
             let theirs = replay.kills[fell].killer.is_some_and(|k| pick::side_of(replay, k) != self.side());
             if theirs {
                 facts.add("got_back", "", vec![self.killed(fell)]);
-                if let Some(kill) = best.beats.iter().find_map(|b| if let Act::Kill(kill) = b.act { Some(kill) } else { None }) {
+                // "Straight after" and "that trade" are about a kill just before, not about a plant.
+                let just_before = |k: &usize| (replay.kills[fell].tick - replay.kills[*k].tick) as f32 <= pick::FELL_SECONDS * replay.tickrate;
+                let kill = best.beats.iter().rev().find_map(|b| if let Act::Kill(kill) = b.act { Some(kill) } else { None });
+                if let Some(kill) = kill.filter(just_before) {
                     facts.add("kill", "", vec![self.killed(kill)]);
                 }
                 // Nobody calls it a good trade that lost the round.

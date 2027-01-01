@@ -519,7 +519,9 @@ class Sentence:
         last = max((k["tick"] for k in self.kills if k["tick"] <= self.t), default=self.t)
         for m in self.find(r"(?:then )?(?:somebody|someone) gets you back|they get you (?:straight|right) after|(?:and )?then it's your turn to go down|they get you, too|you don't walk away from it(?: yourself)?"):
             by = theirs or "walk away" in m[0]
-            self.say("fell after", m, by and last <= death["tick"] <= last + 256, death and f"dies {(death['tick'] - last) / 64:.1f} s after their last kill", fell)
+            # Only the walking away says nothing about a kill: it may follow the player's own plant.
+            own = r.plant[0] if "walk away" in m[0] and r.plant and r.plant[1] == h and last < r.plant[0] <= self.t else last
+            self.say("fell after", m, by and own <= death["tick"] <= own + 256, death and f"dies {(death['tick'] - own) / 64:.1f} s after their last {'plant' if own != last else 'kill'}", fell)
         for m in self.find(r"it's all over by the time you go down\. doesn't count|you go down as well, after it's over\. i'm not counting that"):
             self.say("fell after it was over", m, death and death["tick"] >= r.end and not theirs, death and f"dies {(death['tick'] - r.end) / 64:.1f} s after the end", fell)
         for m in self.find(r"they do get you before the end|you don't see the end of it"):

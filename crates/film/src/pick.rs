@@ -181,7 +181,7 @@ pub fn after_it_all(replay: &Replay, me: u8, death: usize) -> bool {
 }
 
 /// The hero's death this shortly after their best moment belongs to it.
-const FELL_SECONDS: f32 = 3.0;
+pub const FELL_SECONDS: f32 = 3.0;
 /// What is shown after a death.
 const AFTER_FALL_SECONDS: f32 = 0.9;
 const BEFORE_SECONDS: f32 = 4.0;
