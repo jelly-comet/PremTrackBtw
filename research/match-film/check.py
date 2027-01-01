@@ -687,6 +687,11 @@ class Sentence:
                 self.say("stepped out", m, None, "no map")
             elif opened is None:
                 self.say("stepped out", m, False, "never had a clear line to the killer")
+            elif "looking for them" in m[0]:
+                (far, nearer), (_, theirs) = f.went(h, killer, opened), f.went(killer, h, opened)
+                self.say("went looking", m, far >= 2.8 and nearer >= 0.45 * far and theirs <= max(1.35 * nearer, 1.8),
+                         f"{far:.1f} m in the 2 s before, {nearer:.1f} of it towards them, who came {theirs:.1f} m",
+                         lambda c: c["says"] == "line_opened" and c["enemy"] == killer and abs(c["tick"] - opened) <= 8)
             else:
                 mine, theirs = self.sight.across(opened, h, killer), self.sight.across(opened, killer, h)
                 # Over the last quarter of a second, and over the last second.
@@ -696,10 +701,6 @@ class Sentence:
                 self.say("stepped out", m, mine >= 50 and came >= 0.9 and not theirs_alone,
                          f"across {mine:.0f}, the enemy {theirs:.0f}; came {came:.1f} m; " + ("the enemy's own steps opened the line" if theirs_alone else "the player's steps open it" if whose[0][0] else "both moved"),
                          lambda c: c["says"] == "line_opened" and c["stepped_out"] and c["enemy"] == killer and abs(c["tick"] - opened) <= 8)
-
-                if "looking for them" in m[0]:
-                    far, nearer = f.went(h, killer, opened)
-                    self.say("went looking", m, far >= 2.8 and nearer >= 0.45 * far, f"{far:.1f} m in the 2 s before, {nearer:.1f} of it towards them")
             if opened is not None and re.search(r"\bagain\b|same (?:one|player)", self.text):
                 last = max((x["tick"] for x in hurts if x["tick"] < opened), default=None)
                 self.say("another fight", m, last is not None and opened - last >= 120, "never hit before" if last is None else f"last hit {(opened - last) / 64:.1f} s before: one fight")

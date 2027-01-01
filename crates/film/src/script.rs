@@ -398,7 +398,9 @@ fn choice(reason: &Reason) -> &'static [Say] {
         Reason::TimeWasTheirs => &[
             Say("Stop there. The bomb's down, {bomb_time} left on it. They have to come to you. You step out anyway.", &["bomb_down", "stepped_out"]),
             Say("The bomb's down. The clock is on your side. And you go looking for them.", &["bomb_down", "went_looking"]),
+            Say("Pause. The bomb's planted and ticking. You can let them come. You go looking for them.", &["bomb_down", "went_looking"]),
             Say("Pause. The bomb's planted and ticking. You can let them come. You step out.", &["bomb_down", "stepped_out"]),
+            Say("{clock} on the clock, no bomb down. They have to hurry. And you go looking for them.", &["no_bomb", "went_looking"]),
             Say("{clock} on the clock, no bomb down. They have to hurry. You step out first.", &["no_bomb", "stepped_out"]),
             Say("Pause. No bomb down, {clock} left. Time's on your side, and you step out.", &["no_bomb", "stepped_out"]),
         ],
@@ -406,7 +408,10 @@ fn choice(reason: &Reason) -> &'static [Say] {
             Say("Stop there. You're ahead, {ahead}. They need something to happen. You step out and offer it.", &["stepped_out"]),
             Say("{ahead}. You're up. No hurry at all. And you step out.", &["stepped_out"]),
             Say("You're {ahead} up. I'd happily be bored here. You step out.", &["stepped_out"]),
+            Say("Stop there. You're ahead, {ahead}. They need something to happen. You go looking for them.", &["went_looking"]),
+            Say("{ahead}. You're up. No hurry at all. And you go looking for them.", &["went_looking"]),
             // The numbers can change while they are said.
+            Say("Stop there. You've got more players than they have. No hurry at all, and you go looking for them.", &["up", "went_looking"]),
             Say("Stop there. You've got more players than they have. No hurry at all, and you step out.", &["up", "stepped_out"]),
             Say("Pause. More of you than of them. They have to take the risk here, and you take it for them.", &["up", "stepped_out"]),
         ],
@@ -431,15 +436,12 @@ fn choice(reason: &Reason) -> &'static [Say] {
             Say("You step out, and {enemies_n} enemies can see you at once.", &["stepped_out", "two_angles"]),
             Say("One step out, and you're in view of {enemies_n} enemies together.", &["stepped_out", "two_angles"]),
         ],
-        Reason::Unused => &[
-            Say("Look at what you're carrying: {nades}. All of it stays with you.", &["unused"]),
-            Say("Stop there. You've got {nades}. None of it gets thrown.", &["unused"]),
-            Say("Check your pockets. {nades}. Remember that in a second.", &["unused"]),
-            Say("You've got {nades} on you, and you step out without any of it.", &["unused", "stepped_out"]),
-        ],
+        // Never the main thing: a remark at most.
+        Reason::Unused => &[],
         Reason::Low { .. } => &[
             Say("Stop there. You're on {health} health, with {mates} still alive. And you're the one stepping out.", &["low", "stepped_out"]),
             Say("{health} health. {mates} still up. I'd let somebody else go first. You step out.", &["low", "stepped_out"]),
+            Say("Stop there. You're on {health} health, with {mates} still alive. And you go looking for them.", &["low", "went_looking"]),
             Say("{health} health, with {mates} still alive. That's for hiding, and you're out for a walk.", &["low", "on_the_move"]),
             Say("Look at your health. {health}. You've got {mates} for this, and you keep moving.", &["low", "on_the_move"]),
         ],
@@ -496,10 +498,6 @@ fn why(reason: Option<&Reason>) -> &'static [Say] {
             Say("You can win one duel. Two at once is a lottery.", &[]),
             Say("You've only got one crosshair. Give it one job.", &[]),
         ],
-        Some(Reason::Unused) => &[
-            Say("A grenade in your pocket has never helped anyone.", &[]),
-            Say("One flash turns a fair fight into an unfair one. I like unfair.", &[]),
-        ],
         Some(Reason::Low { .. }) => &[
             Say("On that little health, any hit ends it. So let somebody else find out who's there.", &[]),
             Say("Low health is still a gun. It's just not a shield.", &[]),
@@ -520,7 +518,7 @@ fn why(reason: Option<&Reason>) -> &'static [Say] {
             Say("Every degree you have to turn is time they spend shooting.", &[]),
             Say("The best aim is the one that doesn't have to move.", &[]),
         ],
-        None => &[Say("Some rounds just go wrong. That's allowed.", &[])],
+        Some(Reason::Unused) | None => &[Say("Some rounds just go wrong. That's allowed.", &[])],
     }
 }
 
@@ -660,12 +658,6 @@ fn verdict(reason: Option<&Reason>) -> &'static [Say] {
             Say("I'd have stayed near the others. It's warmer.", &[]),
         ],
         Some(Reason::TwoAngles { .. }) => &[Say("I'd have picked one of those fights, not both.", &[]), Say("I'd have taken them one at a time.", &[])],
-        Some(Reason::Unused) => &[
-            Say("I'd have spent it. You can't take it with you.", &[]),
-            Say("I'd have used one of those first.", &[]),
-            Say("I'd have thrown it at the wall before I kept it.", &[]),
-            Say("I'd have gone in empty-handed and proud.", &[]),
-        ],
         Some(Reason::Low { .. }) => &[Say("I'd have gone second.", &[]), Say("I'd have watched someone else's back there.", &[])],
         Some(Reason::Running { .. }) => &[
             Say("I'd have taken the half second.", &[]),
@@ -675,7 +667,7 @@ fn verdict(reason: Option<&Reason>) -> &'static [Say] {
         Some(Reason::NoGun { .. }) => &[Say("I'd have had the gun up a corner earlier.", &[]), Say("I'd have switched sooner.", &[])],
         Some(Reason::Blind { .. }) => &[Say("I'd have sat that one out.", &[]), Say("I'd have backed off until I could see.", &[])],
         Some(Reason::CrosshairOff { .. }) => &[Say("I'd have aimed at the corner before I went.", &[]), Say("I'd have lined it up before I went.", &[])],
-        None => &[Say("I'd probably have done the same.", &[])],
+        Some(Reason::Unused) | None => &[Say("I'd probably have done the same.", &[])],
     }
 }
 
@@ -711,14 +703,6 @@ fn next(reason: Option<&Reason>) -> &'static [Say] {
             Say("Homework. Before you step out, ask who else can see that spot.", &[]),
             Say("So, next time, take it in slices. The wall is your friend, lean on it.", &[]),
         ],
-        Some(Reason::Unused) => &[
-            Say("Homework. Before you take the fight, throw something at it.", &[]),
-            Say("So, next time: grenade first, fight second.", &[]),
-            Say("Write this down. If the round gets loud, your grenades should be gone already.", &[]),
-            Say("One thing for next time. Pick one grenade at the start, and decide where it goes.", &[]),
-            Say("Next time, don't save it for later. Later is where grenades go to die.", &[]),
-            Say("So, next time you hear yourself think, I'll keep this one: throw it.", &[]),
-        ],
         Some(Reason::Low { .. }) => &[
             Say("Next time you're that low, be the second one out. Let the healthy one go first.", &[]),
             Say("One thing for next time. Low on health? Hold a corner, and let them come.", &[]),
@@ -742,7 +726,7 @@ fn next(reason: Option<&Reason>) -> &'static [Say] {
             Say("One thing for next time. Put your crosshair where a head will be, then step out.", &[]),
             Say("So, next time: aim at the corner first, then go round it.", &[]),
         ],
-        None => &[
+        Some(Reason::Unused) | None => &[
             Say("So nothing dramatic for next time. After every kill, move a step before you look again.", &[]),
             Say("One small thing for next time. When a fight's done, reload behind something, then look.", &[]),
             Say("And keep a note of what you did well. It's easier to repeat that way.", &[]),
@@ -1642,12 +1626,14 @@ impl<'a> Telling<'a> {
             let claim = Claim::NotTraded { tick: m.death, victim: hero, killer: self.id(killer), seconds: pick::NEVER_TRADED_SECONDS };
             facts.add("untraded", "", vec![claim]);
         }
-        if let Some(contact) = m.contact.filter(|_| m.stepped_out) {
-            let claim = Claim::LineOpened { tick: contact, player: hero, enemy: self.id(killer), stepped_out: true };
-            if pick::went_for(self.take(), me, killer, contact) {
+        if let Some(contact) = m.contact {
+            let claim = Claim::LineOpened { tick: contact, player: hero, enemy: self.id(killer), stepped_out: m.stepped_out };
+            if pick::went_looking(self.take(), me, killer, contact) {
                 facts.add("went_looking", "", vec![claim.clone()]);
             }
-            facts.add("stepped_out", "", vec![claim]);
+            if m.stepped_out {
+                facts.add("stepped_out", "", vec![claim]);
+            }
         }
         self.add_excuses(&mut facts, m);
         let (own, enemies) = pick::alive(replay, me, m.death - 1);
@@ -1987,8 +1973,11 @@ mod tests {
         let alone = Reason::Alone { teammate: 1, units: 2000.0 };
         assert_eq!(mistake(vec![alone.clone(), Reason::Unused], 0.6, false).lesson(), Some(&alone));
         // Someone who had to go isn't told to wait for a teammate.
-        assert_eq!(mistake(vec![alone.clone(), Reason::Unused], 0.2, true).lesson(), Some(&Reason::Unused));
-        assert_eq!(mistake(vec![alone], 0.2, true).lesson(), None);
+        assert_eq!(mistake(vec![alone.clone()], 0.3, true).lesson(), None);
+        assert_eq!(mistake(vec![alone.clone()], 0.3, false).lesson(), Some(&alone));
+        // Grenades left over are no lesson, and what hardly counts isn't one either.
+        assert_eq!(mistake(vec![Reason::Unused], 0.6, false).lesson(), None);
+        assert_eq!(mistake(vec![alone], 0.2, false).lesson(), None);
     }
 
     #[test]

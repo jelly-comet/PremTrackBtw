@@ -166,9 +166,27 @@ Worked out on the 32 practice matches only; the examiner's notes stayed closed.
 The checkers ask the same from the recording, in code of their own. They find these faults in 15 of the 320 practice films that had passed before, and in none of the 320 new ones, nor in 92 of the development demos. 149 of the 320 tell a mistake, before 157. Still there: one death blamed though the bomb ticked against them (40 s left), one picture that hardly moves for 4.7 s and one for 4.3 s.
 This is practice, tuned on these matches, and no proof.
 
+## After the sixth exam: the coach's judgement
+Worked out on the 320 practice films and 92 of the development demos. Agents that built nothing read sheets of measurements, old and new choices mixed, without knowing which was which.
+| Told mistakes | Before | Now |
+| --- | --- | --- |
+| Told in 412 films | 185 | 143 |
+| Right, by judges who saw them for the first time | 32 of 65 (49%) | 45 of 73 (62%) |
+| Right, counting those the rules were then tuned on | 94 of 179 (53%) | 97 of 133 (73%) |
+| Films where the judges found a clear mistake and the film tells none | 15 of 35 | 14 of 35 |
+| Films without a clear mistake that tell one all the same | 14 of 35 | 7 of 35 |
+| Second rounds that show one ordinary kill | 49 | 59: fewer mistakes leave more rounds to fill, and these matches have no better one |
+
+So: fewer unfair mistakes, hardly fewer missed ones, and the weak second rounds are not solved. The 62% was measured before the last three small changes (teammates 21.5 m apart instead of 18 without a lead, no "same enemy" over someone who hardly moved, gentler when the team is still ahead). A first round of changes had looked far better to the builder (60 unfair down to 18) than to the judges (54% to 60%).
+
+What changed: who is found isn't told they went looking; less blame while others are still shooting, after a duel nearly won, or with a round that is safe; low health counts only if it was low for 2.5 s; a shot on the run only when really running and with time for another; a knife in hand counts less against a sniper; grenades left over are a remark, never the main thing. What the judges still don't like: distance to teammates named where something else decided the fight, and a second, bigger mistake left out.
+
+166 of the 412 films came out different. In all of them: no false sentence, every kill and death shown, at most 4 pictures called "wall" that turn out to be a clear view from above the roofs, and 9 in thin smoke. Lies put into 92 films: 10,804 of 10,924 caught, what was missed mostly win chances. Not drawn, not listened to.
+This is practice on matches the rules were made with, and no proof.
+
 ## Next
-1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone.
-2. The coach's judgement: mistakes only partly fair, clear ones passed over, weak second rounds, the same sentence about a kill twice.
+1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone and the coach is fairer.
+2. Clear mistakes passed over, weak second rounds, and the same sentence about a kill twice.
 3. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
 4. Viewers.
 

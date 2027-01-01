@@ -63,11 +63,13 @@ pub struct Best {
 }
 
 impl Best {
-    /// Not much to look at: a kill or a plant in a round that was lost, or a
-    /// bomb defused with nobody left to stop it.
+    /// Not much to look at: a kill or a plant in a round that was lost, one
+    /// kill that decided little, or a bomb defused with nobody left to stop it.
     fn thin(&self) -> bool {
         let kills = self.beats.iter().filter(|b| matches!(b.act, Act::Kill(_))).count();
-        kills < 2 && !self.won || kills == 0 && !self.contested_defuse
+        let moved: f64 = self.beats.iter().map(|b| (b.after - b.before).max(0.0)).sum();
+        let ordinary = self.clutch.is_none() && !self.contested_defuse && moved < DECIDED_SOMETHING;
+        kills < 2 && (!self.won || ordinary) || kills == 0 && !self.contested_defuse
     }
 }
 
@@ -131,7 +133,11 @@ pub struct Mistake {
 impl Mistake {
     /// What there is to learn from it: the reason it is told with.
     pub fn lesson(&self) -> Option<&Reason> {
-        self.reasons.iter().find(|r| !self.beside_the_point(r))
+        // Grenades left over are worth a remark, and never what it came down to.
+        if self.avoidable < WORTH_A_REMARK {
+            return None;
+        }
+        self.reasons.iter().find(|r| !self.beside_the_point(r) && !matches!(r, Reason::Unused))
     }
 
     /// Whoever had to go had no one to wait for, and no time.
@@ -198,6 +204,10 @@ pub const STILL_BLIND_SECONDS: f32 = 0.8;
 pub const CLEARLY_AVOIDABLE: f64 = 0.35;
 /// A death that moved the chance by less than this cost nothing to speak of.
 const WORTH_TALKING_ABOUT: f64 = 0.12;
+/// Below this, not even a remark is fair.
+const WORTH_A_REMARK: f64 = 0.28;
+/// What one kill has to add to their chance to fill half a film.
+const DECIDED_SOMETHING: f64 = 0.35;
 /// A kill this shortly before their death makes it an exchange, not a gift.
 const JUST_BEFORE_SECONDS: f32 = 5.0;
 /// With less than this on the round clock the attackers have to go.
@@ -224,6 +234,10 @@ const SHORTEST_CLUTCH_SECONDS: f32 = 2.0;
 const OVER_SECONDS: f32 = 1.5;
 /// A lead counts once it has lasted this long: before that nobody has had the time to use it.
 const LEAD_SECONDS: f32 = 2.5;
+/// Whoever walks up to the next enemy this long after a kill chose to.
+const NEXT_FIGHT_SECONDS: f32 = 3.0;
+/// With the bomb down for longer, someone may be on it, and they have to look.
+const MUST_LOOK_SECONDS: f32 = 30.0;
 /// Faster than this nobody is hiding, in units per second.
 pub const ON_THE_MOVE: f32 = 100.0;
 /// How many deaths are looked at closely.
@@ -262,9 +276,8 @@ pub fn moments(demo: &Demo, world: Option<&World>, hero: u64) -> Result<Moments>
     // Only what could clearly have been avoided is called a mistake while there is a good round to show instead.
     let clear = |m: &Mistake| !m.reasons.is_empty() && m.avoidable >= CLEARLY_AVOIDABLE;
     let mistakes = (1..=deaths.len()).filter_map(|take| mistake_of(&takes[take], world, hero).map(|m| Mistake { take, ..m }));
-    let mistakes: Vec<Mistake> = mistakes.collect();
     // With nothing to point at in any of them, another good round says more.
-    let mistake = mistakes.into_iter().max_by(|a, b| clear(a).cmp(&clear(b)).then(costly(a).total_cmp(&costly(b)))).filter(|m| match &encore {
+    let mistake = mistakes.max_by(|a, b| clear(a).cmp(&clear(b)).then(costly(a).total_cmp(&costly(b)))).filter(|m| match &encore {
         // Told gently or not, it has to have something to name.
         Some((_, _, encore)) => clear(m) || encore.thin() && m.lesson().is_some(),
         None => true,
@@ -548,6 +561,12 @@ const CLEARLY_FASTER: f32 = 15.0;
 const A_STEP: f32 = 1.0 * UNITS_PER_METRE;
 /// Going for someone: so far in the two seconds before, and at least half of it towards them.
 const A_WALK: f32 = 3.0 * UNITS_PER_METRE;
+/// Who comes this much closer in two seconds is the one who came.
+const THEY_CAME: f32 = 1.7 * UNITS_PER_METRE;
+/// Long enough to get out of sight after being hit.
+const HAD_TIME_SECONDS: f32 = 2.5;
+/// Who was hit by somebody else this shortly before is still busy with that.
+const STILL_HURTING_SECONDS: f32 = 4.0;
 /// A fight this long after the last hit is another fight, in seconds.
 const ANOTHER_FIGHT_SECONDS: f32 = 2.0;
 
@@ -629,14 +648,34 @@ fn came(take: &Take, who: u8, contact: i32, death: i32) -> f32 {
     from.map(|p| (there.at[0] - p.at[0]).hypot(there.at[1] - p.at[1])).fold(0.0, f32::max)
 }
 
-/// Whether `who` walked towards the enemy they then met at `contact`.
-pub fn went_for(take: &Take, who: u8, enemy: u8, contact: i32) -> bool {
+/// How far `who` went in the two seconds before `contact`, and how much of it towards `other`.
+fn way(take: &Take, who: u8, other: u8, contact: i32) -> Option<(f32, f32)> {
     let at = |player: u8, tick: i32| take.pose_at(player, tick.into());
-    let (Some(here), Some(them)) = (at(who, contact), at(enemy, contact)) else { return false };
-    let Some(before) = at(who, contact - (2.0 * take.replay.tickrate) as i32) else { return false };
+    let (here, them) = (at(who, contact)?, at(other, contact)?);
+    let before = at(who, contact - (2.0 * take.replay.tickrate) as i32)?;
     let (way, line) = (sub(here.at, before.at), sub(them.at, here.at));
-    let far = way[0].hypot(way[1]);
-    far >= A_WALK && (way[0] * line[0] + way[1] * line[1]) / line[0].hypot(line[1]).max(1.0) >= far / 2.0
+    Some((way[0].hypot(way[1]), (way[0] * line[0] + way[1] * line[1]) / line[0].hypot(line[1]).max(1.0)))
+}
+
+/// Whether `who` walked towards the enemy they then met at `contact`.
+fn went_for(take: &Take, who: u8, enemy: u8, contact: i32) -> bool {
+    way(take, who, enemy, contact).is_some_and(|(far, nearer)| far >= A_WALK && nearer >= far / 2.0)
+}
+
+/// Whether `who` went looking for the enemy they met at `contact`, and wasn't the one being found.
+pub fn went_looking(take: &Take, who: u8, enemy: u8, contact: i32) -> bool {
+    went_for(take, who, enemy, contact) && !came_to(take, who, enemy, contact)
+}
+
+/// Whether `enemy` came to `who`, more than the other way round.
+fn came_to(take: &Take, who: u8, enemy: u8, contact: i32) -> bool {
+    let (Some((_, own)), Some((_, other))) = (way(take, who, enemy, contact), way(take, enemy, who, contact)) else { return false };
+    other >= THEY_CAME && other >= 1.2 * own
+}
+
+/// Whether `who` had hardly moved from the spot in the two seconds before `contact`.
+fn held_still(take: &Take, who: u8, enemy: u8, contact: i32) -> bool {
+    way(take, who, enemy, contact).is_some_and(|(far, _)| far < 1.5 * UNITS_PER_METRE)
 }
 
 /// How fast `a` goes across the view of `b`, either way.
@@ -679,16 +718,27 @@ fn mistake_of(take: &Take, world: Option<&World>, hero: u64) -> Option<Mistake> 
     // Dead in the same blink, nobody can say who stepped out.
     let stepped_out = stepped_out && contact.is_some_and(|c| death - c >= seconds(0.12));
     // Who had to go is excused for less than what is called stepping out.
-    let went = stepped_out;
+    let sought = contact.is_some_and(|c| went_looking(take, me, killer, c));
+    let went = stepped_out || sought;
     let stepped_out = stepped_out && contact.zip(eyes.as_ref()).is_some_and(|(c, eyes)| eyes.opened_by(me, killer, c));
     let stepped_out = stepped_out && contact.is_some_and(|c| came(take, me, c, death) >= A_STEP);
     let excuses = excuses(take, me, kill, choice);
-    let found = Scene { take, eyes, me, killer, death, contact, choice, stepped_out }.reasons();
-    let unseen = contact.is_none_or(|c| death - c < seconds(0.25)) && !stepped_out;
+    // Going there is what can be blamed, not being found.
+    let showed = sought || stepped_out && contact.is_some_and(|c| !came_to(take, me, killer, c));
+    let went_there = showed && contact.is_some_and(|c| !held_still(take, me, killer, c));
+    let found = Scene { take, eyes, me, killer, death, contact, choice, stepped_out, showed, went_there }.reasons();
+    let unseen = contact.is_none_or(|c| death - c < seconds(0.25)) && !stepped_out && !sought;
+    let since = fight - seconds(STILL_HURTING_SECONDS);
+    let hurting: i32 = take.hits.iter().filter(|h| h.who == me && h.by != Some(killer) && (since..fight).contains(&h.tick)).map(|h| h.damage).sum();
     let (own, enemies) = alive(replay, me, choice);
-    let settled = own >= enemies + 2 && excuses.got_one.is_some_and(|k| death - replay.kills[k].tick >= seconds(OVER_SECONDS));
+    let settled = excuses.got_one.is_some_and(|k| {
+        let since = death - replay.kills[k].tick;
+        own >= enemies + 2 && since >= seconds(OVER_SECONDS) || sought && since >= seconds(NEXT_FIGHT_SECONDS)
+    });
     // Not to have seen it coming excuses nobody who had no need to be there, or no gun in hand all along.
     let unseen = unseen && !found.iter().any(|r| r.0 >= CLEARLY_AVOIDABLE && matches!(r.1, Reason::Alone { .. } | Reason::Pushing { .. } | Reason::Low { .. } | Reason::NoGun { .. }));
+    // Half the killer's health gone is a duel they nearly won, whatever led to it.
+    let dealt: i32 = take.hits.iter().filter(|h| h.who == killer && h.by == Some(me) && (death - seconds(5.0)..=death).contains(&h.tick)).map(|h| h.damage).sum();
     let counts = |applies: bool, factor: f64| if applies { factor } else { 1.0 };
     // Being blind is only an excuse for who didn't walk on.
     let flashed = excuses.flashed.is_some() && !found.iter().any(|r| matches!(r.1, Reason::Blind { .. }));
@@ -696,12 +746,16 @@ fn mistake_of(take: &Take, world: Option<&World>, hero: u64) -> Option<Mistake> 
         * counts(unseen, 0.6)
         * counts(excuses.got_one.is_some() && !settled, 0.7)
         * counts(excuses.last_alive, 0.6)
+        * counts(hurting >= 15, 0.6)
+        * counts(dealt >= 50, 0.6)
         * counts(flashed, 0.5);
     // Up on players, in a round then lost, and nobody got the killer: a gift.
     let gift = own > enemies && excuses.trade.is_none() && (excuses.got_one.is_none() || settled) && !excuses.won;
     let excuse = excuse * counts(gift, 1.25);
     let avoidable = (excuse * (1.0 - found.iter().map(|(weight, _)| 1.0 - weight).product::<f64>())).min(1.0);
-    let avoidable = if only_gently(&excuses, went, after) { avoidable.min(CLEARLY_AVOIDABLE * 0.9) } else { avoidable };
+    // Still one more than they have: the round was never in danger either.
+    let safe = if own > enemies + 1 { after.max(0.5) } else { after };
+    let avoidable = if only_gently(&excuses, went, safe) { avoidable.min(CLEARLY_AVOIDABLE * 0.9) } else { avoidable };
     Some(Mistake {
         take: 0,
         from: (choice - seconds(5.0)).max(replay.live_tick),
@@ -774,6 +828,10 @@ struct Scene<'a> {
     contact: Option<i32>,
     choice: i32,
     stepped_out: bool,
+    /// Nobody came to them: they stepped out or walked up to the enemy.
+    showed: bool,
+    /// And it was more than a step from where they had been.
+    went_there: bool,
 }
 
 /// Guns that miss on the run.
@@ -800,8 +858,11 @@ impl Scene<'_> {
         out.extend(self.running());
         out.extend(self.no_gun());
         out.extend(self.blind());
-        out.extend(self.unused());
         let one_fight = self.killed_within(ONE_FIGHT_SECONDS);
+        // Attackers who go in together have to go in at some point.
+        let attacks = side_of(replay, self.me) == Side::T && !bomb_down(replay, self.choice);
+        let together = attacks
+            && nearest_teammate(self.take, self.me, self.choice).is_some_and(|n| n.1 < 10.0 * UNITS_PER_METRE);
         if own > 1
             && !one_fight
             && let Some(alone) = self.alone()
@@ -809,28 +870,40 @@ impl Scene<'_> {
             out.push(alone);
         }
         if self.stepped_out {
-            out.extend(self.two_angles());
+            out.extend(self.two_angles().map(|(weight, r)| (if together || attacks && lead == 0 || !self.went_there { weight * 0.6 } else { weight }, r)));
             out.extend(self.crosshair());
+        }
+        if self.went_there {
             if !one_fight && self.time_was_theirs(enemies) {
                 out.push((0.5, Reason::TimeWasTheirs));
             } else if lead >= 2 && own > 2 {
-                out.push((0.35, Reason::Ahead));
-            } else if lead >= 1 && own > 1 && self.defends() {
+                out.push((if together { 0.25 } else { 0.35 }, Reason::Ahead));
+            } else if lead >= 1 && own > 1 && self.defends() && !self.just_won() {
                 // One more than they have, and it is they who have to come.
                 out.push((0.3, Reason::Ahead));
             }
+        }
+        let found = self.contact.is_some_and(|c| came_to(self.take, self.me, self.killer, c));
+        let nearly_dead = self.pose(self.me, self.choice).is_some_and(|p| p.health <= NEARLY_DEAD);
+        let up = lead >= 2 || lead >= 1 && (self.defends() || nearly_dead);
+        // Nearly dead and far ahead, there is no need to be found either.
+        if self.showed || self.stepped_out && (lead >= 2 || lead >= 1 && nearly_dead) {
             let health = self.pose(self.me, self.choice).map_or(100, |p| p.health);
-            if health <= 35 && own > 1 {
+            if health <= 35 && own > 1 && self.long_low() {
                 // Next to dead, that comes before how far away the others are.
-                out.push((if health <= NEARLY_DEAD { 0.5 } else { 0.35 }, Reason::Low { health }));
+                let spare = lead >= 1 || self.defends();
+                out.push((if health <= NEARLY_DEAD { 0.5 } else if spare { 0.35 } else { 0.3 }, Reason::Low { health }));
             }
-        } else if (lead >= 2 || lead >= 1 && self.defends()) && own > 1 && !self.just_won() {
-            if lead >= 2 && own > 2 {
+        } else if up && own > 1 && (!found || nearly_dead) && !self.just_won() {
+            if lead >= 2 && own > 2 && !found {
                 out.extend(self.pushing());
             }
             // Next to dead and far ahead, the place to be is out of sight.
-            let moving = self.pose(self.me, self.choice).filter(|p| p.health <= 35 && speed(p) >= ON_THE_MOVE && self.moved());
+            let moving = self.pose(self.me, self.choice).filter(|p| p.health <= 35 && speed(p) >= ON_THE_MOVE && self.moved() && self.long_low());
             out.extend(moving.map(|p| (if p.health <= NEARLY_DEAD { 0.5 } else { 0.4 }, Reason::Low { health: p.health })));
+        }
+        if !out.is_empty() {
+            out.extend(self.unused());
         }
         // Grenades left over come after whatever else there is to say.
         let last = |r: &Reason| matches!(r, Reason::Unused);
@@ -851,6 +924,12 @@ impl Scene<'_> {
             own.saturating_sub(enemies)
         };
         at(self.choice).min(at(self.choice - (LEAD_SECONDS * replay.tickrate) as i32))
+    }
+
+    /// Low on health already when there was still time to do something about it.
+    fn long_low(&self) -> bool {
+        let earlier = self.choice - (HAD_TIME_SECONDS * self.take.replay.tickrate) as i32;
+        self.pose(self.me, earlier).is_some_and(|p| p.health <= 35)
     }
 
     /// On the move for most of the three seconds before their death.
@@ -924,7 +1003,7 @@ impl Scene<'_> {
     /// The killer had taken a good part of their health earlier, and they went back.
     fn same_enemy(&self) -> Option<(f64, Reason)> {
         let replay = &self.take.replay;
-        let contact = self.contact.filter(|_| self.stepped_out)?;
+        let contact = self.contact.filter(|&c| self.stepped_out && !held_still(self.take, self.me, self.killer, c))?;
         let since = contact - (12.0 * replay.tickrate) as i32;
         // It is told where the picture stops, with the health they have there.
         let until = contact.min(self.choice + 1);
@@ -944,7 +1023,12 @@ impl Scene<'_> {
     /// The bomb is down for the T side, or the clock runs out for the CTs.
     fn time_was_theirs(&self, enemies: usize) -> bool {
         let replay = &self.take.replay;
-        let planted = replay.bomb.iter().any(|b| b.action == BombAction::Planted && b.tick + (2.0 * replay.tickrate) as i32 <= self.choice);
+        let since = |b: &cs2_analysis::replay::Bomb| (self.choice - b.tick) as f32 / replay.tickrate;
+        let planted = replay.bomb.iter().any(|b| b.action == BombAction::Planted && (2.0..MUST_LOOK_SECONDS).contains(&since(b)));
+        let backed_off = self.contact.and_then(|c| way(self.take, self.me, self.killer, c)).is_some_and(|(_, nearer)| nearer < 0.0);
+        if backed_off {
+            return false;
+        }
         match side_of(replay, self.me) {
             Side::T => planted && enemies > 0,
             Side::Ct => !planted && matches!(replay.clock_at(self.choice.into()), cs2_analysis::replay::Clock::Round(left) if left < 25.0),
@@ -954,28 +1038,40 @@ impl Scene<'_> {
     fn alone(&self) -> Option<(f64, Reason)> {
         let replay = &self.take.replay;
         let (teammate, units) = nearest_teammate(self.take, self.me, self.choice)?;
-        if units < 18.0 * UNITS_PER_METRE || traded(replay, self.killer, side_of(replay, self.me), self.death) {
+        let (own, enemies) = alive(replay, self.me, self.choice);
+        // With few left, being together is what the lead is good for. Without one, teams spread out.
+        let near = match own > enemies {
+            true if own + enemies <= 5 => 17.0,
+            true => 18.0,
+            false => 21.5,
+        };
+        if units < near * UNITS_PER_METRE || traded(replay, self.killer, side_of(replay, self.me), self.death) {
             return None;
         }
         // Defenders spread out by design, and one of them on a site is where they should be.
         let defends = self.defends();
-        let on_site = self.pose(self.me, self.choice).is_some_and(|p| self.take.place_of(&p).is_some_and(|p| p.starts_with("Bombsite")));
-        let (own, enemies) = alive(replay, self.me, self.choice);
-        let just_won = self.just_won();
+        let on_site = [self.choice, self.death - 1].iter().any(|&t| self.pose(self.me, t).is_some_and(|p| self.take.place_of(&p).is_some_and(|p| p.starts_with("Bombsite"))));
+        let sought = self.contact.is_some_and(|c| went_looking(self.take, self.me, self.killer, c));
+        let just_won = if sought { self.killed_within(NEXT_FIGHT_SECONDS) } else { self.just_won() };
         // With three or fewer left to watch, nobody needs to hold a place of their own.
         let lead = self.lead();
-        let few = enemies <= 3 && (lead >= 2 || lead >= 1 && defends && units >= 25.0 * UNITS_PER_METRE) && !just_won && (self.stepped_out || self.moved() || lead >= 2 && enemies <= 2);
-        if defends && (on_site || !self.stepped_out && !few) {
+        let found = self.contact.is_some_and(|c| came_to(self.take, self.me, self.killer, c));
+        let few = enemies <= 3 && (lead >= 2 || lead >= 1 && defends && units >= 25.0 * UNITS_PER_METRE) && !just_won && !found && (self.went_there || self.moved() || lead >= 2 && enemies <= 2);
+        if defends && (on_site || !self.went_there && !few) {
             return None;
         }
         // An even fight is anyone's to take; up on players, it is a gift.
-        let weight = match (self.stepped_out, defends) {
+        let weight = match (self.went_there, defends) {
             (true, false) if own > enemies && !just_won => 0.45,
-            (true, false) => 0.3,
+            // With so few left, two together are worth far more than one and one.
+            (true, false) if sought && own + enemies <= 5 => 0.36,
+            (true, false) => 0.25,
             _ if few => 0.36,
+            // A defender who walks up to the attackers on their own gives their place away for it.
+            (true, true) if sought && !just_won => 0.36,
             (true, true) => 0.25,
             // With two more than they have, nobody needs to be anywhere alone.
-            (false, false) if own >= enemies + 2 && !just_won => 0.3,
+            (false, false) if own >= enemies + 2 && !just_won && !found => 0.3,
             (false, _) => 0.15,
         };
         Some((weight, Reason::Alone { teammate, units }))
@@ -1019,8 +1115,7 @@ impl Scene<'_> {
             return None;
         }
         let useful = gear.flashes + gear.smokes + gear.hes + gear.fires;
-        let flash = if gear.flashes > 0 { 0.2 } else { 0.0 };
-        (useful >= 2 && self.contact.is_some()).then_some(((0.1 + 0.06 * f64::from(useful) + flash).min(0.42), Reason::Unused))
+        (useful >= 2 && self.contact.is_some()).then_some((0.05, Reason::Unused))
     }
 
     fn running(&self) -> Option<(f64, Reason)> {
@@ -1039,7 +1134,9 @@ impl Scene<'_> {
             return None;
         }
         // Nobody stops for a shot they can't see.
-        let running = !pose.blinded && speed(&pose) >= 130.0 && pose.weapon.is_some_and(needs_standing);
+        // Nor does it matter how the only shot was fired that they had time for.
+        let counted = (self.death - shot) as f32 >= 0.35 * replay.tickrate && !self.killed_within(ONE_FIGHT_SECONDS);
+        let running = counted && !pose.blinded && speed(&pose) >= 185.0 && pose.weapon.is_some_and(needs_standing);
         running.then_some((0.45, Reason::Running { shot, speed: speed(&pose) }))
     }
 
@@ -1048,7 +1145,7 @@ impl Scene<'_> {
         let second = |s: f32| (s * replay.tickrate) as i32;
         let held = |tick: i32| self.pose(self.me, tick)?.weapon;
         let weapon = held(hands_tick(replay, self.death))?;
-        let late = replay.seconds_at(self.death.into()) > 12.0;
+        let late = replay.seconds_at(self.death.into()) > 10.0;
         let empty = |weapon: &str| matches!(weapons::kind(weapon), Kind::Knife | Kind::Grenade(_)) || weapon == "c4";
         // Between two shots of a slow rifle, many have the knife out for a moment.
         let switching = replay.shots.iter().any(|s| s.player == self.me && (self.death - second(1.5)..=self.death).contains(&s.tick)) || self.bolt_shot();
@@ -1072,9 +1169,13 @@ impl Scene<'_> {
         // Smoking a site off before the plant is what a grenade is for.
         let on_site = self.pose(self.me, self.death - 1).is_some_and(|p| self.take.place_of(&p).is_some_and(|p| p.starts_with("Bombsite")));
         let grenade = grenade && !(on_site && side_of(replay, self.me) == Side::T && !planted);
-        let idle = if own > enemies && own > 1 { held_for(1.25) } else { grenade && held_for(1.75) };
+        let sought = self.contact.is_some_and(|c| went_looking(self.take, self.me, self.killer, c));
+        let idle = if own > enemies && own > 1 { held_for(1.25) } else { grenade && held_for(1.75) || sought && held_for(2.0) };
         let surprised = surprised && !warned && !idle;
-        (late && empty_handed && !surprised).then_some((0.45, Reason::NoGun { weapon }))
+        // One bullet from a sniper, or someone they never saw: a gun would hardly have helped.
+        let sniper = self.pose(self.killer, self.death - 1).and_then(|p| p.weapon).is_some_and(|w| matches!(weapons::short_name(w), "awp" | "ssg08"));
+        let weight = if sniper || self.contact.is_none() { 0.28 } else { 0.52 };
+        (late && empty_handed && !surprised).then_some((weight, Reason::NoGun { weapon }))
     }
 
     /// A sniper rifle fired not long ago: they put it away between two shots.
@@ -1107,7 +1208,7 @@ impl Scene<'_> {
             return None;
         }
         let (degrees, on_screen) = crosshair_off(&mine, &self.pose(self.killer, contact)?);
-        (on_screen && degrees >= 20.0).then_some((0.3, Reason::CrosshairOff { degrees }))
+        (on_screen && degrees >= 20.0).then_some((0.2, Reason::CrosshairOff { degrees }))
     }
 }
 
@@ -1209,7 +1310,7 @@ mod tests {
             replay.shots = shots.iter().map(|&tick| cs2_analysis::replay::Shot { tick, player: 0 }).collect();
             let instants = (0..1400).map(|tick| crate::take::Instant { tick, poses: (0..4).map(pose).collect() }).collect();
             let take = Take { instants, places: vec![String::new()], hits: vec![], blinded: vec![], replay };
-            Scene { take: &take, eyes: None, me: 0, killer: 2, death: 1280, contact: Some(1200), choice: 1180, stepped_out: false }.no_gun().is_some()
+            Scene { take: &take, eyes: None, me: 0, killer: 2, death: 1280, contact: Some(1200), choice: 1180, stepped_out: false, showed: false, went_there: false }.no_gun().is_some()
         };
         assert!(blamed(&[]) && blamed(&[1000]));
         assert!(!blamed(&[1265]));
@@ -1287,6 +1388,52 @@ mod tests {
         assert!(came(10) < A_STEP && came(40) >= A_STEP, "{} {}", came(10), came(40));
     }
 
+    /// Two players 15 m apart, walking towards each other by so many units in the two seconds before they meet.
+    fn walk(mine: f32, theirs: f32) -> Take {
+        let pose = |player, x: f32| Pose { player, at: [x, 0.0, 0.0], health: 100, ..Pose::default() };
+        let part = |tick: i32| (tick - 500).clamp(0, 128) as f32 / 128.0;
+        let poses = |tick: i32| vec![pose(0, mine * part(tick)), pose(2, 800.0 - theirs * part(tick))];
+        let instants = (0..700).map(|tick| crate::take::Instant { tick, poses: poses(tick) }).collect();
+        Take { instants, places: vec![String::new()], hits: vec![], blinded: vec![], replay: replay(Side::Ct, &[(2, 0, 10)]) }
+    }
+
+    #[test]
+    fn who_is_found_did_not_go_looking() {
+        let looked = |mine, theirs| went_looking(&walk(mine, theirs), 0, 2, 628);
+        assert!(looked(300.0, 0.0) && looked(300.0, 300.0));
+        assert!(!looked(200.0, 400.0), "the enemy came more than they did");
+        assert!(!looked(100.0, 0.0), "two metres are no walk");
+        assert!(came_to(&walk(20.0, 200.0), 0, 2, 628) && !came_to(&walk(20.0, 60.0), 0, 2, 628));
+        assert!(held_still(&walk(40.0, 0.0), 0, 2, 628) && !held_still(&walk(200.0, 0.0), 0, 2, 628));
+    }
+
+    #[test]
+    fn who_is_still_being_shot_at_by_others_is_blamed_less() {
+        let died = [(2, 0, 10)];
+        let other = |tick| Hit { by: Some(3), ..hit(tick, "ak47") };
+        let calm = duel(&died, 40.0, (150.0, 0.0), vec![hit(300, "ak47")], vec![]);
+        let busy = duel(&died, 40.0, (150.0, 0.0), vec![hit(300, "ak47"), other(480)], vec![]);
+        assert!(busy.avoidable < calm.avoidable, "{} {}", busy.avoidable, calm.avoidable);
+    }
+
+    #[test]
+    fn a_duel_nearly_won_is_blamed_less() {
+        let died = [(2, 0, 10)];
+        let mine = |damage| Hit { by: Some(0), who: 2, damage, ..hit(620, "ak47") };
+        let lost = |hits| duel(&died, 40.0, (150.0, 0.0), hits, vec![]).avoidable;
+        assert!(lost(vec![mine(80)]) < lost(vec![mine(20)]) && lost(vec![mine(20)]) == lost(vec![]));
+    }
+
+    #[test]
+    fn one_ordinary_kill_does_not_fill_half_a_film() {
+        let best = |moved: f64, clutch| Best {
+            take: 0, from: 0, to: 0, won: true, clutch, fell: None, contested_defuse: false,
+            beats: vec![Beat { tick: 0, act: Act::Kill(0), since: 0, before: 0.5, after: 0.5 + moved }],
+        };
+        assert!(best(0.1, None).thin() && !best(0.4, None).thin());
+        assert!(!best(0.1, Some(Clutch { tick: 0, against: 2 })).thin());
+    }
+
     #[test]
     fn one_burst_is_no_second_fight() {
         let back = |m: &Mistake| m.reasons.iter().any(|r| matches!(r, Reason::SameEnemy { .. }));
@@ -1309,8 +1456,11 @@ mod tests {
     fn the_first_shot_of_a_fight_comes_after_some_quiet() {
         let ran = |m: &Mistake| m.reasons.iter().any(|r| matches!(r, Reason::Running { .. }));
         let died = [(2, 0, 10)];
-        assert!(ran(&duel(&died, 40.0, (150.0, 0.0), vec![], vec![625])));
-        assert!(!ran(&duel(&died, 40.0, (150.0, 0.0), vec![], vec![560, 625])));
+        let shot = |speed, shots: &[i32]| ran(&duel(&died, 40.0, (speed, 0.0), vec![], shots.to_vec()));
+        assert!(shot(200.0, &[615]));
+        assert!(!shot(200.0, &[560, 615]));
+        // At a walk, or with no time left for another, it is not what killed them.
+        assert!(!shot(150.0, &[615]) && !shot(200.0, &[630]));
     }
 
     #[test]
