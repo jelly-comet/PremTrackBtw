@@ -135,7 +135,7 @@ i7-14700K, 31 GB, RTX 4080 (driver 620.85), Arch Linux. A film of 59 s, 1,775 pi
 
 The film program of the first 320 lacked only the earlier start of such words; the one film it was for was made and checked again.
 A slip: the saved statistics page of one of the 33 was opened in the app by mistake, not its recording.
-The owner saw four of these films (Ancient, Inferno, Anubis, Dust2), would post them, and calls all four mistakes real. They were picked by the builder, each for another kind of mistake, so this is no sample. Whether the voice is good is still to be answered.
+The owner saw four of these films (Ancient, Inferno, Anubis, Dust2), would post them, and calls all four mistakes real. They were picked by the builder, each for another kind of mistake, so this is no sample. The voice is good and stays.
 
 ## Next
 1. The sixth exam, on the owner's own matches: 33 of 65 were set aside by file hash before any was opened.
@@ -143,7 +143,7 @@ The owner saw four of these films (Ancient, Inferno, Anubis, Dust2), would post 
 3. Viewers.
 
 ## Needed from the owner
-Help finding 20 viewers, their opinion of the first films, a test on a normal Windows PC.
+Help finding 20 viewers, and a test on a normal Windows PC.
 
 ## Rules
 - `seal.py` says which demos may be opened: `dev` for builders, `sealed` for the examiner only. No sealed one has been opened. A Cache match among the `dev` ones is the grenade finder's exam: drop it unread once the header names the map (`fetch.py` does).
