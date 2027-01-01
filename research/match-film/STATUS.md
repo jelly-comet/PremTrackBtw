@@ -103,7 +103,9 @@ The examiner tried the faulty recordings again on `cba5a7c`: the one without nam
 | Only 3 of 20 passed-over mistakes told | A grenade in hand for 1.75 s counts at any numbers, a knife for 1.25 s when ahead; running at the enemy needs half a second; with 35 health or less and two up, being on the move counts; two up, a kill 1.5 s ago no longer excuses the next death. To be tried on those matches |
 | A kill told after the player has died on screen | "... before they get you" where the death comes within 1.5 s |
 
-Over 92 development films since: nothing false among 1,955 claims and 2,183 facts, 269 claims nothing here can check, 0 of 160,848 pictures in a wall, all 317 kills and 120 deaths shown, no kill told over the player's death; 5 stretches that hardly move for 4 to 5 s. `demo_facts.py` counts a taken-over bot as dead, so its complaints in such matches are to be looked at by hand.
+On `1ebb347` 5 of those 20 heard of a mistake (4 right, 1 partly); the examiner withdrew 3, calls 5 arguable, and 7 clear ones were still missed. "You've got more players" was said while it was still four against four. Since then a lead has to have lasted 2.5 s, running is looked for over the last three seconds rather than up to the contact, a defender one up counts when far from everyone or low on the move, and a grenade in hand on a site before the plant is fine. To be tried on those matches again.
+
+Over 92 development films since: nothing false among 1,945 claims and 2,182 facts, 276 claims nothing here can check, 0 of 160,655 pictures in a wall, all 317 kills and 123 deaths shown, no kill told over the player's death; 5 stretches that hardly move for 4 to 5 s. `demo_facts.py` counts a taken-over bot as dead, so its complaints in such matches are to be looked at by hand.
 The public sources of ordinary matches are used up: a sixth exam needs the owner's own recordings.
 
 ## Next

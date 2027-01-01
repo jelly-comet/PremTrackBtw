@@ -904,9 +904,9 @@ impl Scene<'_> {
         let on_site = self.pose(self.me, self.choice).is_some_and(|p| self.take.place_of(&p).is_some_and(|p| p.starts_with("Bombsite")));
         let (own, enemies) = alive(replay, self.me, self.choice);
         let just_won = self.just_won();
-        // With two or fewer left to watch, nobody needs to hold a place of their own.
+        // With three or fewer left to watch, nobody needs to hold a place of their own.
         let lead = self.lead();
-        let few = (lead >= 2 && enemies <= 3 || lead >= 1 && defends && units >= 25.0 * UNITS_PER_METRE) && !just_won && (self.stepped_out || self.moved());
+        let few = enemies <= 3 && (lead >= 2 || lead >= 1 && defends && units >= 25.0 * UNITS_PER_METRE) && !just_won && (self.stepped_out || self.moved());
         if defends && (on_site || !self.stepped_out && !few) {
             return None;
         }
