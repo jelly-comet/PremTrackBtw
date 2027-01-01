@@ -126,7 +126,7 @@ i7-14700K, 31 GB, RTX 4080 (driver 620.85), Arch Linux. A film of 59 s, 1,775 pi
 - **A trap:** `fetch.py` puts the map before a demo's name. `seal.py` and `sealed.py` go by the original path, and call the local names sealed.
 
 ## Practice on the owner's matches
-65 recordings of the owner's, ordinary Premier matches; 33 set aside by file hash, 32 to practise on. 320 films of these, none refused: nothing false among 6,832 claims, 923 claims (12%) nothing here can check, 0 of 2.97 million positions off, 0 of 555,774 pictures in a wall, the hero never hidden, all 1,114 kills and 344 deaths shown, 59.5 s at most.
+65 recordings of the owner's, ordinary matches; 33 set aside by file hash, 32 to practise on. 320 films of these, none refused: nothing false among 6,832 claims, 923 claims (12%) nothing here can check, 0 of 2.97 million positions off, 0 of 555,774 pictures in a wall, the hero never hidden, all 1,114 kills and 344 deaths shown, 59.5 s at most.
 | Found | Done |
 | --- | --- |
 | "They get you straight after", "then it's your turn to go down" up to 55 s after the last kill (3 films): only the bomb had been planted in between | Needs the kill within the 3 s before |
@@ -135,7 +135,7 @@ i7-14700K, 31 GB, RTX 4080 (driver 620.85), Arch Linux. A film of 59 s, 1,775 pi
 
 The film program of the first 320 lacked only the earlier start of such words; the one film it was for was made and checked again.
 A slip: the saved statistics page of one of the 33 was opened in the app by mistake, not its recording.
-The owner saw four of these films (Ancient, Inferno, Anubis, Dust2) and would post them. Whether the mistakes were real and the voice is good is still to be answered.
+The owner saw four of these films (Ancient, Inferno, Anubis, Dust2), would post them, and calls all four mistakes real. They were picked by the builder, each for another kind of mistake, so this is no sample. Whether the voice is good is still to be answered.
 
 ## Next
 1. The sixth exam, on the owner's own matches: 33 of 65 were set aside by file hash before any was opened.
