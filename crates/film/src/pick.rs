@@ -217,7 +217,7 @@ pub const NEARLY_DEAD: i32 = 20;
 /// A killer killed this quickly was no gift to the enemy: they went in together.
 const AT_ONCE_SECONDS: f32 = 2.0;
 /// After planting this long ago, or while at it, they were where they had to be.
-const BUSY_SECONDS: f32 = 8.0;
+const BUSY_SECONDS: f32 = 6.0;
 /// Alone for less than this before the round is decided is no clutch.
 const SHORTEST_CLUTCH_SECONDS: f32 = 2.0;
 /// Two players up, a fight won this long ago is over, and the next one is a choice.
@@ -885,9 +885,9 @@ impl Scene<'_> {
         before.any(defusing) || replay.bomb.iter().any(own_plant) || planting
     }
 
-    /// The fight had moved on since this tick.
-    fn long_ago(&self, tick: i32) -> bool {
-        (self.death - tick) as f32 > STILL_COUNTS_SECONDS * self.take.replay.tickrate
+    /// The fight had moved on since this tick, for more than so many seconds.
+    fn long_ago(&self, tick: i32, seconds: f32) -> bool {
+        (self.death - tick) as f32 > seconds * self.take.replay.tickrate
     }
 
     /// The killer had taken a good part of their health earlier, and they went back.
@@ -946,7 +946,7 @@ impl Scene<'_> {
     }
 
     fn two_angles(&self) -> Option<(f64, Reason)> {
-        if self.contact.is_some_and(|c| self.long_ago(c)) {
+        if self.contact.is_some_and(|c| self.long_ago(c, 2.0 * STILL_COUNTS_SECONDS)) {
             return None;
         }
         // A moment after stepping out, with both feet in it.
@@ -999,7 +999,7 @@ impl Scene<'_> {
         }
         let pose = self.pose(self.me, shot)?;
         let away = length(sub(self.pose(self.killer, shot)?.at, pose.at)) / UNITS_PER_METRE;
-        if away < CLOSE_METRES || self.long_ago(shot) || pose.health <= NEARLY_DEAD {
+        if away < CLOSE_METRES || self.long_ago(shot, STILL_COUNTS_SECONDS) || pose.health <= NEARLY_DEAD {
             return None;
         }
         // Nobody stops for a shot they can't see.
@@ -1067,7 +1067,7 @@ impl Scene<'_> {
         let contact = self.contact?;
         let mine = self.pose(self.me, contact)?;
         // Blind, with a grenade in hand or fresh from another fight, the crosshair isn't the story.
-        if mine.blinded || self.long_ago(contact) || self.just_won() || !mine.weapon.is_some_and(|w| weapons::kind(w) == Kind::Gun) {
+        if mine.blinded || self.long_ago(contact, STILL_COUNTS_SECONDS) || self.just_won() || !mine.weapon.is_some_and(|w| weapons::kind(w) == Kind::Gun) {
             return None;
         }
         let (degrees, on_screen) = crosshair_off(&mine, &self.pose(self.killer, contact)?);

@@ -319,7 +319,10 @@ def out_of_date(facts, film):
         if kills:
             stop = re.search(r"[.!?](?:\s|$)", text)
             _, b = when_said(line, 0, stop.start() if stop else len(text))
-            if shown(b + HEARD)["tick"] < max(kills):
+            # Seen once is seen, also when the picture has gone back since.
+            upto = shown(b + HEARD)
+            seen = any(f["tick"] >= max(kills) and f["round"] == upto["round"] for f in film["frames"][:round((b + HEARD) * film["fps"]) + 1])
+            if not seen:
                 out.append((b, text, "that kill is still to come"))
             here = shown(line["start"])
             fell = next((d["tick"] for d in facts.rounds[here["round"]].deaths if d["victim"] == hero), None) if here["round"] in facts.rounds else None
