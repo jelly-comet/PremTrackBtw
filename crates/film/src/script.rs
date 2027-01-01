@@ -1268,7 +1268,10 @@ impl<'a> Telling<'a> {
         let last = best.beats.last().map_or(best.to, |b| b.tick);
         // Their own death is on screen: it can't go without a word.
         let about = best.fell.map_or(last, |fell| replay.kills[fell].tick);
-        self.push(out, self.part, about, 0, writer.say(FELL_AFTER_ALL, &facts).or_else(|| writer.say(FELL, &facts)));
+        let told = best.fell.is_some_and(|fell| out.iter().any(|w| w.line.claims.contains(&self.killed(fell))));
+        if !told {
+            self.push(out, self.part, about, 0, writer.say(FELL_AFTER_ALL, &facts).or_else(|| writer.say(FELL, &facts)));
+        }
         // Decided when the time was up: the bomb or the clock did it.
         let (_, left) = pick::alive(replay, self.me(), end);
         let clock = replay.clock_at(end.into());
@@ -1349,7 +1352,7 @@ impl<'a> Telling<'a> {
             told = group.last().filter(|b| matches!(b.act, Act::Kill(_))).map(|b| b.tick);
             // Without the special case, the plain one.
             let mut facts = facts;
-            let down = best.fell.filter(|&fell| (0..=soon).contains(&(self.take().replay.kills[fell].tick - group[group.len() - 1].tick)));
+            let down = best.fell.filter(|&fell| !pick::after_it_all(&self.take().replay, self.me(), fell) && (0..=soon).contains(&(self.take().replay.kills[fell].tick - group[group.len() - 1].tick)));
             if let Some(fell) = down {
                 facts.add("fell_soon", "", vec![self.killed(fell)]);
             }
@@ -1584,6 +1587,7 @@ impl<'a> Telling<'a> {
     fn about(&self, m: &Mistake, reason: &Reason) -> i32 {
         match reason {
             Reason::Running { shot, .. } => *shot,
+            Reason::Pushing { tick, .. } => *tick,
             Reason::TwoAngles { .. } => m.contact.map_or(m.choice, |c| pick::two_angles_tick(c, m.death, self.take().replay.tickrate)),
             Reason::CrosshairOff { .. } => m.contact.unwrap_or(m.choice),
             Reason::Blind { .. } | Reason::NoGun { .. } => m.death - 1,
@@ -1723,14 +1727,15 @@ impl<'a> Telling<'a> {
                 }
             }
             Reason::Ahead | Reason::Pushing { .. } => {
-                if let Reason::Pushing { speed } = reason {
-                    facts.add("pushing", "", vec![Claim::Speed { tick: m.choice, player: hero, speed: *speed }]);
-                    let planted = replay.bomb.iter().find(|b| b.action == BombAction::Planted && b.tick <= m.choice).map(|b| b.tick);
+                let tick = if let Reason::Pushing { tick, .. } = reason { *tick } else { m.choice };
+                if let Reason::Pushing { speed, .. } = reason {
+                    facts.add("pushing", "", vec![Claim::Speed { tick, player: hero, speed: *speed }]);
+                    let planted = replay.bomb.iter().find(|b| b.action == BombAction::Planted && b.tick <= tick).map(|b| b.tick);
                     if planted.is_some() == (self.side() == Side::T) {
-                        facts.add("their_move", "", vec![Claim::BombDown { tick: m.choice, planted_at: planted }]);
+                        facts.add("their_move", "", vec![Claim::BombDown { tick, planted_at: planted }]);
                     }
                 }
-                let (numbers, claim) = self.numbers(m.choice);
+                let (numbers, claim) = self.numbers(tick);
                 facts.add("ahead", numbers, vec![claim.clone()]);
                 facts.add("up", "", vec![claim]);
             }
@@ -1828,7 +1833,7 @@ mod tests {
             Reason::SameEnemy { enemy: 0, hurt_from: 0, hurt_to: 0, damage: 0 },
             Reason::TimeWasTheirs,
             Reason::Ahead,
-            Reason::Pushing { speed: 0.0 },
+            Reason::Pushing { tick: 0, speed: 0.0 },
             Reason::Alone { teammate: 0, units: 0.0 },
             Reason::TwoAngles { enemies: vec![] },
             Reason::Unused,

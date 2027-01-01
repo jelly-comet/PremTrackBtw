@@ -81,7 +81,7 @@ pub enum Reason {
     /// Stepped out though they were this many players up.
     Ahead,
     /// Ran at the enemy though they were at least two players up.
-    Pushing { speed: f32 },
+    Pushing { tick: i32, speed: f32 },
     /// The nearest teammate was too far away to trade them.
     Alone { teammate: u8, units: f32 },
     /// Stepped out where two or more enemies could see them.
@@ -212,6 +212,8 @@ const BUSY_SECONDS: f32 = 4.0;
 const SHORTEST_CLUTCH_SECONDS: f32 = 2.0;
 /// Two players up, a fight won this long ago is over, and the next one is a choice.
 const OVER_SECONDS: f32 = 1.5;
+/// A lead counts once it has lasted this long: before that nobody has had the time to use it.
+const LEAD_SECONDS: f32 = 2.5;
 /// Faster than this nobody is hiding, in units per second.
 pub const ON_THE_MOVE: f32 = 100.0;
 /// How many deaths are looked at closely.
@@ -748,6 +750,7 @@ impl Scene<'_> {
     fn reasons(&self) -> Vec<(f64, Reason)> {
         let replay = &self.take.replay;
         let (own, enemies) = alive(replay, self.me, self.choice);
+        let lead = self.lead();
         let mut out = Vec::new();
         if self.at_work() {
             return out;
@@ -767,9 +770,9 @@ impl Scene<'_> {
             out.extend(self.crosshair());
             if self.time_was_theirs(enemies) {
                 out.push((0.5, Reason::TimeWasTheirs));
-            } else if own >= enemies + 2 && own > 2 {
+            } else if lead >= 2 && own > 2 {
                 out.push((0.35, Reason::Ahead));
-            } else if own > enemies && own > 1 && side_of(replay, self.me) == Side::Ct && !bomb_down(replay, self.choice) {
+            } else if lead >= 1 && own > 1 && self.defends() {
                 // One more than they have, and it is they who have to come.
                 out.push((0.3, Reason::Ahead));
             }
@@ -778,14 +781,38 @@ impl Scene<'_> {
                 // Next to dead, that comes before how far away the others are.
                 out.push((if health <= 20 { 0.5 } else { 0.35 }, Reason::Low { health }));
             }
-        } else if own >= enemies + 2 && own > 2 && !self.just_won() {
-            out.extend(self.pushing());
+        } else if (lead >= 2 || lead >= 1 && self.defends()) && own > 1 && !self.just_won() {
+            if lead >= 2 && own > 2 {
+                out.extend(self.pushing());
+            }
             // Next to dead and far ahead, the place to be is out of sight.
             let moving = self.pose(self.me, self.choice).filter(|p| p.health <= 35 && speed(p) >= ON_THE_MOVE);
             out.extend(moving.map(|p| (if p.health <= 20 { 0.5 } else { 0.4 }, Reason::Low { health: p.health })));
         }
         out.sort_by(|a, b| b.0.total_cmp(&a.0));
         out
+    }
+
+    /// A defender with no bomb down: it is the others who have to come.
+    fn defends(&self) -> bool {
+        side_of(&self.take.replay, self.me) == Side::Ct && !bomb_down(&self.take.replay, self.choice)
+    }
+
+    /// How many players more than the enemy they have, and have had for a while.
+    fn lead(&self) -> usize {
+        let replay = &self.take.replay;
+        let at = |tick: i32| {
+            let (own, enemies) = alive(replay, self.me, tick.max(replay.live_tick));
+            own.saturating_sub(enemies)
+        };
+        at(self.choice).min(at(self.choice - (LEAD_SECONDS * replay.tickrate) as i32))
+    }
+
+    /// On the move for most of the three seconds before their death.
+    fn moved(&self) -> bool {
+        let quarter = (0.25 * self.take.replay.tickrate) as i32;
+        let moving = |i: &i32| self.pose(self.me, self.death - quarter * i).is_some_and(|p| speed(&p) >= ON_THE_MOVE);
+        (1..=12).filter(moving).count() >= 6
     }
 
     /// They had killed someone moments before, and the fight may still have been on.
@@ -817,8 +844,11 @@ impl Scene<'_> {
             let closing = (a.velocity[0] * way[0] + a.velocity[1] * way[1]) / way[0].hypot(way[1]).max(1.0);
             (closing >= 80.0).then_some(speed(&a))
         };
-        let run = (0..=2).map(|i| towards(self.choice - second(0.25) * i)).collect::<Option<Vec<f32>>>()?;
-        (run.iter().all(|s| *s >= 140.0)).then_some((0.4, Reason::Pushing { speed: run[0] }))
+        // Most slow down just before they meet someone.
+        let run: Vec<(i32, f32)> = (1..=12).map(|i| self.death - second(0.25) * i).filter_map(|t| Some((t, towards(t)?))).filter(|r| r.1 >= 140.0).collect();
+        // Told over the last moment they ran with the lead they had then.
+        let &(tick, speed) = run.iter().find(|r| alive(replay, self.me, r.0) == alive(replay, self.me, self.choice))?;
+        (run.len() >= 6).then_some((0.4, Reason::Pushing { tick, speed }))
     }
 
     /// Planting or defusing, or just done with the plant: hands full, and in the right place.
@@ -870,12 +900,13 @@ impl Scene<'_> {
             return None;
         }
         // Defenders spread out by design, and one of them on a site is where they should be.
-        let defends = side_of(replay, self.me) == Side::Ct && !bomb_down(replay, self.choice);
+        let defends = self.defends();
         let on_site = self.pose(self.me, self.choice).is_some_and(|p| self.take.place_of(&p).is_some_and(|p| p.starts_with("Bombsite")));
         let (own, enemies) = alive(replay, self.me, self.choice);
         let just_won = self.just_won();
         // With two or fewer left to watch, nobody needs to hold a place of their own.
-        let few = own >= enemies + 2 && enemies <= 2 && !just_won;
+        let lead = self.lead();
+        let few = (lead >= 2 && enemies <= 3 || lead >= 1 && defends && units >= 25.0 * UNITS_PER_METRE) && !just_won && (self.stepped_out || self.moved());
         if defends && (on_site || !self.stepped_out && !few) {
             return None;
         }
@@ -973,6 +1004,9 @@ impl Scene<'_> {
         // players than they have. A knife is how everyone runs about, a grenade isn't.
         let held_for = |seconds: f32| (self.death - second(seconds)..self.death).step_by(8).all(|t| held(t).is_some_and(empty));
         let grenade = matches!(weapons::kind(weapon), Kind::Grenade(_));
+        // Smoking a site off before the plant is what a grenade is for.
+        let on_site = self.pose(self.me, self.death - 1).is_some_and(|p| self.take.place_of(&p).is_some_and(|p| p.starts_with("Bombsite")));
+        let grenade = grenade && !(on_site && side_of(replay, self.me) == Side::T && !planted);
         let idle = if own > enemies && own > 1 { held_for(1.25) } else { grenade && held_for(1.75) };
         let surprised = surprised && !warned && !idle;
         (late && empty_handed && !surprised).then_some((0.45, Reason::NoGun { weapon }))
