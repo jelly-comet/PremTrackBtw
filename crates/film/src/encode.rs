@@ -78,7 +78,9 @@ struct Sample {
 
 /// Encodes the pictures as they come, beside whoever draws them.
 fn encode_pictures((width, height): (usize, usize), fps: u32, pictures: Receiver<Yuv>) -> Result<Vec<Sample>> {
-    let settings = cs2_av1::Settings { width, height, fps, preset: PRESET, quality: QUALITY, key_every: KEY_EVERY, parallel: 0 };
+    // With more cores it would take 0.7 GB more, for the same film no sooner.
+    let parallel = if std::thread::available_parallelism().is_ok_and(|n| n.get() > 11) { 4 } else { 0 };
+    let settings = cs2_av1::Settings { width, height, fps, preset: PRESET, quality: QUALITY, key_every: KEY_EVERY, parallel };
     let mut encoder = cs2_av1::Encoder::new(settings)?;
     let mut samples = Vec::new();
     let (mut sent, mut all) = (0, false);
