@@ -291,7 +291,9 @@ class Claims:
         r = self.f.round_at(c["from"])
         n = len([d for d in self.f.kills(r, c["player"], c["from"], c["to"])])
         ends = {d["tick"] for d in self.f.kills(r, c["player"])}
-        # From a kill to a kill, or all that came after one until the round was decided.
+        if r.plant and r.plant[1] == c["player"]:
+            ends.add(r.plant[0])
+        # From a kill or their plant to a kill, or all that came after one until the round was decided.
         fits = {c["from"], c["to"]} <= ends or c["from"] - 1 in ends and c["to"] == r.end
         return n == c["count"] and fits, f"{n} kills"
 
@@ -350,8 +352,9 @@ class Claims:
         return mate == c["teammate"] and abs(units - c["units"]) <= 6, f"{units:.0f} units{'' if mate == c['teammate'] else ', another teammate'}"
 
     def speed(self, c):
-        speed = self.f.speed(c["tick"], c["player"])
-        return abs(speed - c["speed"]) <= 12, f"{speed:.0f}"
+        # The recording has its own number, which may be a tick ahead of where they are.
+        near = [s for t in (-1, 0, 1) if (s := self.f.speed(c["tick"] + t, c["player"])) is not None]
+        return min(abs(s - c["speed"]) for s in near) <= 12, " ".join(f"{s:.0f}" for s in near)
 
     def holding(self, c):
         held = {short(self.f.get("weapon", c["tick"] - back, c["player"])) for back in (0, 1)}
@@ -1057,7 +1060,8 @@ def fairness(checker, film):
     if mine and not re.search("taken one of them down|did get one first|one of theirs went", text):
         out.append(("got a kill first", f"{len(mine)} kill(s) in the 5 s before the death, not said"))
     own, enemies = f.counts(at - 1, h)
-    if own == 1 and enemies > 1 and not gentle:
+    # With the bomb down they have to come, so waiting helps the last one too.
+    if own == 1 and enemies > 1 and not gentle and not (side == T and r.plant and r.plant[0] < at):
         out.append(("last alive", f"one against {enemies}: nobody to wait for"))
     on, left = f.clock(at - 64)
     if blamed and not gentle:

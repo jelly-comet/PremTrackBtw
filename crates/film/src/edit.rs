@@ -50,6 +50,8 @@ pub const SILENCE: f32 = 1.5;
 const FASTEST: f64 = 1.0 / 2.2;
 const SLOW: f64 = 1.0 / 0.35;
 const SLOWEST: f64 = 1.0 / 0.22;
+/// Slower still, where the words need it: it hardly moves, but does not stop.
+const CREEP: f64 = 1.0 / 0.08;
 /// The first kill of the film lands after this long, in film seconds.
 const BEFORE_HOOK: f64 = 0.7;
 /// The ticks between two points of a scene's time.
@@ -296,7 +298,22 @@ impl Cutter<'_> {
         let action = action(take, self.hero, &stretch.keys);
         let speech = |lines: &[Line]| lines.iter().map(|l| f64::from(l.end) + self.pace.breath).sum::<f64>();
         let decisive = *stretch.keys.last().unwrap_or(&said[0].at);
+        // How the round stands has been so since the last death. With the next
+        // moment close behind, the words begin that much earlier on the way.
+        if let [now, next, ..] = &said[..]
+            && !now.fight
+            && now.at == ticks.start
+        {
+            let need = speech(&now.lines) + room(take, self.hero, next);
+            let gap = f64::from(next.at - now.at) / rate;
+            let since = take.replay.kills.iter().map(|k| k.tick + 1).filter(|k| *k <= now.at).max();
+            let since = since.unwrap_or(i32::MIN).max(take.replay.live_tick).max(ends(take).start);
+            if need > gap * SLOWEST && since < now.at {
+                said[0].at = (now.at - game(need * 0.6 - gap)).max(since);
+            }
+        }
         let first = said[0].at;
+        let ticks = ticks.start.min(first)..ticks.end;
 
         // The first tick shown leaves just the time for the first words.
         let opens = speech(&opening) + self.pace.lead + room(take, self.hero, &said[0]);
@@ -558,12 +575,13 @@ impl Section {
 }
 
 /// Makes a section last `missing` seconds longer: slow motion where it
-/// starts, then everywhere, and what is still missing as a stand-still.
+/// starts, then everywhere, slower and slower, and what is still missing as a
+/// stand-still.
 fn slow_down(weights: &mut [f64], mut missing: f64, step: f64, opening: bool) {
     let n = weights.len();
     let first = ((0.45 / step) as usize).min(n);
     // A part opens calmly and gets to its fight at full speed.
-    let stages = if opening { [(0..n, 1.0 / 0.6), (0..n, SLOW)] } else { [(0..first, SLOW), (0..n, SLOWEST)] };
+    let stages = if opening { [(0..n, 1.0 / 0.6), (0..n, SLOW), (0..n, CREEP)] } else { [(0..first, SLOW), (0..n, SLOWEST), (0..n, CREEP)] };
     for (steps, most) in stages {
         let could: f64 = weights[steps.clone()].iter().map(|w| (most - w).max(0.0) * step).sum();
         let share = (missing / could.max(1e-9)).min(1.0);
@@ -790,6 +808,22 @@ pub(crate) mod tests {
         let stretches = [Stretch { part: Part::Best, take: 0, from: 800, to: 2400, keys: vec![2000, 2030] }];
         let plan = plan(7, "de_test", &takes, &stretches, vec![line(Part::Best, 0, None, 3.0), line(Part::Best, 0, Some(2000), 4.0)]);
         assert!(air(&plan, &takes, &stretches)[0] >= 0.5);
+    }
+
+    #[test]
+    fn words_about_a_start_with_no_time_left_begin_earlier() {
+        // The last teammate falls 6 ticks into the part, and the one before at 1000.
+        let mut all = take(&[1000, 1606, 2400]);
+        all.replay.kills[0].killer = Some(1);
+        all.replay.kills[1].killer = Some(1);
+        all.replay.shots.retain(|s| s.tick > 2000);
+        let stretches = [Stretch { part: Part::Best, take: 0, from: 1600, to: 2600, keys: vec![2400] }];
+        let lines = vec![line(Part::Best, 0, Some(1600), 4.2), line(Part::Best, 0, Some(1606), 2.5), line(Part::Best, 0, Some(2400), 3.0)];
+        let plan = plan(7, "de_test", &[all], &stretches, lines);
+        let time = &plan.scenes.iter().find(|s| s.time[0].1 <= 1600.0).expect("the start is shown").time;
+        assert!(time[0].1 > 1000.0 && time[0].1 < 1500.0, "starts after the death before: {}", time[0].1);
+        let slowest = time.windows(2).filter(|w| w[1].1 <= 1606.0).map(|w| (w[1].1 - w[0].1) / f64::from(w[1].0 - w[0].0)).fold(f64::MAX, f64::min);
+        assert!(slowest > 10.0, "{slowest} ticks a second");
     }
 
     #[test]
