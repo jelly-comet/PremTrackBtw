@@ -1,6 +1,6 @@
 # Where this stands
 
-31 December 2026, at work. The goal: `crates/film` turns a match into a one-minute film in 3D with a coach's voice: the player's best round and their most costly mistake. On the player's own computer, without the game, nothing uploaded. 16:9 by default (the owner's wish: a desktop app), 9:16 as a choice.
+1 January 2027, at work. The goal: `crates/film` turns a match into a one-minute film in 3D with a coach's voice: the player's best round and their most costly mistake. On the player's own computer, without the game, nothing uploaded. 16:9 by default (the owner's wish: a desktop app), 9:16 as a choice.
 
 The first whole 16:9 film with the voice is made (58 s, Mirage). It and films from Dust2, Inferno and Nuke are on the owner's private page (`page/index.html` is its template).
 
@@ -10,11 +10,11 @@ The first whole 16:9 film with the voice is made (58 s, Mirage). It and films fr
 | Script and what it claims | `script.rs`, `claim.rs`, `words.rs` | Works, 125 to 145 words |
 | Edit and camera | `edit.rs`, `camera.rs` | Made for each shape and measured on four maps with the real voice: 59.5 s at most, every kill shown. What the first exam found is fixed; over 92 development films `check_camera.py` finds no wall, one kill not shown and 13 pictures without the hero |
 | 3D pictures | `render/` | Works on an ordinary processor |
-| The same on a graphics card | `crates/trainer/src/film/` | Works with software Vulkan; no real card has drawn yet. wgpu, the layer under Bevy, with the processor as the fallback. If a card fails partway, the processor should take over: untested |
-| Captions, score, encoder | `overlay/`, `encode.rs` | Works. OpenH264 by Cisco, AAC by `ruaac` |
+| The same on a graphics card | `crates/trainer/src/film/` | Works on a real card (RTX 4080, Vulkan, Linux). Compared with the processor's pictures at every second of six films: faint stripes on flat walls are fixed, and what still differs is meant to (finer flames, sharper metal). When the card is lost partway, the processor goes on and the film is whole: tried with the card taken away after 20, 900 and 1,700 pictures (`--lose N`), not with a driver that really crashes. AMD and Intel cards untested |
+| Captions, score, encoder | `overlay/`, `encode.rs` | Works. WebM with AV1 (SVT-AV1 4.2, `crates/av1`) and Opus, all of it open, free for any use and built in; the owner's choice of 1 January, knowing that iPhones before the 15 Pro, some sites and TikTok's own list leave AV1 out. 34 MB where H.264 took 55, and nearer to the drawn pictures. Chromium, GStreamer and ffmpeg play it |
 | Sound, voice | `sound/`, `voice/`, `VOICE.md` | Works, -14 LUFS. The download at first use works, and says so without a network. "Queue up" is misheard by a recogniser |
-| Button in the app | `crates/desktop/src/films.rs`, `pages/film.rs` | Works on Linux in every state. On Windows only compiled |
-| Checkers | `check.py`, `check_written.py`, `check_camera.py`, `story.py`, `spoil.py` | Catch all 9,585 lies put in on purpose. `check_camera.py` asks every picture for walls, smoke, a hidden hero and missed kills, apart from the Rust |
+| Button in the app | `crates/desktop/src/films.rs`, `pages/film.rs` | Works on Linux. On Windows untried: the film maker itself makes whole films there under Wine, the button needs a real PC |
+| Checkers | `check.py`, `check_written.py`, `check_camera.py`, `story.py`, `spoil.py` | Caught all 9,585 lies put into the development films; on six films of the owner's matches 1,435 of 1,473, and what they missed is mostly win chances, which nothing here can work out again. `check_camera.py` asks every picture for walls, smoke, a hidden hero and missed kills, apart from the Rust |
 
 ## Targets
 | What | Target | State |
@@ -22,7 +22,7 @@ The first whole 16:9 film with the voice is made (58 s, Mirage). It and films fr
 | Player positions against the demo | within 1 unit at every recorded tick shown | 0 over in the fourth exam (2.7 million) and the fifth |
 | Frames with the camera inside a wall | 0 | 1 of 436,863 in the first exam, 0 of 604,574 in the second, 0 of 538,716 in the third, 11 of 381,051 in the fourth, 0 of 503,292 in the fifth |
 | Spoken facts the match contradicts | 0 in 200 films | 2 films of 249 in the first exam, 8 of 287 in the second, 4 of 248 in the third, 5 of 220 in the fourth, 1 of 243 in the fifth |
-| Time for one film | under 5 minutes on 4 cores, no gaming card | 181 to 307 s in the cloud, with other work running; not measured on a laptop |
+| Time for one film | under 5 minutes on 4 cores, no gaming card | 127 s on 4 cores of an i7-14700K (up to 5.5 GHz), without a card. With an RTX 4080: 14 s, or 23 s with 4 cores. Not measured on a laptop |
 | Cost, uploads | $0, none | by design |
 | Real viewers | 20 players, 60% prefer it to a kill clip, 70% agree with the mistake | needs the owner |
 
@@ -114,20 +114,42 @@ On `a3d09f6`, the same 109 films: 49 mistakes told, 39 right, 10 partly, 0 wrong
 Over 92 development films: nothing false among 1,956 claims and 2,185 facts, 246 claims nothing here can check, 0 of 159,828 pictures in a wall, all 318 kills and 104 deaths shown, no kill told over the player's death; 3 stretches that hardly move for 4 to 5 s; 38 tell a mistake. `demo_facts.py` counts a taken-over bot as dead, so its complaints in such matches are to be looked at by hand.
 The public sources of ordinary matches are used up: a sixth exam needs the owner's own recordings.
 
+## On a real computer, 1 January 2027
+i7-14700K, 31 GB, RTX 4080 (driver 620.85), Arch Linux. A film of 59 s, 1,775 pictures, one at a time:
+| | Card | 4 cores and the card | 4 cores, no card |
+| --- | --- | --- | --- |
+| H.264 as it was | 25 s | | 121 s |
+| AV1 | 14 s | 23 s | 127 s |
+
+- **The card's own encoder** (NVENC, AMF, Quick Sync) isn't used. It would save 2.5 s of the 14, at most 12 s of the 23, for a file as large; each maker needs its own code or Vulkan's, and only NVIDIA's can be tried here.
+- **Memory:** planning one film takes 2.1 GB, making it 2.5 (the encoder is held to 4 of its 6 levels, or it would be 3.1), checking it 1.4. Fifteen at once used up 31 GB and the system closed the owner's programs. Three at a time stay under 6 GB. Run batches with a hard limit (`systemd-run --user --scope -p MemoryMax=10G`), and no build beside them.
+- **A trap:** `fetch.py` puts the map before a demo's name. `seal.py` and `sealed.py` go by the original path, and call the local names sealed.
+
+## Practice on the owner's matches
+65 recordings of the owner's, ordinary Premier matches; 33 set aside by file hash, 32 to practise on. 320 films of these, none refused: nothing false among 6,832 claims, 923 claims (12%) nothing here can check, 0 of 2.97 million positions off, 0 of 555,774 pictures in a wall, the hero never hidden, all 1,114 kills and 344 deaths shown, 59.5 s at most.
+| Found | Done |
+| --- | --- |
+| "They get you straight after", "then it's your turn to go down" up to 55 s after the last kill (3 films): only the bomb had been planted in between | Needs the kill within the 3 s before |
+| The picture all but stopped for 4.7 to 5.8 s (10 films) | What the words need is spread over the whole stretch (`CREEP`), and words on how a round stands begin earlier. One is left, where the recording ends right after the death |
+| The checkers called true sentences false: a count from a plant on, a death after one's own defuse, a speed one tick off, waiting alone with the bomb down | Corrected. A player whose name is an everyday word still sets off "a player's name is said" |
+
+The film program of the first 320 lacked only the earlier start of such words; the one film it was for was made and checked again.
+A slip: the saved statistics page of one of the 33 was opened in the app by mistake, not its recording.
+The owner saw four of these films (Ancient, Inferno, Anubis, Dust2) and would post them. Whether the mistakes were real and the voice is good is still to be answered.
+
 ## Next
-1. A real graphics card: none has drawn a picture yet. Then the speed with and without one.
-2. The sixth exam, on matches nobody has seen: the owner's own.
-3. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on Windows.
-4. Viewers.
+1. The sixth exam, on the owner's own matches: 33 of 65 were set aside by file hash before any was opened.
+2. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
+3. Viewers.
 
 ## Needed from the owner
-Ten or more of their own recent demos, help finding 20 viewers, their opinion of the first films, a test on a normal Windows PC.
+Help finding 20 viewers, their opinion of the first films, a test on a normal Windows PC.
 
 ## Rules
 - `seal.py` says which demos may be opened: `dev` for builders, `sealed` for the examiner only. No sealed one has been opened. A Cache match among the `dev` ones is the grenade finder's exam: drop it unread once the header names the map (`fetch.py` does).
 - Never commit demos, player names, account IDs, Valve's map files, voices or films.
 
 ## Making it again
-Data lives outside the repository and went with the cloud machine. `~/film/demos`: the two Mirage matches of awpy-fixtures, and `fetch.py dev 8 ~/film/demos`. `~/film/maps`: `geometry.zip` of awpy-data's release 2000955. Then `cargo run --release -p cs2-film --example film -- --help`; the voice and the encoder are downloaded at first use. `prem-track-trainer film` draws on the graphics card.
+Data lives outside the repository and went with the cloud machine. `~/film/demos`: the two Mirage matches of awpy-fixtures, and `fetch.py dev 8 ~/film/demos`. `~/film/maps`: `geometry.zip` of awpy-data's release 2000955. Then `cargo run --release -p cs2-film --example film -- --help`; the voice is downloaded at first use, and the build needs cmake and nasm. `prem-track-trainer film` draws on the graphics card.
 
 The checkers need Python with demoparser2 0.42, numpy, pandas, pyarrow and numba. `all.py` plans the films of a whole folder of demos, without drawing, and runs every checker over them.
