@@ -1,7 +1,7 @@
 //! `prem-track-trainer film`: makes the match film of one player, drawn on the
 //! graphics card. It is part of this program because the card's drawing is.
 //!
-//!     prem-track-trainer film DEMO STEAMID --maps DIR --voice DIR --cache DIR --out FILM.mp4 [--tall] [--draft] [--processor]
+//!     prem-track-trainer film DEMO STEAMID --maps DIR --voice DIR --cache DIR --out FILM.webm [--tall] [--draft] [--processor]
 //!
 //! It prints lines a parent can read: `0.42 Filming`, the share that is done
 //! and what is being done; the last is `1.00 Done`. When nobody reads them any
@@ -153,8 +153,8 @@ mod tests {
 
     #[test]
     fn a_film_is_asked_for_with_paths_and_switches() {
-        let request = read("a.dem 76561 --maps m --voice v --cache c --out f.mp4 --tall --stills 3,10.5").unwrap();
-        assert_eq!((request.demo, request.hero, request.out), ("a.dem".into(), 76561, "f.mp4".into()));
+        let request = read("a.dem 76561 --maps m --voice v --cache c --out f.webm --tall --stills 3,10.5").unwrap();
+        assert_eq!((request.demo, request.hero, request.out), ("a.dem".into(), 76561, "f.webm".into()));
         assert!(request.tall && !request.draft);
         assert_eq!(request.stills, [3.0, 10.5]);
     }

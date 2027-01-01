@@ -7,7 +7,7 @@
 //! [`script`] writes what is said (each sentence with the [`claim`]s it makes),
 //! [`voice`] speaks it, [`edit`] fits the round's time to the words, [`camera`]
 //! films it, [`render`] draws the pictures, [`overlay`] the text on them,
-//! [`sound`] mixes voice, shots and music, and [`encode`] writes the mp4.
+//! [`sound`] mixes voice, shots and music, and [`encode`] writes the WebM.
 
 pub mod camera;
 pub mod claim;

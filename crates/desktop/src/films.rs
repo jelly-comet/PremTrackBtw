@@ -240,7 +240,7 @@ mod tests {
         use super::*;
 
         fn order(dir: &Path) -> Order {
-            Order { demo: dir.join("a.dem"), map: "de_nowhere".into(), steamid: 1, tall: false, out: dir.join("films/a.mp4") }
+            Order { demo: dir.join("a.dem"), map: "de_nowhere".into(), steamid: 1, tall: false, out: dir.join("films/a.webm") }
         }
 
         fn folder(name: &str) -> PathBuf {
@@ -284,7 +284,7 @@ mod tests {
         #[test]
         fn a_stopped_film_leaves_nothing_behind() {
             let dir = folder("stopped");
-            let out = dir.join("a.mp4");
+            let out = dir.join("a.webm");
             std::fs::write(unfinished(&out), "half").unwrap();
             let child = Command::new("sleep").arg("60").spawn().unwrap();
             let program = Arc::new(Mutex::new(child));

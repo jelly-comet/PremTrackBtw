@@ -1,5 +1,5 @@
 //! Makes the film of one player's match:
-//! `film DEMO [STEAMID] [--out film.mp4]`, with `film.json` for the checkers beside it.
+//! `film DEMO [STEAMID] [--out film.webm]`, with `film.json` for the checkers beside it.
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -12,7 +12,7 @@ struct Args {
     demo: PathBuf,
     /// Without one, the player with the most kills.
     steamid: Option<u64>,
-    #[arg(long, default_value = "film.mp4")]
+    #[arg(long, default_value = "film.webm")]
     out: PathBuf,
     /// Holds maps, the voice and what is downloaded once. Default: ~/film.
     #[arg(long)]
@@ -42,7 +42,7 @@ fn main() -> Result<()> {
     let options = Options {
         maps_dir: data.join("maps"),
         voice_dir: data.join("voice"),
-        cache_dir: data.join("openh264"),
+        cache_dir: data.join("light"),
         out: args.out.clone(),
         shape: if args.tall { Shape::Tall } else { Shape::Wide },
         drawer: None,

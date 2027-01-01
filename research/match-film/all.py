@@ -43,7 +43,7 @@ def main():
 
     def plan(job):
         demo, number, who = job
-        to = a.out / f"{demo.stem}-{number}.mp4"
+        to = a.out / f"{demo.stem}-{number}.webm"
         done = subprocess.run([a.film, demo, str(who), "--plan", "--out", to, "--data", a.data], capture_output=True, text=True)
         if done.returncode:
             return None, f"NO FILM {to.stem}: {hidden(done.stderr.strip().splitlines()[-1])}"

@@ -18,9 +18,6 @@ use crate::ui;
 
 /// How much the voice's files take up; `cs2_film::voice` has the list.
 const VOICE_BYTES: u64 = 65_051_089;
-/// Cisco's licence asks for the first where its encoder is used, and to show the second.
-const ENCODER: &str = "OpenH264 Video Codec provided by Cisco Systems, Inc.";
-const ENCODER_LICENCE: &str = "https://www.openh264.org/BINARY_LICENSE.txt";
 
 pub struct MatchFilm {
     state: Entity<State>,
@@ -151,7 +148,7 @@ impl Render for MatchFilm {
                 } else if busy {
                     "Another film is being made. This one can follow it."
                 } else if self.first {
-                    "A coach talks through both. Making it takes some minutes. The first film downloads the voice and a video encoder, 66 MB in all."
+                    "A coach talks through both. Making it takes some minutes. The first film downloads the voice, 65 MB."
                 } else {
                     "A coach talks through both. Making it takes some minutes."
                 };
@@ -161,9 +158,7 @@ impl Render for MatchFilm {
             rows.push(v_flex().px_4().py_3().gap_3().child(text).child(self.actions(cx)).into_any_element());
         }
         let about = "Made on this computer: nothing about the match is uploaded. The coach's voice is made by a computer.";
-        let licence = Button::new("encoder-licence").link().xsmall().label("Its licence").on_click(|_, _, cx| cx.open_url(ENCODER_LICENCE));
         ui::group("Film", Some(about.into()), ui::boxed(rows, cx), cx)
-            .child(h_flex().flex_wrap().gap_1().child(ui::caption(ENCODER, cx)).child(licence))
     }
 }
 
@@ -174,7 +169,7 @@ pub fn file_name(map: &str, played_at: i64, steamid: u64, me: Option<u64>, playe
     let number = 1 + players.iter().filter(|p| p.steamid < steamid).count();
     let player = if me == Some(steamid) { String::new() } else { format!(" player {number}") };
     let shape = if tall { "9x16" } else { "16x9" };
-    format!("{} {}{player} {shape}.mp4", map_name(map), file_time(played_at))
+    format!("{} {}{player} {shape}.webm", map_name(map), file_time(played_at))
 }
 
 #[cfg(test)]
@@ -203,8 +198,8 @@ mod tests {
         let players = [player(30), player(10), player(20)];
         let name = |steamid, tall| file_name("de_mirage", 1_700_000_000, steamid, Some(10), &players, tall);
         assert!(name(10, false).starts_with("Mirage 2023-11-1"));
-        assert!(!name(10, false).contains("player") && name(10, false).ends_with(" 16x9.mp4"));
-        assert!(name(20, true).ends_with(" player 2 9x16.mp4"));
-        assert!(name(30, false).ends_with(" player 3 16x9.mp4"));
+        assert!(!name(10, false).contains("player") && name(10, false).ends_with(" 16x9.webm"));
+        assert!(name(20, true).ends_with(" player 2 9x16.webm"));
+        assert!(name(30, false).ends_with(" player 3 16x9.webm"));
     }
 }

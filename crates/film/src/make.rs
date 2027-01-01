@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use cs2_analysis::replay::Demo;
 use serde::Serialize;
 
-use crate::encode::{self, Encoder};
+use crate::encode::Encoder;
 use crate::overlay::Overlay;
 use crate::plan::{Camera, FPS, Line, Mono, Picture, Plan, Shape};
 use crate::sound::Stereo;
@@ -32,9 +32,9 @@ pub struct Options {
     pub maps_dir: PathBuf,
     /// Holds the voice, downloaded there when it is missing.
     pub voice_dir: PathBuf,
-    /// For what is downloaded once, such as the video codec.
+    /// For what is downloaded once, or worked out once, such as the light of a map.
     pub cache_dir: PathBuf,
-    /// The film's file, an mp4.
+    /// The film's file, a WebM.
     pub out: PathBuf,
     pub shape: Shape,
     /// Who draws, such as a graphics card. Without one, or when it can't, the processor does.
@@ -209,8 +209,7 @@ pub fn make(demo: &std::path::Path, hero: u64, options: &Options) -> Result<Made
     let mut made = prepare(demo, hero, options)?;
     let mut timer = Timer { last: Instant::now(), timings: std::mem::take(&mut made.timings) };
     let [width, height] = options.shape.size();
-    let codec = encode::codec(&options.cache_dir)?;
-    let mut encoder = Encoder::create(&options.out, &codec, width, height, FPS)?;
+    let mut encoder = Encoder::create(&options.out, width, height, FPS)?;
     let overlay = made.overlay();
     let frames = made.plan.frames();
     let (mut waited, mut encoded) = (0.0, 0.0);
@@ -285,7 +284,7 @@ pub fn plain(why: &anyhow::Error) -> String {
         return "the disk is full. A film needs some 200 MB: make room and try again".into();
     }
     if why.chain().any(|e| e.is::<ureq::Error>()) {
-        return "the coach's voice and the video encoder have to be downloaded once (66 MB), and that didn't work. \
+        return "the coach's voice has to be downloaded once (65 MB), and that didn't work. \
                 Check your internet connection and try again"
             .into();
     }

@@ -39,7 +39,7 @@ table{border-collapse:collapse;width:100%}td,th{text-align:start;padding:12px 14
 <script>{
 const films=FILMS;
 const q=[["share","Would you post it?",["Yes","Maybe","No"]],["mistake","Was the mistake real and did it matter?",["Yes","Not sure","No"]],["voice","The voice",["Good","Okay","Bad"]]];
-const html=films.map((f,i)=>`<article><h3>${f.title}</h3><p class="said">${f.note}</p><video src="${f.file}.mp4" poster="${f.file}.jpg" controls playsinline preload="none" aria-label="${f.title}"></video>
+const html=films.map((f,i)=>`<article><h3>${f.title}</h3><p class="said">${f.note}</p><video src="${f.file}.webm" poster="${f.file}.jpg" controls playsinline preload="none" aria-label="${f.title}"></video>
 <form id="f-${f.file}">${q.map(([k,t,o])=>`<fieldset><legend>${t}</legend>${o.map(v=>`<label class="pick"><input type="radio" name="${k}" id="${f.file}-${k}-${v.replace(' ','')}" value="${v}">${v}</label>`).join('')}</fieldset>`).join('')}
 <textarea id="${f.file}-note" name="note" aria-label="Anything else about this film" placeholder="What looked or sounded wrong?"></textarea><button>Save</button><p class="said" role="status"></p></form></article>`);
 document.getElementById('first').innerHTML=html[0];document.getElementById('films').innerHTML=html.slice(1).join('');document.getElementById('more').hidden=films.length<2;

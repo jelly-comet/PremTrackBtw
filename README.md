@@ -361,9 +361,10 @@ picked, in 16:9 or 9:16, from its demo and the map's collision mesh. The graphic
 processor where there is none that can. It works in the background, one film at a time, until it is
 done, cancelled or the app is closed, and saves the film to a `PremTrackBtw` folder in your videos
 (without one, to `~/.local/share/prem-track-btw/films`), where the page finds it again. The other
-players' names don't show. The first film downloads the coach's voice from Hugging Face and Cisco's
-OpenH264 encoder from Cisco (66 MB in all) to `~/.local/share/prem-track-btw/film`; nothing is sent
-but those requests. If a film fails, `film.log` next to that folder says why in full.
+players' names don't show. The first film downloads the coach's voice (65 MB) from Hugging Face
+to `~/.local/share/prem-track-btw/film`; nothing is sent but that request. Films are WebM files with
+AV1 pictures and Opus sound, which are open and free for any use; some phones (iPhones before the
+15 Pro) and some sites don't take them. If a film fails, `film.log` next to that folder says why in full.
 
 On a match page, each round an AI review says to rewatch opens a **2D replay**
 of that round on the map's radar, starting at the review's time. It shows
@@ -654,7 +655,8 @@ lack of memory, pick 24k.
 **Building.** Both programs build llama.cpp by default and run the model on
 any GPU through Vulkan, which needs the Vulkan and SPIR-V headers and the
 `glslc` shader compiler (`packaging/install-from-source.sh --check` says what's missing). The
-first build compiles llama.cpp, which takes about two minutes:
+first build compiles llama.cpp, which takes about two minutes. The app's trainer also builds the
+film's video encoder, which needs `cmake` and `nasm`:
 
 ```bash
 cargo install --path crates/cli                                  # GPU (Vulkan)
