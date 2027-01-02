@@ -3112,7 +3112,7 @@ dependencies = [
 
 [[package]]
 name = "cs2-analysis"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "awpy",
@@ -3128,7 +3128,7 @@ dependencies = [
 
 [[package]]
 name = "cs2-av1"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cc",
  "cmake",
@@ -3137,7 +3137,7 @@ dependencies = [
 
 [[package]]
 name = "cs2-coach"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "llama-cpp-2",
@@ -3149,7 +3149,7 @@ dependencies = [
 
 [[package]]
 name = "cs2-drills"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cs2-analysis",
  "cs2-throws",
@@ -3159,7 +3159,7 @@ dependencies = [
 
 [[package]]
 name = "cs2-engine"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "awpy",
  "serde",
@@ -3168,7 +3168,7 @@ dependencies = [
 
 [[package]]
 name = "cs2-fetch"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3186,7 +3186,7 @@ dependencies = [
 
 [[package]]
 name = "cs2-film"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -3209,7 +3209,7 @@ dependencies = [
 
 [[package]]
 name = "cs2-store"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -3222,7 +3222,7 @@ dependencies = [
 
 [[package]]
 name = "cs2-throws"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "awpy",
@@ -3233,7 +3233,7 @@ dependencies = [
 
 [[package]]
 name = "cs2-view"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "cs2-analysis",
@@ -8416,7 +8416,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "prem-track-btw"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -8444,7 +8444,7 @@ dependencies = [
 
 [[package]]
 name = "prem-track-gui"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "cs2-analysis",
@@ -8463,7 +8463,7 @@ dependencies = [
 
 [[package]]
 name = "prem-track-trainer"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "bevy",
