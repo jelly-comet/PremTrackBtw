@@ -228,9 +228,23 @@ Five of the six left are a kill right before the player's own death, for which t
 
 All 412 films were planned again, 381 with other words somewhere: no false sentence, all 1,430 kills and 456 deaths shown. Lies put into 92 films: 10,778 of 10,918 caught. Workspace tests: 620 passed. Other words move the cuts a little: the camera check now reports 5 pictures in a wall (one film) and 10 without the player in sight (two films) that weren't there before, and 25 in thin smoke. Looked at: the first is a clear view from roof height, in the others the player is out of the picture or behind smoke for up to 0.2 s while the enemy falls. Nothing was changed for them. One film of the owner's (Nuke) was drawn with the new sentences and sent; only stills of it were looked at.
 
+## Weak second rounds
+When no mistake is named, the second half shows the next best round. That went by how much the win chance moved, so one kill late in a close round came before two in a lost one. The note above that these matches "have no better one" was wrong for about half of them.
+
+Now, when the next best round is one ordinary kill, the order is: more than one thing done in a round that was won (kills, a plant, a defuse); one kill that ended the round or moved it by 28 points; two or more kills in a lost round; then the rest as before. Films that name a mistake (187) stay as they are.
+| | Before | Now |
+| --- | --- | --- |
+| Second halves the film itself calls thin, of 412 films | 53 | 37 (6 of them a kill with a plant or defuse) |
+
+25 films show another round. Two fresh judges compared the old and the new second half by the coach's words, without the praise and without knowing which was which:
+- First version, 34 pairs: two or more kills were preferred over one ordinary kill (33 votes of 44), and single kills "with a story" (answering for a teammate, first of the round, a headshot) were not (3 of 24 votes). That part was taken out, and the order above made from these verdicts.
+- Final version, 11 pairs no judge had seen: the new one preferred in 8, the old one in 3, both judges the same each time. The three are a last enemy cleaned up by three to five players. They still called the new half weak in 10 of 22 votes, the old one in 11: what is left in these matches is often ordinary too.
+
+Checked on the 30 films planned again: no false sentence, all 100 kills and 19 deaths shown, no picture in a wall or smoke. Lies put into 120 films: 13,992 of 14,159 caught. Workspace tests: 621 passed. Two films of the owner's (both Nuke) were drawn and sent; only stills were looked at.
+
 ## Next
 1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone and the coach is fairer.
-2. Weak second rounds. Clear mistakes are still passed over in many films; more rules from the same matches are unlikely to help.
+2. Second rounds in matches with nothing but single kills: several short moments instead of one would need a new kind of scene. Clear mistakes are still passed over in many films; more rules from the same matches are unlikely to help.
 3. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
 4. Viewers.
 

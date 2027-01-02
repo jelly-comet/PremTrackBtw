@@ -208,6 +208,8 @@ const WORTH_TALKING_ABOUT: f64 = 0.12;
 const WORTH_A_REMARK: f64 = 0.28;
 /// What one kill has to add to their chance to fill half a film.
 const DECIDED_SOMETHING: f64 = 0.35;
+/// What one kill has to add to their chance to say more than two in a lost round.
+const CHANGED_THE_ROUND: f64 = 0.28;
 /// A kill this shortly before their death makes it an exchange, not a gift.
 const JUST_BEFORE_SECONDS: f32 = 5.0;
 /// With less than this on the round clock the attackers have to go.
@@ -268,6 +270,10 @@ pub fn moments(demo: &Demo, world: Option<&World>, hero: u64) -> Result<Moments>
     deaths.sort_by(|a, b| b.0.total_cmp(&a.0));
     deaths.truncate(DEATHS_LOOKED_AT);
     let encore = bests.next();
+    // One ordinary kill doesn't fill half a film while there is more to see in another round.
+    let filler = encore.as_ref().is_some_and(|e| e.2.thin());
+    let watch = |(_, round, best): &(f64, usize, Best)| replays[*round].player_index(hero).map_or(0, |me| to_watch(best, &replays[*round], me));
+    let encore = encore.into_iter().chain(bests.clone().filter(|_| filler)).max_by(|a, b| watch(a).cmp(&watch(b)).then(a.0.total_cmp(&b.0)));
 
     let mut chosen = vec![best_round];
     chosen.extend(deaths.iter().map(|d| d.1).chain(encore.iter().map(|e| e.1)));
@@ -279,7 +285,7 @@ pub fn moments(demo: &Demo, world: Option<&World>, hero: u64) -> Result<Moments>
     // With nothing to point at in any of them, another good round says more.
     let mistake = mistakes.max_by(|a, b| clear(a).cmp(&clear(b)).then(costly(a).total_cmp(&costly(b)))).filter(|m| match &encore {
         // Told gently or not, it has to have something to name.
-        Some((_, _, encore)) => clear(m) || encore.thin() && m.lesson().is_some(),
+        Some(_) => clear(m) || filler && m.lesson().is_some(),
         None => true,
     });
     let encore = encore.filter(|_| mistake.is_none());
@@ -513,6 +519,22 @@ fn worth(best: &Best) -> f64 {
     let fun = 0.12 * kills.saturating_sub(1) as f64 + best.clutch.map_or(0.0, |c| 0.15 + 0.15 * c.against as f64);
     let defused = if best.contested_defuse { 0.15 } else { 0.0 };
     (moved + fun + defused) * if best.won { 1.0 } else { 0.4 }
+}
+
+/// What to show for a second good round instead of one ordinary kill, best
+/// last: then how much it is [`worth`] decides.
+fn to_watch(best: &Best, replay: &Replay, me: u8) -> u8 {
+    let kills = best.beats.iter().filter(|b| matches!(b.act, Act::Kill(_))).count();
+    let moved: f64 = best.beats.iter().map(|b| (b.after - b.before).max(0.0)).sum();
+    let last = best.beats.last().is_some_and(|b| alive(replay, me, b.tick).1 == 0);
+    match (best.won, kills) {
+        // More than one thing done for a round that was won.
+        (true, 1..) if best.beats.len() > 1 => 3,
+        // One kill that ended the round, or nearly.
+        (true, 1) if last || moved >= CHANGED_THE_ROUND => 2,
+        (false, 2..) => 1,
+        _ => 0,
+    }
 }
 
 /// The hero's death to an enemy while the round was on: which kill it was,
@@ -1349,6 +1371,19 @@ mod tests {
         assert_eq!((best.beats.len(), best.clutch.map(|c| c.against)), (2, Some(2)));
         assert!(best.from < 640 + 64 * 10 && best.to > 30 * 64);
         assert!(best_of(&r, 1).is_none());
+    }
+
+    #[test]
+    fn a_second_round_is_one_with_something_to_see() {
+        let of = |winner, kills: &[(u8, u8, i32)]| {
+            let r = replay(winner, kills);
+            to_watch(&best_of(&r, 0).expect("a kill"), &r, 0)
+        };
+        let both_won = of(Side::T, &[(0, 2, 10), (0, 3, 12)]);
+        let the_last = of(Side::T, &[(1, 2, 10), (0, 3, 30)]);
+        let both_lost = of(Side::Ct, &[(0, 2, 10), (0, 3, 12)]);
+        let one_lost = of(Side::Ct, &[(0, 2, 10)]);
+        assert!(both_won > the_last && the_last > both_lost && both_lost > one_lost);
     }
 
     #[test]
