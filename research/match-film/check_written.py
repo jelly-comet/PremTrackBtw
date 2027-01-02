@@ -68,6 +68,25 @@ def notice(facts, r, hero, tick, said):
             yield f"{name} is a {kind}"
 
 
+# Ways to tell a kill that sound like the same sentence when a film has two of a kind.
+ALIKE = {
+    "one with the gun": r"gets one\b|\bone with the|headshot with the|in a row with the",
+    "one down": r"\bone down\b",
+    "you find one": r"you find one\b",
+    "seconds later": r"seconds? later, (?:another|one more)|seconds? later you get",
+    "kills inside seconds": r"(?:kills|of them|fall|last \w+|both),? inside \w+(?:-\w+)? seconds?",
+}
+
+
+def twice(film):
+    plan = film["plan"]
+    lines = [l["text"] for l in plan["lines"] if any(c["says"] in ("killed", "kills_between") and plan["hero"] in (c.get("killer"), c.get("player")) for c in l["claims"])]
+    for name, way in ALIKE.items():
+        same = [text for text in lines if re.search(way, text.lower())]
+        if len(same) > 1:
+            yield "says a kill alike", 1, f"({name}) " + " / ".join(same)
+
+
 def check(facts, film):
     hero, script = film["plan"]["hero"], " ".join(line["text"] for line in film["plan"]["lines"])
     plain = lambda text: re.sub(r"[^a-z0-9 ]", "", text.lower())
@@ -103,7 +122,7 @@ def main():
             kinds.setdefault(what, (frame, tick))
         for what, (frame, tick) in list(kinds.items())[:12]:
             print(f"  from {frame / film['fps']:.1f} s, tick {tick}: {what}")
-        for kind, _, what in pictures(facts, film):
+        for kind, _, what in [*pictures(facts, film), *twice(film)]:
             print(f"  {kind}: {what}")
 
 

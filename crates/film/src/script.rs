@@ -189,6 +189,9 @@ const KILL: &[Say] = &[
     Say("One down {victim_place}, {metres} away.", &[]),
     Say("The {weapon} gets one from {metres}.", &[]),
     Say("You find one {victim_place}.", &[]),
+    Say("{victim_place}, {metres}. Down they go.", &[]),
+    Say("They lose one {victim_place}. That's your {weapon}.", &[]),
+    Say("{metres} away, and one less of them.", &[]),
     Say("One with the {weapon}, {victim_place}.", &[]),
     Say("You take one down. {after}.", &["kill"]),
     Say("You take one down.", &["kill"]),
@@ -199,6 +202,7 @@ const GOING_DOWN: &[Say] = &[
     Say("One down {victim_place}, before they get you.", &["kill", "fell_soon"]),
     Say("You take one down before they get you.", &["kill", "fell_soon"]),
     Say("{group} kills inside {group_span}, before they get you.", &["fell_soon"]),
+    Say("{group} down, before they get you.", &["fell_soon"]),
 ];
 
 const LAST_KILL: &[Say] = &[
@@ -217,6 +221,8 @@ const GROUP: &[Say] = &[
     Say("Then it gets busy. {group} down, and it's {after}.", &[]),
     Say("{group} fall inside {group_span}, and it's {after}.", &[]),
     Say("{group} in a row with the {weapon}. {after}.", &[]),
+    Say("Then it goes quickly. {group} down.", &[]),
+    Say("{group} left. And then none.", &["group_last"]),
     Say("And the last {group}, inside {group_span}.", &["group_last"]),
     Say("{group} left, and you take them both inside {group_span}.", &["group_last", "group_two"]),
 ];
@@ -828,10 +834,29 @@ const ENCORE_SETUP: &[Say] = &[
     Say("Round {round} next. I marked that one as well.", &[]),
 ];
 
+/// Turns of phrase that sound like the same sentence again when a film has two of a row.
+const TURNS: &[&[&str]] = &[
+    &["gets one", "one with the", "headshot with the", "in a row with the"],
+    &["one down"],
+    &["you find one"],
+    &["{gap} later"],
+    &["that makes it"],
+    &["inside {span}", "inside {group_span}"],
+    &["{kills}"],
+];
+
+/// How many turns of phrase of `template` were heard before.
+fn echoes(template: &str, said: &[&'static str]) -> usize {
+    let has = |text: &str, turn: &[&str]| turn.iter().any(|t| text.to_lowercase().contains(t));
+    TURNS.iter().filter(|turn| has(template, turn) && said.iter().any(|s| has(s, turn))).count()
+}
+
 /// Picks templates: which one follows from the match, none is used twice.
 struct Writer {
     state: u64,
     used: HashSet<&'static str>,
+    /// What the film says so far, without what is only ruled out.
+    said: Vec<&'static str>,
 }
 
 impl Writer {
@@ -839,7 +864,7 @@ impl Writer {
     fn new(moments: &Moments) -> Writer {
         let ticks = moments.takes.iter().flat_map(|t| t.replay.kills.iter().map(|k| k.tick as u64));
         let state = ticks.chain([moments.hero]).fold(0xcbf2_9ce4_8422_2325u64, |hash, n| (hash ^ n).wrapping_mul(0x0100_0000_01b3));
-        Writer { state, used: HashSet::new() }
+        Writer { state, used: HashSet::new(), said: Vec::new() }
     }
 
     /// SplitMix64.
@@ -850,19 +875,25 @@ impl Writer {
         z ^ (z >> 31)
     }
 
-    /// One of the templates the facts allow, sooner one that says more.
+    /// One of the templates the facts allow, sooner one that says more, and
+    /// one that sounds like an earlier sentence only when there is no other.
     fn say(&mut self, from: &[Say], facts: &Facts) -> Option<Draft> {
         let known = |say: &Say| slots(say.0).chain(say.1.iter().copied()).all(|f| facts.0.contains_key(f));
-        let open: Vec<&Say> = from.iter().filter(|s| known(s) && !self.used.contains(s.0)).collect();
+        // Drawn whether or not anything fits, so the rest of the film stays as it was.
+        let random = self.random();
+        let mut open: Vec<&Say> = from.iter().filter(|s| known(s) && !self.used.contains(s.0)).collect();
+        let fewest = open.iter().map(|s| echoes(s.0, &self.said)).min()?;
+        open.retain(|s| echoes(s.0, &self.said) == fewest);
         let weight = |s: &Say| (1 + slots(s.0).count() + s.1.len()).pow(2) as u64;
         let total: u64 = open.iter().map(|s| weight(s)).sum();
-        let mut at = self.random() % total.max(1);
+        let mut at = random % total.max(1);
         let chosen = open.into_iter().find(|s| {
             let here = at < weight(s);
             at = at.saturating_sub(weight(s));
             here
         })?;
         self.used.insert(chosen.0);
+        self.said.push(chosen.0);
         Some(filled(chosen, facts))
     }
 }
@@ -2001,7 +2032,7 @@ mod tests {
 
     #[test]
     fn a_template_waits_for_its_facts_and_is_said_once() {
-        let mut writer = Writer { state: 1, used: HashSet::new() };
+        let mut writer = Writer { state: 1, used: HashSet::new(), said: Vec::new() };
         let mut facts = Facts::default();
         let says: &'static [Say] = &[Say("{round} {score}", &[]), Say("{round}", &["won"])];
         facts.add("round", "three", vec![Claim::FirstKill { round: 3, tick: 1 }]);
@@ -2010,6 +2041,26 @@ mod tests {
         let said = writer.say(says, &facts).expect("won");
         assert_eq!((said.text.as_str(), said.claims.len()), ("Three", 2));
         assert!(writer.say(says, &facts).is_none(), "used");
+    }
+
+    #[test]
+    fn a_kill_is_not_told_in_the_words_of_the_one_before() {
+        let mut facts = Facts::default();
+        for name in ["kill", "weapon", "metres", "victim_place", "headshot", "gap", "after"] {
+            facts.add(name, name, vec![Claim::FirstKill { round: 1, tick: 1 }]);
+        }
+        for state in 0..200 {
+            let mut writer = Writer { state, used: HashSet::new(), said: Vec::new() };
+            for _ in 0..4 {
+                let before = writer.said.clone();
+                let told = writer.say(KILL, &facts).expect("enough to choose from");
+                assert_eq!(echoes(told.template, &before), 0, "{:?} after {before:?}", told.template);
+            }
+        }
+        // Better the same words again than nothing at all.
+        let mut writer = Writer { state: 1, used: HashSet::new(), said: vec!["You take one down. {after}."] };
+        facts.0.retain(|name, _| *name == "kill");
+        assert_eq!(writer.say(KILL, &facts).map(|d| d.text).as_deref(), Some("You take one down."));
     }
 
     #[test]

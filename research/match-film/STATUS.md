@@ -213,9 +213,24 @@ Tried and taken out again: blaming defenders who leave the others to look for th
 
 123 films were planned again and checked, 76 of them say something else: no false sentence, all 425 kills and 201 deaths shown, the camera never in a wall, 26 pictures in thin smoke in the two films known for it. Lies put into 92 films: 10,824 of 10,956 caught. Workspace tests: 619 passed. Three films of the owner's with newly named mistakes (Cache, Inferno, Mirage) were drawn and sent; only stills of them were looked at. The owner calls all three mistakes real, so the rules stay as they are. The fresh judges had called one of these right and two partly right: again the stricter ones.
 
+## Two kills told alike
+No sentence was ever used twice in a film, but several sound like the same one: "One with the AK, ten metres out" and "Headshot with the AK, eleven metres out". The coach now takes a sentence with a turn of phrase he has used before only when there is no other, and has seven more sentences for kills. `check_written.py` reports two of a kind ("says a kill alike"), from a list of five kinds made by the builder; other likenesses aren't counted.
+| Films of 412 that tell two kills alike | Before | Now |
+| --- | --- | --- |
+| All | 176 | 6 |
+| One with the gun / the gun gets one | 102 | 1 |
+| One down / you take one down | 47 | 5 |
+| Kills inside so many seconds | 32 | 0 |
+| Seconds later, another one | 5 | 0 |
+| You find one | 2 | 0 |
+
+Five of the six left are a kill right before the player's own death, for which there are few sentences.
+
+All 412 films were planned again, 381 with other words somewhere: no false sentence, all 1,430 kills and 456 deaths shown. Lies put into 92 films: 10,778 of 10,918 caught. Workspace tests: 620 passed. Other words move the cuts a little: the camera check now reports 5 pictures in a wall (one film) and 10 without the player in sight (two films) that weren't there before, and 25 in thin smoke. Looked at: the first is a clear view from roof height, in the others the player is out of the picture or behind smoke for up to 0.2 s while the enemy falls. Nothing was changed for them. One film of the owner's (Nuke) was drawn with the new sentences and sent; only stills of it were looked at.
+
 ## Next
 1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone and the coach is fairer.
-2. Weak second rounds, and the same sentence about a kill twice. Clear mistakes are still passed over in many films; more rules from the same matches are unlikely to help.
+2. Weak second rounds. Clear mistakes are still passed over in many films; more rules from the same matches are unlikely to help.
 3. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
 4. Viewers.
 

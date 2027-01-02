@@ -839,8 +839,14 @@ class Sentence:
                 if "last" in m[0] or "left" in m[0]:
                     before, after = self.f.counts(self.t - 1, self.hero)[1], self.f.counts(self.last, self.hero)[1]
                     self.say("last", m, (before, after) == (n, 0), f"{before} enemies before, {after} after", lambda c: c["says"] == "alive" and c["enemies"] == 0)
-        for m in self.find(rf"\b{N} down\b(?=, and it's)|\b{N} in a row\b"):
+        for m in self.find(rf"(?!one\b)\b{N} down\b(?=, and it's|, before they|\.)|\b{N} in a row\b"):
             self.group(m, value(m[1] or m[2]))
+        for m in self.find(rf"(?!one\b)\b{N} left\. and then none"):
+            n = value(m[1])
+            last = self.group(m, n)
+            if last:
+                before, after = self.f.counts(self.t - 1, self.hero)[1], self.f.counts(self.last, self.hero)[1]
+                self.say("last", m, (before, after) == (n, 0), f"{before} enemies before, {after} after", lambda c: c["says"] == "alive" and c["enemies"] == 0)
         for m in self.find(rf"\b{N} kills?(?:, one round| in one round|, and the round| from you)"):
             n = value(m[1])
             self.say("kills", m, len(self.kills) == n, f"{len(self.kills)} in the round", self.count_claim(n))
@@ -898,7 +904,7 @@ class Sentence:
         for m in self.find(r"before they get you"):
             fell = f.death_of(r, h)
             self.say("fell soon", m, fell and self.t <= fell["tick"] <= self.t + 64 * 12, "the player does not die here", lambda c: c["says"] == "killed" and c["victim"] == h)
-        for m in self.find(r"\bone down\b|you take one down|you find one|gets one|one with the|headshot with the"):
+        for m in self.find(r"\bone down\b|you take one down|you find one|gets one|one with the|headshot with the|down they go|they lose one\b|that's your(?= )|one less of them"):
             self.say("kill", m, k is not None, "no kill of the player's here", kill)
             if "headshot" in m[0]:
                 self.left += " headshot"
