@@ -214,7 +214,7 @@ Tried and taken out again: blaming defenders who leave the others to look for th
 123 films were planned again and checked, 76 of them say something else: no false sentence, all 425 kills and 201 deaths shown, the camera never in a wall, 26 pictures in thin smoke in the two films known for it. Lies put into 92 films: 10,824 of 10,956 caught. Workspace tests: 619 passed. Three films of the owner's with newly named mistakes (Cache, Inferno, Mirage) were drawn and sent; only stills of them were looked at. The owner calls all three mistakes real, so the rules stay as they are. The fresh judges had called one of these right and two partly right: again the stricter ones.
 
 ## Two kills told alike
-No sentence was ever used twice in a film, but several sound like the same one: "One with the AK, ten metres out" and "Headshot with the AK, eleven metres out". The coach now takes a sentence with a turn of phrase he has used before only when there is no other, and has seven more sentences for kills. `check_written.py` reports two of a kind ("says a kill alike"), from a list of five kinds made by the builder; other likenesses aren't counted.
+No sentence was ever used twice in a film, but several sound like the same one: "One with the AK, ten metres out" and "Headshot with the AK, eleven metres out". The coach now takes a sentence with a turn of phrase he has used before only when there is no other, and has six more sentences for kills. `check_written.py` reports two of a kind ("says a kill alike"), from a list of five kinds made by the builder; other likenesses aren't counted.
 | Films of 412 that tell two kills alike | Before | Now |
 | --- | --- | --- |
 | All | 176 | 6 |
