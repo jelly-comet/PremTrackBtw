@@ -8,6 +8,7 @@ description = "What the desktop app shows, without a toolkit: reads, settings, w
 [dependencies]
 cs2-analysis = { path = "../analysis" }
 cs2-cli = { package = "prem-track-btw", path = "../cli", default-features = false }
+cs2-coach = { path = "../coach" }
 cs2-drills = { path = "../drills" }
 cs2-store = { path = "../store" }
 anyhow.workspace = true

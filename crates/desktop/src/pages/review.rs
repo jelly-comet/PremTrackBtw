@@ -1,6 +1,7 @@
-//! The "AI review" group on the match page: a review of one player's match
-//! written by a model on this computer (see `prem-track-btw review`), shown if
-//! one is saved and written on request otherwise.
+//! The "Review" group on the match page (see `prem-track-btw review`): one
+//! player's match reviewed from its saved facts, at once and without a model,
+//! or by a model on this computer, shown if one is saved and written on
+//! request otherwise.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -12,17 +13,23 @@ use gpui_kit::component::select::{Select, SelectEvent};
 
 use crate::ai::{self, Panel, Text};
 use crate::prelude::*;
-use crate::state::{Event, State};
+use crate::state::{Event, Load, State, background, follow, load};
 use crate::ui::{self, Choice, Choices, Picker};
 
 pub struct Review {
     state: Entity<State>,
     match_id: i64,
     steamid: u64,
+    /// The review without a model.
+    told: Load<Arc<Answer>>,
+    /// Whether the AI coach's shows instead.
+    by_coach: bool,
     /// Picks the model; `None` when there is only one, or none.
     picker: Option<(Picker<String>, Subscription)>,
     panel: Entity<Panel<Answer>>,
     _models: Subscription,
+    _load: Task<()>,
+    _reload: Subscription,
 }
 
 impl Review {
@@ -37,7 +44,17 @@ impl Review {
         });
         let (picker, model) = pick_model(window, cx);
         let panel = panel(&state, match_id, steamid, model, cx);
-        Review { state, match_id, steamid, picker, panel, _models: models }
+        let reload = follow(&state, cx, Self::tell);
+        let mut review =
+            Review { state, match_id, steamid, told: Load::Loading, by_coach: false, picker, panel, _models: models, _load: Task::ready(()), _reload: reload };
+        review.tell(cx);
+        review
+    }
+
+    fn tell(&mut self, cx: &mut Context<Self>) {
+        let (db, match_id, steamid) = (self.state.read(cx).db.clone(), self.match_id, self.steamid);
+        let read = background(cx, move || data::debrief(&db, match_id, steamid));
+        self._load = load(cx, read, |review, told, _| review.told = told);
     }
 
     fn show(&mut self, model: Option<String>, cx: &mut Context<Self>) {
@@ -75,11 +92,21 @@ fn panel(state: &Entity<State>, match_id: i64, steamid: u64, model: Option<Strin
 impl Render for Review {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let writing = self.panel.read(cx).is_writing();
-        let picker = self.picker.as_ref().map(|(picker, _)| div().w(px(260.)).child(Select::new(picker).small().disabled(writing)));
+        let picker = self.picker.as_ref().filter(|_| self.by_coach).map(|(picker, _)| div().w(px(260.)).child(Select::new(picker).small().disabled(writing)));
+        let shown = match &self.told {
+            _ if self.by_coach => self.panel.clone().into_any_element(),
+            Load::Loading => ui::boxed([ui::working("Reviewing the match…", None, cx)], cx).into_any_element(),
+            Load::Failed(why) => ui::boxed([ui::warning("Couldn't review the match", why.clone(), cx)], cx).into_any_element(),
+            Load::Ready(told) => show(&self.state, self.match_id, self.steamid, told, cx),
+        };
+        let by = ui::segments("reviewed-by", [("From the demo", false), ("AI coach", true)], self.by_coach, |review: &mut Self, coach, cx| {
+            review.by_coach = coach;
+            cx.notify();
+        }, cx);
         v_flex()
             .gap_2()
-            .child(h_flex().min_h(px(28.)).justify_between().child(div().font_semibold().child("AI review")).children(picker))
-            .child(self.panel.clone())
+            .child(h_flex().min_h(px(28.)).justify_between().child(h_flex().gap_3().child(div().font_semibold().child("Review")).child(by)).children(picker))
+            .child(shown)
     }
 }
 

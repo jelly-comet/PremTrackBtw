@@ -226,10 +226,10 @@ impl Setup {
                     .child(ui::group("Good to know", None, ui::boxed(know, cx), cx))
             }
             Step::Ai => {
-                let about = "Your stats need no AI. With a model, the app also puts them into words. The app counts the facts; the model picks \
+                let about = "Your stats, match reviews and explained rounds need no AI. With a model, the app also puts them into words. The app counts the facts; the model picks \
                              what matters and explains it. It writes only when you ask it to.";
                 let what = [
-                    ui::info(Lucide::List, "Match review", "On a match's page: what to work on, with the rounds it showed in, and rounds to rewatch.", cx),
+                    ui::info(Lucide::List, "Match review", "On a match's page, next to the review that needs no model: what to work on and rounds to rewatch, in the model's own words.", cx),
                     ui::info(Lucide::Play, "Explain a round", "In a match's replay, next to the explanation that needs no model: what decided the round, in the model's own words.", cx),
                     ui::info(
                         Lucide::ScrollText,
@@ -256,7 +256,7 @@ impl Setup {
             Step::Tour => {
                 let places = [
                     ui::info(Lucide::House, "Overview", "Your last matches at a glance, and what to work on first.", cx),
-                    ui::info(Lucide::List, "Matches", "Every match, with its scoreboard, your deaths, replays and the AI review.", cx),
+                    ui::info(Lucide::List, "Matches", "Every match, with its scoreboard, your deaths, replays and a review.", cx),
                     ui::info(Lucide::Target, "Skills", "Impact, aim, utility and economy, next to the other players in your matches.", cx),
                     ui::info(Lucide::ScrollText, "Coaching", "The AI report, your questions and your profile.", cx),
                     ui::info(Lucide::RefreshCw, "Sync", "The button at the top, or Ctrl+S: fetches the matches you played since.", cx),

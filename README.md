@@ -11,7 +11,8 @@ an AI coach that runs on your own computer.
 - **Compares you with your own lobbies.** Every skill is ranked against the players in your matches, weakest first, with what to practise.
 - **Shows what your hands do.** From the input data in your demos: when you shoot after a stop, where your flicks end, how your sprays follow the recoil.
 - **Finds your grenades.** Click a spot on a map and get smokes, flashes and molotovs for it. After a match, see which smokes missed, and which would have hidden you from who shot you.
-- **Coaches you with a local AI model.** It reviews matches, explains rounds and answers questions. Nothing leaves your computer.
+- **Reviews your matches and explains your rounds.** What to work on, with the rounds that show it, at once and without an AI model.
+- **Coaches you with a local AI model, if you like.** It writes reviews and reports in its own words and answers questions. Nothing leaves your computer.
 - **Also works in a terminal.** The `prem-track-btw` command has the stats, the demo download and the AI coach without the app.
 
 Demos are parsed by [awpy](https://docs.rs/awpy) (Rust); this project adds the
@@ -160,7 +161,8 @@ things wrong, so the rounds it names open in the replay for you to check.
 ### A review of your match
 
 What to work on, with the rounds it showed in and what to do about it, what went
-well, and rounds worth rewatching.
+well, and rounds worth rewatching. It is there as soon as the match is
+analyzed, without a model; **AI coach** next to it has the model write one.
 
 ![An AI review on a match page](docs/screenshots/ai-review.webp)
 
@@ -522,8 +524,27 @@ from the last match they know. To pick up earlier ones while Valve still keeps t
 
 ## AI review
 
-`prem-track-btw review` has an AI coach review one match (`prem-track-btw review 3` for your
-third-newest). The model runs on this computer with
+**Without a model.** `prem-track-btw review` reviews one match at once (`prem-track-btw review 3`
+for your third-newest), from what is saved of it, so the demo may be gone. It
+picks up to three things to work on:
+
+- a way of dying, when it was at least three of your deaths and you did it
+  clearly more often than the other players in the match (most people die
+  untraded now and then);
+- a place you died at three times or more on one side, and more often than the
+  others who played it, with the map guide's advice;
+- a skill you beat fewer than 35% of the players in your matches in (or, until
+  there are enough of them to compare with, one below a rule of thumb);
+- a mistake in your buys.
+
+What cost your team the most chance of winning rounds comes first, and two
+that are about the same rounds are told as one. When nothing stands out, it
+says so. Below are your costliest deaths to rewatch, and one thing to keep in
+mind for each thing to work on.
+
+**With a model.** `prem-track-btw review --ai` has an AI coach write the
+review instead. It sees more: every round and every death at once, and your
+own notes. The model runs on this computer with
 [llama.cpp](https://github.com/ggml-org/llama.cpp), so nothing leaves it. It
 gets the match's stats, every skill against your earlier matches (`--last`)
 and its rank among the players in your matches (as in `prem-track-btw skills`), every
@@ -540,7 +561,8 @@ clutches and your best moments. It writes:
 
 ```bash
 prem-track-btw model pull                    # the model suggested for your graphics card
-prem-track-btw review                        # review your newest match with the default model
+prem-track-btw review                        # review your newest match, without a model
+prem-track-btw review --ai                   # have the default model write it
 prem-track-btw review --fresh                # write a new one instead of showing the saved one
 prem-track-btw review --facts                # print exactly what the model is given, and stop
 prem-track-btw review --model gemma-e4b      # another model, or the path of a .gguf file
@@ -549,7 +571,7 @@ prem-track-btw review --model gemma-e4b      # another model, or the path of a .
 Other players appear as "Enemy 1" or "Teammate 2"; their names aren't in
 the facts. Numbers in a review that aren't in the facts are flagged below it.
 
-**Beyond one match.** The same model does four more things. Like a review,
+**Beyond one match.** The same model does more. Like its review,
 each is written from facts the program counts, which `--facts` prints; the
 model only picks what matters and puts it into words. All but answers are
 saved, and `--fresh` writes a new one.
@@ -667,7 +689,7 @@ film's video encoder, which needs `cmake` and `nasm`:
 ```bash
 cargo install --path crates/cli                                  # GPU (Vulkan)
 cargo install --path crates/cli --no-default-features --features ai   # CPU only (slow)
-cargo install --path crates/cli --no-default-features            # no AI reviews
+cargo install --path crates/cli --no-default-features            # no AI coach
 ```
 
 Reviews are saved in the match database per model and comparison, so asking
@@ -676,8 +698,8 @@ again shows the saved one at once.
 The desktop app has the report with your goals, and questions, under **Coaching**
 in the sidebar, a briefing under each map on **Maps**, and **AI coach** under
 **Explain** in the 2D replay. Nothing is written until you ask for it, since it uses the graphics card.
-It shows reviews on a match's page, in an **AI review** group
-for the player picked: the saved review, or a button to write one. A dropdown
+A match's page shows the review without a model for the player picked, in a
+**Review** group. **AI coach** there has the model's: the saved one, or a button to write one. A dropdown
 in the group's header picks another installed model for that match; each
 model keeps its own review of a match. Downloading models, adding your own,
 testing them and picking the default are under **Preferences → AI Models**
@@ -795,7 +817,7 @@ prem-track-btw fetch --from CSGO-xxxxx-…   # every match since an older share 
 prem-track-btw skills                      # percentile per skill and your focus areas
 prem-track-btw compare                     # vs the other players in your own matches
 prem-track-btw deaths                      # how you died in your newest match, death by death, and smoke tips
-prem-track-btw review                      # an AI coach's review of your newest match (see "AI review")
+prem-track-btw review                      # what to work on from your newest match, without a model (see "AI review")
 prem-track-btw coach                       # what to work on, from your last matches together
 prem-track-btw goals                       # what you track from that report, and whether it gets better
 prem-track-btw explain 12                  # what decided round 12 of your newest match, without a model

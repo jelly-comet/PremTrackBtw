@@ -92,12 +92,12 @@ fn seconds(ticks: i32, tickrate: f32) -> String {
     if whole == 1 { "a second".into() } else { words::counted(whole, "second") }
 }
 
-fn percent(chance: f64) -> String {
+pub(crate) fn percent(chance: f64) -> String {
     format!("{:.0}%", 100.0 * chance)
 }
 
 /// "X", "X and Y", "X, Y and Z".
-fn listed(items: &[String]) -> String {
+pub(crate) fn listed(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
@@ -106,12 +106,26 @@ fn listed(items: &[String]) -> String {
 }
 
 /// Where someone is: "in connector", or by the map's own name.
-fn spot(map: &str, place: &str) -> String {
+pub(crate) fn spot(map: &str, place: &str) -> String {
     match place {
         "CTSpawn" => "in CT spawn".into(),
         "TSpawn" => "in T spawn".into(),
-        _ => words::place(map, place).unwrap_or_else(|| format!("at {place}")),
+        _ => words::place(map, place).unwrap_or_else(|| format!("at {}", apart(place))),
     }
+}
+
+/// "T Ramp" for the map's own "TRamp".
+fn apart(place: &str) -> String {
+    let letters: Vec<char> = place.chars().collect();
+    let mut out = String::new();
+    for (i, c) in letters.iter().enumerate() {
+        let begins_a_word = c.is_uppercase() && letters.get(i + 1).is_some_and(|next| next.is_lowercase());
+        if begins_a_word && i > 0 && letters[i - 1].is_uppercase() {
+            out.push(' ');
+        }
+        out.push(*c);
+    }
+    out
 }
 
 /// " with the AK", " with a grenade"; empty for what has no name worth saying.
@@ -664,6 +678,14 @@ fn lower_first(what: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_places_own_name_is_readable() {
+        assert_eq!(spot("de_inferno", "TRamp"), "at T Ramp");
+        assert_eq!(spot("de_dust2", "Extended A"), "at Extended A");
+        assert_eq!(spot("de_dust2", "CTSpawn"), "in CT spawn");
+    }
+
     use cs2_analysis::replay::{Bomb, Frame, Player, State};
     use cs2_analysis::timeline::RoundPlayer;
     use cs2_moments::take::{Instant, Pose};

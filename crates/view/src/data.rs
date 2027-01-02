@@ -177,6 +177,12 @@ pub fn review_facts(
     facts(store, steamid, Which::Id(match_id), 10, engine.depth)
 }
 
+/// The same review without a model, compared the same way.
+pub fn debrief(db: &Path, match_id: i64, steamid: u64) -> Result<cs2_coach::Review> {
+    use cs2_cli::review::Which;
+    cs2_cli::debrief::review(&open(db)?, steamid, Which::Id(match_id), 10).map(|(_, review)| review)
+}
+
 /// The engine for the model picked in the app, or the default when none is
 /// picked or the pick is gone (a local model that was removed, say).
 pub fn review_engine(model: Option<&str>) -> Result<cs2_cli::review::Engine> {

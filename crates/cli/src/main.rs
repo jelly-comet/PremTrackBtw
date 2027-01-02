@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use cs2_analysis::ANALYSIS_VERSION;
-use cs2_store::{Saved, Store};
-use cs2_cli::{ai, ask, briefing, coach, compare, deaths, explain, goals, habits, history, local, maps, models, recount, report, review, skills, smokes, sync, texts};
+use cs2_store::{PlayerMatch, Saved, Store};
+use cs2_cli::{ai, ask, briefing, coach, compare, deaths, debrief, explain, goals, habits, history, local, maps, models, recount, report, review, skills, smokes, sync, texts};
 
 #[derive(Parser)]
 #[command(name = "prem-track-btw", about = "CS2 demo analyzer", version)]
@@ -117,7 +117,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// An AI coach's review of one match, written by a model on this computer.
+    /// A review of one match: what to work on, what went well and what to
+    /// watch again. Needs no AI model; with `--ai` one on this computer writes it.
     Review {
         /// Which match: 1 is your newest, in the order `prem-track-btw history` lists them.
         #[arg(default_value_t = 1)]
@@ -128,12 +129,15 @@ enum Command {
         /// How many earlier matches make up "your average".
         #[arg(short, long, default_value_t = 10)]
         last: usize,
-        /// Who writes it: a model from `prem-track-btw model list`, or a .gguf file.
+        /// Have the AI coach write it.
+        #[arg(long)]
+        ai: bool,
+        /// Which model writes it: one from `prem-track-btw model list`, or a .gguf file.
         /// Defaults to the one set with `prem-track-btw model default`, else the best
-        /// installed model.
+        /// installed model. Implies `--ai`.
         #[arg(short, long, env = "PREMTRACK_MODEL")]
         model: Option<String>,
-        /// Write a new review even if one is saved for this match and model.
+        /// Have the AI coach write a new one even if one is saved for this match and model.
         #[arg(long)]
         fresh: bool,
         /// Print the facts the model would be given, and stop.
@@ -468,9 +472,18 @@ fn main() -> Result<()> {
                 }
             }
         }
-        Command::Review { nth, player, last, model, fresh, facts, json } => {
+        Command::Review { nth, player, last, ai, model, fresh, facts, json } => {
             let store = open_store()?;
             let steamid = resolve_player(&store, player)?;
+            if !(ai || fresh || facts || picked(model.as_deref())) {
+                let (played, review) = debrief::review(&store, steamid, review::Which::Nth(nth), last)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&review)?);
+                } else {
+                    print_review(&played, &review);
+                }
+                return Ok(());
+            }
             let engine = review::Engine::resolve(model.as_deref())?;
             let f = review::facts(&store, steamid, review::Which::Nth(nth), last, engine.depth)?;
             if facts {
@@ -478,7 +491,7 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             let saved = if fresh { None } else { review::saved(&store, &f, &engine)? };
-            let print = |r: &cs2_coach::Review| print_review(&f, r);
+            let print = |r: &cs2_coach::Review| print_review(&f.played, r);
             show_text(saved, "review", &engine, json, print, |on_text| review::write(&store, &f, &engine, on_text))?;
         }
         Command::Coach { player, last, ask } => {
@@ -499,7 +512,7 @@ fn main() -> Result<()> {
             let steamid = resolve_player(&store, player)?;
             let (matches, i) = review::Which::Nth(nth).find(&store, steamid)?;
             let id = matches[i].match_id;
-            if !(ai || ask.fresh || ask.facts || ask.model.is_some()) {
+            if !(ai || ask.fresh || ask.facts || picked(ask.model.as_deref())) {
                 let path = store.demo_path(id)?.context("this match is no longer saved")?;
                 let demo = cs2_analysis::replay::Demo::open(Path::new(&path)).with_context(|| format!("opening the demo {path}"))?;
                 let explained = recount::explain(&demo, &store, &maps_dir, steamid, id, round)?;
@@ -792,11 +805,16 @@ fn print_goals(goals: &[goals::Progress]) {
     }
 }
 
-fn print_review(facts: &review::Facts, review: &cs2_coach::Review) {
-    let p = &facts.played;
+/// Whether `model` was given with `--model`, which asks for the AI coach. A
+/// default in the environment only says which one it would be.
+fn picked(model: Option<&str>) -> bool {
+    model.is_some_and(|model| std::env::var("PREMTRACK_MODEL").ok().as_deref() != Some(model))
+}
+
+fn print_review(p: &PlayerMatch, review: &cs2_coach::Review) {
     println!(
         "{} · {} · {} · {}-{}\n",
-        facts.player,
+        p.report.name,
         history::date(p.played_at),
         p.map,
         p.report.rounds_won,

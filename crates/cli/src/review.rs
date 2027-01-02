@@ -29,7 +29,7 @@ use crate::{ai, deaths, habits, models};
 
 /// A skill resting on fewer events than this in one match (say, two opening
 /// duels) is left out: it is noise, and the model would read it as a weakness.
-const MIN_EVENTS: f64 = 5.0;
+pub(crate) const MIN_EVENTS: f64 = 5.0;
 /// A change smaller than this share of your average counts as "about the same".
 const SAME_WITHIN: f64 = 0.05;
 
@@ -258,26 +258,31 @@ fn notes(report: &PlayerReport, verdict: Verdict) -> Vec<&str> {
 /// Kills and plants worth naming, and from how many points of win
 /// probability on.
 const BEST_MOMENTS: usize = 4;
-const BEST_MOMENT_POINTS: f32 = 0.15;
+pub(crate) const BEST_MOMENT_POINTS: f32 = 0.15;
 
 /// A death that takes this much win probability cost the team a lot; one
 /// that takes less than the other hardly mattered.
-const COSTLY: f64 = 0.18;
+pub(crate) const COSTLY: f64 = 0.18;
 const CHEAP: f64 = 0.08;
 
 /// A change to the team's chance of winning the round, before and after it,
 /// and in words how much that is: the model misjudges the bare numbers.
 /// A kill counts as a whole here, however the damage was shared.
 pub fn win_chance(e: &SwingEvent, side: Option<Side>) -> Option<String> {
-    let before = side_win_probability(side?, e.alive, e.planted);
-    let whole = if e.share > 0.0 { e.change / e.share } else { e.change };
-    let after = (before + f64::from(whole)).clamp(0.0, 1.0);
+    let (before, after) = chances(e, side?);
     let size = match (after - before).abs() {
         x if x >= COSTLY => "mattered a lot",
         x if x < CHEAP => "hardly mattered",
         _ => "mattered",
     };
     Some(format!("{:.0}% before, {:.0}% after: {size}", 100.0 * before, 100.0 * after))
+}
+
+/// The chance of `side`, the player's, to win the round before and after `e`.
+pub(crate) fn chances(e: &SwingEvent, side: Side) -> (f64, f64) {
+    let before = side_win_probability(side, e.alive, e.planted);
+    let whole = if e.share > 0.0 { e.change / e.share } else { e.change };
+    (before, (before + f64::from(whole)).clamp(0.0, 1.0))
 }
 
 /// The chance that `side` wins a round with `alive` players of its own and

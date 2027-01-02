@@ -7,6 +7,7 @@ pub mod coach;
 pub mod compare;
 pub mod cs2;
 pub mod deaths;
+pub mod debrief;
 pub mod explain;
 pub mod finder;
 pub mod goals;

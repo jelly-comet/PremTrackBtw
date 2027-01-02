@@ -3247,6 +3247,7 @@ version = "0.7.0"
 dependencies = [
  "anyhow",
  "cs2-analysis",
+ "cs2-coach",
  "cs2-drills",
  "cs2-store",
  "jiff 1.1.1",
