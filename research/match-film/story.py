@@ -48,11 +48,20 @@ THROWN = re.compile(r"players? more")
 FAULTS = {"nearest_teammate", "grenades", "seen_by", "speed", "first_shot", "holding", "crosshair_off", "damage", "health", "alive", "bomb_down", "blind"}
 
 
-class Story:
-    """One film against its demo. `findings()` gives `(line, kind, true or None, words, what the demo has)`."""
+def stories(facts, film):
+    """The findings of a film, once for each mistake it has: what is said at the end is about the last one."""
+    rounds = list(dict.fromkeys(line["round"] for line in film["lines"] if line["part"] == "Mistake")) or [None]
+    found = {}
+    for number in rounds:
+        found.update(dict.fromkeys(Story(facts, film, number, number == rounds[-1]).findings()))
+    return list(found)
 
-    def __init__(self, facts, film):
-        self.f, self.film, self.hero = facts, film, film["hero"]
+
+class Story:
+    """One film, and one mistake of it, against its demo. `findings()` gives `(line, kind, true or None, words, what the demo has)`."""
+
+    def __init__(self, facts, film, number, last=True):
+        self.f, self.film, self.hero, self.number, self.last = facts, film, film["hero"], number, last
         self.lines = [(i, line, plain(line["text"])) for i, line in enumerate(film["lines"])]
         mistake = self.part("Mistake")
         self.encore = any(ENCORE.search(text) for _, _, text in mistake)
@@ -63,7 +72,9 @@ class Story:
         self.round = r if self.death else None
 
     def part(self, name):
-        return [x for x in self.lines if x[1]["part"] == name]
+        if name == "Outro" and not self.last:
+            return []
+        return [x for x in self.lines if x[1]["part"] == name and (name != "Mistake" or x[1]["round"] == self.number)]
 
     def findings(self):
         for lines in [self.part("Best")] + ([self.part("Mistake")] if self.encore else []):
@@ -145,6 +156,8 @@ class Story:
         for i, line, text in self.lines:
             r = self.f.rounds.get(line["round"])
             for m in FIRES.finditer(text) if r and line["part"] != "Outro" else ():
+                if line["part"] == "Mistake" and line["round"] != self.number:
+                    continue
                 own = self.death and line["part"] == "Mistake"
                 has = self.f.bags.get((self.death["tick"] - 1, self.hero), []) if own else [w for _, w in self.f.thrown(self.hero, r.live, line["about"])]
                 has = {w for w in has if w in ("molotov", "incgrenade")}
@@ -180,7 +193,7 @@ class Story:
 
     def expensive(self):
         r, at = self.round, self.death["tick"]
-        said = [(i, m[0]) for i, line, text in self.lines if line["part"] == "Mistake" and (m := EXPENSIVE.search(text))]
+        said = [(i, m[0]) for i, _, text in self.part("Mistake") if (m := EXPENSIVE.search(text))]
         if not said:
             return
         won = (r.winner == "CT") == (self.f.side(r, self.hero) == CT)
@@ -398,6 +411,8 @@ def pictures(facts, film):
         yield "out of date", 1, f"{words!r} at {second:.1f} s, and the picture has {there}"
     if "written" in film and (over := over_a_won_round(facts, film)) > 0.1:
         yield "a chance over a decided round", 1, f"for {over:.1f} s"
-    said = [plain(line["text"]) for line in film["plan"]["lines"] if line["part_of"] == "Mistake"] if "plan" in film else []
-    if any(EXPENSIVE.search(t) for t in said) and (small := next((t for t in said if SMALL.search(t)), None)):
-        yield "expensive and small at once", 1, small
+    told = [line for line in film["plan"]["lines"] if line["part_of"] == "Mistake"] if "plan" in film else []
+    for take in dict.fromkeys(line["take"] for line in told):
+        said = [plain(line["text"]) for line in told if line["take"] == take]
+        if any(EXPENSIVE.search(t) for t in said) and (small := next((t for t in said if SMALL.search(t)), None)):
+            yield "expensive and small at once", 1, small

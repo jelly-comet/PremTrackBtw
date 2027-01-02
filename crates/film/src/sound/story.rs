@@ -50,9 +50,10 @@ pub fn shown(scene: &Scene, tick: f64, tickrate: f32) -> Option<(f32, f32)> {
 impl Story {
     pub fn of(plan: &Plan, takes: &[Take], cameras: &[Camera]) -> Story {
         let mut story = Story { seed: seed(plan, takes), seconds: plan.seconds, ..Story::default() };
-        for scene in &plan.scenes {
+        for (i, scene) in plan.scenes.iter().enumerate() {
+            let goes_on = i > 0 && (plan.scenes[i - 1].part, plan.scenes[i - 1].take) == (scene.part, scene.take);
             match story.sections.last_mut() {
-                Some(last) if last.part == scene.part => last.end = scene.end,
+                Some(last) if goes_on => last.end = scene.end,
                 _ => story.sections.push(Section { part: scene.part, start: scene.start, end: scene.end, turn: None }),
             }
             let Some(take) = takes.get(scene.take) else { continue };

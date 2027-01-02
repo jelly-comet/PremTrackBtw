@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::Parser;
 use cs2_film::make::{Options, make, prepare};
+use cs2_film::pick::Show;
 use cs2_film::plan::Shape;
 
 #[derive(Parser)]
@@ -17,6 +18,9 @@ struct Args {
     /// Holds maps, the voice and what is downloaded once. Default: ~/film.
     #[arg(long)]
     data: Option<PathBuf>,
+    /// What it is about: both, mistakes or good.
+    #[arg(long, default_value = "both")]
+    show: String,
     /// 9:16, for a phone.
     #[arg(long)]
     tall: bool,
@@ -45,6 +49,7 @@ fn main() -> Result<()> {
         cache_dir: data.join("light"),
         out: args.out.clone(),
         shape: if args.tall { Shape::Tall } else { Shape::Wide },
+        show: Show::named(&args.show).context("--show takes both, mistakes or good")?,
         drawer: None,
         draft: args.draft,
         progress: Box::new(move |what, share| {

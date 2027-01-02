@@ -143,6 +143,26 @@ const SMALL_HOOK: &[Say] = &[
     Say("I had to dig for this one. It was worth the shovel.", &[]),
 ];
 
+/// Over the death a film about mistakes opens with. Only opinions.
+const BAD_HOOK: &[Say] = &[
+    Say("We start with the one that hurts. It gets better.", &[]),
+    Say("Bad news first. I've saved something nice for the end.", &[]),
+    Say("Medicine first. There's sugar after it.", &[]),
+    Say("This one stings. Stay for the round after it.", &[]),
+    Say("You asked for honest. We start with this one.", &[]),
+    Say("First the one you'd rather forget. Then the one you wouldn't.", &[]),
+];
+
+/// The same when two mistakes fill the film.
+const TWICE_BAD_HOOK: &[Say] = &[
+    Say("Two rounds you'd rather I didn't show. So here they are.", &[]),
+    Say("No compliments today. Two rounds, both fixable.", &[]),
+    Say("I've picked two. You won't enjoy either. You might enjoy the next match.", &[]),
+    Say("Two rounds, two lessons, one minute. Sit up straight.", &[]),
+    Say("This isn't the film you send to your friends. It's the useful one.", &[]),
+    Say("You asked for honest. I've brought two.", &[]),
+];
+
 const BEST_SETUP: &[Say] = &[
     Say("Round {round}, {score}. {numbers}, and you're {place}.", &[]),
     Say("Round {round}. {numbers}. My numbers give your side {chance} percent.", &[]),
@@ -393,6 +413,9 @@ const MISTAKE_SETUP: &[Say] = &[
     Say("And then, round {round}. {numbers}. Put the popcorn down.", &[]),
 ];
 
+/// What makes little sense after another mistake.
+const AFTER_A_GOOD_ONE: &[&str] = &["Enough sunshine. Round {round}, {score}."];
+
 /// What they did, said over the moment before it goes wrong.
 fn choice(reason: &Reason) -> &'static [Say] {
     match reason {
@@ -483,6 +506,18 @@ fn choice(reason: &Reason) -> &'static [Say] {
 }
 
 /// Why it matters. General advice, nothing about this match.
+/// The same in fewer words, for when a teammate falls while the others are said.
+fn plainly(reason: &Reason) -> &'static [Say] {
+    match reason {
+        Reason::Low { .. } => &[
+            Say("You're on {health} health, and you step out.", &["low", "stepped_out"]),
+            Say("You're on {health} health, and you go looking for them.", &["low", "went_looking"]),
+            Say("You're on {health} health, and you keep moving.", &["low", "on_the_move"]),
+        ],
+        _ => &[],
+    }
+}
+
 fn why(reason: Option<&Reason>) -> &'static [Say] {
     match reason {
         Some(Reason::SameEnemy { .. }) => &[
@@ -819,6 +854,41 @@ const SUM_UP: &[Say] = &[
     Say("The good one's no accident. The other one's no disaster.", &[]),
 ];
 
+/// After two mistakes. Only opinions.
+const TWICE_BAD: &[Say] = &[
+    Say("So that's two. Both fixable. I only bring up the fixable ones.", &[]),
+    Say("Two to learn from. Here's the one I'd start with.", &[]),
+    Say("That's two. I've seen worse. I've seen much worse.", &[]),
+    Say("Two rounds, same player. The next one can look different.", &[]),
+];
+
+/// After a mistake and then a good round: back to what there is to learn. Only opinions.
+const BACK_TO_IT: &[Say] = &[
+    Say("One to fix, one to keep. Back to the first one.", &[]),
+    Say("That's the nice part over. Now, about that first round.", &[]),
+    Say("Same hands in both. That's the encouraging part. So, the first one.", &[]),
+    Say("Keep the second one. Learn from the first.", &[]),
+];
+
+/// The same after a death nobody is to blame for. Only opinions.
+const NOBODYS_FAULT: &[Say] = &[
+    Say("One to forget, one to keep.", &[]),
+    Say("One that hurt, one that didn't. Most matches are like that.", &[]),
+    Say("Forget the first one. Keep the second.", &[]),
+];
+
+/// The good round after a mistake.
+const BRIGHT_SETUP: &[Say] = &[
+    Say("Now the one I'd keep. Round {round}, {numbers}.", &[]),
+    Say("Now the one I'd keep. Round {round}, {score}, and you're {place}.", &[]),
+    Say("And here's the good one. Round {round}. {numbers}, you're {place}.", &[]),
+    Say("And here's the good one. Round {round}, {score}.", &[]),
+    Say("Better now. Round {round}, {score}, {numbers}.", &[]),
+    Say("Better now. Round {round}. You're {place}.", &[]),
+    Say("As promised, something nicer. Round {round}, {numbers}.", &[]),
+    Say("On to round {round}. I liked this one.", &[]),
+];
+
 /// Says nothing about the player's deaths: that none could be blamed on them is
 /// more than anyone knows.
 const ENCORE_SETUP: &[Say] = &[
@@ -934,14 +1004,27 @@ struct Written {
 pub fn write(moments: &Moments, unfit: &HashSet<&'static str>) -> Vec<Line> {
     let mut writer = Writer { used: unfit.clone(), ..Writer::new(moments) };
     let mut out = Vec::new();
-    let best = Telling { moments, take: moments.best.take, part: Part::Best };
-    best.tell_best(&mut writer, &moments.best, &mut out);
+    let first = moments.best.as_ref().filter(|best| best.take == 0);
+    if let Some(best) = first {
+        Telling { moments, take: best.take, part: Part::Best }.tell_best(&mut writer, best, &mut out);
+    } else if let Some(mistake) = &moments.mistake {
+        let hook = if moments.lesser.is_some() { TWICE_BAD_HOOK } else { BAD_HOOK };
+        let draft = writer.say(hook, &Facts::default());
+        Telling { moments, take: mistake.take, part: Part::Hook }.push(&mut out, Part::Hook, mistake.death, 0, draft);
+    }
+    if let Some(lesser) = &moments.lesser {
+        let telling = Telling { moments, take: lesser.take, part: Part::Mistake };
+        telling.tell_mistake(&mut writer, &telling.sayable(lesser, unfit), &mut out);
+    }
     // What can't be said at the moment it is about is no lesson either.
-    let mistake = moments.mistake.as_ref().map(|m| Telling { moments, take: m.take, part: Part::Mistake }.sayable(m, unfit));
+    let mistake = moments.mistake.as_ref().map(|m| Telling { moments, take: m.take, part: Part::Mistake }.sayable(m, &writer.used));
     if let Some(mistake) = &mistake {
         Telling { moments, take: mistake.take, part: Part::Mistake }.tell_mistake(&mut writer, mistake, &mut out);
     } else if let Some(encore) = &moments.encore {
-        Telling { moments, take: encore.take, part: Part::Mistake }.tell_encore(&mut writer, encore, &mut out);
+        Telling { moments, take: encore.take, part: Part::Mistake }.tell_encore(&mut writer, encore, ENCORE_SETUP, &mut out);
+    }
+    if let Some(best) = moments.best.as_ref().filter(|best| best.take > 0) {
+        Telling { moments, take: best.take, part: Part::Best }.tell_encore(&mut writer, best, BRIGHT_SETUP, &mut out);
     }
     outro(moments, mistake.as_ref(), &mut writer, &mut out);
     trimmed(out)
@@ -973,6 +1056,9 @@ fn outro(moments: &Moments, mistake: Option<&Mistake>, writer: &mut Writer, out:
     let take = moments.takes.len() - 1;
     let about = out.iter().rev().find_map(|w| w.line.about);
     let (sum_up, spared) = match (&moments.mistake, &moments.encore) {
+        (Some(_), _) if moments.lesser.is_some() => (TWICE_BAD, 4),
+        // Or the advice would seem to be about the good round.
+        (Some(_), _) if moments.best.as_ref().is_some_and(|best| best.take > 0) => if reason.is_some() { (BACK_TO_IT, 0) } else { (NOBODYS_FAULT, 4) },
         (Some(_), _) => (SUM_UP, 6),
         (None, Some(_)) => (TWICE_GOOD, 4),
         (None, None) => (NO_SECOND, 0),
@@ -1094,7 +1180,7 @@ impl<'a> Telling<'a> {
         if let Some((place, at)) = self.place(self.me(), tick) {
             facts.add("place", place, vec![at]);
         }
-        if let Some(m) = &self.moments.mistake {
+        if let Some(m) = self.moments.mistake.as_ref().filter(|_| self.take == 0 && self.part != Part::Mistake) {
             facts.add("bad_part", "", vec![Telling { take: m.take, ..*self }.killed(m.kill)]);
         }
         if let Some(second) = &self.moments.encore {
@@ -1273,8 +1359,9 @@ impl<'a> Telling<'a> {
         self.push(out, self.part, about, 2, clutch.or_else(plain));
     }
 
-    fn tell_encore(&self, writer: &mut Writer, best: &Best, out: &mut Vec<Written>) {
-        self.push(out, self.part, best.from, 0, writer.say(ENCORE_SETUP, &self.round_facts(best.from)));
+    /// A good round that isn't the first one shown.
+    fn tell_encore(&self, writer: &mut Writer, best: &Best, setup: &[Say], out: &mut Vec<Written>) {
+        self.push(out, self.part, best.from, 0, writer.say(setup, &self.round_facts(best.from)));
         self.tell_beats(writer, best, out);
         let mut facts = self.round_facts(best.from);
         self.sum(best, &mut facts);
@@ -1546,13 +1633,19 @@ impl<'a> Telling<'a> {
         }
     }
 
-    /// The mistake without the reasons there are no fitting words for, as long as another is left.
+    /// The mistake without the reasons there are no fitting words for. With none
+    /// left there is nothing to blame anyone for.
     fn sayable(&self, m: &Mistake, unfit: &HashSet<&'static str>) -> Mistake {
         let facts = self.mistake_facts(m);
         let fits = |say: &Say| !unfit.contains(say.0) && slots(say.0).chain(say.1.iter().copied()).all(|f| facts.0.contains_key(f));
-        let told = |r: &Reason| if m.avoidable < CLEARLY_AVOIDABLE { also(r) } else { choice(r) };
-        let reasons: Vec<Reason> = m.reasons.iter().filter(|r| told(r).iter().any(fits)).cloned().collect();
-        if reasons.is_empty() { m.clone() } else { Mistake { reasons, ..m.clone() } }
+        let gently = m.avoidable < CLEARLY_AVOIDABLE;
+        let told = |r: &Reason| if gently { also(r) } else { choice(r) }.iter().any(fits);
+        let mut reasons: Vec<Reason> = m.reasons.iter().filter(|r| told(r)).cloned().collect();
+        if reasons.is_empty() && !gently {
+            reasons.extend(m.reasons.iter().filter(|r| plainly(r).iter().any(fits)).cloned());
+        }
+        let avoidable = if reasons.is_empty() { 0.0 } else { m.avoidable };
+        Mistake { reasons, avoidable, ..m.clone() }
     }
 
     fn tell_mistake(&self, writer: &mut Writer, m: &Mistake, out: &mut Vec<Written>) {
@@ -1565,7 +1658,9 @@ impl<'a> Telling<'a> {
         if !fair && matches!(m.reasons.first(), Some(Reason::Ahead | Reason::Pushing { .. })) {
             setup.0.remove("numbers");
         }
-        self.push(out, self.part, m.from, 0, writer.say(MISTAKE_SETUP, &setup));
+        // The first round of a film starts like any other, the next one goes on from it.
+        let after: Vec<Say> = MISTAKE_SETUP.iter().filter(|s| self.moments.lesser.is_none() || !AFTER_A_GOOD_ONE.contains(&s.0)).copied().collect();
+        self.push(out, self.part, m.from, 0, writer.say(if self.take == 0 { BEST_SETUP } else { &after }, &setup));
         let mut said = 0;
         if fair && m.lesson().is_none() {
             self.push(out, self.part, m.choice, 0, writer.say(BLAMELESS, &facts));
@@ -1575,7 +1670,7 @@ impl<'a> Telling<'a> {
             let blind = draft.as_ref().is_some_and(|d| d.claims.iter().any(|c| matches!(c, Claim::Blind { .. })));
             self.push(out, self.part, if blind { m.death - 1 } else { m.choice }, 0, draft);
         } else if let Some(reason) = m.reasons.first() {
-            self.push(out, self.part, self.about(m, reason), 0, writer.say(choice(reason), &facts));
+            self.push(out, self.part, self.about(m, reason), 0, writer.say(choice(reason), &facts).or_else(|| writer.say(plainly(reason), &facts)));
             said = 1;
         }
         let first = m.lesson();
@@ -1890,12 +1985,12 @@ mod tests {
         ];
         let told = [
             CLUTCH_HOOK, HOOK, BEST_SETUP, ALSO_SETUP, RISE, KILL, GOING_DOWN, LAST_KILL, GROUP, PLANT, DEFUSE, HURT, CLUTCH, ENDED, BEST_END, WON_LATER, TOTAL, FELL, FELL_AFTER_ALL, SAVED, MISTAKE_SETUP, FAIR, EXCUSED, DEATH, KILLER, GOT_ONE,
-            BOMB_LOST, TRADED, COST, THROWN, BLAMELESS, ENCORE_SETUP,
+            BOMB_LOST, TRADED, COST, THROWN, BLAMELESS, ENCORE_SETUP, BRIGHT_SETUP,
         ];
         let mut out: Vec<(Say, bool)> = told.concat().into_iter().map(|s| (s, false)).collect();
-        out.extend([PRAISE, SPOTLESS, CLUTCH_PRAISE, SMALL_PRAISE, SMALL_HOOK, PICKY, SIGN_OFF, SUM_UP, NO_SECOND, next(None), verdict(None), why(None)].concat().into_iter().map(|s| (s, true)));
+        out.extend([PRAISE, SPOTLESS, CLUTCH_PRAISE, SMALL_PRAISE, SMALL_HOOK, PICKY, SIGN_OFF, SUM_UP, NO_SECOND, BAD_HOOK, TWICE_BAD_HOOK, TWICE_BAD, BACK_TO_IT, NOBODYS_FAULT, next(None), verdict(None), why(None)].concat().into_iter().map(|s| (s, true)));
         for reason in &reasons {
-            out.extend([choice(reason), also(reason)].concat().into_iter().map(|s| (s, false)));
+            out.extend([choice(reason), plainly(reason), also(reason)].concat().into_iter().map(|s| (s, false)));
             out.extend([verdict(Some(reason)), next(Some(reason)), why(Some(reason))].concat().into_iter().map(|s| (s, true)));
         }
         out

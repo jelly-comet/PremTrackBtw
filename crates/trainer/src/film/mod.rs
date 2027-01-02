@@ -1,7 +1,7 @@
 //! `prem-track-trainer film`: makes the match film of one player, drawn on the
 //! graphics card. It is part of this program because the card's drawing is.
 //!
-//!     prem-track-trainer film DEMO STEAMID --maps DIR --voice DIR --cache DIR --out FILM.webm [--tall] [--draft] [--processor]
+//!     prem-track-trainer film DEMO STEAMID --maps DIR --voice DIR --cache DIR --out FILM.webm [--show mistakes|good|both] [--tall] [--draft] [--processor]
 //!
 //! It prints lines a parent can read: `0.42 Filming`, the share that is done
 //! and what is being done; the last is `1.00 Done`. When nobody reads them any
@@ -17,6 +17,7 @@ use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
 use cs2_film::make::{Options, make, plain, prepare};
+use cs2_film::pick::Show;
 use cs2_film::plan::{FPS, Picture, Shape};
 
 /// Before why there is no film; the app looks for it.
@@ -31,6 +32,7 @@ struct Request {
     voice: PathBuf,
     cache: PathBuf,
     out: PathBuf,
+    show: Show,
     tall: bool,
     draft: bool,
     /// Leaves the card alone.
@@ -59,6 +61,7 @@ impl Request {
                 "--voice" => request.voice = value()?.into(),
                 "--cache" => request.cache = value()?.into(),
                 "--out" => request.out = value()?.into(),
+                "--show" => request.show = value()?.to_str().and_then(Show::named).context("--show takes mistakes, good or both")?,
                 "--tall" => request.tall = true,
                 "--draft" => request.draft = true,
                 "--processor" => request.processor = true,
@@ -105,6 +108,7 @@ fn film(request: Request) -> Result<()> {
         cache_dir: request.cache,
         out: request.out,
         shape: if request.tall { Shape::Tall } else { Shape::Wide },
+        show: request.show,
         drawer: (!request.processor).then(|| Box::new(move |world: &_, map: &str, size, cache: &_| drawer::new(world, map, size, cache, trial)) as _),
         draft: request.draft,
         progress: Box::new(move |what, share| {
@@ -153,15 +157,15 @@ mod tests {
 
     #[test]
     fn a_film_is_asked_for_with_paths_and_switches() {
-        let request = read("a.dem 76561 --maps m --voice v --cache c --out f.webm --tall --stills 3,10.5").unwrap();
+        let request = read("a.dem 76561 --maps m --voice v --cache c --out f.webm --show good --tall --stills 3,10.5").unwrap();
         assert_eq!((request.demo, request.hero, request.out), ("a.dem".into(), 76561, "f.webm".into()));
         assert!(request.tall && !request.draft);
-        assert_eq!(request.stills, [3.0, 10.5]);
+        assert_eq!((request.stills, request.show), (vec![3.0, 10.5], Show::Good));
     }
 
     #[test]
     fn what_is_missing_or_unknown_is_said() {
-        for (line, why) in [("a.dem 1 --maps m", "--voice is missing"), ("a.dem", "a Steam ID"), ("a.dem 1 --fast", "no --fast"), ("a.dem 1 --out", "needs a value")] {
+        for (line, why) in [("a.dem 1 --maps m", "--voice is missing"), ("a.dem", "a Steam ID"), ("a.dem 1 --fast", "no --fast"), ("a.dem 1 --out", "needs a value"), ("a.dem 1 --show all", "--show takes")] {
             assert!(read(line).unwrap_err().to_string().contains(why), "{line}");
         }
     }

@@ -128,10 +128,10 @@ Charts show how each drill goes from run to run.
 
 ### Make a film of a match
 
-On a match's page, **Make Film** turns it into a one-minute film in 3D: the best
-round and the most costly mistake, talked through by a coach. It is made on your
-computer in some minutes, nothing about the match is uploaded, and the coach's
-voice is made by a computer.
+On a match's page, **Make Film** turns it into a one-minute film in 3D, talked
+through by a coach. You pick what it shows: your mistakes, your good rounds, or
+both. It is made on your computer in some minutes, nothing about the match is
+uploaded, and the coach's voice is made by a computer.
 
 ### Compare your spray with the recoil pattern
 
@@ -357,7 +357,10 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   2D replay.
 
 On a match page, **Film** makes a one-minute film of the match for the player
-picked, in 16:9 or 9:16, from its demo and the map's collision mesh. The graphics card draws it, or the
+picked, in 16:9 or 9:16, from its demo and the map's collision mesh. **Mistakes** shows the two
+most costly mistakes; in a match with fewer than two clear ones it starts with the death that says
+most and ends on the best round. **Good Rounds** shows the two best rounds, and **Both** the best
+round and the most costly mistake. The graphics card draws it, or the
 processor where there is none that can. It works in the background, one film at a time, until it is
 done, cancelled or the app is closed, and saves the film to a `PremTrackBtw` folder in your videos
 (without one, to `~/.local/share/prem-track-btw/films`), where the page finds it again. The other

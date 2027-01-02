@@ -64,7 +64,7 @@ fn main() -> Result<()> {
     let voices: Voices = args.voice.as_ref().map_or(Ok(HashMap::new()), |file| anyhow::Ok(serde_json::from_slice(&std::fs::read(file)?)?))?;
     let heroes: Vec<u64> = demo.round(1)?.players.iter().map(|p| p.steamid).collect();
     for (n, &hero) in heroes.iter().enumerate().filter(|(n, _)| args.player.is_none_or(|p| p == *n)) {
-        let moments = match pick::moments(&demo, Some(&world), hero) {
+        let moments = match pick::moments(&demo, Some(&world), hero, Default::default()) {
             Ok(moments) => moments,
             Err(why) => {
                 eprintln!("player {n}: {why:#}");

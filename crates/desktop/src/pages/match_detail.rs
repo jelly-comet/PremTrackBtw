@@ -160,9 +160,9 @@ impl MatchPage {
         if self.film.as_ref().is_none_or(|(of, _)| *of != picked) {
             let (state, m, demo) = (self.state.clone(), &data.m, data.demo.clone());
             let me = data.summary.as_ref().map(|s| s.steamid);
-            let names = [false, true].map(|tall| file_name(&m.map, m.played_at, picked, me, &m.players, tall));
+            let name = |show, tall| file_name(&m.map, m.played_at, picked, me, &m.players, show, tall);
             let map = m.map.clone();
-            self.film = Some((picked, cx.new(|cx| MatchFilm::new(state, picked, map, demo, names, cx))));
+            self.film = Some((picked, cx.new(|cx| MatchFilm::new(state, picked, map, demo, name, cx))));
         }
         self.film.as_ref().map(|(_, film)| film.clone())
     }

@@ -11,12 +11,12 @@ use cs2_analysis::replay::Demo;
 use serde::Serialize;
 
 use crate::encode::Encoder;
-use crate::overlay::Overlay;
+use crate::overlay::{Overlay, Second};
 use crate::plan::{Camera, FPS, Line, Mono, Picture, Plan, Shape};
 use crate::sound::Stereo;
 use crate::take::Take;
 use crate::world::World;
-use crate::pick;
+use crate::pick::{self, Show};
 use crate::edit;
 use crate::render::{Moment, Renderer, Stage};
 use crate::voice::{self, Speech, Voice};
@@ -37,6 +37,8 @@ pub struct Options {
     /// The film's file, a WebM.
     pub out: PathBuf,
     pub shape: Shape,
+    /// What the film is about.
+    pub show: Show,
     /// Who draws, such as a graphics card. Without one, or when it can't, the processor does.
     pub drawer: Option<Box<NewDrawer>>,
     /// Draws the pictures at half the size and blows them up: a quick look.
@@ -89,8 +91,8 @@ pub struct Made {
     pub scores: Vec<(usize, usize)>,
     pub cameras: Vec<Camera>,
     pub world: World,
-    /// There was no mistake to show, but a second good round.
-    pub encore: bool,
+    /// What is shown beside the best round.
+    pub second: Second,
     pub sound: Stereo,
     /// What took how many seconds.
     pub timings: Vec<(&'static str, f32)>,
@@ -126,7 +128,7 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     timer.done("read the demo and the map");
 
     progress("Choosing the moments", 0.08);
-    let moments = pick::moments(&demo, Some(&world), hero)?;
+    let moments = pick::moments(&demo, Some(&world), hero, options.show)?;
     timer.done("choose");
 
     progress("Finding the words", 0.12);
@@ -168,7 +170,11 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     };
     timer.done("write, speak and edit");
 
-    let encore = moments.mistake.is_none();
+    let second = match &moments.mistake {
+        None => Second::Good,
+        Some(m) if m.lesson().is_some() => Second::ToFix,
+        Some(_) => Second::Hurt,
+    };
     let (takes, scores) = (moments.takes, moments.scores);
     let plan = Plan { shape: options.shape, ..cut };
     let cameras = camera::cameras(&plan, &takes, &world);
@@ -179,7 +185,7 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     let sound = sound::mix(&plan, &takes, &cameras, &speeches);
     timer.done("sound");
 
-    Ok(Made { plan, takes, scores, cameras, world, encore, sound, timings: timer.timings })
+    Ok(Made { plan, takes, scores, cameras, world, second, sound, timings: timer.timings })
 }
 
 /// The coach's voice, downloaded if it isn't there yet.
@@ -360,7 +366,7 @@ struct Shot {
 
 impl Made {
     pub fn overlay(&self) -> Overlay<'_> {
-        Overlay::new(&self.plan, &self.takes, &self.scores, Some(&self.world), self.encore)
+        Overlay::new(&self.plan, &self.takes, &self.scores, Some(&self.world), self.second)
     }
 
     pub fn painter(&self, options: &Options) -> Result<Painter<'_>> {

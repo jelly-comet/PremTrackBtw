@@ -501,7 +501,11 @@ fn scene_shots(plan: &Plan, takes: &[Take], world: &World, stage: &Stage, index:
         Part::Hook => {
             if let Some(beat) = beats.last() {
                 let after = beat.frame + seconds(0.6);
-                if far(beat, 800.0) && frames.end > after + seconds(0.8) {
+                if !stage.alive[beat.frame][usize::from(hero)] {
+                    // The hero is down: over to who did it.
+                    paint(whole, (View::Duel, hero, Some(beat.other)));
+                    paint(beat.frame + seconds(0.9)..frames.end, (View::Reveal, beat.other, Some(hero)));
+                } else if far(beat, 800.0) && frames.end > after + seconds(0.8) {
                     // Too far to see from the hero's side: from the enemy's, then who it was.
                     paint(whole, (View::Portrait, hero, None));
                     paint(frames.start..after, (View::Reveal, beat.other, Some(hero)));
@@ -545,7 +549,7 @@ fn scene_shots(plan: &Plan, takes: &[Take], world: &World, stage: &Stage, index:
                 free = stop;
             }
             // A look from above says where everyone is; once is enough.
-            let mut above = !out.iter().any(|s| s.view == View::Model && part_of(plan, stage, s) == Part::Mistake);
+            let mut above = !out.iter().any(|s| s.view == View::Model && s.take == scene.take && part_of(plan, stage, s) == Part::Mistake);
             let second = out.iter().any(|s| s.take == scene.take && part_of(plan, stage, s) == Part::Mistake);
             if let Some(death) = beats.iter().find(|b| second && !stage.alive[b.frame][usize::from(hero)]) {
                 // Seen once more: first where everyone is, then from the other

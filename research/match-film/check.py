@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from demo_facts import CT, T, Facts, short  # noqa: E402
 from said import N, NUMBERS, plain, value  # noqa: E402
 from sight import Sight  # noqa: E402
-from story import ENCORE, Story, pictures  # noqa: E402
+from story import ENCORE, pictures, stories  # noqa: E402
 
 METRE = 52.5
 TRUE, FALSE, UNKNOWN = "true", "false", "cannot check"
@@ -222,6 +222,34 @@ ENDINGS = {
     'two rounds worth watching. most people would settle for one.',
     "i'm meant to balance praise with criticism. today the scales are broken.",
     'so. one to keep, one to fix.',
+    'we start with the one that hurts. it gets better.',
+    "bad news first. i've saved something nice for the end.",
+    "medicine first. there's sugar after it.",
+    'this one stings. stay for the round after it.',
+    'you asked for honest. we start with this one.',
+    "first the one you'd rather forget. then the one you wouldn't.",
+    "two rounds you'd rather i didn't show. so here they are.",
+    'no compliments today. two rounds, both fixable.',
+    "i've picked two. you won't enjoy either. you might enjoy the next match.",
+    'two rounds, two lessons, one minute. sit up straight.',
+    "this isn't the film you send to your friends. it's the useful one.",
+    "you asked for honest. i've brought two.",
+    "so that's two. both fixable. i only bring up the fixable ones.",
+    "two to learn from. here's the one i'd start with.",
+    "that's two. i've seen worse. i've seen much worse.",
+    'two rounds, same player. the next one can look different.',
+    'one to fix, one to keep. back to the first one.',
+    "that's the nice part over. now, about that first round.",
+    "same hands in both. that's the encouraging part. so, the first one.",
+    'keep the second one. learn from the first.',
+    'one to forget, one to keep.',
+    "one that hurt, one that didn't. most matches are like that.",
+    'forget the first one. keep the second.',
+    "now the one i'd keep.",
+    "and here's the good one.",
+    'better now.',
+    'as promised, something nicer.',
+    'i liked this one.',
     "good round, bad round, same hands. that's the encouraging part.",
     'keep the first one. learn from the second.',
     "the good one's no accident. the other one's no disaster.",
@@ -1066,9 +1094,12 @@ def said_as_written(line):
 def fairness(checker, film):
     """What a player would call unfair about the mistake, each with what the demo shows."""
     f, h = checker.f, film["hero"]
-    lines = [l for l in film["lines"] if l["part"] == "Mistake"]
-    if not lines:
-        return []
+    told = [l for l in film["lines"] if l["part"] == "Mistake"]
+    return [x for number in dict.fromkeys(l["round"] for l in told) for x in unfair(checker, h, [l for l in told if l["round"] == number])]
+
+
+def unfair(checker, h, lines):
+    f = checker.f
     r = f.rounds[lines[0]["round"]]
     d = f.death_of(r, h)
     # Without a line about their death it is another good round, and there the death only follows what is praised.
@@ -1167,11 +1198,11 @@ class Checker:
             out.extend((i, "note", kind, FALSE, line["text"], why) for kind, why in sentence.notes)
             if not said_as_written(line):
                 out.append((i, "spoken", "words", FALSE, line["spoken"], "not the caption's words"))
-            last = next((b for b in reversed(before) if b["part"] == line["part"]), None)
+            last = next((b for b in reversed(before) if (b["part"], b["round"]) == (line["part"], line["round"])), None)
             if last and line["about"] < last["about"]:
                 out.append((i, "note", "order", FALSE, line["text"], "about something before the sentence before it"))
             before.append(line)
-        for i, kind, true, words, why in Story(self.f, film).findings():
+        for i, kind, true, words, why in stories(self.f, film):
             out.append((i, "story", kind, UNKNOWN if true is None else TRUE if true else FALSE, words, why))
         return out
 

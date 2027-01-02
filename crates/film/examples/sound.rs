@@ -119,7 +119,7 @@ fn clearness(plan: &Plan, stems: &sound::Stems) {
 fn real(demo: &Path, map: &Path, player: usize, spoken: &[Mono], coach: Option<&Path>) -> Result<Film> {
     let (demo, world) = (Demo::open(demo)?, World::read(map)?);
     let hero = demo.round(1)?.players.get(player).context("no such player")?.steamid;
-    let moments = pick::moments(&demo, Some(&world), hero)?;
+    let moments = pick::moments(&demo, Some(&world), hero, Default::default())?;
     let mut lines = script::write(&moments, &Default::default());
     for (i, line) in lines.iter_mut().enumerate() {
         line.end = spoken.get(i % spoken.len().max(1)).map_or(3.0, |s| s.samples.len() as f32 / s.rate as f32);

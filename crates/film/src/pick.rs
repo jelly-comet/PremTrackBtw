@@ -1,4 +1,4 @@
-//! Chooses the best round and the most costly mistake.
+//! Chooses the best round and the most costly mistake, or two of a kind.
 //!
 //! Both go by the trained win-chance engine: how far the player's own kills,
 //! plant and defuse moved their side's chance, and how far their death did.
@@ -165,13 +165,47 @@ pub struct Excuses {
     pub won: bool,
 }
 
+/// What a film is about: the player's choice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Show {
+    /// The best round, then the most costly mistake. Without a clear one,
+    /// another good round.
+    #[default]
+    Both,
+    /// The two most costly mistakes. Without two clear ones, the death that
+    /// says most, then the best round.
+    Mistakes,
+    /// The two best rounds.
+    Good,
+}
+
+impl Show {
+    pub const ALL: [Show; 3] = [Show::Mistakes, Show::Good, Show::Both];
+
+    /// What it is called on a command line.
+    pub fn name(self) -> &'static str {
+        match self {
+            Show::Both => "both",
+            Show::Mistakes => "mistakes",
+            Show::Good => "good",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Show> {
+        Show::ALL.into_iter().find(|show| show.name() == name)
+    }
+}
+
 pub struct Moments {
     pub hero: u64,
-    /// The rounds shown: the best one's, then the mistake's.
+    /// The rounds shown, in the order of the film.
     pub takes: Vec<Take>,
-    pub best: Best,
-    /// `None` when no death cost anything worth talking about: then there is
-    /// an `encore`.
+    /// `None` when two mistakes fill the film.
+    pub best: Option<Best>,
+    /// A clear mistake that cost less than `mistake`, and is told before it.
+    pub lesser: Option<Mistake>,
+    /// `None` when no death cost anything worth talking about, or nobody asked
+    /// for one: then there is an `encore`.
     pub mistake: Option<Mistake>,
     /// The next best round, shown when there is no mistake to show.
     pub encore: Option<Best>,
@@ -244,10 +278,12 @@ const MUST_LOOK_SECONDS: f32 = 30.0;
 pub const ON_THE_MOVE: f32 = 100.0;
 /// How many deaths are looked at closely.
 const DEATHS_LOOKED_AT: usize = 10;
+/// What a second mistake has to have cost to be worth more than the best round, blame counted in.
+const WORTH_HALF_A_FILM: f64 = 0.04;
 
 /// The two moments of `hero`'s match. Without the map's `world` nothing is
 /// said about who could see whom.
-pub fn moments(demo: &Demo, world: Option<&World>, hero: u64) -> Result<Moments> {
+pub fn moments(demo: &Demo, world: Option<&World>, hero: u64, show: Show) -> Result<Moments> {
     let replays: Vec<Replay> = (1..=demo.rounds() as i32).filter_map(|round| demo.round(round).ok()).collect();
     let mut bests: Vec<(f64, usize, Best)> = Vec::new();
     let mut deaths: Vec<(f64, usize)> = Vec::new();
@@ -268,7 +304,7 @@ pub fn moments(demo: &Demo, world: Option<&World>, hero: u64) -> Result<Moments>
     let (_, best_round, best) = bests.next().context("there is nothing in this match to make a film of: the player never hurt an enemy")?;
     deaths.retain(|d| d.1 != best_round && d.0 >= WORTH_TALKING_ABOUT);
     deaths.sort_by(|a, b| b.0.total_cmp(&a.0));
-    deaths.truncate(DEATHS_LOOKED_AT);
+    deaths.truncate(if show == Show::Good { 0 } else { DEATHS_LOOKED_AT });
     let encore = bests.next();
     // One ordinary kill doesn't fill half a film while there is more to see in another round.
     let filler = encore.as_ref().is_some_and(|e| e.2.thin());
@@ -280,16 +316,27 @@ pub fn moments(demo: &Demo, world: Option<&World>, hero: u64) -> Result<Moments>
     let rounds: Vec<i32> = chosen.iter().map(|&i| replays[i].round).collect();
     let mut takes = Take::read_rounds(demo, &rounds)?;
     // Only what could clearly have been avoided is called a mistake while there is a good round to show instead.
-    let clear = |m: &Mistake| !m.reasons.is_empty() && m.avoidable >= CLEARLY_AVOIDABLE;
     let mistakes = (1..=deaths.len()).filter_map(|take| mistake_of(&takes[take], world, hero).map(|m| Mistake { take, ..m }));
-    // With nothing to point at in any of them, another good round says more.
-    let mistake = mistakes.max_by(|a, b| clear(a).cmp(&clear(b)).then(costly(a).total_cmp(&costly(b)))).filter(|m| match &encore {
-        // Told gently or not, it has to have something to name.
-        Some(_) => clear(m) || filler && m.lesson().is_some(),
-        None => true,
-    });
+    let (lesser, mistake) = if show == Show::Mistakes {
+        most_telling(mistakes.collect())
+    } else {
+        // With nothing to point at in any of them, another good round says more.
+        let most = mistakes.max_by(|a, b| clear(a).cmp(&clear(b)).then(costly(a).total_cmp(&costly(b))));
+        let most = most.filter(|m| match &encore {
+            // Told gently or not, it has to have something to name.
+            Some(_) => clear(m) || filler && m.lesson().is_some(),
+            None => true,
+        });
+        (None, most)
+    };
     let encore = encore.filter(|_| mistake.is_none());
-    let second = mistake.as_ref().map(|m| m.take).or(encore.as_ref().map(|_| takes.len() - 1));
+    // Which of the takes are shown, in the order of the film.
+    let shown = match (&lesser, &mistake) {
+        (Some(lesser), Some(mistake)) => vec![lesser.take, mistake.take],
+        (_, Some(mistake)) if show == Show::Mistakes => vec![mistake.take, 0],
+        (_, Some(mistake)) => vec![0, mistake.take],
+        (_, None) => [0].into_iter().chain(encore.as_ref().map(|_| takes.len() - 1)).collect(),
+    };
 
     // A recording can begin in the middle of a match: rounds and score go by the game's count.
     let missed = demo.missed_rounds();
@@ -302,15 +349,42 @@ pub fn moments(demo: &Demo, world: Option<&World>, hero: u64) -> Result<Moments>
         (score.0 + own, score.1 + other)
     };
 
-    let mut kept = vec![takes.remove(0)];
-    let mut scores = vec![score_before(best_round)];
-    if let Some(second) = second {
-        kept.push(takes.remove(second - 1));
-        scores.push(score_before(chosen[second]));
-    }
-    let mistake = mistake.map(|m| Mistake { take: 1, ..m });
-    let encore = encore.map(|(_, _, e)| Best { take: 1, ..e });
-    Ok(Moments { hero, takes: kept, best: Best { take: 0, ..best }, mistake, encore, scores })
+    let scores = shown.iter().map(|&take| score_before(chosen[take])).collect();
+    let mut takes: Vec<Option<Take>> = takes.into_iter().map(Some).collect();
+    let kept = shown.iter().filter_map(|&take| takes[take].take()).collect();
+    let place = |take: usize| shown.iter().position(|&s| s == take);
+    let moved = |m: Mistake| place(m.take).map(|take| Mistake { take, ..m });
+    Ok(Moments {
+        hero,
+        takes: kept,
+        best: place(0).map(|take| Best { take, ..best }),
+        lesser: lesser.and_then(moved),
+        mistake: mistake.and_then(moved),
+        encore: encore.map(|(_, _, e)| Best { take: 1, ..e }),
+        scores,
+    })
+}
+
+/// Whether a death could clearly have been avoided, and by what.
+fn clear(m: &Mistake) -> bool {
+    !m.reasons.is_empty() && m.avoidable >= CLEARLY_AVOIDABLE
+}
+
+/// For a film about mistakes: the most costly clear one and, before it, the
+/// next one that is clear as well and cost something, sooner about something else. Without a clear
+/// one, a death there is something to say about, or else the one that cost
+/// most. `mistakes` begin with what moved the round most.
+fn most_telling(mistakes: Vec<Mistake>) -> (Option<Mistake>, Option<Mistake>) {
+    let kind = |m: &Mistake| m.lesson().map(std::mem::discriminant);
+    // Of two as good, the first.
+    let telling = |a: &&Mistake, b: &&Mistake| {
+        let of = |m: &Mistake| (clear(m), m.lesson().is_some());
+        of(a).cmp(&of(b)).then(costly(a).total_cmp(&costly(b))).then(b.take.cmp(&a.take))
+    };
+    let Some(most) = mistakes.iter().max_by(telling) else { return (None, None) };
+    let others = mistakes.iter().filter(|m| clear(most) && clear(m) && costly(m) >= WORTH_HALF_A_FILM && m.take != most.take);
+    let lesser = others.max_by(|a, b| (kind(a) != kind(most)).cmp(&(kind(b) != kind(most))).then(telling(a, b)));
+    (lesser.cloned(), Some(most.clone()))
 }
 
 /// The round in which the hero took the most health off one enemy, for a
@@ -1384,6 +1458,29 @@ mod tests {
         let both_lost = of(Side::Ct, &[(0, 2, 10), (0, 3, 12)]);
         let one_lost = of(Side::Ct, &[(0, 2, 10)]);
         assert!(both_won > the_last && the_last > both_lost && both_lost > one_lost);
+    }
+
+    #[test]
+    fn a_film_about_mistakes_takes_the_two_clearest() {
+        let low = || Reason::Low { health: 9 };
+        let told = |take, cost, avoidable, reasons: Vec<Reason>| {
+            let duel = duel(&[(2, 0, 10)], 40.0, (150.0, 0.0), vec![], vec![]);
+            Mistake { take, before: cost, after: 0.0, thrown: 0.0, avoidable, reasons, excuses: Excuses::default(), ..duel }
+        };
+        let takes = |mistakes: Vec<Mistake>| {
+            let (lesser, most) = most_telling(mistakes);
+            (lesser.map(|m| m.take), most.map(|m| m.take))
+        };
+        let fall = told(1, 0.6, 0.0, vec![]);
+        let (big, same, other) = (told(2, 0.5, 0.8, vec![low()]), told(3, 0.4, 0.8, vec![low()]), told(4, 0.2, 0.8, vec![Reason::Ahead]));
+        assert_eq!(takes(vec![fall.clone(), big.clone(), same.clone(), other]), (Some(4), Some(2)), "not the same lesson twice");
+        assert_eq!(takes(vec![fall.clone(), big.clone(), same]), (Some(3), Some(2)), "unless there is no other");
+        assert_eq!(takes(vec![fall.clone(), big.clone()]), (None, Some(2)));
+        assert_eq!(takes(vec![big, told(7, 0.04, 0.8, vec![Reason::Ahead])]), (None, Some(2)), "a trifle doesn't take the best round's place");
+        let gentle = told(5, 0.2, 0.1, vec![low()]);
+        assert_eq!(takes(vec![fall.clone(), gentle]), (None, Some(5)), "something to say comes before nothing");
+        assert_eq!(takes(vec![fall.clone(), told(6, 0.3, 0.0, vec![])]), (None, Some(1)), "of two nobody is to blame for, the worse");
+        assert_eq!(takes(vec![]), (None, None));
     }
 
     #[test]

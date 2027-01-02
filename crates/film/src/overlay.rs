@@ -191,9 +191,19 @@ struct Seen {
     to: i32,
 }
 
+/// What is shown beside the best round, or twice instead of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Second {
+    /// Another good round.
+    Good,
+    /// A mistake with something to do differently.
+    ToFix,
+    /// A death that was nobody's fault.
+    Hurt,
+}
+
 pub struct Overlay<'a> {
-    /// The second round shown is a good one too: there was no mistake to show.
-    encore: bool,
+    second: Second,
     plan: &'a Plan,
     takes: &'a [Take],
     /// Rounds won before each take's, by the hero's team and the other.
@@ -247,11 +257,11 @@ fn ink_of(side: Side) -> Rgb {
 
 impl<'a> Overlay<'a> {
     /// `scores` are the rounds won before each take's, `world` is the map, to
-    /// know who sees the hero. `encore`: the second round is no mistake.
-    pub fn new(plan: &'a Plan, takes: &'a [Take], scores: &'a [(usize, usize)], world: Option<&'a World>, encore: bool) -> Overlay<'a> {
+    /// know who sees the hero.
+    pub fn new(plan: &'a Plan, takes: &'a [Take], scores: &'a [(usize, usize)], world: Option<&'a World>, second: Second) -> Overlay<'a> {
         let (swings, titles, notices, seen) = Default::default();
         let captions = captions(&plan.lines, plan.shape);
-        let mut overlay = Overlay { encore, plan, takes, scores, captions, chances: vec![], swings, titles, notices, seen, world };
+        let mut overlay = Overlay { second, plan, takes, scores, captions, chances: vec![], swings, titles, notices, seen, world };
         overlay.chances = takes.iter().map(|take| overlay.asked(take)).collect();
         overlay.notices = plan.scenes.iter().map(|scene| overlay.kills(scene)).collect();
         overlay.titles = (0..plan.scenes.len()).filter_map(|i| overlay.title(i)).collect();
@@ -314,11 +324,14 @@ impl<'a> Overlay<'a> {
     /// happens.
     fn swings(&self) -> Vec<Swing> {
         let mut all: Vec<Swing> = Vec::new();
-        for part in [Part::Best, Part::Mistake] {
-            let of_part = |line: &&Line| line.part_of == Some(part);
+        let mut rounds: Vec<(Part, usize)> = self.plan.scenes.iter().map(|s| (s.part, s.take)).filter(|r| matches!(r.0, Part::Best | Part::Mistake)).collect();
+        // The scenes of one are side by side.
+        rounds.dedup();
+        for (part, take) in rounds {
+            let of_part = |line: &&Line| line.part_of == Some(part) && line.take == take;
             let said = self.plan.lines.iter().rev().filter(of_part).find_map(|line| self.said(line));
             let happens = || {
-                let scenes = self.plan.scenes.iter().filter(|s| s.part == part).filter_map(|s| self.swing(s));
+                let scenes = self.plan.scenes.iter().filter(|s| (s.part, s.take) == (part, take)).filter_map(|s| self.swing(s));
                 scenes.max_by(|a, b| a.0.total_cmp(&b.0)).map(|s| s.1)
             };
             all.extend(said.or_else(happens));
@@ -371,7 +384,7 @@ impl<'a> Overlay<'a> {
     /// The biggest rise in a good round, the biggest fall in the mistake,
     /// within two seconds, and how big it is.
     fn swing(&self, scene: &Scene) -> Option<(f64, Swing)> {
-        let way = if scene.part == Part::Mistake && !self.encore { -1.0 } else { 1.0 };
+        let way = if scene.part == Part::Mistake && self.second != Second::Good { -1.0 } else { 1.0 };
         let take = &self.takes[scene.take];
         let shown = |c: &&(i32, f64)| second_of(scene, c.0.into()).is_some();
         let asked: Vec<(i32, f64)> = self.chances[scene.take].iter().filter(shown).copied().collect();
@@ -478,26 +491,38 @@ impl<'a> Overlay<'a> {
         })
     }
 
-    /// The words that open each part. A part can have several scenes: only its
+    /// The words that open each round. It can have several scenes: only its
     /// first has a title.
     fn title(&self, index: usize) -> Option<Title> {
         let scene = &self.plan.scenes[index];
-        if index > 0 && self.plan.scenes[index - 1].part == scene.part {
+        if index > 0 && (self.plan.scenes[index - 1].part, self.plan.scenes[index - 1].take) == (scene.part, scene.take) {
             return None;
         }
         let map = self.plan.map.trim_start_matches("de_").trim_start_matches("cs_").to_uppercase();
         let round = format!("{map}  ·  ROUND {}", self.takes[scene.take].replay.round);
-        let to_fix = !self.encore && self.plan.scenes.iter().any(|s| s.part == Part::Mistake);
+        let to_fix = self.second != Second::Good && self.plan.scenes.iter().any(|s| s.part == Part::Mistake);
+        let rounds = || self.plan.scenes.iter().filter(|s| matches!(s.part, Part::Best | Part::Mistake));
+        let opens = rounds().next().is_some_and(|s| s.part == Part::Mistake);
+        let twice = opens && rounds().all(|s| s.part == Part::Mistake);
+        let first = rounds().next().is_some_and(|s| s.take == scene.take);
+        let hurt = self.second == Second::Hurt;
         // Whether it was avoidable is a judgement: the title doesn't say more than the coach does.
         let (small, rows, stay) = match scene.part {
+            Part::Hook if to_fix && twice => (map, ["TWO ROUNDS", "TO FIX"], 2.6),
+            Part::Hook if to_fix && opens && hurt => (map, ["THE ONE THAT HURT", "AND YOUR BEST ROUND"], 2.6),
+            Part::Hook if to_fix && opens => (map, ["THE ONE TO FIX", "AND YOUR BEST ROUND"], 2.6),
+            Part::Hook if to_fix && hurt => (map, ["YOUR BEST ROUND", "AND ONE THAT HURT"], 2.6),
             Part::Hook if to_fix => (map, ["YOUR BEST ROUND", "AND THE ONE TO FIX"], 2.6),
             Part::Hook => (map, ["YOUR", "BEST ROUND"], 2.6),
             Part::Best => (round, ["YOUR BEST", "ROUND"], 2.0),
-            Part::Mistake if self.encore => (round, ["ANOTHER", "GOOD ONE"], 2.0),
+            Part::Mistake if self.second == Second::Good => (round, ["ANOTHER", "GOOD ONE"], 2.0),
+            Part::Mistake if twice => (round, [if first { "THE FIRST" } else { "THE SECOND" }, "TO FIX"], 2.2),
+            Part::Mistake if hurt => (round, ["THE ONE", "THAT HURT"], 2.2),
             Part::Mistake => (round, ["THE ONE", "TO FIX"], 2.2),
             Part::Outro => return None,
         };
-        let danger = to_fix && scene.part != Part::Best;
+        // Red marks what went wrong, so not a title that ends on the best round.
+        let danger = to_fix && scene.part != Part::Best && !(scene.part == Part::Hook && opens && !twice);
         Some(Title { small, rows, danger, times: [scene.start, scene.start + stay] })
     }
 
@@ -757,7 +782,7 @@ mod tests {
     #[test]
     fn the_board_says_what_holds_at_the_tick_shown() {
         let (takes, plan) = ([take()], plan(Shape::Wide, vec![]));
-        let overlay = Overlay::new(&plan, &takes, &[(4, 2)], None, false);
+        let overlay = Overlay::new(&plan, &takes, &[(4, 2)], None, Second::ToFix);
         let board = |second| overlay.page(second).unwrap().board.unwrap();
         let before = board(9.9);
         assert_eq!((before.own, before.enemies, before.score, before.clock.as_str()), (2, 2, [4, 2], "1:35"), "115 s less 19.9, rounded down");
@@ -772,12 +797,32 @@ mod tests {
     }
 
     #[test]
+    fn the_titles_say_what_is_shown() {
+        let takes = [take(), take()];
+        let titles = |parts: &[(Part, usize)], second| {
+            let scene = |(i, &(part, take)): (usize, &(Part, usize))| {
+                let start = i as f32 * 5.0;
+                Scene { part, take, start, end: start + 5.0, time: vec![(start, 640.0), (start + 5.0, 960.0)] }
+            };
+            let plan = Plan { scenes: parts.iter().enumerate().map(scene).collect(), ..plan(Shape::Wide, vec![]) };
+            let overlay = Overlay::new(&plan, &takes, &[(4, 2), (5, 2)], None, second);
+            overlay.titles.iter().map(|t| t.rows.join(" ")).collect::<Vec<_>>()
+        };
+        use Part::{Best, Hook, Mistake};
+        assert_eq!(titles(&[(Hook, 0), (Best, 0), (Mistake, 1)], Second::ToFix), ["YOUR BEST ROUND AND THE ONE TO FIX", "YOUR BEST ROUND", "THE ONE TO FIX"]);
+        assert_eq!(titles(&[(Hook, 0), (Best, 0), (Mistake, 1)], Second::Good), ["YOUR BEST ROUND", "YOUR BEST ROUND", "ANOTHER GOOD ONE"]);
+        assert_eq!(titles(&[(Hook, 1), (Mistake, 0), (Mistake, 0), (Mistake, 1)], Second::ToFix), ["TWO ROUNDS TO FIX", "THE FIRST TO FIX", "THE SECOND TO FIX"]);
+        assert_eq!(titles(&[(Hook, 0), (Mistake, 0), (Best, 1)], Second::ToFix), ["THE ONE TO FIX AND YOUR BEST ROUND", "THE ONE TO FIX", "YOUR BEST ROUND"]);
+        assert_eq!(titles(&[(Hook, 0), (Mistake, 0), (Best, 1)], Second::Hurt)[1], "THE ONE THAT HURT");
+    }
+
+    #[test]
     fn a_planted_bomb_takes_over_the_clock_until_it_is_defused() {
         let mut take = take();
         let bomb = |tick, action| Bomb { tick, action, x: 0.0, y: 0.0, z: 0.0 };
         take.replay.bomb = vec![bomb(960, BombAction::Planted), bomb(1920, BombAction::Defused)];
         let (takes, plan) = ([take], plan(Shape::Wide, vec![]));
-        let overlay = Overlay::new(&plan, &takes, &[(0, 0)], None, false);
+        let overlay = Overlay::new(&plan, &takes, &[(0, 0)], None, Second::ToFix);
         let board = |second| overlay.page(second).unwrap().board.unwrap();
         assert_eq!((board(4.9).on_bomb, board(5.0).on_bomb, board(21.0).on_bomb), (false, true, false));
         assert_eq!(board(7.0).clock, "0:38");
@@ -786,7 +831,7 @@ mod tests {
     #[test]
     fn deaths_are_the_demos_own_and_nobody_is_named() {
         let (takes, plan) = ([take()], plan(Shape::Wide, vec![]));
-        let overlay = Overlay::new(&plan, &takes, &[(0, 0)], None, false);
+        let overlay = Overlay::new(&plan, &takes, &[(0, 0)], None, Second::ToFix);
         let page = overlay.page(20.5).unwrap();
         let [notice] = page.notices[..] else { panic!("{:?}", page.notices) };
         assert_eq!((notice.killer.as_deref(), notice.weapon.as_str(), notice.victim.as_str()), (Some("YOU"), "Knife", "ENEMY 2"));
@@ -800,7 +845,7 @@ mod tests {
         let line = |chance| Line { part_of: Some(Part::Best), start: 5.0, end: 7.0, claims: claims(chance), ..Default::default() };
         let quiet = |chance: f64, second| {
             let (takes, plan) = ([take()], plan(Shape::Wide, vec![line(chance)]));
-            Overlay::new(&plan, &takes, &[(0, 0)], None, false).page(second).unwrap().board.unwrap().quiet
+            Overlay::new(&plan, &takes, &[(0, 0)], None, Second::ToFix).page(second).unwrap().board.unwrap().quiet
         };
         let shown = pick::chance(&take().replay, Side::T, 768);
         assert!(!quiet(shown, 6.0));
@@ -814,7 +859,7 @@ mod tests {
         let words = text.split(' ').enumerate().map(|(i, w)| (12.0 + i as f32, 12.9 + i as f32, w.to_string())).collect();
         let said = Line { part_of: Some(Part::Best), text: text.into(), start: 12.0, end: 19.0, words, claims: vec![chance(1278, 0.1), chance(1282, 0.449)], ..Default::default() };
         let (takes, plan) = ([take()], plan(Shape::Wide, vec![said]));
-        let overlay = Overlay::new(&plan, &takes, &[(0, 0)], None, false);
+        let overlay = Overlay::new(&plan, &takes, &[(0, 0)], None, Second::ToFix);
         let [swing] = &overlay.swings[..] else { panic!() };
         assert_eq!((swing.before.as_str(), swing.after.as_str(), swing.fell), ("10%", "45%", false));
         assert_eq!(swing.times, [12.0, 17.0, 20.0], "the second number comes with its word");
@@ -823,7 +868,7 @@ mod tests {
     #[test]
     fn without_words_for_it_the_biggest_change_shown_is_the_swing() {
         let (takes, plan) = ([take()], plan(Shape::Tall, vec![]));
-        let overlay = Overlay::new(&plan, &takes, &[(0, 0)], None, false);
+        let overlay = Overlay::new(&plan, &takes, &[(0, 0)], None, Second::ToFix);
         let swing = &overlay.swings[0];
         assert_eq!(swing.ticks[1], 1280);
         assert_eq!(swing.after, percent(pick::chance(&takes[0].replay, Side::T, 1280)));
@@ -841,7 +886,7 @@ mod tests {
         let words: Vec<_> = line.text.split(' ').enumerate().map(|(i, w)| (9.0 + 0.4 * i as f32, 9.4 + 0.4 * i as f32, w.to_string())).collect();
         for shape in [Shape::Wide, Shape::Tall] {
             let (takes, plan) = ([take()], plan(shape, vec![Line { words: Clone::clone(&words), ..line.clone() }]));
-            let overlay = Overlay::new(&plan, &takes, &[(14, 13)], None, false);
+            let overlay = Overlay::new(&plan, &takes, &[(14, 13)], None, Second::ToFix);
             let [wide, high] = shape.size().map(|n| n as f32);
             let [top, bottom] = shape.covered();
             for i in 0..300 {

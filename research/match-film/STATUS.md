@@ -1,6 +1,6 @@
 # Where this stands
 
-1 January 2027, at work. The goal: `crates/film` turns a match into a one-minute film in 3D with a coach's voice: the player's best round and their most costly mistake. On the player's own computer, without the game, nothing uploaded. 16:9 by default (the owner's wish: a desktop app), 9:16 as a choice.
+2 January 2027, at work. The goal: `crates/film` turns a match into a one-minute film in 3D with a coach's voice: the player's mistakes, their good rounds, or one of each, as they choose. On the player's own computer, without the game, nothing uploaded. 16:9 by default (the owner's wish: a desktop app), 9:16 as a choice.
 
 The first whole 16:9 film with the voice is made (58 s, Mirage). It and films from Dust2, Inferno and Nuke are on the owner's private page (`page/index.html` is its template).
 
@@ -242,11 +242,26 @@ Now, when the next best round is one ordinary kill, the order is: more than one 
 
 Checked on the 30 films planned again: no false sentence, all 100 kills and 19 deaths shown, no picture in a wall or smoke. Lies put into 120 films: 13,992 of 14,159 caught. Workspace tests: 621 passed. Two films of the owner's (both Nuke) were drawn and sent; only stills were looked at.
 
+## What the film shows is the player's choice, 2 January 2027
+The owner prefers films about mistakes to films with two good rounds, and asked for a choice. The app has one beside Make Film, remembered for the next match, and the program takes `--show mistakes|good|both`:
+- **Mistakes** (where the app starts): the two most costly clear mistakes, the worse one last and the advice about it. The second has to have cost at least 0.04 (chance lost, times blame): of 61 players with two clear ones, 14 had only such a trifle. Without two, the film opens with the one mistake, or else the death that cost most, told gently and titled "the one that hurt", and ends on the best round.
+- **Good rounds**: the two best rounds, nothing about deaths.
+- **Both**: as before. 60 films planned again are the same to the byte but for the timings.
+
+Of the 412 practice films, 47 would show two mistakes, 135 one and a good round, about 48 a small thing told gently, and 182 a death nobody is to blame for, or none: the rules find nothing in those.
+
+Checked: 200 films of mistakes and 110 of good rounds without a sentence the match contradicts; 58 of the first kind (101,838 pictures) with no camera in a wall, every kill and death shown and the player hidden for 3 pictures; 5,218 of 5,298 lies caught, most of the others win chances. Made with the button in the app, on a copy of the owner's data. The checkers now take each mistake of a film by itself.
+
+Not checked: nobody has judged whether the second mistakes are as real as the first ones. Two findings of the fairness check stand (a bomb ticking against the player, a round won anyway). So do five films that tell two kills alike and one that hardly moves for 4.9 s.
+
+Known: "That's a grenade" can be said up to half a second before the grenade is out (seen in one film). `timely.rs` has no rule for what is in the hands. It was so before, and a fix would change films already judged.
+
 ## Next
 1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone and the coach is fairer.
-2. Second rounds in matches with nothing but single kills: several short moments instead of one would need a new kind of scene. Clear mistakes are still passed over in many films; more rules from the same matches are unlikely to help.
-3. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
-4. Viewers.
+2. Whether the second mistakes are real: judges, or the owner. Then the grenade said too early.
+3. Second rounds in matches with nothing but single kills: several short moments instead of one would need a new kind of scene. Clear mistakes are still passed over in many films; more rules from the same matches are unlikely to help.
+4. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
+5. Viewers.
 
 ## Needed from the owner
 Help finding 20 viewers, and a test on a normal Windows PC.
