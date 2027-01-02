@@ -20,7 +20,8 @@ use crate::pick::{self, Show};
 use crate::edit;
 use crate::render::{Moment, Renderer, Stage};
 use crate::voice::{self, Speech, Voice};
-use crate::{camera, script, sound, timely};
+use crate::script::{self, Script};
+use crate::{camera, sound, timely};
 
 /// Pictures drawn and waiting for their text, at 8 MB each.
 const AHEAD: usize = 3;
@@ -137,22 +138,24 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
     // The edit sorts and drops lines: the words are how a voice finds its line.
     let mut voices: HashMap<String, Speech> = HashMap::new();
     let mut unfit: HashSet<&'static str> = HashSet::new();
-    let mut in_the_way: Vec<(Option<i32>, u8)> = Vec::new();
+    // Each by its place in the script, where other words may come to stand.
+    let place = |l: &Line| (l.part_of, l.take, l.about, l.spare);
+    let mut in_the_way = Vec::new();
     let mut tries = 0;
-    let cut = loop {
-        let mut lines = script::write(&moments, &unfit);
-        lines.retain(|l| !in_the_way.contains(&(l.about, l.spare)));
+    let (cut, second) = loop {
+        let Script { mut lines, second } = script::write(&moments, &unfit);
+        lines.retain(|l| !in_the_way.contains(&place(l)));
         speak(&mut lines, &coach, &mut voices, options)?;
         let mut cut = edit::plan(hero, demo.map(), &moments.takes, &stretches, lines.clone());
         // What isn't so while it is said is told in other words.
         let wrong = timely::untimely(&cut, &moments.takes);
         if let Some(i) = timely::in_the_way(&cut).or_else(|| timely::stuck(&cut)).filter(|_| tries < MOST_TRIES) {
-            in_the_way.push((cut.lines[i].about, cut.lines[i].spare));
+            in_the_way.push(place(&cut.lines[i]));
             tries += 1;
             continue;
         }
         if wrong.is_empty() {
-            break cut;
+            break (cut, second);
         }
         tries += 1;
         if tries > MOST_TRIES {
@@ -164,17 +167,12 @@ pub fn prepare(demo: &std::path::Path, hero: u64, options: &Options) -> Result<M
                 cut = edit::plan(hero, demo.map(), &moments.takes, &stretches, lines.clone());
                 wrong = timely::untimely(&cut, &moments.takes);
             }
-            break cut;
+            break (cut, second);
         }
         unfit.extend(wrong.iter().map(|&i| cut.lines[i].template));
     };
     timer.done("write, speak and edit");
 
-    let second = match &moments.mistake {
-        None => Second::Good,
-        Some(m) if m.lesson().is_some() => Second::ToFix,
-        Some(_) => Second::Hurt,
-    };
     let (takes, scores) = (moments.takes, moments.scores);
     let plan = Plan { shape: options.shape, ..cut };
     let cameras = camera::cameras(&plan, &takes, &world);

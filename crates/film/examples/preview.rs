@@ -72,7 +72,7 @@ fn main() -> Result<()> {
             }
         };
         let takes = &moments.takes;
-        let lines: Vec<Line> = script::write(&moments, &Default::default()).into_iter().map(|line| spoken(line, &voices)).collect();
+        let lines: Vec<Line> = script::write(&moments, &Default::default()).lines.into_iter().map(|line| spoken(line, &voices)).collect();
         let shapes: &[Shape] = if args.both { &[Shape::Wide, Shape::Tall] } else if args.tall { &[Shape::Tall] } else { &[Shape::Wide] };
         for &shape in shapes {
             let started = std::time::Instant::now();

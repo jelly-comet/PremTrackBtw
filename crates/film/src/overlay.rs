@@ -196,9 +196,9 @@ struct Seen {
 pub enum Second {
     /// Another good round.
     Good,
-    /// A mistake with something to do differently.
+    /// A mistake with something to do differently, or two.
     ToFix,
-    /// A death that was nobody's fault.
+    /// A death that was nobody's fault, or two with one of those among them.
     Hurt,
 }
 
@@ -514,7 +514,7 @@ impl<'a> Overlay<'a> {
         // Whether it was avoidable is a judgement: the title doesn't say more than the coach does.
         // Red marks what went wrong, so not a title that ends on the best round.
         let (small, rows, stay, danger) = match scene.part {
-            Part::Hook if to_fix && twice => (map, ["TWO ROUNDS", "TO FIX"], 2.6, true),
+            Part::Hook if to_fix && twice => (map, ["TWO ROUNDS", if hurt { "THAT HURT" } else { "TO FIX" }], 2.6, true),
             Part::Hook if to_fix && opens && hurt => (map, ["THE ONE THAT HURT", "AND YOUR BEST ROUND"], 2.6, false),
             Part::Hook if to_fix && opens => (map, ["THE ONE TO FIX", "AND YOUR BEST ROUND"], 2.6, false),
             Part::Hook if to_fix && hurt => (map, ["YOUR BEST ROUND", "AND ONE THAT HURT"], 2.6, true),
@@ -522,7 +522,7 @@ impl<'a> Overlay<'a> {
             Part::Hook => (map, ["YOUR", "BEST ROUND"], 2.6, false),
             Part::Best => (round, ["YOUR BEST", "ROUND"], 2.0, false),
             Part::Mistake if self.second == Second::Good => (round, ["ANOTHER", "GOOD ONE"], 2.0, false),
-            Part::Mistake if twice => (round, [if first { "THE FIRST" } else { "THE SECOND" }, "TO FIX"], 2.2, true),
+            Part::Mistake if twice => (round, [if first { "THE FIRST" } else { "THE SECOND" }, if hurt { "THAT HURT" } else { "TO FIX" }], 2.2, true),
             Part::Mistake if hurt => (round, ["THE ONE", "THAT HURT"], 2.2, true),
             Part::Mistake => (round, ["THE ONE", "TO FIX"], 2.2, true),
             Part::Outro => return None,

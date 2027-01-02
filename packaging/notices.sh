@@ -51,6 +51,8 @@ done
 
 # The font of the trainer, and of the app on Linux systems that have none.
 files+=(crates/desktop/assets/fonts/OFL.txt) names+=("Noto Sans")
+# The font of the films.
+files+=(crates/film/assets/fonts/OFL.txt) names+=("Barlow Condensed")
 
 declare -A users texts # by a text's checksum: whose it is, and a file with it
 i=0

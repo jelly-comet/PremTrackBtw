@@ -345,8 +345,8 @@ pub fn rounds(parser: &Parser) -> Result<Vec<Round>> {
 
 const ROUNDS_TO_WIN: usize = 13;
 
-/// The rounds of the longest match in a demo in which the server began anew,
-/// if it has more than `most` rounds.
+/// The rounds of a match that was played to its end before the server began
+/// anew, if it has more than the `most` rounds played since.
 fn before_a_restart(parser: &Parser, most: usize) -> Result<Option<Vec<Round>>> {
     let mut course = Course::default();
     let mut fields = None;
@@ -359,18 +359,45 @@ fn before_a_restart(parser: &Parser, most: usize) -> Result<Option<Vec<Round>>> 
         let number = |i: usize| rules.get_i64(fields[i]) as i32;
         course.observe(ctx.tick(), &Rules { warmup: rules.get_bool(fields[0]), freeze: rules.get_bool(fields[1]), played: number(2), winner: number(3), reason: number(4) });
     })?;
-    let Some(mut rounds) = course.longest().filter(|r| r.len() > most) else { return Ok(None) };
-    let mut weapons: Vec<Vec<String>> = vec![Vec::new(); rounds.len()];
-    for kill in parser.kills()? {
-        if let Some(i) = round_at(&rounds.iter().collect::<Vec<_>>(), kill.tick) {
-            weapons[i].push(kill.weapon);
+    Ok(whole_match(course.matches(), &parser.kills()?, most))
+}
+
+/// The longest of the matches that were played to their end, if it has more
+/// than `most` rounds. Without any round since, the longest there is.
+fn whole_match(matches: Vec<Vec<Round>>, kills: &[Kill], most: usize) -> Option<Vec<Round>> {
+    let longer = matches.into_iter().filter(|rounds| rounds.len() > most).map(|mut rounds| {
+        let mut arms: Vec<Vec<&str>> = vec![Vec::new(); rounds.len()];
+        let mut players = HashSet::new();
+        for kill in kills {
+            if let Some(i) = round_at(&rounds.iter().collect::<Vec<_>>(), kill.tick) {
+                arms[i].push(&kill.weapon);
+                players.extend([kill.attacker_steamid, kill.victim_steamid].into_iter().flatten());
+            }
+        }
+        for (round, arms) in rounds.iter_mut().zip(arms) {
+            let mut arms = arms.iter().filter(|w| !w.is_empty() && **w != "world").peekable();
+            round.is_knife_round = arms.peek().is_some() && arms.all(|w| w.contains("knife") || w.contains("bayonet"));
+        }
+        only_early_knife_rounds(&mut rounds);
+        // Two against two in Wingman, which is shorter.
+        let half = if players.len() <= 4 { 8 } else { ROUNDS_TO_WIN - 1 };
+        (rounds, half)
+    });
+    longer.filter(|(rounds, half)| most == 0 || played_out(rounds, *half)).map(|(rounds, _)| rounds).max_by_key(Vec::len)
+}
+
+/// Whether one team won more than `half` rounds, after which the teams change
+/// sides, or there were enough for a draw.
+fn played_out(rounds: &[Round], half: usize) -> bool {
+    let (mut first, mut second) = (0, 0);
+    for (i, round) in rounds.iter().filter(|r| !r.is_knife_round).enumerate() {
+        match (round.winner, i < half) {
+            (2, true) | (3, false) => first += 1,
+            (3, true) | (2, false) => second += 1,
+            _ => {}
         }
     }
-    for (round, weapons) in rounds.iter_mut().zip(weapons) {
-        let mut arms = weapons.iter().filter(|w| !w.is_empty() && *w != "world").peekable();
-        round.is_knife_round = arms.peek().is_some() && arms.all(|w| w.contains("knife") || w.contains("bayonet"));
-    }
-    Ok(Some(rounds))
+    first.max(second) > half || first + second >= 2 * half
 }
 
 const GAME_RULES: &str = "CCSGameRulesProxy";
@@ -431,10 +458,10 @@ impl Course {
         (self.freeze, self.played) = (now.freeze, now.played);
     }
 
-    /// The last of the longest.
-    fn longest(mut self) -> Option<Vec<Round>> {
+    /// The rounds of each, in order.
+    fn matches(mut self) -> Vec<Vec<Round>> {
         self.matches.push(self.rounds);
-        self.matches.into_iter().max_by_key(Vec::len)
+        self.matches
     }
 }
 
@@ -774,26 +801,51 @@ mod tests {
         rounds
     }
 
-    #[test]
-    fn a_match_counts_though_the_server_began_a_new_one_after_it() {
+    /// The matches of a demo: each the winners of its rounds, 2 for T and 3
+    /// for CT, and how many rounds stand when it begins or goes on.
+    fn course(parts: &[(i32, &[i32])]) -> Vec<Vec<Round>> {
         let mut course = Course::default();
         let mut tick = 0;
-        let mut go = |freeze: bool, played: i32| {
-            tick += 100;
-            course.observe(tick, &Rules { warmup: false, freeze, played, winner: 2, reason: 9 });
-        };
-        // A knife round, the real match, one round of it taken back, and the start of the next match.
-        for (rounds, from) in [(1, 0), (5, 0), (7, 4), (2, 0)] {
-            for played in from..rounds {
-                go(true, played);
-                go(false, played);
-                go(false, played + 1);
+        for &(from, winners) in parts {
+            for (played, &winner) in (from..).zip(winners) {
+                for (freeze, played) in [(true, played), (false, played), (false, played + 1)] {
+                    tick += 100;
+                    course.observe(tick, &Rules { warmup: false, freeze, played, winner, reason: 9 });
+                }
             }
         }
-        let rounds = course.longest().unwrap();
-        assert_eq!(rounds.iter().map(|r| r.round_num).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6, 7]);
+        course.matches()
+    }
+
+    /// Ten players, or as many as `players`, who die in turn.
+    fn kills_of(players: u64) -> Vec<Kill> {
+        (1..400).map(|i| kill(i * 100 - 50, (i as u64 % players + 1, T), ((i as u64 + 1) % players + 1, CT))).collect()
+    }
+
+    #[test]
+    fn a_match_counts_though_the_server_began_a_new_one_after_it() {
+        // A knife round, the real match, one round of it taken back, and the start of the next match.
+        let matches = course(&[(0, &[2]), (0, &[2; 5]), (4, &[2, 2, 2, 2, 2, 2, 2, 2, 3]), (0, &[2; 2])]);
+        let rounds = whole_match(matches, &kills_of(10), 2).expect("played to its end");
+        assert_eq!(rounds.iter().map(|r| r.round_num).collect::<Vec<_>>(), (1..=13).collect::<Vec<_>>());
         assert!(rounds.iter().all(|r| r.start_tick < r.freeze_end_tick && r.freeze_end_tick < Some(r.end_tick)));
         assert_eq!(rounds[0].winner_side, "terrorist");
+    }
+
+    #[test]
+    fn a_game_given_up_before_the_match_does_not_count() {
+        // Nine rounds that were given up, then eight until one side surrendered.
+        let given_up = || course(&[(0, &[2; 9]), (0, &[3; 8])]);
+        assert!(whole_match(given_up(), &kills_of(10), 8).is_none());
+        // Nine won are a whole match in Wingman, once the sides have changed.
+        assert!(whole_match(given_up(), &kills_of(4), 8).is_none(), "eight and one");
+        let wingman = course(&[(0, &[2, 2, 2, 2, 2, 2, 2, 2, 3]), (0, &[2; 3])]);
+        assert_eq!(whole_match(wingman, &kills_of(4), 3).map(|r| r.len()), Some(9));
+        // With nothing after it, it is all there is.
+        assert_eq!(whole_match(course(&[(0, &[2; 9])]), &kills_of(10), 0).map(|r| r.len()), Some(9));
+        // A draw is an end as well.
+        let draw = course(&[(0, &[2; 24]), (0, &[2; 3])]);
+        assert_eq!(whole_match(draw, &kills_of(10), 3).map(|r| r.len()), Some(24));
     }
 
     #[test]

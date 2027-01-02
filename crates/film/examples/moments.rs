@@ -50,7 +50,7 @@ fn checkable(m: &pick::Moments) -> serde_json::Value {
         })
     };
     let replay = &m.takes[0].replay;
-    let lines = script::write(m, &Default::default());
+    let lines = script::write(m, &Default::default()).lines;
     // The app's engine asked again, past everything that chooses and words.
     let chance = |c: &claim::Claim| match *c {
         claim::Claim::WinChance { round, tick, .. } => {
@@ -80,7 +80,7 @@ fn show(player: usize, m: &pick::Moments) {
     for x in m.lesser.iter().chain(&m.mistake) {
         println!("mistake: round {}, {:.2} -> {:.2}, avoidable {:.2}, {:?}", round(x.take).round, x.before, x.after, x.avoidable, x.reasons);
     }
-    let lines = script::write(m, &Default::default());
+    let lines = script::write(m, &Default::default()).lines;
     println!("{} words", lines.iter().map(|l| words::count(&l.spoken)).sum::<usize>());
     for l in &lines {
         let about = l.about.map_or(String::new(), |t| format!("{:.1}s", round(l.take).seconds_at(t.into())));

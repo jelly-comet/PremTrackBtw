@@ -53,18 +53,22 @@ impl MatchFilm {
             film.look();
             cx.notify();
         });
-        let dir = local::films_dir().unwrap_or_default();
-        let choices = [Show::Mistakes, Show::Good, Show::Both].into_iter().flat_map(|show| [(show, false), (show, true)]);
-        let films = choices.map(|(show, tall)| Film { show, tall, file: dir.join(name(show, tall)), made: false }).collect();
         let making = state.read(cx).films.making.as_ref().map(|making| making.out.clone());
         let show = state.read(cx).settings.film_show;
-        let mut film = MatchFilm { state, steamid, map, demo, films, show, tall: false, first: false, _changes: changes };
+        let mut film = MatchFilm { state, steamid, map, demo, films: every(name), show, tall: false, first: false, _changes: changes };
         film.look();
         // The one being made, or else one that is there, sooner of what was picked last.
         let made = || film.films.iter().filter(|f| f.made);
         let found = film.films.iter().find(|f| making.as_ref() == Some(&f.file)).or_else(|| made().find(|f| f.show == show)).or_else(|| made().next());
         (film.show, film.tall) = found.map_or((show, false), |f| (f.show, f.tall));
         film
+    }
+
+    /// The match was read again: what is picked stays so.
+    pub fn renew(&mut self, demo: Option<PathBuf>, name: impl Fn(Show, bool) -> String, cx: &mut Context<Self>) {
+        (self.demo, self.films) = (demo, every(name));
+        self.look();
+        cx.notify();
     }
 
     /// See which files are there.
@@ -197,6 +201,13 @@ impl Render for MatchFilm {
         let about = "Made on this computer: nothing about the match is uploaded. The coach's voice is made by a computer.";
         ui::group("Film", Some(about.into()), ui::boxed(rows, cx), cx)
     }
+}
+
+/// Every film that can be made, by the `name` of its file.
+fn every(name: impl Fn(Show, bool) -> String) -> Vec<Film> {
+    let dir = local::films_dir().unwrap_or_default();
+    let choices = [Show::Mistakes, Show::Good, Show::Both].into_iter().flat_map(|show| [(show, false), (show, true)]);
+    choices.map(|(show, tall)| Film { show, tall, file: dir.join(name(show, tall)), made: false }).collect()
 }
 
 /// The name of the file of a player's film, one of the match's `players`. It

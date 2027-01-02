@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashSet};
 use cs2_analysis::replay::{BombAction, Clock, Side};
 
 use crate::claim::{Claim, UNITS_PER_METRE};
+use crate::overlay::Second;
 use crate::pick::{self, Act, Beat, Best, CLEARLY_AVOIDABLE, Mistake, Moments, Reason};
 use crate::plan::{Line, Part};
 use crate::take::{Pose, Take};
@@ -998,10 +999,18 @@ struct Written {
     spare: u8,
 }
 
-/// The lines of the film, in order. The edit gives them their times.
+/// What the voice says in a film.
+pub struct Script {
+    /// In order. The edit gives them their times.
+    pub lines: Vec<Line>,
+    /// What is shown beside the best round, as the coach tells it.
+    pub second: Second,
+}
+
+/// Writes the film's script.
 ///
 /// `unfit` are templates that turned out untrue at the moment they are heard.
-pub fn write(moments: &Moments, unfit: &HashSet<&'static str>) -> Vec<Line> {
+pub fn write(moments: &Moments, unfit: &HashSet<&'static str>) -> Script {
     let mut writer = Writer { used: unfit.clone(), ..Writer::new(moments) };
     let mut out = Vec::new();
     let first = moments.best.as_ref().filter(|best| best.take == 0);
@@ -1016,11 +1025,15 @@ pub fn write(moments: &Moments, unfit: &HashSet<&'static str>) -> Vec<Line> {
         writer.used.extend(AFTER_A_GOOD_ONE);
     }
     let mut mistake = None;
+    let mut second = if moments.mistake.is_some() { Second::ToFix } else { Second::Good };
     for m in moments.lesser.iter().chain(&moments.mistake) {
         let telling = Telling { moments, take: m.take, part: Part::Mistake };
         // What can't be said at the moment it is about is no lesson either.
         let m = telling.sayable(m, &writer.used);
         telling.tell_mistake(&mut writer, &m, &mut out);
+        if m.lesson().is_none() {
+            second = Second::Hurt;
+        }
         mistake = Some(m);
     }
     if let Some(encore) = &moments.encore {
@@ -1030,7 +1043,7 @@ pub fn write(moments: &Moments, unfit: &HashSet<&'static str>) -> Vec<Line> {
         Telling { moments, take: best.take, part: Part::Best }.tell_encore(&mut writer, best, BRIGHT_SETUP, &mut out);
     }
     outro(moments, mistake.as_ref(), &mut writer, &mut out);
-    trimmed(out)
+    Script { lines: trimmed(out), second }
 }
 
 fn trimmed(mut lines: Vec<Written>) -> Vec<Line> {
@@ -1388,7 +1401,9 @@ impl<'a> Telling<'a> {
         let (_, left) = pick::alive(replay, self.me(), end);
         let clock = replay.clock_at(end.into());
         let (Clock::Bomb(seconds) | Clock::Round(seconds)) = clock;
-        if seconds < 0.5 && (left > 0 || !best.won) {
+        // The clock knows nothing of a defuse in the last moment.
+        let defused = replay.bomb.iter().any(|b| b.action == BombAction::Defused && b.tick <= end);
+        if seconds < 0.5 && !defused && (left > 0 || !best.won) {
             let planted = replay.bomb.iter().find(|b| b.action == BombAction::Planted && b.tick < end).map(|b| b.tick);
             let on_bomb = matches!(clock, Clock::Bomb(_));
             let claims = vec![
@@ -1965,6 +1980,8 @@ fn claim_enemies(claim: &Claim) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use cs2_analysis::replay::{Bomb, Frame, Player, State};
+
     use super::*;
 
     /// Every template there is, and whether it may only give an opinion.
@@ -2179,5 +2196,52 @@ mod tests {
         let of = |words: usize, spare| Written { line: Line { spoken: "word ".repeat(words), ..Default::default() }, spare };
         let kept = trimmed(vec![of(100, 0), of(30, 1), of(30, 3), of(10, 0)]);
         assert_eq!(kept.iter().map(|l| words::count(&l.spoken)).collect::<Vec<_>>(), [100, 30, 10]);
+    }
+
+    /// A round the hero wins as a CT with a kill, and an enemy still alive.
+    fn round(defused: Option<i32>) -> Take {
+        let mut take = crate::edit::tests::take(&[5000]);
+        let state = |player| State { player, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, health: 100, blinded: false, weapon: None, gear: Default::default() };
+        let replay = &mut take.replay;
+        replay.players = [(7, Side::Ct), (8, Side::T), (9, Side::T)].map(|(steamid, side)| Player { steamid, name: String::new(), side }).into();
+        replay.frames = vec![Frame { tick: 0, states: [0, 1, 2].map(state).into() }];
+        let planted = replay.end_tick - (replay.timers.bomb_seconds * replay.tickrate) as i32 + 16;
+        let bomb = |tick, action| Bomb { tick, action, x: 0.0, y: 0.0, z: 0.0 };
+        replay.bomb = [Some(bomb(planted, BombAction::Planted)), defused.map(|tick| bomb(tick, BombAction::Defused))].into_iter().flatten().collect();
+        replay.winner = Some(if defused.is_some() { Side::Ct } else { Side::T });
+        take
+    }
+
+    fn film(defused: Option<i32>, mistake: Option<Mistake>) -> Moments {
+        let (take, mut lost) = (round(defused), round(defused));
+        let beat = Beat { tick: 5000, act: Act::Kill(0), since: 4990, before: 0.3, after: 0.6 };
+        let best = Best { take: 0, from: 4700, to: 5200, beats: vec![beat], won: take.replay.winner == Some(Side::Ct), clutch: None, fell: None, contested_defuse: false };
+        // There the hero is the one who dies.
+        lost.replay.kills.iter_mut().for_each(|k| (k.killer, k.victim) = (Some(1), 0));
+        Moments { hero: 7, takes: vec![take, lost], best: Some(best), lesser: None, mistake, encore: None, scores: vec![(1, 2), (3, 4)] }
+    }
+
+    #[test]
+    fn a_bomb_defused_in_the_last_moment_did_not_go_off() {
+        let goes_off = |defused| write(&film(defused, None), &HashSet::new()).lines.iter().any(|l| ENDED.iter().any(|s| s.0 == l.template));
+        assert!(goes_off(None));
+        assert!(!goes_off(Some(6200)));
+    }
+
+    #[test]
+    fn the_title_blames_nobody_when_the_coach_does_not() {
+        let alone = Reason::Alone { teammate: 2, units: 2000.0 };
+        let mistake = Mistake {
+            take: 1, from: 4700, to: 5200, choice: 4900, contact: None, stepped_out: false, death: 5000, kill: 0, before: 0.6, after: 0.3, thrown: 0.0,
+            reasons: vec![alone.clone()], avoidable: 0.6, excuses: Default::default(),
+        };
+        let moments = film(None, Some(mistake));
+        assert_eq!(write(&moments, &HashSet::new()).second, Second::ToFix);
+        // None of the words for it are true while they are heard.
+        let unfit = choice(&alone).iter().map(|s| s.0).collect();
+        let script = write(&moments, &unfit);
+        assert_eq!(script.second, Second::Hurt);
+        assert!(script.lines.iter().any(|l| BLAMELESS.iter().any(|s| s.0 == l.template)));
+        assert_eq!(write(&film(None, None), &HashSet::new()).second, Second::Good);
     }
 }

@@ -272,6 +272,17 @@ Going ahead alone with more players is the surest kind (10 of 12 votes for the s
 
 No rule was changed: the owner saw these scores and keeps all second mistakes. The judges read words and numbers, they did not see the films, and these are practice matches, not new ones.
 
+## What a code review found, 2 January 2027
+Six bugs, all fixed, each a rare case:
+- A bomb defused in the last half second was told as an explosion.
+- A longer game that was given up before a restart took the place of the real match, in reports too. Now an earlier game counts only if it was played to its end, or if no round came after it.
+- The title said "to fix" when the coach had nothing left to say against the player. The script now decides the title. With two mistakes, one of them nobody's fault, it says "two rounds that hurt".
+- Taking out a remark at a bad moment could take out other lines too.
+- The 9:16 choice in the app jumped back to 16:9 when Sync was done.
+- The licence of the film's font was missing from the notices.
+
+All 628 tests pass. The same 99 films planned again are the same as before, so none of these cases is among them: the first three are shown by new unit tests only, on made-up rounds. The fourth has no test of its own. The choice of 9:16 was seen to stay in the app when the page loads anew, and the notices now have the font's licence.
+
 ## Next
 1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone and the coach is fairer.
 2. Second rounds in matches with nothing but single kills: several short moments instead of one would need a new kind of scene. Clear mistakes are still passed over in many films; more rules from the same matches are unlikely to help.

@@ -14,6 +14,7 @@ use cs2_analysis::{MatchResult, PlayerReport};
 use cs2_store::StoredMatch;
 use cs2_view::data::{self, Summary, Teams, Values};
 use cs2_view::format::{self, AREAS, area_name, date, map_name, plural};
+use cs2_view::settings::FilmShow as Show;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 
@@ -67,6 +68,12 @@ impl Data {
             timeline,
             summary,
         })
+    }
+
+    /// Names the files of a player's films.
+    fn film_name(&self, steamid: u64) -> impl Fn(Show, bool) -> String {
+        let (m, me) = (&self.m, self.summary.as_ref().map(|s| s.steamid));
+        move |show, tall| file_name(&m.map, m.played_at, steamid, me, &m.players, show, tall)
     }
 }
 
@@ -133,7 +140,9 @@ impl MatchPage {
                 page.picked = data.m.players.iter().find(|p| Some(p.steamid) == me).or(data.m.players.first()).map(|p| p.steamid);
             }
             page.data = data;
-            page.film = None;
+            if let (Some((of, film)), Load::Ready(data)) = (&page.film, &page.data) {
+                film.update(cx, |film, cx| film.renew(data.demo.clone(), data.film_name(*of), cx));
+            }
         });
     }
 
@@ -158,10 +167,7 @@ impl MatchPage {
     fn film(&mut self, cx: &mut Context<Self>) -> Option<Entity<MatchFilm>> {
         let (picked, Load::Ready(data)) = (self.picked?, &self.data) else { return None };
         if self.film.as_ref().is_none_or(|(of, _)| *of != picked) {
-            let (state, m, demo) = (self.state.clone(), &data.m, data.demo.clone());
-            let me = data.summary.as_ref().map(|s| s.steamid);
-            let name = |show, tall| file_name(&m.map, m.played_at, picked, me, &m.players, show, tall);
-            let map = m.map.clone();
+            let (state, map, demo, name) = (self.state.clone(), data.m.map.clone(), data.demo.clone(), data.film_name(picked));
             self.film = Some((picked, cx.new(|cx| MatchFilm::new(state, picked, map, demo, name, cx))));
         }
         self.film.as_ref().map(|(_, film)| film.clone())
