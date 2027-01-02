@@ -61,7 +61,7 @@ impl Request {
                 "--voice" => request.voice = value()?.into(),
                 "--cache" => request.cache = value()?.into(),
                 "--out" => request.out = value()?.into(),
-                "--show" => request.show = value()?.to_str().and_then(Show::named).context("--show takes mistakes, good or both")?,
+                "--show" => request.show = value()?.to_string_lossy().parse()?,
                 "--tall" => request.tall = true,
                 "--draft" => request.draft = true,
                 "--processor" => request.processor = true,

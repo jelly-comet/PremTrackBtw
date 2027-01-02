@@ -505,7 +505,6 @@ fn choice(reason: &Reason) -> &'static [Say] {
     }
 }
 
-/// Why it matters. General advice, nothing about this match.
 /// The same in fewer words, for when a teammate falls while the others are said.
 fn plainly(reason: &Reason) -> &'static [Say] {
     match reason {
@@ -518,6 +517,7 @@ fn plainly(reason: &Reason) -> &'static [Say] {
     }
 }
 
+/// Why it matters. General advice, nothing about this match.
 fn why(reason: Option<&Reason>) -> &'static [Say] {
     match reason {
         Some(Reason::SameEnemy { .. }) => &[
@@ -1012,15 +1012,18 @@ pub fn write(moments: &Moments, unfit: &HashSet<&'static str>) -> Vec<Line> {
         let draft = writer.say(hook, &Facts::default());
         Telling { moments, take: mistake.take, part: Part::Hook }.push(&mut out, Part::Hook, mistake.death, 0, draft);
     }
-    if let Some(lesser) = &moments.lesser {
-        let telling = Telling { moments, take: lesser.take, part: Part::Mistake };
-        telling.tell_mistake(&mut writer, &telling.sayable(lesser, unfit), &mut out);
+    if moments.lesser.is_some() {
+        writer.used.extend(AFTER_A_GOOD_ONE);
     }
-    // What can't be said at the moment it is about is no lesson either.
-    let mistake = moments.mistake.as_ref().map(|m| Telling { moments, take: m.take, part: Part::Mistake }.sayable(m, &writer.used));
-    if let Some(mistake) = &mistake {
-        Telling { moments, take: mistake.take, part: Part::Mistake }.tell_mistake(&mut writer, mistake, &mut out);
-    } else if let Some(encore) = &moments.encore {
+    let mut mistake = None;
+    for m in moments.lesser.iter().chain(&moments.mistake) {
+        let telling = Telling { moments, take: m.take, part: Part::Mistake };
+        // What can't be said at the moment it is about is no lesson either.
+        let m = telling.sayable(m, &writer.used);
+        telling.tell_mistake(&mut writer, &m, &mut out);
+        mistake = Some(m);
+    }
+    if let Some(encore) = &moments.encore {
         Telling { moments, take: encore.take, part: Part::Mistake }.tell_encore(&mut writer, encore, ENCORE_SETUP, &mut out);
     }
     if let Some(best) = moments.best.as_ref().filter(|best| best.take > 0) {
@@ -1659,8 +1662,7 @@ impl<'a> Telling<'a> {
             setup.0.remove("numbers");
         }
         // The first round of a film starts like any other, the next one goes on from it.
-        let after: Vec<Say> = MISTAKE_SETUP.iter().filter(|s| self.moments.lesser.is_none() || !AFTER_A_GOOD_ONE.contains(&s.0)).copied().collect();
-        self.push(out, self.part, m.from, 0, writer.say(if self.take == 0 { BEST_SETUP } else { &after }, &setup));
+        self.push(out, self.part, m.from, 0, writer.say(if self.take == 0 { BEST_SETUP } else { MISTAKE_SETUP }, &setup));
         let mut said = 0;
         if fair && m.lesson().is_none() {
             self.push(out, self.part, m.choice, 0, writer.say(BLAMELESS, &facts));

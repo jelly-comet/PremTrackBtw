@@ -25,6 +25,8 @@ pub struct Settings {
     pub maps_map: Option<String>,
     /// Maps: what is shown of it.
     pub maps_tab: MapsTab,
+    /// A match: what the next film is to be about.
+    pub film_show: FilmShow,
     /// Weapons: the guns whose sprays are shown (short names).
     pub weapons_sprays: Vec<String>,
     pub trainer: Trainer,
@@ -46,6 +48,7 @@ impl Default for Settings {
             compare_last: 10,
             maps_map: None,
             maps_tab: MapsTab::default(),
+            film_show: FilmShow::default(),
             weapons_sprays: Vec::new(),
             trainer: Trainer::default(),
             told_about_faceit_demos: false,
@@ -62,6 +65,16 @@ pub enum MapsTab {
     Numbers,
     Guide,
     Throws,
+}
+
+/// What a film is about.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilmShow {
+    #[default]
+    Mistakes,
+    Good,
+    Both,
 }
 
 /// The trainer's settings.

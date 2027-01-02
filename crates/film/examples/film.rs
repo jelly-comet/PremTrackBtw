@@ -20,7 +20,7 @@ struct Args {
     data: Option<PathBuf>,
     /// What it is about: both, mistakes or good.
     #[arg(long, default_value = "both")]
-    show: String,
+    show: Show,
     /// 9:16, for a phone.
     #[arg(long)]
     tall: bool,
@@ -49,7 +49,7 @@ fn main() -> Result<()> {
         cache_dir: data.join("light"),
         out: args.out.clone(),
         shape: if args.tall { Shape::Tall } else { Shape::Wide },
-        show: Show::named(&args.show).context("--show takes both, mistakes or good")?,
+        show: args.show,
         drawer: None,
         draft: args.draft,
         progress: Box::new(move |what, share| {

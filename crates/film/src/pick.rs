@@ -6,7 +6,7 @@
 //! the player could have done otherwise, so every [`Reason`] is something the
 //! demo shows, and a death counts for as much as its reasons do.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use cs2_analysis::replay::{BombAction, Demo, Kill, Replay, Side};
 use cs2_analysis::weapons::{self, Kind};
 use cs2_analysis::win::engine;
@@ -179,20 +179,17 @@ pub enum Show {
     Good,
 }
 
-impl Show {
-    pub const ALL: [Show; 3] = [Show::Mistakes, Show::Good, Show::Both];
+impl std::str::FromStr for Show {
+    type Err = anyhow::Error;
 
-    /// What it is called on a command line.
-    pub fn name(self) -> &'static str {
-        match self {
-            Show::Both => "both",
-            Show::Mistakes => "mistakes",
-            Show::Good => "good",
-        }
-    }
-
-    pub fn named(name: &str) -> Option<Show> {
-        Show::ALL.into_iter().find(|show| show.name() == name)
+    /// As on a command line.
+    fn from_str(name: &str) -> Result<Show> {
+        Ok(match name {
+            "mistakes" => Show::Mistakes,
+            "good" => Show::Good,
+            "both" => Show::Both,
+            _ => bail!("--show takes mistakes, good or both, not {name}"),
+        })
     }
 }
 
@@ -371,20 +368,18 @@ fn clear(m: &Mistake) -> bool {
 }
 
 /// For a film about mistakes: the most costly clear one and, before it, the
-/// next one that is clear as well and cost something, sooner about something else. Without a clear
-/// one, a death there is something to say about, or else the one that cost
-/// most. `mistakes` begin with what moved the round most.
-fn most_telling(mistakes: Vec<Mistake>) -> (Option<Mistake>, Option<Mistake>) {
+/// next one that is clear as well and cost something, sooner about something
+/// else. Without a clear one, a death there is something to say about, or else
+/// the one that cost most. Of two as good, the first.
+fn most_telling(mut mistakes: Vec<Mistake>) -> (Option<Mistake>, Option<Mistake>) {
     let kind = |m: &Mistake| m.lesson().map(std::mem::discriminant);
-    // Of two as good, the first.
-    let telling = |a: &&Mistake, b: &&Mistake| {
-        let of = |m: &Mistake| (clear(m), m.lesson().is_some());
-        of(a).cmp(&of(b)).then(costly(a).total_cmp(&costly(b))).then(b.take.cmp(&a.take))
-    };
-    let Some(most) = mistakes.iter().max_by(telling) else { return (None, None) };
-    let others = mistakes.iter().filter(|m| clear(most) && clear(m) && costly(m) >= WORTH_HALF_A_FILM && m.take != most.take);
-    let lesser = others.max_by(|a, b| (kind(a) != kind(most)).cmp(&(kind(b) != kind(most))).then(telling(a, b)));
-    (lesser.cloned(), Some(most.clone()))
+    let told = |m: &Mistake| (clear(m), m.lesson().is_some());
+    mistakes.sort_by(|a, b| told(b).cmp(&told(a)).then(costly(b).total_cmp(&costly(a))));
+    let mut mistakes = mistakes.into_iter();
+    let Some(most) = mistakes.next() else { return (None, None) };
+    let others: Vec<Mistake> = mistakes.filter(|m| clear(m) && costly(m) >= WORTH_HALF_A_FILM).collect();
+    let lesser = others.iter().find(|m| kind(m) != kind(&most)).or(others.first()).cloned();
+    (lesser, Some(most))
 }
 
 /// The round in which the hero took the most health off one enemy, for a

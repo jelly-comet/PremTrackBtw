@@ -60,9 +60,10 @@ def stories(facts, film):
 class Story:
     """One film, and one mistake of it, against its demo. `findings()` gives `(line, kind, true or None, words, what the demo has)`."""
 
-    def __init__(self, facts, film, number, last=True):
-        self.f, self.film, self.hero, self.number, self.last = facts, film, film["hero"], number, last
-        self.lines = [(i, line, plain(line["text"])) for i, line in enumerate(film["lines"])]
+    def __init__(self, facts, film, number, last):
+        self.f, self.film, self.hero = facts, film, film["hero"]
+        mine = lambda line: line["round"] == number if line["part"] == "Mistake" else last or line["part"] != "Outro"
+        self.lines = [(i, line, plain(line["text"])) for i, line in enumerate(film["lines"]) if mine(line)]
         mistake = self.part("Mistake")
         self.encore = any(ENCORE.search(text) for _, _, text in mistake)
         self.death = None
@@ -72,9 +73,7 @@ class Story:
         self.round = r if self.death else None
 
     def part(self, name):
-        if name == "Outro" and not self.last:
-            return []
-        return [x for x in self.lines if x[1]["part"] == name and (name != "Mistake" or x[1]["round"] == self.number)]
+        return [x for x in self.lines if x[1]["part"] == name]
 
     def findings(self):
         for lines in [self.part("Best")] + ([self.part("Mistake")] if self.encore else []):
@@ -156,8 +155,6 @@ class Story:
         for i, line, text in self.lines:
             r = self.f.rounds.get(line["round"])
             for m in FIRES.finditer(text) if r and line["part"] != "Outro" else ():
-                if line["part"] == "Mistake" and line["round"] != self.number:
-                    continue
                 own = self.death and line["part"] == "Mistake"
                 has = self.f.bags.get((self.death["tick"] - 1, self.hero), []) if own else [w for _, w in self.f.thrown(self.hero, r.live, line["about"])]
                 has = {w for w in has if w in ("molotov", "incgrenade")}

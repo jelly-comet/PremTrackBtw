@@ -16,7 +16,7 @@ struct Args {
     maps: PathBuf,
     /// What the films are about: both, mistakes or good.
     #[arg(long, default_value = "both")]
-    show: String,
+    show: pick::Show,
     /// Everything said with its claims, for a checker. Holds Steam IDs.
     #[arg(long)]
     json: bool,
@@ -28,10 +28,9 @@ fn main() -> anyhow::Result<()> {
     let world = World::read(&args.maps.join(format!("{}.mesh", demo.map()))).ok();
     let everyone = || demo.round(1).map(|r| r.players.iter().map(|p| p.steamid).collect());
     let heroes: Vec<u64> = args.steamid.map_or_else(everyone, |id| Ok(vec![id]))?;
-    let about = pick::Show::named(&args.show).ok_or_else(|| anyhow::anyhow!("--show takes both, mistakes or good"))?;
     let mut films = Vec::new();
     for (i, &hero) in heroes.iter().enumerate() {
-        match pick::moments(&demo, world.as_ref(), hero, about) {
+        match pick::moments(&demo, world.as_ref(), hero, args.show) {
             Ok(moments) if args.json => films.push(checkable(&moments)),
             Ok(moments) => show(i + 1, &moments),
             Err(why) => eprintln!("== player {}: {why:#}", i + 1),

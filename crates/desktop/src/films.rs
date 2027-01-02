@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context as _, Result, bail};
 use cs2_cli::local;
 use cs2_view::format::map_name;
+use cs2_view::settings::FilmShow;
 use futures::StreamExt as _;
 use gpui_kit::{Context, SharedString};
 
@@ -20,54 +21,13 @@ use crate::training::trainer;
 /// What the program puts before why there is no film.
 const FAILED: &str = "prem-track-trainer film: ";
 
-/// What a film is about.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Show {
-    #[default]
-    Mistakes,
-    Good,
-    Both,
-}
-
-impl Show {
-    pub const ALL: [Show; 3] = [Show::Mistakes, Show::Good, Show::Both];
-
-    /// What the program calls it.
-    fn name(self) -> &'static str {
-        match self {
-            Show::Mistakes => "mistakes",
-            Show::Good => "good",
-            Show::Both => "both",
-        }
+/// What the program calls it.
+fn name(show: FilmShow) -> &'static str {
+    match show {
+        FilmShow::Mistakes => "mistakes",
+        FilmShow::Good => "good",
+        FilmShow::Both => "both",
     }
-
-    /// What was picked last, for whichever match.
-    pub fn last() -> Show {
-        kept().map(|file| Show::kept_in(&file)).unwrap_or_default()
-    }
-
-    fn kept_in(file: &Path) -> Show {
-        let kept = std::fs::read(file).ok().and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok());
-        let name = kept.as_ref().and_then(|kept| kept["show"].as_str());
-        Show::ALL.into_iter().find(|show| Some(show.name()) == name).unwrap_or_default()
-    }
-
-    /// Have the next film start from this. It's picked anew if that fails.
-    pub fn keep(self) {
-        if let Ok(file) = kept() {
-            let _ = self.keep_in(&file);
-        }
-    }
-
-    fn keep_in(self, file: &Path) -> std::io::Result<()> {
-        file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
-        std::fs::write(file, serde_json::json!({ "show": self.name() }).to_string())
-    }
-}
-
-/// Where the last choice is kept.
-fn kept() -> Result<PathBuf> {
-    Ok(local::config_dir()?.join("film.json"))
 }
 
 /// A film to make.
@@ -77,7 +37,7 @@ pub struct Order {
     /// As the game names it: `de_mirage`.
     pub map: String,
     pub steamid: u64,
-    pub show: Show,
+    pub show: FilmShow,
     /// 9:16 instead of 16:9.
     pub tall: bool,
     /// Its file, which tells it from every other film.
@@ -221,7 +181,7 @@ fn start(program: &Path, log: &Path, order: &Order) -> Result<Child> {
     let mut command = quietly(program);
     command.arg("film").arg(&order.demo).arg(order.steamid.to_string());
     command.arg("--maps").arg(maps).arg("--voice").arg(voice_dir(&film)).arg("--cache").arg(film).arg("--out").arg(&order.out);
-    command.arg("--show").arg(order.show.name());
+    command.arg("--show").arg(name(order.show));
     if order.tall {
         command.arg("--tall");
     }
@@ -285,19 +245,6 @@ mod tests {
         assert_eq!(step(""), None);
     }
 
-    #[test]
-    fn the_last_choice_is_kept() {
-        let file = std::env::temp_dir().join(format!("prem-track-show-{}/film.json", std::process::id()));
-        assert_eq!(Show::kept_in(&file), Show::Mistakes);
-        for show in Show::ALL {
-            show.keep_in(&file).unwrap();
-            assert_eq!(Show::kept_in(&file), show);
-        }
-        std::fs::write(&file, "what?").unwrap();
-        assert_eq!(Show::kept_in(&file), Show::Mistakes);
-        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
-    }
-
     #[cfg(unix)]
     mod programs {
         use std::os::unix::fs::PermissionsExt as _;
@@ -305,7 +252,7 @@ mod tests {
         use super::*;
 
         fn order(dir: &Path) -> Order {
-            Order { demo: dir.join("a.dem"), map: "de_nowhere".into(), steamid: 1, show: Show::Good, tall: false, out: dir.join("films/a.webm") }
+            Order { demo: dir.join("a.dem"), map: "de_nowhere".into(), steamid: 1, show: FilmShow::Good, tall: false, out: dir.join("films/a.webm") }
         }
 
         fn folder(name: &str) -> PathBuf {

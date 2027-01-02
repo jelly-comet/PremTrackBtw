@@ -320,14 +320,19 @@ impl<'a> Overlay<'a> {
         kills.collect()
     }
 
+    /// The rounds told, in the order of the film.
+    fn rounds(&self) -> Vec<(Part, usize)> {
+        let mut rounds: Vec<(Part, usize)> = self.plan.scenes.iter().map(|s| (s.part, s.take)).filter(|r| matches!(r.0, Part::Best | Part::Mistake)).collect();
+        // The scenes of one are side by side.
+        rounds.dedup();
+        rounds
+    }
+
     /// One change of the win chance for each part: as it is said, or else as it
     /// happens.
     fn swings(&self) -> Vec<Swing> {
         let mut all: Vec<Swing> = Vec::new();
-        let mut rounds: Vec<(Part, usize)> = self.plan.scenes.iter().map(|s| (s.part, s.take)).filter(|r| matches!(r.0, Part::Best | Part::Mistake)).collect();
-        // The scenes of one are side by side.
-        rounds.dedup();
-        for (part, take) in rounds {
+        for (part, take) in self.rounds() {
             let of_part = |line: &&Line| line.part_of == Some(part) && line.take == take;
             let said = self.plan.lines.iter().rev().filter(of_part).find_map(|line| self.said(line));
             let happens = || {
@@ -495,34 +500,33 @@ impl<'a> Overlay<'a> {
     /// first has a title.
     fn title(&self, index: usize) -> Option<Title> {
         let scene = &self.plan.scenes[index];
-        if index > 0 && (self.plan.scenes[index - 1].part, self.plan.scenes[index - 1].take) == (scene.part, scene.take) {
+        if self.plan.goes_on(index) {
             return None;
         }
         let map = self.plan.map.trim_start_matches("de_").trim_start_matches("cs_").to_uppercase();
         let round = format!("{map}  ·  ROUND {}", self.takes[scene.take].replay.round);
-        let to_fix = self.second != Second::Good && self.plan.scenes.iter().any(|s| s.part == Part::Mistake);
-        let rounds = || self.plan.scenes.iter().filter(|s| matches!(s.part, Part::Best | Part::Mistake));
-        let opens = rounds().next().is_some_and(|s| s.part == Part::Mistake);
-        let twice = opens && rounds().all(|s| s.part == Part::Mistake);
-        let first = rounds().next().is_some_and(|s| s.take == scene.take);
+        let rounds = self.rounds();
+        let to_fix = self.second != Second::Good && rounds.iter().any(|r| r.0 == Part::Mistake);
+        let twice = rounds.iter().all(|r| r.0 == Part::Mistake);
+        let opens = rounds.first().is_some_and(|r| r.0 == Part::Mistake);
+        let first = rounds.first().is_some_and(|r| r.1 == scene.take);
         let hurt = self.second == Second::Hurt;
         // Whether it was avoidable is a judgement: the title doesn't say more than the coach does.
-        let (small, rows, stay) = match scene.part {
-            Part::Hook if to_fix && twice => (map, ["TWO ROUNDS", "TO FIX"], 2.6),
-            Part::Hook if to_fix && opens && hurt => (map, ["THE ONE THAT HURT", "AND YOUR BEST ROUND"], 2.6),
-            Part::Hook if to_fix && opens => (map, ["THE ONE TO FIX", "AND YOUR BEST ROUND"], 2.6),
-            Part::Hook if to_fix && hurt => (map, ["YOUR BEST ROUND", "AND ONE THAT HURT"], 2.6),
-            Part::Hook if to_fix => (map, ["YOUR BEST ROUND", "AND THE ONE TO FIX"], 2.6),
-            Part::Hook => (map, ["YOUR", "BEST ROUND"], 2.6),
-            Part::Best => (round, ["YOUR BEST", "ROUND"], 2.0),
-            Part::Mistake if self.second == Second::Good => (round, ["ANOTHER", "GOOD ONE"], 2.0),
-            Part::Mistake if twice => (round, [if first { "THE FIRST" } else { "THE SECOND" }, "TO FIX"], 2.2),
-            Part::Mistake if hurt => (round, ["THE ONE", "THAT HURT"], 2.2),
-            Part::Mistake => (round, ["THE ONE", "TO FIX"], 2.2),
+        // Red marks what went wrong, so not a title that ends on the best round.
+        let (small, rows, stay, danger) = match scene.part {
+            Part::Hook if to_fix && twice => (map, ["TWO ROUNDS", "TO FIX"], 2.6, true),
+            Part::Hook if to_fix && opens && hurt => (map, ["THE ONE THAT HURT", "AND YOUR BEST ROUND"], 2.6, false),
+            Part::Hook if to_fix && opens => (map, ["THE ONE TO FIX", "AND YOUR BEST ROUND"], 2.6, false),
+            Part::Hook if to_fix && hurt => (map, ["YOUR BEST ROUND", "AND ONE THAT HURT"], 2.6, true),
+            Part::Hook if to_fix => (map, ["YOUR BEST ROUND", "AND THE ONE TO FIX"], 2.6, true),
+            Part::Hook => (map, ["YOUR", "BEST ROUND"], 2.6, false),
+            Part::Best => (round, ["YOUR BEST", "ROUND"], 2.0, false),
+            Part::Mistake if self.second == Second::Good => (round, ["ANOTHER", "GOOD ONE"], 2.0, false),
+            Part::Mistake if twice => (round, [if first { "THE FIRST" } else { "THE SECOND" }, "TO FIX"], 2.2, true),
+            Part::Mistake if hurt => (round, ["THE ONE", "THAT HURT"], 2.2, true),
+            Part::Mistake => (round, ["THE ONE", "TO FIX"], 2.2, true),
             Part::Outro => return None,
         };
-        // Red marks what went wrong, so not a title that ends on the best round.
-        let danger = to_fix && scene.part != Part::Best && !(scene.part == Part::Hook && opens && !twice);
         Some(Title { small, rows, danger, times: [scene.start, scene.start + stay] })
     }
 

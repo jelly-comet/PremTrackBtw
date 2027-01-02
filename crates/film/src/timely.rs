@@ -49,6 +49,15 @@ pub fn stuck(plan: &Plan) -> Option<usize> {
     })
 }
 
+/// The grenade or knife a line names: the second it is named, and the tick
+/// since which the player has it in hand.
+pub fn in_hand(take: &Take, who: u8, line: &Line) -> Option<(f32, i32)> {
+    let tick = line.claims.iter().find_map(|c| if let Claim::Holding { tick, .. } = c { Some(*tick) } else { None })?;
+    let (name, since) = pick::in_hand_since(take, who, tick)?;
+    let word = written(line).into_iter().find(|w| w.2.to_lowercase().contains(name))?;
+    Some((word.0, since))
+}
+
 fn fits(plan: &Plan, take: &Take, line: &Line) -> bool {
     let replay = &take.replay;
     let Some(me) = replay.player_index(plan.hero) else { return true };
@@ -73,10 +82,7 @@ fn fits(plan: &Plan, take: &Take, line: &Line) -> bool {
             words.iter().find(|w| w.2.to_lowercase().contains("bomb")).is_none_or(|w| shown(w.0 + HEARD / 2.0) >= *planted)
         }
         // A grenade or a knife is in hand when it is named.
-        Claim::Holding { tick, .. } => pick::in_hand_since(take, me, *tick).is_none_or(|(name, since)| {
-            let word = words.iter().find(|w| w.2.to_lowercase().contains(name));
-            word.is_none_or(|w| shown(w.0 + HEARD / 2.0) >= since)
-        }),
+        Claim::Holding { .. } => in_hand(take, me, line).is_none_or(|(named, since)| shown(named + HEARD / 2.0) >= since),
         // A kill has been seen when the first sentence is over.
         Claim::Killed { tick, killer, .. } if *killer == plan.hero => {
             let end = words.iter().find(|w| w.2.ends_with(['.', '!', '?'])).map_or(line.end, |w| w.1);

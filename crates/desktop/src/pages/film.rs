@@ -6,12 +6,13 @@ use std::path::PathBuf;
 use cs2_analysis::PlayerReport;
 use cs2_cli::local;
 use cs2_view::format::{file_time, map_name};
+use cs2_view::settings::FilmShow as Show;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 
 use crate::assets::Lucide;
-use crate::films::{Order, Show, voice_dir};
+use crate::films::{Order, voice_dir};
 use crate::prelude::*;
 use crate::state::{State, toast};
 use crate::ui;
@@ -19,15 +20,23 @@ use crate::ui;
 /// How much the voice's files take up; `cs2_film::voice` has the list.
 const VOICE_BYTES: u64 = 65_051_089;
 
+/// A film that can be made of the match.
+struct Film {
+    show: Show,
+    /// 9:16 instead of 16:9.
+    tall: bool,
+    file: PathBuf,
+    /// The file is there.
+    made: bool,
+}
+
 pub struct MatchFilm {
     state: Entity<State>,
     steamid: u64,
     map: String,
     demo: Option<PathBuf>,
-    /// The files of the films: for each of [`Show::ALL`] in 16:9 and in 9:16.
-    files: [[PathBuf; 2]; 3],
-    /// Which of them are there.
-    made: [[bool; 2]; 3],
+    /// Each that can be made: every choice in both shapes.
+    films: Vec<Film>,
     /// What the film is to be about.
     show: Show,
     /// 9:16 is picked.
@@ -45,32 +54,32 @@ impl MatchFilm {
             cx.notify();
         });
         let dir = local::films_dir().unwrap_or_default();
-        let files = Show::ALL.map(|show| [false, true].map(|tall| dir.join(name(show, tall))));
+        let choices = [Show::Mistakes, Show::Good, Show::Both].into_iter().flat_map(|show| [(show, false), (show, true)]);
+        let films = choices.map(|(show, tall)| Film { show, tall, file: dir.join(name(show, tall)), made: false }).collect();
         let making = state.read(cx).films.making.as_ref().map(|making| making.out.clone());
-        let mut film = MatchFilm { state, steamid, map, demo, files, made: Default::default(), show: Show::last(), tall: false, first: false, _changes: changes };
+        let show = state.read(cx).settings.film_show;
+        let mut film = MatchFilm { state, steamid, map, demo, films, show, tall: false, first: false, _changes: changes };
         film.look();
         // The one being made, or else one that is there, sooner of what was picked last.
-        let all = || Show::ALL.into_iter().flat_map(|show| [(show, false), (show, true)]);
-        let there = || all().filter(|&(show, tall)| film.made[place(show)][usize::from(tall)]);
-        let working = all().find(|&(show, tall)| making.as_ref() == Some(&film.files[place(show)][usize::from(tall)]));
-        let found = working.or_else(|| there().find(|(show, _)| *show == film.show)).or_else(|| there().next());
-        (film.show, film.tall) = found.unwrap_or((film.show, false));
+        let made = || film.films.iter().filter(|f| f.made);
+        let found = film.films.iter().find(|f| making.as_ref() == Some(&f.file)).or_else(|| made().find(|f| f.show == show)).or_else(|| made().next());
+        (film.show, film.tall) = found.map_or((show, false), |f| (f.show, f.tall));
         film
     }
 
     /// See which files are there.
     fn look(&mut self) {
-        self.made = self.files.each_ref().map(|files| files.each_ref().map(|file| file.is_file()));
+        self.films.iter_mut().for_each(|film| film.made = film.file.is_file());
         self.first = local::film_dir().is_ok_and(|dir| local::folder_size(&voice_dir(&dir)) < VOICE_BYTES);
     }
 
-    fn file(&self) -> &PathBuf {
-        &self.files[place(self.show)][usize::from(self.tall)]
+    /// The film picked.
+    fn picked(&self) -> &Film {
+        self.films.iter().find(|f| (f.show, f.tall) == (self.show, self.tall)).expect("every choice is in the list")
     }
 
-    /// Whether the picked film is there.
-    fn is_made(&self) -> bool {
-        self.made[place(self.show)][usize::from(self.tall)]
+    fn file(&self) -> &PathBuf {
+        &self.picked().file
     }
 
     fn make(&mut self, cx: &mut Context<Self>) {
@@ -95,7 +104,7 @@ impl MatchFilm {
         let shows = [("Mistakes", Show::Mistakes), ("Good Rounds", Show::Good), ("Both", Show::Both)];
         let show = ui::segments("film-show", shows, self.show, |film: &mut Self, show, cx| {
             film.show = show;
-            show.keep();
+            film.state.update(cx, |state, _| state.remember(|settings| settings.film_show = show));
             cx.notify();
         }, cx);
         let shapes = [("16:9", false), ("9:16", true)];
@@ -104,7 +113,7 @@ impl MatchFilm {
             cx.notify();
         }, cx);
         let busy = self.state.read(cx).films.making.is_some();
-        let made = self.is_made();
+        let made = self.picked().made;
         let make = Button::new("make-film")
             .small()
             .map(|b| if made { b.ghost().icon(Lucide::RefreshCw).label("Make Again") } else { b.primary().icon(Lucide::Play).label("Make Film") })
@@ -131,7 +140,7 @@ impl MatchFilm {
 
     /// The film being made, if it is this match's.
     fn working(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let making = self.state.read(cx).films.making.as_ref().filter(|making| self.files.as_flattened().contains(&making.out))?;
+        let making = self.state.read(cx).films.making.as_ref().filter(|making| self.films.iter().any(|film| film.file == making.out))?;
         let (step, share, cancelled) = (making.step.clone(), 100.0 * making.share, making.cancelled);
         let cancel = Button::new("cancel-film")
             .outline()
@@ -157,7 +166,7 @@ impl Render for MatchFilm {
             let failed = self.state.read(cx).films.failed.as_ref().filter(|(out, _)| out == self.file());
             rows.extend(failed.map(|(_, why)| ui::warning("Couldn't make the film", why.clone(), cx)));
             let busy = self.state.read(cx).films.making.is_some();
-            let (title, about) = if self.is_made() {
+            let (title, about) = if self.picked().made {
                 let name = self.file().file_name().unwrap_or_default().to_string_lossy().into_owned();
                 ("The film is ready", name)
             } else {
@@ -188,11 +197,6 @@ impl Render for MatchFilm {
         let about = "Made on this computer: nothing about the match is uploaded. The coach's voice is made by a computer.";
         ui::group("Film", Some(about.into()), ui::boxed(rows, cx), cx)
     }
-}
-
-/// Where something to show is in [`Show::ALL`].
-fn place(show: Show) -> usize {
-    Show::ALL.iter().position(|s| *s == show).expect("all of them are in it")
 }
 
 /// The name of the file of a player's film, one of the match's `players`. It

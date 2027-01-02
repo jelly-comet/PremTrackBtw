@@ -12,9 +12,10 @@ use std::ops::Range;
 use cs2_analysis::replay::Kill;
 
 use crate::claim::Claim;
-use crate::pick::{self, Best, Mistake, Moments};
+use crate::pick::{Best, Mistake, Moments};
 use crate::plan::{Line, Part, Plan, Scene};
 use crate::take::Take;
+use crate::timely;
 
 /// A part of a round the film shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,7 +36,7 @@ pub fn stretches(moments: &Moments) -> Vec<Stretch> {
     let fell = |m: &Mistake| Stretch { part: Part::Mistake, take: m.take, from: m.from, to: m.to, keys: vec![m.death] };
     let mut out: Vec<Stretch> = moments.best.iter().map(|best| shine(Part::Best, best)).collect();
     out.extend(moments.lesser.iter().chain(&moments.mistake).map(fell));
-    out.extend(moments.encore.iter().filter(|_| moments.mistake.is_none()).map(|encore| shine(Part::Mistake, encore)));
+    out.extend(moments.encore.iter().map(|encore| shine(Part::Mistake, encore)));
     out.sort_by_key(|stretch| stretch.take);
     out
 }
@@ -419,10 +420,8 @@ impl Cutter<'_> {
         let me = take.replay.player_index(self.hero)?;
         let mut before = 0.0;
         for line in lines {
-            let tick = line.claims.iter().find_map(|c| if let Claim::Holding { tick, .. } = c { Some(*tick) } else { None });
-            if let Some((name, since)) = tick.and_then(|tick| pick::in_hand_since(take, me, tick)) {
-                let word = crate::overlay::written(line).into_iter().find(|w| w.2.to_lowercase().contains(name))?;
-                return Some((before + f64::from(word.0), since));
+            if let Some((named, since)) = timely::in_hand(take, me, line) {
+                return Some((before + f64::from(named), since));
             }
             before += f64::from(line.end) + self.pace.breath;
         }
@@ -445,9 +444,12 @@ impl Cutter<'_> {
         let words: f64 = lines.iter().map(|l| f64::from(l.end) + self.pace.breath).sum();
         let seconds = 0.2 + words + self.pace.tail * 0.5;
         let best = stretches.iter().find(|s| s.part == Part::Best);
-        let most = || stretches.iter().max_by_key(|s| self.left_over(s, seconds).map_or(0, |(from, until)| until - from));
+        let most = || stretches.iter().max_by_key(|s| {
+            let (from, until) = self.left_over(s, seconds);
+            until - from
+        });
         let Some(stretch) = best.or_else(most) else { return };
-        let Some((from, until)) = self.left_over(stretch, seconds) else { return };
+        let (from, until) = self.left_over(stretch, seconds);
         let rate = f64::from(self.takes[stretch.take].replay.tickrate);
         let steps = ((until - from) / STEP).max(1);
         self.scene(Part::Outro, stretch.take, from, &vec![seconds / (f64::from(steps * STEP) / rate); steps as usize]);
@@ -456,8 +458,8 @@ impl Cutter<'_> {
     }
 
     /// The ticks of a round the film hasn't shown that fill the last `seconds` best.
-    fn left_over(&self, best: &Stretch, seconds: f64) -> Option<(i32, i32)> {
-        let take = self.takes.get(best.take)?;
+    fn left_over(&self, best: &Stretch, seconds: f64) -> (i32, i32) {
+        let take = &self.takes[best.take];
         let rate = f64::from(take.replay.tickrate);
         let own = self.plan.scenes.iter().filter(|s| s.part == best.part && s.take == best.take);
         let shown: Vec<i32> = own.flat_map(|s| [s.time[0].1 as i32, s.time[s.time.len() - 1].1 as i32]).collect();
@@ -470,7 +472,7 @@ impl Cutter<'_> {
         let left = ends(take).end.min(death) - last;
         let from = if left * 2 >= wish { last } else { (first - wish).max(ends(take).start) };
         let until = if left * 2 >= wish { last + left.min(wish) } else { first };
-        Some((from, until))
+        (from, until)
     }
 
     /// Adds a scene: `weights` are film seconds per second of the round, for
@@ -932,11 +934,9 @@ pub(crate) mod tests {
 
     #[test]
     fn two_mistakes_are_told_one_after_the_other() {
-        let mut takes = vec![take(&[]), take(&[])];
+        let mut takes = vec![take(&[3000]), take(&[3000])];
         for take in &mut takes {
-            let mut fall = take.replay.kills.first().cloned().unwrap_or_else(|| super::tests::take(&[3000]).replay.kills.remove(0));
-            (fall.killer, fall.victim, fall.tick) = (Some(fall.victim), fall.killer.expect("the hero's"), 3000);
-            take.replay.kills = vec![fall];
+            (take.replay.kills[0].killer, take.replay.kills[0].victim) = (Some(1), 0);
         }
         let stretches = [0, 1].map(|take| Stretch { part: Part::Mistake, take, from: 2000, to: 3200, keys: vec![3000] });
         let mut lines = vec![line(Part::Hook, 1, Some(3000), 2.6)];

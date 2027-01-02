@@ -115,6 +115,12 @@ impl Plan {
         Some((scene, tick))
     }
 
+    /// Whether a scene goes on with the part and the round of the one before it.
+    pub fn goes_on(&self, scene: usize) -> bool {
+        let of = |scene: usize| (self.scenes[scene].part, self.scenes[scene].take);
+        scene > 0 && of(scene - 1) == of(scene)
+    }
+
     pub fn frames(&self) -> usize {
         (self.seconds * FPS as f32).round() as usize
     }
