@@ -12,6 +12,7 @@ use cs2_engine::Primary;
 use serde::{Deserialize, Serialize};
 
 use crate::grenades::{self, Thrown};
+use crate::{speed, timeline};
 
 /// Sample player states every this many ticks (2 ticks ≈ 31 ms at 64 tick).
 pub const TICK_STEP: i32 = 2;
@@ -361,11 +362,13 @@ fn numbered(rounds: &[Round], number: i32) -> Option<&Round> {
 
 /// The ticks of round `number` (from 1, not counting a knife round) to show:
 /// from freeze time ending until a few seconds after the round is decided.
-fn window(rounds: &[Round], number: i32, tickrate: f32) -> Option<(i32, i32)> {
+pub(crate) fn window(rounds: &[Round], number: i32, tickrate: f32) -> Option<(i32, i32)> {
     let r = numbered(rounds, number)?;
-    let live = crate::timeline::live_tick(r);
+    let live = timeline::live_tick(r);
     let after = (AFTER_END_SECONDS * tickrate) as i32;
-    let last = r.official_end_tick.unwrap_or(r.end_tick).min(r.end_tick + after).max(live);
+    // The match ends with its last round, which has no such end of its own; the demo goes on a little.
+    let official = r.official_end_tick.filter(|&t| t > r.end_tick);
+    let last = official.map_or(r.end_tick + after, |t| t.min(r.end_tick + after)).max(live);
     Some((live, last))
 }
 
@@ -415,6 +418,25 @@ impl Positions {
         all
     }
 
+    /// Recordings that say nobody moves get the speeds from the positions.
+    fn with_speeds(mut self, tickrate: f32) -> Positions {
+        if self.rows.iter().any(|r| r.state.gear.velocity != [0.0; 2]) {
+            return self;
+        }
+        let mut of: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (i, row) in self.rows.iter().enumerate().filter(|(_, r)| r.state.health > 0) {
+            of.entry(self.players[usize::from(row.state.player)].steamid).or_default().push(i);
+        }
+        for rows in of.values() {
+            let spot = |&i: &usize| (self.rows[i].tick, [self.rows[i].state.x, self.rows[i].state.y].map(f64::from));
+            let spots: Vec<_> = rows.iter().map(spot).collect();
+            for (&i, speed) in rows.iter().zip(speed::from_positions(&spots, tickrate.into())) {
+                self.rows[i].state.gear.velocity = speed.map(|v| v as f32);
+            }
+        }
+        self
+    }
+
     /// The rows from tick `first` to `last`.
     fn between(&self, first: i32, last: i32) -> &[Row] {
         let from = self.rows.partition_point(|r| r.tick < first);
@@ -458,11 +480,13 @@ impl Demo {
         let map = parser.file_header().context("reading demo header")?.map_name.unwrap_or_default();
         let tickrate = parser.tickrate();
         let (rounds, convars, events, thrown, positions) = std::thread::scope(|scope| {
-            let rounds = scope.spawn(|| parser.rounds());
+            let rounds = scope.spawn(|| timeline::rounds(&parser));
             let convars = scope.spawn(|| parser.convars());
             let events = scope.spawn(|| {
-                let selection = EventDatasetSelection { kills: true, shots: true, bomb: true, ..Default::default() };
-                parser.event_datasets_selected(selection)
+                let selection = EventDatasetSelection { kills: true, shots: true, bomb: true, damages: true, blinds: true, ..Default::default() };
+                let mut events = parser.event_datasets_selected(selection)?;
+                crate::named::fill(&parser, &mut events)?;
+                anyhow::Ok(events)
             });
             // The whole demo's: the parser takes nearly as long for one round's.
             let positions =
@@ -478,12 +502,22 @@ impl Demo {
             ))
         })?;
         let windows: Vec<(i32, i32)> = (1..).map_while(|round| window(&rounds, round, tickrate)).collect();
-        let positions = Positions::join(positions, &windows);
+        let positions = Positions::join(positions, &windows).with_speeds(tickrate);
         Ok(Demo { parser, map, tickrate, rounds, timers: Timers::of(&convars), events, thrown, positions })
     }
 
-    pub(crate) fn parser(&self) -> &Parser {
+    pub fn parser(&self) -> &Parser {
         &self.parser
+    }
+
+    /// The whole match's kills, shots, bomb actions, damage and blinds.
+    pub fn events(&self) -> &EventDatasets {
+        &self.events
+    }
+
+    /// The first and last tick [`Demo::round`] shows of round `round`.
+    pub fn window(&self, round: i32) -> Option<(i32, i32)> {
+        window(&self.rounds, round, self.tickrate)
     }
 
     /// The map's name, as in `de_inferno`.
@@ -494,6 +528,34 @@ impl Demo {
     /// How many rounds there are to read, not counting a knife round.
     pub fn rounds(&self) -> usize {
         self.rounds.iter().filter(|r| !r.is_knife_round).count()
+    }
+
+    /// How many rounds of the match were over before the recording began.
+    pub fn missed_rounds(&self) -> i32 {
+        self.rounds.first().map_or(0, |r| r.round_num - 1)
+    }
+
+    /// What the game's own scoreboard says at a tick: the T side's rounds and
+    /// the CTs'.
+    pub fn score_at(&self, tick: i32) -> Result<(usize, usize)> {
+        const TEAM: &str = "CCSTeam";
+        let mut score = (0, 0);
+        self.parser.run_to_end_filtered(&std::collections::HashSet::from([TEAM]), |ctx| {
+            if ctx.tick() > tick {
+                return;
+            }
+            let of = |name: &str| ctx.serializers().get(TEAM).and_then(|s| s.resolve_field_key(name));
+            let (team, won) = (of("m_iTeamNum"), of("m_iScore"));
+            for (_, e) in ctx.entities().iter().filter(|(_, e)| e.class_name.as_ref() == TEAM) {
+                let won = usize::try_from(e.get_i64(won)).unwrap_or(0);
+                match e.get_i64(team) {
+                    2 => score.0 = won,
+                    3 => score.1 = won,
+                    _ => {}
+                }
+            }
+        })?;
+        Ok(score)
     }
 
     /// Round `round`, from 1, not counting a knife round.
@@ -515,7 +577,8 @@ impl Demo {
                 players.push(who.clone());
                 (players.len() - 1) as u8
             });
-            if state.health <= 0 {
+            // Who joins during a round has their health already, but no body: they stand at the map's origin.
+            if state.health <= 0 || [state.x, state.y, state.z] == [0.0; 3] {
                 continue;
             }
             if frames.last().is_none_or(|f| f.tick != *tick) {
@@ -612,6 +675,19 @@ impl Demo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recording_without_speeds_gets_them_from_the_positions() {
+        let read = |recorded: f32| {
+            let gear = Gear { velocity: [recorded, 0.0], ..Default::default() };
+            let mut all = Positions::default();
+            let player = all.player(7, "a", Side::T);
+            all.rows = (0..4).map(|i| Row { tick: i * 2, state: State { gear, ..state(player, i as f32 * 4.0, 0.0) } }).collect();
+            all.with_speeds(64.0).rows.iter().map(|r| r.state.gear.velocity[0]).collect::<Vec<_>>()
+        };
+        assert_eq!(read(0.0), [128.0; 4]);
+        assert_eq!(read(5.0), [5.0; 4]);
+    }
 
     fn state(player: u8, x: f32, yaw: f32) -> State {
         State { player, x, y: 0.0, z: 0.0, yaw, health: 100, blinded: false, weapon: None, gear: Gear::default() }
@@ -742,5 +818,7 @@ mod tests {
         assert_eq!(window(&rounds, 2, 64.0).map(|w| w.0), Some(9000));
         assert_eq!(window(&rounds, 3, 64.0), None);
         assert_eq!(window(&rounds, 0, 64.0), None);
+        let last = Round { official_end_tick: None, ..round(1, false, 5000) };
+        assert_eq!(window(&[last], 1, 64.0), Some((5000, 6192)), "the last round of a match is shown to its end too");
     }
 }

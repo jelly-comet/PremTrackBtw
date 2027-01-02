@@ -1,0 +1,13 @@
+[package]
+name = "cs2-av1"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "AV1 video from pictures, with SVT-AV1 built in"
+
+[build-dependencies]
+# Only the source of SVT-AV1 4.2.0, and the same as in its own release, which
+# was compared file by file: look again before changing the version.
+hwcodec-svt-av1-src = "=0.1.0"
+cmake = "0.1.58"
+cc = "1"

@@ -94,6 +94,14 @@ if [ "$mode" != cli ]; then
     lib alsa alsa-lib alsa-lib-devel libasound2-dev
   fi
 fi
+# The film's video encoder, in the trainer, needs these without the AI coach too.
+if [ "$mode" != cli ]; then
+  if [ "$(uname -m)" = x86_64 ]; then need nasm "$(has nasm)" "install nasm (the film's video encoder is built with it)"; fi
+  if [ "$features" = none ]; then
+    need cmake "$(has cmake)" "install cmake (the film's video encoder is built with it)"
+    need "a C++ compiler" "$(has c++)" "Arch: pacman -S base-devel · Fedora: dnf install gcc-c++ · Debian/Ubuntu: apt install build-essential"
+  fi
+fi
 if [ "$features" != none ]; then
   need cmake "$(has cmake)" "install cmake (llama.cpp is built with it)"
   need "a C++ compiler" "$(has c++)" "Arch: pacman -S base-devel · Fedora: dnf install gcc-c++ · Debian/Ubuntu: apt install build-essential"

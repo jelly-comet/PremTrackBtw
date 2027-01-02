@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::engagements::{CONTROLLER, Origin, PAWN, event_value};
 use crate::grenades::{self, CONTROLLERS, STEAMID, THROWERS};
 use crate::inputs::{Seat, button};
+use crate::speed;
 use crate::timeline;
 use crate::weapons;
 
@@ -161,6 +162,7 @@ const NUMBERS: [&str; 6] = [
 ];
 const ANGLES: &str = "m_angEyeAngles";
 const LIFE: &str = "m_lifeState";
+const FLAGS: &str = "m_fFlags";
 const GRENADE: [&str; 3] = ["m_fThrowTime", "m_flThrowStrength", "m_bJumpThrow"];
 
 /// A player at the end of a tick.
@@ -171,6 +173,7 @@ struct Row {
     steamid: u64,
     at: Thrower,
     duck: f64,
+    grounded: bool,
     /// When the game notes where a jump throw starts, by its own clock.
     noted: f64,
     /// The grenade in their hands.
@@ -225,6 +228,7 @@ struct PawnKeys {
     numbers: [Option<u64>; 6],
     angles: Option<u64>,
     life: Option<u64>,
+    flags: Option<u64>,
     weapon: Option<u64>,
     controllers: [Option<u64>; 2],
     steamid: Option<u64>,
@@ -238,6 +242,7 @@ impl PawnKeys {
             numbers: NUMBERS.map(|name| key(pawn, name)),
             angles: key(pawn, ANGLES),
             life: key(pawn, LIFE),
+            flags: key(pawn, FLAGS),
             weapon: key(pawn, WEAPON),
             controllers: CONTROLLERS.map(|name| key(pawn, name)),
             steamid: key(ctx.serializers().get(CONTROLLER), STEAMID),
@@ -314,7 +319,8 @@ fn part(parser: &Parser, segment: Option<(&PropertyFilter, (Option<usize>, i32))
                 let [vx, vy, vz, eye, duck, noted] = pawns.numbers.map(|k| f64::from(e.get_f32(k)));
                 let [pitch, yaw, _] = e.get_qangle(pawns.angles).map(f64::from);
                 let at = Thrower { feet, eye, speed: [vx, vy, vz], pitch, yaw };
-                out.rows.push(Row { tick, slot, steamid, at, duck, noted, hand });
+                let grounded = e.get_i64(pawns.flags) & 1 != 0;
+                out.rows.push(Row { tick, slot, steamid, at, duck, grounded, noted, hand });
                 continue;
             }
             let keys = projectiles.entry(e.class_id).or_insert_with(|| {
@@ -370,13 +376,30 @@ fn part(parser: &Parser, segment: Option<(&PropertyFilter, (Option<usize>, i32))
 /// Reads what the demo has on its throws, splitting it over the cores.
 pub(crate) fn read(parser: &Parser) -> Result<Raw> {
     let owned = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
-    let pawn = [Origin::fields().to_vec(), owned(&NUMBERS), owned(&CONTROLLERS), owned(&[ANGLES, LIFE, WEAPON])].concat();
+    let pawn = [Origin::fields().to_vec(), owned(&NUMBERS), owned(&CONTROLLERS), owned(&[ANGLES, LIFE, FLAGS, WEAPON])].concat();
     let mut fields = vec![(PAWN, pawn), (CONTROLLER, owned(&[STEAMID]))];
     fields.extend(PROJECTILES.iter().map(|(class, _)| (*class, [Origin::fields().to_vec(), owned(&THROWERS), owned(&[MADE]), owned(&RELEASED)].concat())));
     fields.extend(IN_HAND.iter().map(|class| (*class, owned(&GRENADE))));
     let fields = parser.tick_property_filter(fields)?;
     let parts = parser.map_segments(fields.is_some(), |segment| part(parser, fields.as_ref().zip(segment)))?;
-    Ok(join(parts))
+    Ok(join(parts).with_speeds())
+}
+
+impl Raw {
+    /// Recordings that say nobody moves get the speeds from the positions.
+    fn with_speeds(mut self) -> Raw {
+        if self.rows.values().flatten().any(|r| r.at.speed != [0.0; 3]) {
+            return self;
+        }
+        for rows in self.rows.values_mut() {
+            let spots: Vec<(i32, [f64; 3])> = rows.iter().map(|r| (r.tick, r.at.feet)).collect();
+            for (row, [x, y, z]) in rows.iter_mut().zip(speed::from_positions(&spots, 1.0 / TICK)) {
+                // A slope is no fall.
+                row.at.speed = [x, y, if row.grounded { 0.0 } else { z }];
+            }
+        }
+        self
+    }
 }
 
 /// Puts the parts of a demo, in tick order, back together.
@@ -596,7 +619,7 @@ mod tests {
     fn row(tick: i32, speed: [f64; 3], duck: f64, leaves: f64) -> Row {
         let at = Thrower { feet: [0.0; 3], eye: 64.0, speed, pitch: 0.0, yaw: 0.0 };
         let hand = Some(Hand { leaves, strength: 1.0, jump: false });
-        Row { tick, slot: 0, steamid: 1, at, duck, noted: 0.0, hand }
+        Row { tick, slot: 0, steamid: 1, at, duck, grounded: speed[2] == 0.0, noted: 0.0, hand }
     }
 
     #[test]

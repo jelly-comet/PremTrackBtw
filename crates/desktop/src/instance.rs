@@ -52,7 +52,12 @@ mod tests {
         assert!(first.asked());
         assert!(!first.asked(), "once per start");
         drop(first);
-        assert!(Instance::take(&dir)?.is_some());
+        // A program another test starts just then holds a copy of the lock until it runs.
+        let free = || (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            matches!(Instance::take(&dir), Ok(Some(_)))
+        });
+        assert!(free());
         std::fs::remove_dir_all(dir)
     }
 }

@@ -8,6 +8,7 @@
 mod ai;
 mod assets;
 mod chart;
+mod films;
 mod instance;
 mod pages;
 mod preferences;
@@ -98,7 +99,9 @@ fn main() -> anyhow::Result<()> {
         // window without asking, so there is no earlier moment for all ways.
         let closing = state.clone();
         cx.on_app_quit(move |cx| {
-            closing.read(cx).settings.save();
+            let state = closing.read(cx);
+            state.settings.save();
+            state.films.stop();
             async {}
         })
         .detach();

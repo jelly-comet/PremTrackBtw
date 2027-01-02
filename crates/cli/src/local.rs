@@ -249,6 +249,21 @@ pub fn fetched_demos_dir() -> Result<PathBuf> {
     Ok(data_dir()?.join("demos"))
 }
 
+/// What films of matches need and is downloaded once: the coach's voice and
+/// the video encoder.
+pub fn film_dir() -> Result<PathBuf> {
+    Ok(data_dir()?.join("film"))
+}
+
+/// Where films of matches are saved: with your videos, or with the rest of the
+/// app's data where there is no folder for those.
+pub fn films_dir() -> Result<PathBuf> {
+    match dirs::video_dir() {
+        Some(videos) => Ok(videos.join("PremTrackBtw")),
+        None => Ok(data_dir()?.join("films")),
+    }
+}
+
 /// Where FACEIT demos were unpacked to while they could be imported, if the
 /// folder is still there: nothing uses it any more, and it can be large.
 pub fn leftover_faceit_demos() -> Option<PathBuf> {

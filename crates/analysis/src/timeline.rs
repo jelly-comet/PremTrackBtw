@@ -2,9 +2,10 @@
 //! situation around it. This is what a review needs to talk about how you
 //! died, not just how often.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use awpy::{BombEvent, Damage, Kill, PlayerState, Round};
+use anyhow::Result;
+use awpy::{BombEvent, Damage, Kill, Parser, PlayerState, Round};
 use serde::{Deserialize, Serialize};
 
 use crate::angles::{Contact, Opened};
@@ -327,6 +328,154 @@ pub struct Inputs<'a> {
     pub places: &'a [String],
 }
 
+/// Every round of a demo. Read them here, not from the parser, so that all
+/// count them alike.
+pub fn rounds(parser: &Parser) -> Result<Vec<Round>> {
+    let mut rounds = parser.rounds()?;
+    // Fewer than it takes to win: the server may have started over once the
+    // match was done, and the parser forgets all that was before.
+    if rounds.len() < ROUNDS_TO_WIN
+        && let Some(whole) = before_a_restart(parser, rounds.len())?
+    {
+        rounds = whole;
+    }
+    only_early_knife_rounds(&mut rounds);
+    Ok(rounds)
+}
+
+const ROUNDS_TO_WIN: usize = 13;
+
+/// The rounds of a match that was played to its end before the server began
+/// anew, if it has more than the `most` rounds played since.
+fn before_a_restart(parser: &Parser, most: usize) -> Result<Option<Vec<Round>>> {
+    let mut course = Course::default();
+    let mut fields = None;
+    parser.run_to_end_filtered(&HashSet::from([GAME_RULES]), |ctx| {
+        let Some((_, rules)) = ctx.entities().iter().find(|(_, e)| e.class_name.as_ref() == GAME_RULES) else { return };
+        let fields = fields.get_or_insert_with(|| {
+            let of = |name: &str| ctx.serializers().get(GAME_RULES).and_then(|s| s.resolve_field_key(&format!("m_pGameRules.{name}")));
+            ["m_bWarmupPeriod", "m_bFreezePeriod", "m_totalRoundsPlayed", "m_iRoundWinStatus", "m_eRoundWinReason"].map(of)
+        });
+        let number = |i: usize| rules.get_i64(fields[i]) as i32;
+        course.observe(ctx.tick(), &Rules { warmup: rules.get_bool(fields[0]), freeze: rules.get_bool(fields[1]), played: number(2), winner: number(3), reason: number(4) });
+    })?;
+    Ok(whole_match(course.matches(), &parser.kills()?, most))
+}
+
+/// The longest of the matches that were played to their end, if it has more
+/// than `most` rounds. Without any round since, the longest there is.
+fn whole_match(matches: Vec<Vec<Round>>, kills: &[Kill], most: usize) -> Option<Vec<Round>> {
+    let longer = matches.into_iter().filter(|rounds| rounds.len() > most).map(|mut rounds| {
+        let mut arms: Vec<Vec<&str>> = vec![Vec::new(); rounds.len()];
+        let mut players = HashSet::new();
+        for kill in kills {
+            if let Some(i) = round_at(&rounds.iter().collect::<Vec<_>>(), kill.tick) {
+                arms[i].push(&kill.weapon);
+                players.extend([kill.attacker_steamid, kill.victim_steamid].into_iter().flatten());
+            }
+        }
+        for (round, arms) in rounds.iter_mut().zip(arms) {
+            let mut arms = arms.iter().filter(|w| !w.is_empty() && **w != "world").peekable();
+            round.is_knife_round = arms.peek().is_some() && arms.all(|w| w.contains("knife") || w.contains("bayonet"));
+        }
+        only_early_knife_rounds(&mut rounds);
+        // Two against two in Wingman, which is shorter.
+        let half = if players.len() <= 4 { 8 } else { ROUNDS_TO_WIN - 1 };
+        (rounds, half)
+    });
+    longer.filter(|(rounds, half)| most == 0 || played_out(rounds, *half)).map(|(rounds, _)| rounds).max_by_key(Vec::len)
+}
+
+/// Whether one team won more than `half` rounds, after which the teams change
+/// sides, or there were enough for a draw.
+fn played_out(rounds: &[Round], half: usize) -> bool {
+    let (mut first, mut second) = (0, 0);
+    for (i, round) in rounds.iter().filter(|r| !r.is_knife_round).enumerate() {
+        match (round.winner, i < half) {
+            (2, true) | (3, false) => first += 1,
+            (3, true) | (2, false) => second += 1,
+            _ => {}
+        }
+    }
+    first.max(second) > half || first + second >= 2 * half
+}
+
+const GAME_RULES: &str = "CCSGameRulesProxy";
+
+/// What the game says of the match at one tick.
+struct Rules {
+    warmup: bool,
+    freeze: bool,
+    played: i32,
+    winner: i32,
+    reason: i32,
+}
+
+/// Puts rounds together as the parser does, but keeps what was played before
+/// the server began anew.
+#[derive(Default)]
+struct Course {
+    matches: Vec<Vec<Round>>,
+    rounds: Vec<Round>,
+    start: Option<i32>,
+    freeze_end: Option<i32>,
+    freeze: bool,
+    played: i32,
+}
+
+impl Course {
+    fn observe(&mut self, tick: i32, now: &Rules) {
+        if now.played < self.played {
+            if now.played == 0 {
+                self.matches.push(std::mem::take(&mut self.rounds));
+            }
+            self.rounds.retain(|r| r.round_num <= now.played);
+            (self.start, self.freeze_end, self.freeze) = (None, None, false);
+        } else if !now.warmup && now.played == self.played + 1 {
+            self.rounds.push(Round {
+                round_num: now.played,
+                start_tick: self.start.take(),
+                freeze_end_tick: self.freeze_end.take(),
+                end_tick: tick,
+                official_end_tick: None,
+                winner: now.winner,
+                winner_side: awpy::team_name(now.winner.into()).to_string(),
+                reason: now.reason,
+                reason_name: awpy::round_end_reason_name(now.reason.into()).to_string(),
+                is_knife_round: false,
+            });
+        }
+        if !now.warmup {
+            if now.freeze && !self.freeze {
+                if let Some(last) = self.rounds.last_mut() {
+                    last.official_end_tick.get_or_insert(tick);
+                }
+                (self.start, self.freeze_end) = (Some(tick), None);
+            } else if !now.freeze && self.freeze {
+                self.freeze_end = Some(tick);
+            }
+        }
+        (self.freeze, self.played) = (now.freeze, now.played);
+    }
+
+    /// The rounds of each, in order.
+    fn matches(mut self) -> Vec<Vec<Round>> {
+        self.matches.push(self.rounds);
+        self.matches
+    }
+}
+
+/// awpy takes any round in which only knives killed for a knife round. Sides
+/// are only played for before the first round that counts, so a later one is
+/// a round like any other.
+pub(crate) fn only_early_knife_rounds(rounds: &mut [Round]) {
+    let mut played = false;
+    for round in rounds {
+        round.is_knife_round &= !played;
+        played |= !round.is_knife_round;
+    }
+}
+
 /// The tick a round goes live, when every connected player has a side and
 /// has finished buying.
 pub fn live_tick(r: &Round) -> i32 {
@@ -634,6 +783,89 @@ mod tests {
             weapon: "weapon_ak47".into(),
             ..Default::default()
         }
+    }
+
+    /// awpy's marks: a knife round for sides, then a round of guns, one that
+    /// only knives decided, and one of guns.
+    fn a_late_round_of_knives() -> [Round; 4] {
+        let round = |n: i32, is_knife_round| Round {
+            round_num: n,
+            start_tick: Some(n * 1000),
+            freeze_end_tick: Some(n * 1000 + 100),
+            end_tick: n * 1000 + 900,
+            is_knife_round,
+            ..Default::default()
+        };
+        let mut rounds = [round(1, true), round(2, false), round(3, true), round(4, false)];
+        only_early_knife_rounds(&mut rounds);
+        rounds
+    }
+
+    /// The matches of a demo: each the winners of its rounds, 2 for T and 3
+    /// for CT, and how many rounds stand when it begins or goes on.
+    fn course(parts: &[(i32, &[i32])]) -> Vec<Vec<Round>> {
+        let mut course = Course::default();
+        let mut tick = 0;
+        for &(from, winners) in parts {
+            for (played, &winner) in (from..).zip(winners) {
+                for (freeze, played) in [(true, played), (false, played), (false, played + 1)] {
+                    tick += 100;
+                    course.observe(tick, &Rules { warmup: false, freeze, played, winner, reason: 9 });
+                }
+            }
+        }
+        course.matches()
+    }
+
+    /// Ten players, or as many as `players`, who die in turn.
+    fn kills_of(players: u64) -> Vec<Kill> {
+        (1..400).map(|i| kill(i * 100 - 50, (i as u64 % players + 1, T), ((i as u64 + 1) % players + 1, CT))).collect()
+    }
+
+    #[test]
+    fn a_match_counts_though_the_server_began_a_new_one_after_it() {
+        // A knife round, the real match, one round of it taken back, and the start of the next match.
+        let matches = course(&[(0, &[2]), (0, &[2; 5]), (4, &[2, 2, 2, 2, 2, 2, 2, 2, 3]), (0, &[2; 2])]);
+        let rounds = whole_match(matches, &kills_of(10), 2).expect("played to its end");
+        assert_eq!(rounds.iter().map(|r| r.round_num).collect::<Vec<_>>(), (1..=13).collect::<Vec<_>>());
+        assert!(rounds.iter().all(|r| r.start_tick < r.freeze_end_tick && r.freeze_end_tick < Some(r.end_tick)));
+        assert_eq!(rounds[0].winner_side, "terrorist");
+    }
+
+    #[test]
+    fn a_game_given_up_before_the_match_does_not_count() {
+        // Nine rounds that were given up, then eight until one side surrendered.
+        let given_up = || course(&[(0, &[2; 9]), (0, &[3; 8])]);
+        assert!(whole_match(given_up(), &kills_of(10), 8).is_none());
+        // Nine won are a whole match in Wingman, once the sides have changed.
+        assert!(whole_match(given_up(), &kills_of(4), 8).is_none(), "eight and one");
+        let wingman = course(&[(0, &[2, 2, 2, 2, 2, 2, 2, 2, 3]), (0, &[2; 3])]);
+        assert_eq!(whole_match(wingman, &kills_of(4), 3).map(|r| r.len()), Some(9));
+        // With nothing after it, it is all there is.
+        assert_eq!(whole_match(course(&[(0, &[2; 9])]), &kills_of(10), 0).map(|r| r.len()), Some(9));
+        // A draw is an end as well.
+        let draw = course(&[(0, &[2; 24]), (0, &[2; 3])]);
+        assert_eq!(whole_match(draw, &kills_of(10), 3).map(|r| r.len()), Some(24));
+    }
+
+    #[test]
+    fn a_late_round_of_knives_is_in_the_report() {
+        let rounds = a_late_round_of_knives();
+        assert_eq!(live_windows(&rounds), [(2100, 2900), (3100, 3900), (4100, 4900)]);
+        let kills = [1500, 2500, 3500, 4500].map(|tick| kill(tick, (1, T), (2, CT))).to_vec();
+        let events = awpy::datasets::EventDatasets { kills, ..Default::default() };
+        let counted = crate::stats::scored(&events, &rounds).kills;
+        assert_eq!(counted.iter().map(|k| k.tick).collect::<Vec<_>>(), [2500, 3500, 4500]);
+        let board = awpy::stats::player_stats(&events.kills, &[], &[], &[], &rounds, 320, true);
+        let me = board.iter().find(|p| p.steamid == 1).expect("they killed");
+        assert_eq!((me.kills, me.rounds_played), (3, 3));
+    }
+
+    #[test]
+    fn a_late_round_of_knives_can_be_replayed_under_its_number() {
+        let rounds = a_late_round_of_knives();
+        let live = |n| crate::replay::window(&rounds, n, 64.0).map(|w| w.0);
+        assert_eq!([1, 2, 3, 4].map(live), [Some(2100), Some(3100), Some(4100), None]);
     }
 
     #[test]

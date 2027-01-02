@@ -153,6 +153,14 @@ pub fn date(unix: i64) -> String {
         .unwrap_or_default()
 }
 
+/// A moment as "2026-12-03 18.42", in this computer's time zone, for the names
+/// of files: Windows allows no colon in them.
+pub fn file_time(unix: i64) -> String {
+    jiff::Timestamp::from_second(unix)
+        .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H.%M").to_string())
+        .unwrap_or_default()
+}
+
 pub use cs2_cli::review::map_name;
 
 pub fn result_word(r: MatchResult) -> &'static str {

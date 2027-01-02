@@ -6,6 +6,7 @@
 // No console window beside the trainer's own on Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod film;
 mod hud;
 mod mouse;
 mod room;
@@ -150,6 +151,9 @@ fn main() -> AppExit {
     if argument.as_deref() == Some("--version") {
         println!("prem-track-trainer {}", env!("CARGO_PKG_VERSION"));
         return AppExit::Success;
+    }
+    if argument.as_deref() == Some("film") {
+        std::process::exit(film::run(std::env::args_os().skip(2)).into());
     }
     let setup = match argument.map(|json| serde_json::from_str::<Setup>(&json)) {
         None => Setup::default(),

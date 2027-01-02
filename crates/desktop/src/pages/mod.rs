@@ -4,6 +4,7 @@ mod coach;
 mod compare;
 mod crosshair;
 mod economy;
+mod film;
 mod finder;
 mod gear;
 mod guide;
@@ -206,7 +207,7 @@ pub fn matches(n: usize) -> String {
     plural(n, "match", "matches")
 }
 
-fn capitalize(word: &str) -> String {
+pub fn capitalize(word: &str) -> String {
     let mut chars = word.chars();
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }

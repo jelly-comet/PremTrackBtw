@@ -40,8 +40,19 @@ for file in "$sources"/*/llama-cpp-sys-2-*/llama.cpp/LICENSE; do
   if [ -f "$file" ]; then files+=("$file") names+=("llama.cpp"); fi
 done
 
+# SVT-AV1, which makes the film's pictures, is only the source in a crate, and
+# the crate around libopus has a licence of its own.
+for file in "$sources"/*/hwcodec-svt-av1-src-*/upstream/{LICENSE,LICENSE-BSD2,PATENTS}.md; do
+  if [ -f "$file" ]; then files+=("$file") names+=("SVT-AV1"); fi
+done
+for file in "$sources"/*/opusic-sys-*/opus/COPYING; do
+  if [ -f "$file" ]; then files+=("$file") names+=("libopus"); fi
+done
+
 # The font of the trainer, and of the app on Linux systems that have none.
 files+=(crates/desktop/assets/fonts/OFL.txt) names+=("Noto Sans")
+# The font of the films.
+files+=(crates/film/assets/fonts/OFL.txt) names+=("Barlow Condensed")
 
 declare -A users texts # by a text's checksum: whose it is, and a file with it
 i=0

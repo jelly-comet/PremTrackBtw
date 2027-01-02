@@ -126,6 +126,13 @@ Charts show how each drill goes from run to run.
 
 ![Progress charts of the counter-strafing drill](docs/screenshots/trainer-progress.webp)
 
+### Make a film of a match
+
+On a match's page, **Make Film** turns it into a one-minute film in 3D, talked
+through by a coach. You pick what it shows: your mistakes, your good rounds, or
+both. It is made on your computer in some minutes, nothing about the match is
+uploaded, and the coach's voice is made by a computer.
+
 ### Compare your spray with the recoil pattern
 
 Your average spray, bullet by bullet, over the movement that would cancel the
@@ -348,6 +355,19 @@ opens it, Esc goes back. Starting the app again shows the window that is open. I
   goals (**Track** makes a priority one), questions about your matches, and
   your profile, which full reviews read. Rounds the coach names open in the
   2D replay.
+
+On a match page, **Film** makes a one-minute film of the match for the player
+picked, in 16:9 or 9:16, from its demo and the map's collision mesh. **Mistakes** shows the two
+most costly mistakes; in a match with fewer than two clear ones it starts with the death that says
+most and ends on the best round. **Good Rounds** shows the two best rounds, and **Both** the best
+round and the most costly mistake. The graphics card draws it, or the
+processor where there is none that can. It works in the background, one film at a time, until it is
+done, cancelled or the app is closed, and saves the film to a `PremTrackBtw` folder in your videos
+(without one, to `~/.local/share/prem-track-btw/films`), where the page finds it again. The other
+players' names don't show. The first film downloads the coach's voice (65 MB) from Hugging Face
+to `~/.local/share/prem-track-btw/film`; nothing is sent but that request. Films are WebM files with
+AV1 pictures and Opus sound, which are open and free for any use; some phones (iPhones before the
+15 Pro) and some sites don't take them. If a film fails, `film.log` next to that folder says why in full.
 
 On a match page, each round an AI review says to rewatch opens a **2D replay**
 of that round on the map's radar, starting at the review's time. It shows
@@ -638,7 +658,8 @@ lack of memory, pick 24k.
 **Building.** Both programs build llama.cpp by default and run the model on
 any GPU through Vulkan, which needs the Vulkan and SPIR-V headers and the
 `glslc` shader compiler (`packaging/install-from-source.sh --check` says what's missing). The
-first build compiles llama.cpp, which takes about two minutes:
+first build compiles llama.cpp, which takes about two minutes. The app's trainer also builds the
+film's video encoder, which needs `cmake` and `nasm`:
 
 ```bash
 cargo install --path crates/cli                                  # GPU (Vulkan)
@@ -894,7 +915,8 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 | `crates/drills` | the trainer's drills without an engine: what to aim at, how the view turns, how a run went |
 | `crates/view` | what the app shows, without its toolkit: reading the database, settings, wording and grades |
 | `crates/desktop` | `prem-track-gui`: the desktop app, made with GPUI (pages in `src/pages`, charts in `src/chart.rs`) |
-| `crates/trainer` | `prem-track-trainer`: the window the drills run in, made with [Bevy](https://bevy.org), which the app opens |
+| `crates/film` | turns a demo into a one-minute film: picking the moments, the script, the camera, the voice, the pictures and the mp4 |
+| `crates/trainer` | `prem-track-trainer`: the window the drills run in, made with [Bevy](https://bevy.org), which the app opens; `prem-track-trainer film` makes the films |
 
 Examples in `crates/analysis/examples` help when adding or checking a metric:
 `probe` (raw awpy rows), `fields` (a class's networked fields), `sightings`
