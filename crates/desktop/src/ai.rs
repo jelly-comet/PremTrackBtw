@@ -195,7 +195,7 @@ impl<T: Send + Sync + 'static> Render for Panel<T> {
             TextState::Saved(written, newer) => self.written(written, *newer, cx),
             TextState::Ready(engine) => self.offer(engine, cx),
             TextState::NoEngine(why) => {
-                let title = format!("Nothing to write a {} with", self.text.what);
+                let title = format!("No model to write the {} with", self.text.what);
                 ui::boxed([ui::row(title, Some(why.clone().into()), div(), cx)], cx).into_any_element()
             }
         }

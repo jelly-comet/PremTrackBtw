@@ -818,8 +818,8 @@ fn explanation(page: &WeakEntity<ReplayPage>, e: &Explanation, cx: &mut App) -> 
     let turning = ui::row("Turning point", Some(e.turning_point.clone().into()), div(), cx);
     let turning = ui::with_icon(Lucide::Zap, cx.theme().blue, turning);
     let mut rows = vec![at(0, turning, e.turning_time.as_ref(), cx)];
+    rows.extend(e.blameless.iter().map(|text| ui::line(text, Lucide::Scale, cx.theme().muted_foreground, cx)));
     rows.extend(e.better.iter().enumerate().map(|(i, b)| at(i + 1, ui::warning_line(&b.advice, cx), Some(&b.time), cx)));
-    rows.extend(e.in_fairness.iter().map(|text| ui::line(text, Lucide::Scale, cx.theme().muted_foreground, cx)));
     rows.extend(e.done_well.iter().map(|text| ui::good_line(text, cx)));
     v_flex().gap_3().child(ui::paragraph(&e.what_happened)).child(ui::boxed(rows, cx)).into_any_element()
 }

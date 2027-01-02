@@ -67,18 +67,22 @@ pub fn tell(take: &Take, world: Option<&World>, timeline: &Timeline, steamid: u6
     let mistake = pick::mistake_of(take, world, steamid).filter(|_| death.is_some());
 
     let mut better: Vec<Better> = mistake.iter().filter_map(|m| teller.lesson(m)).collect();
-    let in_fairness = mistake.as_ref().and_then(|m| teller.in_fairness(m, death));
+    let taught = !better.is_empty();
     better.extend(teller.buys(timeline, steamid));
+    let nothing = better.is_empty().then(|| "Nothing stands out that you clearly should have done differently.".to_string());
+    let blameless = match &mistake {
+        Some(m) => (!taught).then(|| teller.blameless(m, death)),
+        None => nothing,
+    };
     better.extend(mistake.iter().filter_map(|m| teller.place_to_play(m)));
     better.truncate(MOST_BETTER);
-    let in_fairness = in_fairness.or_else(|| better.is_empty().then(|| "Nothing stands out that you clearly should have done differently.".into()));
     Ok(Explanation {
         what_happened: teller.what_happened(round, timeline),
         turning_point: turning.map_or_else(|| "No kill and no plant decided this round.".into(), |t| teller.turning_point(&t, steamid)),
         better,
         done_well: teller.done_well(),
         turning_time: turning.map(|t| clock(t.seconds)),
-        in_fairness,
+        blameless,
     })
 }
 
@@ -360,12 +364,13 @@ impl Teller<'_> {
         let called = |id: u64| replay.player_index(id).map_or_else(|| "someone".into(), |p| self.name(p));
         let at = |place: &Option<String>| place.as_deref().map(|p| format!(" {}", spot(&replay.map, p))).unwrap_or_default();
         let (from, to) = (percent(t.before), percent(t.after));
+        let kill = if t.death.is_some_and(|d| d.teamkill) { "teamkill" } else { "kill" };
         let what = match t.death {
             None => format!("The plant{}", if self.side() == Side::T { "" } else { " against you" }),
             Some(d) if d.victim == steamid => format!("Your death{}", at(&d.place)),
-            Some(d) if d.killer == Some(steamid) => format!("Your kill on {}{}", called(d.victim), at(&d.place)),
+            Some(d) if d.killer == Some(steamid) => format!("Your {kill} on {}{}", called(d.victim), at(&d.place)),
             Some(d) => match d.killer {
-                Some(k) => format!("{}'s kill on {}{}", called(k), called(d.victim), at(&d.place)),
+                Some(k) => format!("{}'s {kill} on {}{}", called(k), called(d.victim), at(&d.place)),
                 None => format!("{}'s death{}", called(d.victim), at(&d.place)),
             },
         };
@@ -374,7 +379,7 @@ impl Teller<'_> {
         if t.change().abs() < DECIDES {
             return format!("No single moment decides this round. The biggest step is this one: {} takes your team from {from} to {to}{left}.", lower_first(&what));
         }
-        let moves = if t.change() < 0.0 { self.one_of(&["drops your team's chance", "takes your team's chance down"]) } else { self.one_of(&["lifts your team's chance", "takes your team's chance up"]) };
+        let moves = if t.change() < 0.0 { self.one_of(&["drops your team's chance", "cuts your team's chance"]) } else { self.one_of(&["lifts your team's chance", "raises your team's chance"]) };
         format!("{what} {moves} from {from} to {to}{left}.")
     }
 
@@ -390,6 +395,7 @@ impl Teller<'_> {
         for lines in [advice::why(Some(first)), advice::next(Some(first))] {
             said.push(plain(lines[self.seed % lines.len()].0));
         }
+        said.extend(self.excuse(m).filter(|_| m.avoidable < CLEARLY_AVOIDABLE).map(|e| format!("In fairness, {e}.")));
         Some(Better { time: self.time(self.about(m, first)), advice: said.join(" ") })
     }
 
@@ -460,7 +466,7 @@ impl Teller<'_> {
                 format!("You're on {health} health with {mates} still alive, and you {going}.")
             }
             Reason::Running { .. } => "Your first shot of the fight goes off while you're still running.".into(),
-            Reason::NoGun { weapon } => format!("You have {} in your hands when {killer} shoots you, not a gun.", held(weapon)),
+            Reason::NoGun { weapon } => format!("You have {} in your hands when {killer} kills you, not a gun.", held(weapon)),
             Reason::Blind { blind, .. } => {
                 let own = self.take.blinded[*blind].by == Some(self.me);
                 format!("You're blind from {} flash, and you keep moving towards them.", if own { "your own" } else { "a" })
@@ -506,10 +512,10 @@ impl Teller<'_> {
         state.map(|s| s.gear).map_or_else(|| "grenades".into(), |g| words::grenades(g.flashes, g.smokes, g.hes, g.fires))
     }
 
-    /// What speaks for the player, or that the death was nobody's fault.
-    fn in_fairness(&self, m: &Mistake, death: Option<&Death>) -> Option<String> {
+    /// What speaks for the player.
+    fn excuse(&self, m: &Mistake) -> Option<String> {
         let (replay, e) = (self.replay(), &m.excuses);
-        let excuse = if e.pressed && self.side() == Side::Ct {
+        if e.pressed && self.side() == Side::Ct {
             Some("the bomb was ticking, so somebody had to go".to_string())
         } else if e.pressed {
             Some("the clock was running out, so somebody had to go".into())
@@ -523,26 +529,25 @@ impl Teller<'_> {
             Some("your team got the killer right back".into())
         } else {
             None
-        };
-        if m.lesson().is_some() {
-            return excuse.filter(|_| m.avoidable < CLEARLY_AVOIDABLE).map(|e| format!("In fairness, {e}."));
         }
-        let verdict = match excuse {
+    }
+
+    /// That the death was nobody's fault, and what there is to know about it.
+    fn blameless(&self, m: &Mistake, death: Option<&Death>) -> String {
+        let verdict = match self.excuse(m) {
             Some(excuse) => format!("There's little to blame you for in this death: {excuse}."),
             None => "The demo shows nothing you clearly did wrong before this death.".into(),
         };
-        Some(listed_sentences([Some(verdict), self.worth_knowing(m, death)]))
-    }
-
-    fn excused(m: &Mistake) -> bool {
-        let e = &m.excuses;
-        e.pressed || e.last_alive || e.flashed.is_some() || e.got_one.is_some() || e.trade.is_some()
+        match self.worth_knowing(m, death) {
+            Some(known) => format!("{verdict} {known}"),
+            None => verdict,
+        }
     }
 
     /// The map guide on the place they died at.
     fn place_to_play(&self, m: &Mistake) -> Option<Better> {
         // Who did nothing wrong there doesn't need to be told how it's done.
-        if m.lesson().is_none() && Self::excused(m) {
+        if m.lesson().is_none() && self.excuse(m).is_some() {
             return None;
         }
         let pose = self.take.pose_at(self.me, (m.death - 1).into())?;
@@ -550,7 +555,12 @@ impl Teller<'_> {
         let guide = knowledge::guide(&self.replay().map)?;
         let side = self.side().short();
         let how = guide.advice(place, side)?;
-        Some(Better { time: self.time(m.death), advice: format!("In general, {place} on the {side} side: {how}") })
+        let called = match place {
+            "CTSpawn" => "CT spawn",
+            "TSpawn" => "T spawn",
+            _ => place,
+        };
+        Some(Better { time: self.time(m.death), advice: format!("In general, {called} on the {side} side: {how}") })
     }
 
     fn buys(&self, timeline: &Timeline, steamid: u64) -> Vec<Better> {
@@ -623,10 +633,6 @@ impl Teller<'_> {
         let fell = replay.kills.iter().rfind(|k| k.killer == Some(victim) && k.victim != self.me && !self.is_enemy(k.victim) && (tick - soon..tick).contains(&k.tick))?;
         Some(format!("You trade {} within {}.", self.name(fell.victim), seconds(tick - fell.tick, replay.tickrate)))
     }
-}
-
-fn listed_sentences(sentences: [Option<String>; 2]) -> String {
-    sentences.into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
 /// Who had whom in view first, where it was the killer.
@@ -739,7 +745,7 @@ mod tests {
         let e = told(&r, 4);
         assert!(e.what_happened.ends_with("You die after that, which costs nothing."), "{}", e.what_happened);
         assert!(e.better.is_empty());
-        assert_eq!(e.in_fairness.as_deref(), Some("Nothing stands out that you clearly should have done differently."));
+        assert_eq!(e.blameless.as_deref(), Some("Nothing stands out that you clearly should have done differently."));
     }
 
     #[test]
@@ -757,6 +763,14 @@ mod tests {
         r.1.rounds[0].bomb_planted = Some(20.0);
         let said = told(&r, 3).what_happened;
         assert!(said.ends_with("The bomb goes off, and the round is lost. You're still alive at that point."), "{said}");
+    }
+
+    #[test]
+    fn a_teamkill_that_decides_the_round_is_called_one() {
+        let mut r = round("ct_win", Side::Ct, &[(0, 1, 10)], 20);
+        r.1.deaths[0].teamkill = true;
+        assert!(told(&r, 3).turning_point.to_lowercase().contains("p2's teamkill on p1"), "{}", told(&r, 3).turning_point);
+        assert!(told(&r, 2).turning_point.to_lowercase().contains("your teamkill on p1"), "{}", told(&r, 2).turning_point);
     }
 
     #[test]

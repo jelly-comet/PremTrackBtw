@@ -51,10 +51,10 @@ pub struct Explanation {
     /// When the round was decided, as `m:ss`: from the facts, not the model.
     #[serde(default)]
     pub turning_time: Option<String>,
-    /// What speaks for the player, or that there is nothing to blame them
-    /// for. Only [`crate::recount`] says so.
+    /// That there is nothing to blame the player for, where that is so. Only
+    /// [`crate::recount`] says it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub in_fairness: Option<String>,
+    pub blameless: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -459,12 +459,12 @@ pub fn write(
 pub fn print(e: &Explanation) {
     println!("{}\n", e.what_happened);
     println!("Turning point{}\n  {}", e.turning_time.as_ref().map(|t| format!(" at {t}")).unwrap_or_default(), e.turning_point);
-    if !e.better.is_empty() {
-        println!("\nYou could have");
-        e.better.iter().for_each(|b| println!("  {}  {}", b.time, b.advice));
+    if let Some(blameless) = &e.blameless {
+        println!("\n{blameless}");
     }
-    if let Some(fair) = &e.in_fairness {
-        println!("\n{fair}");
+    if !e.better.is_empty() {
+        println!("\nFor next time");
+        e.better.iter().for_each(|b| println!("  {}  {}", b.time, b.advice));
     }
     if !e.done_well.is_empty() {
         println!("\nWent well");
