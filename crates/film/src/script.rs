@@ -84,7 +84,7 @@ const ALL_FACTS: &[&str] = &[
     "rise_from", "rise_to", "blind_kill", "own_health",
     // The mistake.
     "stepped_out", "went_looking", "death", "killer_weapon", "killer_metres", "killer_place", "from_chance", "to_chance", "fell", "in_trouble", "expensive", "untraded", "an",
-    "same_enemy", "all_theirs", "damage", "health", "bomb_down", "no_bomb", "clock", "bomb_time", "ahead", "up", "pushing", "their_move", "on_the_move", "alone", "alone_metres", "two_angles", "enemies_n",
+    "same_enemy", "all_theirs", "damage", "health", "bomb_down", "no_bomb", "clock", "bomb_time", "ahead", "up", "pushing", "their_move", "on_the_move", "alone", "nobody_near", "alone_metres", "two_angles", "enemies_n",
     "unused", "nades", "low", "mates", "running", "knife", "grenade_out", "bomb_out", "blind", "own_flash", "crosshair", "degrees",
     // What speaks for them.
     "thrown", "lead", "trade_time", "got_one", "bomb_against", "hurry", "last_alive", "alone_numbers", "flashed", "bomb_lost",
@@ -394,6 +394,7 @@ fn choice(reason: &Reason) -> &'static [Say] {
             Say("Stop there. This enemy already took {damage} health off you. You're on {health}, and you step out to them again.", &["same_enemy", "stepped_out"]),
             Say("Look. {damage} damage from this very enemy, seconds ago. And you step out to the same one.", &["same_enemy", "stepped_out"]),
             Say("You're on {health} health because of this player. So you step out to the same player.", &["same_enemy", "stepped_out", "all_theirs"]),
+            Say("Stop there. This enemy already took {damage} health off you. You're on {health}, and you go looking for them.", &["same_enemy", "went_looking"]),
         ],
         Reason::TimeWasTheirs => &[
             Say("Stop there. The bomb's down, {bomb_time} left on it. They have to come to you. You step out anyway.", &["bomb_down", "stepped_out"]),
@@ -429,7 +430,7 @@ fn choice(reason: &Reason) -> &'static [Say] {
             Say("Stop there. {alone_metres} to your nearest teammate. That's a long way to run for a trade.", &["alone"]),
             Say("Look around you. The nearest teammate is {alone_metres} away.", &["alone"]),
             // Without the number, for when it changes too soon.
-            Say("Stop there. Look around you. No teammate's anywhere near.", &["alone"]),
+            Say("Stop there. Look around you. No teammate's anywhere near.", &["nobody_near"]),
         ],
         Reason::TwoAngles { .. } => &[
             Say("Stop there. You step out, and count who has a line to you. {enemies_n} of them.", &["stepped_out", "two_angles"]),
@@ -528,7 +529,7 @@ fn also(reason: &Reason) -> &'static [Say] {
         Reason::Alone { .. } => &[
             Say("Nearest teammate: {alone_metres} away.", &[]),
             Say("And your nearest teammate is {alone_metres} off.", &[]),
-            Say("And no teammate's anywhere near.", &["alone"]),
+            Say("And no teammate's anywhere near.", &["nobody_near"]),
         ],
         Reason::Unused => &[
             Say("With {nades} still on you.", &["unused"]),
@@ -1745,6 +1746,9 @@ impl<'a> Telling<'a> {
             Reason::Alone { teammate, units } => {
                 let claim = Claim::NearestTeammate { tick: m.choice, player: hero, teammate: self.id(*teammate), units: *units };
                 facts.add("alone", "", vec![claim.clone()]);
+                if *units >= 17.0 * UNITS_PER_METRE {
+                    facts.add("nobody_near", "", vec![claim.clone()]);
+                }
                 facts.add("alone_metres", words::counted((units / UNITS_PER_METRE).round() as usize, "metre"), vec![claim]);
             }
             Reason::TwoAngles { enemies } => {
@@ -1784,7 +1788,7 @@ impl<'a> Telling<'a> {
                     cs2_analysis::weapons::Kind::Grenade(_) => "grenade_out",
                     _ => "bomb_out",
                 };
-                facts.add(name, "", vec![Claim::Holding { tick: pick::hands_tick(replay, m.death), player: hero, weapon: weapon.to_string() }]);
+                facts.add(name, "", vec![Claim::Holding { tick: pick::hands_tick(replay, m.death), player: hero, weapon: as_recorded(weapon).to_string() }]);
             }
             Reason::Blind { blind, speed } => {
                 let blind = &self.take().blinded[*blind];
@@ -1807,6 +1811,11 @@ impl<'a> Telling<'a> {
             }
         }
     }
+}
+
+/// The recording calls a CT's fire grenade this.
+fn as_recorded(weapon: &str) -> &str {
+    if weapon == "incendiary" { "incgrenade" } else { weapon }
 }
 
 /// How far a few beats moved their side's chance up.

@@ -194,10 +194,28 @@ Two things seen in these films, both fixed:
 
 All 412 films planned anew: no false sentence, all 1,426 kills and 367 deaths shown, the hero never hidden. Of 714,158 pictures 4 are called "wall" and 26 "smoke"; stills of each place show a clear view or thin haze. Two films have a picture that hardly moves for 4.7 and 4.3 s, as before. Lies put into 92 films: 10,814 of 10,946 caught, what was missed mostly win chances. Only stills were drawn with the fixes, no whole film.
 
+## Clear mistakes passed over
+Four judges who had built nothing read 120 practice films that named no mistake, half of them to learn from and half (other matches) kept closed until the rules stood. In 55 of the 120 they found a clear mistake. Two judges on the same death agree only about half the time (22 of 44), so no rule can get near all of them.
+| | Before | Now |
+| --- | --- | --- |
+| Films of 412 that name a mistake | 138 | 187 |
+| Clear mistake, and the film names none: 60 films learned from | 27 | 17 |
+| The same: 70 films of the earlier judges, also learned from | 16 | 11 |
+| The same: 60 films kept closed | 28 | 25 |
+| Right, by two fresh judges who read the coach's words | 20 of 30 (67%) | the newly named ones: 30 of 53 (57%), 22 partly, 1 wrong |
+| The same, only films not learned from | | 18 of 35 (51%) |
+
+So the gain is real in the films the rules were made with and small in the closed ones. The newly named mistakes are somewhat less often right than the ones named before. The closed half is used up now.
+
+What changed: a grenade thrown is no longer taken for a shot fired, which had excused people with a grenade in hand; a knife out for a second after a sniper shot counts; no gun in hand counts for more when the enemy was in view for 0.4 s, and when a teammate got the killer; going round a corner at the enemy counts as going for them; ahead and going for them alone counts from 14 m to the next teammate, not 17 to 18; next to dead while ahead counts after 1.5 s, not 2.5; going back to the same enemy counts when walking up to them too; a death that cost 15 points is told in a won round as well, unless the team was still ahead afterwards.
+
+Tried and taken out again: blaming defenders who leave the others to look for the enemy with no bomb down. It had looked best of all in the films learned from, and the fresh judges found only 11 of 26 right and 2 wrong. As it was taken out after their verdict, the 57% is a little flattering.
+
+123 films were planned again and checked, 76 of them say something else: no false sentence, all 425 kills and 201 deaths shown, the camera never in a wall, 26 pictures in thin smoke in the two films known for it. Lies put into 92 films: 10,824 of 10,956 caught. Workspace tests: 619 passed. Three films of the owner's with newly named mistakes (Cache, Inferno, Mirage) were drawn and sent; only stills of them were looked at, and the owner's verdict is open.
 
 ## Next
 1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone and the coach is fairer.
-2. Clear mistakes passed over, weak second rounds, and the same sentence about a kill twice.
+2. Weak second rounds, and the same sentence about a kill twice. Clear mistakes are still passed over in many films; more rules from the same matches are unlikely to help.
 3. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
 4. Viewers.
 

@@ -72,7 +72,7 @@ pub fn kind(weapon: &str) -> Kind {
         "flashbang" => Kind::Grenade(Grenade::Flash),
         "smokegrenade" => Kind::Grenade(Grenade::Smoke),
         "hegrenade" => Kind::Grenade(Grenade::He),
-        "molotov" | "incgrenade" | "inferno" => Kind::Grenade(Grenade::Fire),
+        "molotov" | "incgrenade" | "incendiary" | "inferno" => Kind::Grenade(Grenade::Fire),
         "decoy" => Kind::Grenade(Grenade::Decoy),
         "taser" | "c4" | "world" | "" => Kind::Other,
         w if w.starts_with("knife") || w.contains("bayonet") => Kind::Knife,

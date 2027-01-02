@@ -688,7 +688,7 @@ class Sentence:
             elif opened is None:
                 self.say("stepped out", m, False, "never had a clear line to the killer")
             elif "looking for them" in m[0]:
-                (far, nearer), (_, theirs) = f.went(h, killer, opened), f.went(killer, h, opened)
+                (far, nearer), (_, theirs) = f.went(h, killer, opened, around=True), f.went(killer, h, opened)
                 self.say("went looking", m, far >= 2.8 and nearer >= 0.45 * far and theirs <= max(1.35 * nearer, 1.8),
                          f"{far:.1f} m in the 2 s before, {nearer:.1f} of it towards them, who came {theirs:.1f} m",
                          lambda c: c["says"] == "line_opened" and c["enemy"] == killer and abs(c["tick"] - opened) <= 8)

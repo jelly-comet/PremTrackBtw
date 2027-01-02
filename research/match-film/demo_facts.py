@@ -284,13 +284,14 @@ class Facts:
         back = [self.feet(t, who) for t in range(tick - 64, tick + 1)]
         return max((float(np.hypot(*(there - b)[:2])) for b in back if b is not None and there is not None), default=0.0) / METRE
 
-    def went(self, who, other, tick):
-        """Metres from where they were 2 s before, and how much of it towards `other`."""
+    def went(self, who, other, tick, around=False):
+        """Metres from where they were 2 s before, and how much of it towards `other`: as they met, or `around` a corner."""
         before, here, them = self.feet(tick - 128, who), self.feet(tick, who), self.feet(tick, other)
         if before is None or here is None or them is None:
             return 0.0, 0.0
-        way, line = (here - before)[:2], (them - here)[:2]
-        return float(np.hypot(*way)) / METRE, float(np.dot(way, line)) / max(float(np.hypot(*line)), 1.0) / METRE
+        way = (here - before)[:2]
+        along = lambda line: float(np.dot(way, line)) / max(float(np.hypot(*line)), 1.0) / METRE
+        return float(np.hypot(*way)) / METRE, max(along((them - here)[:2]), along((them - before)[:2]) if around else -99.0)
 
     def velocity(self, tick, who):
         """Over the ground, from where they were a tick before and a tick after."""
