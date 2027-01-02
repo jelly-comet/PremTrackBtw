@@ -211,7 +211,7 @@ What changed: a grenade thrown is no longer taken for a shot fired, which had ex
 
 Tried and taken out again: blaming defenders who leave the others to look for the enemy with no bomb down. It had looked best of all in the films learned from, and the fresh judges found only 11 of 26 right and 2 wrong. As it was taken out after their verdict, the 57% is a little flattering.
 
-123 films were planned again and checked, 76 of them say something else: no false sentence, all 425 kills and 201 deaths shown, the camera never in a wall, 26 pictures in thin smoke in the two films known for it. Lies put into 92 films: 10,824 of 10,956 caught. Workspace tests: 619 passed. Three films of the owner's with newly named mistakes (Cache, Inferno, Mirage) were drawn and sent; only stills of them were looked at, and the owner's verdict is open.
+123 films were planned again and checked, 76 of them say something else: no false sentence, all 425 kills and 201 deaths shown, the camera never in a wall, 26 pictures in thin smoke in the two films known for it. Lies put into 92 films: 10,824 of 10,956 caught. Workspace tests: 619 passed. Three films of the owner's with newly named mistakes (Cache, Inferno, Mirage) were drawn and sent; only stills of them were looked at. The owner calls all three mistakes real, so the rules stay as they are. The fresh judges had called one of these right and two partly right: again the stricter ones.
 
 ## Next
 1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone and the coach is fairer.
