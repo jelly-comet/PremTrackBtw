@@ -246,7 +246,7 @@ Checked on the 30 films planned again: no false sentence, all 100 kills and 19 d
 The owner prefers films about mistakes to films with two good rounds, and asked for a choice. The app has one beside Make Film, remembered for the next match, and the program takes `--show mistakes|good|both`:
 - **Mistakes** (where the app starts): the two most costly clear mistakes, the worse one last and the advice about it. The second has to have cost at least 0.04 (chance lost, times blame): of 61 players with two clear ones, 14 had only such a trifle. Without two, the film opens with the one mistake, or else the death that cost most, told gently and titled "the one that hurt", and ends on the best round.
 - **Good rounds**: the two best rounds, nothing about deaths.
-- **Both**: as before. 60 films planned again are the same to the byte but for the timings.
+- **Both**: as before. 60 films planned again are the same but for the timings. One more, planned later, has another title: where the coach blames nobody it says "one that hurt", no longer "the one to fix".
 
 Of the 412 practice films, 47 would show two mistakes, 135 one and a good round, about 48 a small thing told gently, and 182 a death nobody is to blame for, or none: the rules find nothing in those.
 
@@ -254,11 +254,13 @@ Checked: 200 films of mistakes and 110 of good rounds without a sentence the mat
 
 The owner saw two films of mistakes from their own practice matches, two mistakes in each, and called all four real. The rules stay as they are. That is two second mistakes, seen by the player: no judge has looked at any, and no match was new. Two findings of the fairness check stand (a bomb ticking against the player, a round won anyway). So do five films that tell two kills alike and one that hardly moves for 4.9 s.
 
-Known: "That's a grenade" can be said up to half a second before the grenade is out (seen in one film). `timely.rs` has no rule for what is in the hands. It was so before, and a fix would change films already judged.
+A grenade is named once it is in hand, 2 January 2027: the edit starts the last words before a death early, so that the picture doesn't stand still, and so 12 of 42 sentences about a grenade came before the grenade, by up to a second of the round. Now `edit.rs` starts them only so early that the word falls after it, and `timely.rs` checks it: 42 of 42. Of 100 films planned again 13 changed, all with such a sentence, and nothing else did. Two of them lose a remark beside it, because the picture would have stood still for over 4 seconds. In one the player is out of the picture for 19 pictures. The checkers found nothing new, and no camera in a wall.
+
+Known: the same happens with a knife, in 2 of 25 sentences. It was left as it is, as only the grenade was asked for.
 
 ## Next
 1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone and the coach is fairer.
-2. The grenade said too early. Judges for the second mistakes: the owner called the two they saw real.
+2. The knife said too early. Judges for the second mistakes: the owner called the two they saw real.
 3. Second rounds in matches with nothing but single kills: several short moments instead of one would need a new kind of scene. Clear mistakes are still passed over in many films; more rules from the same matches are unlikely to help.
 4. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
 5. Viewers.

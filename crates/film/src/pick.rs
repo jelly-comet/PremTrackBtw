@@ -1373,6 +1373,13 @@ pub fn hands_tick(replay: &Replay, death: i32) -> i32 {
     frames.last().map_or(death - 1, |f| f.tick)
 }
 
+/// Since when a player has had a grenade in hand, whichever, if they have at `tick`.
+pub fn grenade_since(take: &Take, who: u8, tick: i32) -> Option<i32> {
+    let until = take.instants.partition_point(|n| n.tick <= tick);
+    let held = |p: &Pose| p.player == who && p.weapon.is_some_and(|w| matches!(weapons::kind(w), Kind::Grenade(_)));
+    take.instants[..until].iter().rev().take_while(|n| n.poses.iter().any(held)).last().map(|n| n.tick)
+}
+
 /// When to count who sees a player who stepped out at `contact`.
 pub fn two_angles_tick(contact: i32, death: i32, tickrate: f32) -> i32 {
     (contact + (0.2 * tickrate) as i32).min(death - 1)

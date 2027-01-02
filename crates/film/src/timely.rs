@@ -72,6 +72,11 @@ fn fits(plan: &Plan, take: &Take, line: &Line) -> bool {
         Claim::BombDown { planted_at: Some(planted), .. } | Claim::Planted { tick: planted, .. } => {
             words.iter().find(|w| w.2.to_lowercase().contains("bomb")).is_none_or(|w| shown(w.0 + HEARD / 2.0) >= *planted)
         }
+        // A grenade is in hand when it is named.
+        Claim::Holding { tick, .. } => {
+            let word = words.iter().find(|w| w.2.contains("grenade"));
+            word.is_none_or(|w| pick::grenade_since(take, me, *tick).is_none_or(|since| shown(w.0 + HEARD / 2.0) >= since))
+        }
         // A kill has been seen when the first sentence is over.
         Claim::Killed { tick, killer, .. } if *killer == plan.hero => {
             let end = words.iter().find(|w| w.2.ends_with(['.', '!', '?'])).map_or(line.end, |w| w.1);

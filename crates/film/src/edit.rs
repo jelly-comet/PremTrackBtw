@@ -12,7 +12,7 @@ use std::ops::Range;
 use cs2_analysis::replay::Kill;
 
 use crate::claim::Claim;
-use crate::pick::{Best, Mistake, Moments};
+use crate::pick::{self, Best, Mistake, Moments};
 use crate::plan::{Line, Part, Plan, Scene};
 use crate::take::Take;
 
@@ -301,6 +301,11 @@ impl Cutter<'_> {
         let action = action(take, self.hero, &stretch.keys);
         let speech = |lines: &[Line]| lines.iter().map(|l| f64::from(l.end) + self.pace.breath).sum::<f64>();
         let decisive = *stretch.keys.last().unwrap_or(&said[0].at);
+        let section = |from: i32, to: i32| {
+            let ticks = || (from..to).step_by(STEP as usize);
+            let slowed = |t: i32| t >= decisive - game(0.05) && t < decisive + game(0.3);
+            Section { busy: ticks().map(|t| action.iter().any(|r| r.contains(&t))).collect(), slowed: ticks().map(slowed).collect(), step: f64::from(STEP) / rate }
+        };
         // How the round stands has been so since the last death. With the next
         // moment close behind, the words begin that much earlier on the way.
         if let [now, next, ..] = &said[..]
@@ -351,6 +356,18 @@ impl Cutter<'_> {
             let share = if said[i].lines.iter().flat_map(|l| &l.claims).any(soon) { 0.3 } else { 0.75 };
             let most = if said[i].last_words { speech(&said[i].lines) } else { said[i].lines.first().map_or(0.0, |l| f64::from(l.end)) };
             early[i] = even.clamp(0.0, share * most);
+            // A grenade is named once it is in hand: the words wait for it.
+            if let Some((word, out)) = self.grenade(take, &said[i].lines) {
+                let gap = section(marks[i].0, marks[i + 1].0);
+                let shown = |early: f64| {
+                    let (weights, kept) = gap.fit(marks[i].1 + early, i == 0);
+                    let since = ((out - marks[i].0).max(0) / STEP) as usize;
+                    weights.iter().zip(&kept).skip(since).filter(|(_, kept)| **kept).map(|(w, _)| w * gap.step).sum::<f64>()
+                };
+                while early[i] > 0.0 && early[i] - word > shown(early[i]) {
+                    early[i] = (early[i] - 0.05).max(0.0);
+                }
+            }
             marks[i].1 += early[i];
             marks[i + 1].1 -= early[i];
         }
@@ -372,19 +389,15 @@ impl Cutter<'_> {
             if b <= a {
                 continue;
             }
-            let ticks: Vec<i32> = (a..b).step_by(STEP as usize).collect();
-            let busy: Vec<bool> = ticks.iter().map(|&t| action.iter().any(|r| r.contains(&t))).collect();
-            let slowed = |t: i32| t >= decisive - game(0.05) && t < decisive + game(0.3);
-            let section = Section { busy, slowed: ticks.iter().map(|&t| slowed(t)).collect(), step: f64::from(STEP) / rate };
             starts.push((a, self.shown(&run)));
-            let (weights, kept) = section.fit(need, a == start);
+            let (weights, kept) = section(a, b).fit(need, a == start);
             for (i, weight) in weights.into_iter().enumerate() {
                 if !kept[i] {
                     continue;
                 }
                 if i > 0 && !kept[i - 1] {
                     self.scene(stretch.part, stretch.take, run_from, &run);
-                    run_from = ticks[i];
+                    run_from = a + i as i32 * STEP;
                     run = vec![];
                 }
                 run.push(weight);
@@ -398,6 +411,22 @@ impl Cutter<'_> {
             self.speak(s.lines, at + s.pause);
         }
         self.close();
+    }
+
+    /// The grenade that lines said in one go name: how long after they start, in
+    /// film seconds, and the tick since which the hero has it in hand.
+    fn grenade(&self, take: &Take, lines: &[Line]) -> Option<(f64, i32)> {
+        let me = take.replay.player_index(self.hero)?;
+        let mut before = 0.0;
+        for line in lines {
+            let tick = line.claims.iter().find_map(|c| if let Claim::Holding { tick, .. } = c { Some(*tick) } else { None });
+            if let Some(since) = tick.and_then(|tick| pick::grenade_since(take, me, tick)) {
+                let word = crate::overlay::written(line).into_iter().find(|w| w.2.contains("grenade"))?;
+                return Some((before + f64::from(word.0), since));
+            }
+            before += f64::from(line.end) + self.pace.breath;
+        }
+        None
     }
 
     /// The film time a run not yet in the film would end at.
@@ -794,6 +823,29 @@ pub(crate) mod tests {
         let lines = vec![line(Part::Best, 0, None, 3.0), line(Part::Best, 0, Some(2000), 4.0), line(Part::Best, 0, Some(2100), 5.0)];
         let plan = plan(7, "de_test", &takes, &stretches, lines);
         assert!(plan.scenes.iter().flat_map(|s| &s.time).all(|t| t.1 < 2150.0));
+    }
+
+    #[test]
+    fn a_grenade_is_named_once_it_is_in_hand() {
+        let mut takes = vec![take(&[3000])];
+        (takes[0].replay.kills[0].killer, takes[0].replay.kills[0].victim) = (Some(1), 0);
+        for instant in &mut takes[0].instants {
+            instant.poses[0].weapon = Some(if instant.tick < 2940 { "ak47" } else { "flashbang" });
+        }
+        let stretches = [Stretch { part: Part::Mistake, take: 0, from: 2400, to: 3200, keys: vec![3000] }];
+        let text = "Look at your hands. That's a grenade. It was never going to win this one.";
+        let words = text.split(' ').enumerate().map(|(i, w)| (i as f32 * 0.35, i as f32 * 0.35 + 0.3, w.to_string())).collect();
+        let holding = Claim::Holding { tick: 2998, player: 7, weapon: "flashbang".into() };
+        let named = Line { text: text.into(), words, claims: vec![holding], ..line(Part::Mistake, 0, Some(2999), 5.2) };
+        let at = |named: Line| {
+            let plan = plan(7, "de_test", &takes, &stretches, vec![line(Part::Mistake, 0, None, 3.0), named, line(Part::Mistake, 0, Some(3000), 4.0)]);
+            let said = plan.lines.iter().find(|l| l.text == text).expect("is said");
+            let word = said.words.iter().find(|w| w.2 == "grenade.").expect("is named");
+            plan.at(word.0).expect("in the film").1
+        };
+        assert!(at(Line { claims: vec![], ..named.clone() }) < 2940.0, "it would come too early");
+        let named = at(named);
+        assert!((2940.0..3000.0).contains(&named), "named at {named}");
     }
 
     #[test]
