@@ -3,8 +3,9 @@
 //! with play, pause and a timeline. Opened from a match page, or at a moment
 //! a review points at. It can copy console commands that play the same moment
 //! in CS2. A bar beside the map and a graph over the timeline show each
-//! side's chance to win the round, with the moment it was lost. "Explain" has the model on this computer tell what happened in the
-//! round and what decided it, under the map.
+//! side's chance to win the round, with the moment it was lost. "Explain" tells
+//! what happened in the round and what decided it, under the map: from the demo
+//! alone, or by the model on this computer.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ use cs2_analysis::win::{self, Curve};
 use cs2_cli::deaths::parse_clock;
 use cs2_cli::explain::{self, Explanation};
 use cs2_cli::maps::Radar;
+use cs2_cli::recount;
 use cs2_view::data::{self, ReplayDemo};
 use cs2_view::format::map_name;
 use gpui_kit::component::button::{Button, ButtonVariants as _, Toggle};
@@ -29,7 +31,7 @@ use crate::ai::{Panel, Text};
 use crate::assets::Lucide;
 use crate::prelude::*;
 use crate::radar::{self, FIRE_RADIUS, Level, SMOKE_RADIUS};
-use crate::state::{Load, State, Watch, background, toast};
+use crate::state::{Load, State, Watch, background, load, toast};
 use crate::chart;
 use crate::ui::{self, Choice, Choices, Picker};
 
@@ -54,6 +56,14 @@ struct Opened {
     demo: Arc<ReplayDemo>,
     /// Every round has the same: none until the first was read.
     level: Level,
+}
+
+/// The explanation of the round shown.
+enum Explained {
+    /// Told from the demo, without a model.
+    Told { told: Load<Arc<Explanation>>, _load: Task<()> },
+    /// Written by the model, or offered to be.
+    Coach(Entity<Panel<Explanation>>),
 }
 
 /// A round being shown.
@@ -123,7 +133,9 @@ pub struct ReplayPage {
     timeline: Rc<Cell<Bounds<Pixels>>>,
     /// The next copy is the command that follows the player.
     follow: bool,
-    explanation: Option<Entity<Panel<Explanation>>>,
+    explanation: Option<Explained>,
+    /// Whether explanations are the AI coach's: kept from round to round.
+    by_coach: bool,
     focus: FocusHandle,
     _load: Task<()>,
     _pick: Subscription,
@@ -194,6 +206,7 @@ impl ReplayPage {
             timeline: Rc::default(),
             follow: false,
             explanation: None,
+            by_coach: false,
             focus,
             _load: load,
             _pick: pick,
@@ -214,10 +227,9 @@ impl ReplayPage {
             return;
         }
         if self.number != number {
-            // Showing another round only offers an explanation.
             self.number = number;
             if self.explanation.is_some() {
-                self.explain(false, cx);
+                self.explain(cx);
             }
         }
         let Load::Ready(opened) = &self.opened else { return };
@@ -408,8 +420,29 @@ impl ReplayPage {
         cx.notify();
     }
 
-    /// Show the explanation of the round shown; `write` one if none is saved.
-    fn explain(&mut self, write: bool, cx: &mut Context<Self>) {
+    /// Explain the round shown: the demo does at once, the model only offers to.
+    fn explain(&mut self, cx: &mut Context<Self>) {
+        self.explanation = Some(if self.by_coach { Explained::Coach(self.coach(cx)) } else { self.told(cx) });
+        cx.notify();
+    }
+
+    fn told(&self, cx: &mut Context<Self>) -> Explained {
+        let (match_id, steamid, round) = (self.watch.match_id, self.watch.steamid, self.number);
+        let (db, demo) = (self.state.read(cx).db.clone(), self.slot.clone());
+        let read = background(cx, move || {
+            let demo = data::opened(&demo, &db, match_id)?;
+            recount::explain(demo.demo(), &data::open(&db)?, &cs2_cli::maps::default_dir()?, steamid, match_id, round)
+        });
+        // Another round asked for meanwhile drops this task.
+        let _load = load(cx, read, |page, read, _| {
+            if let Some(Explained::Told { told, .. }) = &mut page.explanation {
+                *told = read;
+            }
+        });
+        Explained::Told { told: Load::Loading, _load }
+    }
+
+    fn coach(&self, cx: &mut Context<Self>) -> Entity<Panel<Explanation>> {
         let (match_id, steamid, round) = (self.watch.match_id, self.watch.steamid, self.number);
         // Weak: writing goes on after the replay is closed, and a demo takes a lot of memory.
         let (db, demo) = (self.state.read(cx).db.clone(), Arc::downgrade(&self.slot));
@@ -433,8 +466,22 @@ impl ReplayPage {
             show: Rc::new(move |written, cx| explanation(&page, &written.answer, cx)),
         };
         let state = self.state.clone();
-        self.explanation = Some(cx.new(|cx| Panel::new(state, text, write, cx)));
-        cx.notify();
+        cx.new(|cx| Panel::new(state, text, false, cx))
+    }
+
+    /// The explanation under the map, and who it is by.
+    fn explained(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let told = match self.explanation.as_ref()? {
+            Explained::Coach(panel) => panel.clone().into_any_element(),
+            Explained::Told { told: Load::Loading, .. } => ui::boxed([ui::working("Reading the round…", None, cx)], cx).into_any_element(),
+            Explained::Told { told: Load::Failed(why), .. } => ui::boxed([ui::warning("Couldn't explain the round", why.clone(), cx)], cx).into_any_element(),
+            Explained::Told { told: Load::Ready(told), .. } => explanation(&cx.weak_entity(), told, cx),
+        };
+        let by = ui::segments("explained-by", [("From the demo", false), ("AI coach", true)], self.by_coach, |page: &mut Self, coach, cx| {
+            page.by_coach = coach;
+            page.explain(cx);
+        }, cx);
+        Some(v_flex().gap_3().child(h_flex().child(by)).child(told))
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
@@ -481,7 +528,7 @@ impl ReplayPage {
                     .on_click(cx.listener(|page, on: &bool, _, cx| {
                         page.explanation = None;
                         if *on {
-                            page.explain(true, cx);
+                            page.explain(cx);
                         }
                         cx.notify();
                     })),
@@ -744,18 +791,18 @@ impl Render for ReplayPage {
             .children(why.map(|why| ui::dim(why, cx).px_4().pb_2()))
             .child(body)
             .child(self.follow_pointer(cx))
-            .children(self.explanation.clone().map(|panel| {
+            .children(self.explained(cx).map(|explained| {
                 div()
                     .flex_none()
                     .max_h(EXPLANATION_HEIGHT)
                     .border_t_1()
                     .border_color(cx.theme().border)
-                    .child(div().max_h(EXPLANATION_HEIGHT).overflow_y_scrollbar().child(div().p_4().child(panel)))
+                    .child(div().max_h(EXPLANATION_HEIGHT).overflow_y_scrollbar().child(div().p_4().child(explained)))
             }))
     }
 }
 
-/// What the model says about a round. The times jump there in the replay.
+/// What there is to say about a round. The times jump there in the replay.
 fn explanation(page: &WeakEntity<ReplayPage>, e: &Explanation, cx: &mut App) -> AnyElement {
     let at = |i: usize, row: AnyElement, time: Option<&String>, cx: &App| {
         // The model's time may not be one.
@@ -772,6 +819,7 @@ fn explanation(page: &WeakEntity<ReplayPage>, e: &Explanation, cx: &mut App) -> 
     let turning = ui::with_icon(Lucide::Zap, cx.theme().blue, turning);
     let mut rows = vec![at(0, turning, e.turning_time.as_ref(), cx)];
     rows.extend(e.better.iter().enumerate().map(|(i, b)| at(i + 1, ui::warning_line(&b.advice, cx), Some(&b.time), cx)));
+    rows.extend(e.in_fairness.iter().map(|text| ui::line(text, Lucide::Scale, cx.theme().muted_foreground, cx)));
     rows.extend(e.done_well.iter().map(|text| ui::good_line(text, cx)));
     v_flex().gap_3().child(ui::paragraph(&e.what_happened)).child(ui::boxed(rows, cx)).into_any_element()
 }

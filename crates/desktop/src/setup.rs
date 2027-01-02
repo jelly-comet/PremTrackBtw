@@ -230,7 +230,7 @@ impl Setup {
                              what matters and explains it. It writes only when you ask it to.";
                 let what = [
                     ui::info(Lucide::List, "Match review", "On a match's page: what to work on, with the rounds it showed in, and rounds to rewatch.", cx),
-                    ui::info(Lucide::Play, "Explain a round", "In a match's replay: what decided the round, and what you could have done.", cx),
+                    ui::info(Lucide::Play, "Explain a round", "In a match's replay, next to the explanation that needs no model: what decided the round, in the model's own words.", cx),
                     ui::info(
                         Lucide::ScrollText,
                         "Report",

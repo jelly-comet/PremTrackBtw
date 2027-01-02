@@ -18,6 +18,7 @@ pub mod maps;
 pub mod models;
 pub mod playbook;
 pub mod profile;
+pub mod recount;
 pub mod report;
 pub mod review;
 pub mod skills;

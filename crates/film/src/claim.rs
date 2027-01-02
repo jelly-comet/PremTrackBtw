@@ -16,7 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const UNITS_PER_METRE: f32 = 52.5;
+pub use cs2_moments::UNITS_PER_METRE;
 
 /// One checkable fact.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

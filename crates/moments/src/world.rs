@@ -30,7 +30,7 @@ pub fn unit(a: V3) -> V3 {
 
 /// A box around some triangles, and the two boxes inside it.
 #[derive(Clone)]
-pub(crate) struct Node {
+pub struct Node {
     pub low: V3,
     /// A leaf's first triangle in `order`, else the left child; the right one follows it.
     pub first: u32,
@@ -59,12 +59,12 @@ pub struct Stop {
 pub struct World {
     pub points: Vec<V3>,
     pub triangles: Vec<[u32; 3]>,
-    pub(crate) nodes: Vec<Node>,
+    pub nodes: Vec<Node>,
     /// The triangles sorted so that close ones are next to each other.
     pub order: Vec<u32>,
     /// One corner and the two sides from it, in the same order as `order`:
     /// what a ray needs, side by side in memory.
-    pub(crate) sides: Vec<[V3; 3]>,
+    pub sides: Vec<[V3; 3]>,
 }
 
 impl World {

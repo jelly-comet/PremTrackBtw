@@ -73,7 +73,7 @@ impl Summary {
 
 /// The match database, as the app reads it: Premier matches only, and those
 /// whose mode isn't known.
-fn open(db: &Path) -> Result<Store> {
+pub fn open(db: &Path) -> Result<Store> {
     Ok(Store::open(db)?.premier_only())
 }
 

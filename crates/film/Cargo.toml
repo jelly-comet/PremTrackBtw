@@ -7,6 +7,7 @@ description = "Turns a CS2 demo into a one-minute vertical film, without the gam
 
 [dependencies]
 cs2-analysis = { path = "../analysis" }
+cs2-moments = { path = "../moments" }
 awpy.workspace = true
 anyhow.workspace = true
 serde.workspace = true

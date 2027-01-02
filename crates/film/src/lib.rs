@@ -15,13 +15,11 @@ pub mod edit;
 pub mod encode;
 pub mod make;
 pub mod overlay;
-pub mod pick;
 pub mod plan;
 pub mod render;
 pub mod script;
 pub mod sound;
-pub mod take;
 pub mod timely;
 pub mod voice;
-pub mod words;
-pub mod world;
+
+pub use cs2_moments::{pick, take, words, world};

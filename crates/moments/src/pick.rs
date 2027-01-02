@@ -11,7 +11,7 @@ use cs2_analysis::replay::{BombAction, Demo, Kill, Replay, Side};
 use cs2_analysis::weapons::{self, Kind};
 use cs2_analysis::win::engine;
 
-use crate::claim::UNITS_PER_METRE;
+use crate::UNITS_PER_METRE;
 use crate::take::{Instant, Pose, Take};
 use crate::world::{V3, World, add, dot, length, scale, sub};
 
@@ -493,7 +493,7 @@ pub fn alive(replay: &Replay, me: u8, tick: i32) -> (usize, usize) {
 }
 
 /// The player who plants or defuses: the last to carry the bomb, or the one at it.
-fn at_the_bomb(replay: &Replay, action: BombAction, tick: i32) -> Option<u8> {
+pub fn at_the_bomb(replay: &Replay, action: BombAction, tick: i32) -> Option<u8> {
     let frames = replay.frames[..replay.frames.partition_point(|f| f.tick < tick)].iter().rev().take(16);
     let doing = |f: &cs2_analysis::replay::Frame| {
         f.states.iter().find(|s| if action == BombAction::Planted { s.gear.bomb } else { s.gear.defusing }).map(|s| s.player)
@@ -515,7 +515,7 @@ pub fn kills_between(replay: &Replay, me: u8, from: i32, to: i32) -> usize {
 }
 
 /// The hero's best stretch of a round, if they did anything in it.
-fn best_of(replay: &Replay, me: u8) -> Option<Best> {
+pub fn best_of(replay: &Replay, me: u8) -> Option<Best> {
     let side = side_of(replay, me);
     // Nobody shows the round in which they shot a teammate.
     if replay.kills.iter().any(|k| k.killer == Some(me) && k.victim != me && side_of(replay, k.victim) == side) {
@@ -570,7 +570,7 @@ fn goes_on(replay: &Replay, me: u8, last: i32) -> (i32, Option<usize>) {
 }
 
 /// The moment the hero was left alone against the rest, if they were.
-fn clutch_of(replay: &Replay, me: u8) -> Option<Clutch> {
+pub fn clutch_of(replay: &Replay, me: u8) -> Option<Clutch> {
     let left_alone = |k: &&Kill| {
         k.victim != me && k.tick < replay.end_tick && side_of(replay, k.victim) == side_of(replay, me) && alive(replay, me, k.tick).0 == 1
     };
@@ -631,7 +631,7 @@ fn thrown_away(replay: &Replay, me: u8, kill: usize, before: f64) -> f64 {
     if own > enemies && lost && !traded { before / own as f64 } else { 0.0 }
 }
 
-fn bomb_down(replay: &Replay, tick: i32) -> bool {
+pub fn bomb_down(replay: &Replay, tick: i32) -> bool {
     replay.bomb.iter().any(|b| b.action == BombAction::Planted && b.tick <= tick)
 }
 
@@ -829,7 +829,7 @@ fn crosshair_off(a: &Pose, b: &Pose) -> (f32, bool) {
 }
 
 /// What was wrong with the hero's death in this take, if they had one.
-fn mistake_of(take: &Take, world: Option<&World>, hero: u64) -> Option<Mistake> {
+pub fn mistake_of(take: &Take, world: Option<&World>, hero: u64) -> Option<Mistake> {
     let replay = &take.replay;
     let me = replay.player_index(hero)?;
     let (kill, before, after) = own_death(replay, me)?;

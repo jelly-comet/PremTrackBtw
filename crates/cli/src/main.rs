@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use cs2_analysis::ANALYSIS_VERSION;
 use cs2_store::{Saved, Store};
-use cs2_cli::{ai, ask, briefing, coach, compare, deaths, explain, goals, habits, history, local, maps, models, report, review, skills, smokes, sync, texts};
+use cs2_cli::{ai, ask, briefing, coach, compare, deaths, explain, goals, habits, history, local, maps, models, recount, report, review, skills, smokes, sync, texts};
 
 #[derive(Parser)]
 #[command(name = "prem-track-btw", about = "CS2 demo analyzer", version)]
@@ -155,8 +155,9 @@ enum Command {
         #[command(flatten)]
         ask: AskArgs,
     },
-    /// An AI coach's explanation of one round: what happened, what decided
-    /// it and what you could have done. Reads the match's demo.
+    /// One round explained: what happened, what decided it and what you could
+    /// have done. Reads the match's demo, and needs no AI model; with `--ai`,
+    /// `--model` or `--fresh` an AI coach writes it instead.
     Explain {
         /// The round, from 1.
         round: i32,
@@ -166,6 +167,9 @@ enum Command {
         /// SteamID64 or part of a name. Defaults to your own account.
         #[arg(short, long)]
         player: Option<String>,
+        /// Have a model on this computer write it.
+        #[arg(long)]
+        ai: bool,
         #[command(flatten)]
         ask: AskArgs,
     },
@@ -490,11 +494,22 @@ fn main() -> Result<()> {
                 |engine, on_text| coach::write(&store, steamid, last, engine, on_text),
             )?;
         }
-        Command::Explain { round, nth, player, ask } => {
+        Command::Explain { round, nth, player, ai, ask } => {
             let store = open_store()?;
             let steamid = resolve_player(&store, player)?;
             let (matches, i) = review::Which::Nth(nth).find(&store, steamid)?;
             let id = matches[i].match_id;
+            if !(ai || ask.fresh || ask.facts || ask.model.is_some()) {
+                let path = store.demo_path(id)?.context("this match is no longer saved")?;
+                let demo = cs2_analysis::replay::Demo::open(Path::new(&path)).with_context(|| format!("opening the demo {path}"))?;
+                let explained = recount::explain(&demo, &store, &maps_dir, steamid, id, round)?;
+                if ask.json {
+                    println!("{}", serde_json::to_string_pretty(&explained)?);
+                } else {
+                    explain::print(&explained);
+                }
+                return Ok(());
+            }
             let facts = || explain::facts(&store, steamid, id, round);
             coach_text(
                 "explanation",

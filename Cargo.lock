@@ -3194,6 +3194,7 @@ dependencies = [
  "clap",
  "cs2-analysis",
  "cs2-av1",
+ "cs2-moments",
  "ebur128",
  "opus",
  "png",
@@ -3205,6 +3206,15 @@ dependencies = [
  "tokenizers",
  "ureq",
  "xn",
+]
+
+[[package]]
+name = "cs2-moments"
+version = "0.7.0"
+dependencies = [
+ "anyhow",
+ "awpy",
+ "cs2-analysis",
 ]
 
 [[package]]
@@ -8424,6 +8434,7 @@ dependencies = [
  "cs2-analysis",
  "cs2-coach",
  "cs2-fetch",
+ "cs2-moments",
  "cs2-store",
  "cs2-throws",
  "dirs 7.0.0",

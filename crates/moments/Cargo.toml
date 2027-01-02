@@ -1,0 +1,11 @@
+[package]
+name = "cs2-moments"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "What a player did well in a round of a CS2 demo, and what they could have done otherwise"
+
+[dependencies]
+cs2-analysis = { path = "../analysis" }
+awpy.workspace = true
+anyhow.workspace = true

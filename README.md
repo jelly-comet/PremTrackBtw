@@ -167,7 +167,8 @@ well, and rounds worth rewatching.
 ### A round, explained
 
 **Explain** in the replay tells what decided the round, and what you could have
-done with what you could know then.
+done with what you could know then. It does so at once and without a model, from
+the demo; **AI coach** beside it has the model write it instead.
 
 ![The replay with the model's explanation of the round](docs/screenshots/ai-explain.webp)
 
@@ -377,9 +378,11 @@ scrolling zooms, dragging pans and a double-click shows the whole map. On Nuke,
 Train and Vertigo it shows the level you are on. **Copy for CS2** copies a
 console command (`playdemo "<demo>" start=<tick>`) to paste into CS2's console;
 the button then copies `spec_player "<you>"`, to paste once the demo plays, so
-you watch the same moment through your own eyes. **Explain** has the model
-tell what happened in the round, under the map; clicking the turning point or
-a piece of advice jumps to it.
+you watch the same moment through your own eyes. **Explain** tells
+what happened in the round, under the map; clicking the turning point or
+a piece of advice jumps to it. It needs no AI model: the same rules that pick
+the mistake for a [match film](#layout) judge your death in the round, so it
+blames you only for what the demo shows, and says so when it shows nothing.
 
 The bar beside the map is each side's chance to win from there, yours at the
 bottom, and the graph over the timeline is that chance through the round. The
@@ -561,7 +564,7 @@ saved, and `--fresh` writes a new one.
 - `prem-track-btw explain 12 3` explains round 12 of your third-newest match from
   its demo: what happened, the moment that decided it by the
   [win chance](#metrics), and what you could have done with what you could
-  know then.
+  know then. It needs no model; with `--ai` (or `--model`) a model writes it.
 - `prem-track-btw brief mirage` is a short plan for both sides of a map, from
   your matches there, your spots in the profile and the map guide.
 - `prem-track-btw ask "…"` answers a question. The model first picks up to three
@@ -671,8 +674,8 @@ Reviews are saved in the match database per model and comparison, so asking
 again shows the saved one at once.
 
 The desktop app has the report with your goals, and questions, under **Coaching**
-in the sidebar, a briefing under each map on **Maps**, and **Explain** in the 2D replay.
-Nothing is written until you ask for it, since it uses the graphics card.
+in the sidebar, a briefing under each map on **Maps**, and **AI coach** under
+**Explain** in the 2D replay. Nothing is written until you ask for it, since it uses the graphics card.
 It shows reviews on a match's page, in an **AI review** group
 for the player picked: the saved review, or a button to write one. A dropdown
 in the group's header picks another installed model for that match; each
@@ -795,7 +798,7 @@ prem-track-btw deaths                      # how you died in your newest match, 
 prem-track-btw review                      # an AI coach's review of your newest match (see "AI review")
 prem-track-btw coach                       # what to work on, from your last matches together
 prem-track-btw goals                       # what you track from that report, and whether it gets better
-prem-track-btw explain 12                  # what decided round 12 of your newest match
+prem-track-btw explain 12                  # what decided round 12 of your newest match, without a model
 prem-track-btw brief mirage                # how to play your next match on a map
 prem-track-btw ask "why do I lose my T sides?"   # a question about your matches
 prem-track-btw model pull                  # the AI model suggested for your graphics card
@@ -915,6 +918,7 @@ The coaching thresholds in `insights.rs` are rules of thumb until real baselines
 | `crates/drills` | the trainer's drills without an engine: what to aim at, how the view turns, how a run went |
 | `crates/view` | what the app shows, without its toolkit: reading the database, settings, wording and grades |
 | `crates/desktop` | `prem-track-gui`: the desktop app, made with GPUI (pages in `src/pages`, charts in `src/chart.rs`) |
+| `crates/moments` | what a player did well in a round and why a death was avoidable: what films and **Explain** are told from |
 | `crates/film` | turns a demo into a one-minute film: picking the moments, the script, the camera, the voice, the pictures and the mp4 |
 | `crates/trainer` | `prem-track-trainer`: the window the drills run in, made with [Bevy](https://bevy.org), which the app opens; `prem-track-trainer film` makes the films |
 

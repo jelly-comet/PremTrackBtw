@@ -23,6 +23,7 @@ vulkan = ["ai", "cs2-coach/vulkan"]
 [dependencies]
 cs2-coach = { version = "0.7.0", path = "../coach" }
 cs2-analysis = { path = "../analysis" }
+cs2-moments = { path = "../moments" }
 anyhow.workspace = true
 clap = { workspace = true, features = ["env"] }
 # preserve_order keeps the facts for `prem-track-btw review` in the order they are written.
