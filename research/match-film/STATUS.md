@@ -270,7 +270,7 @@ Both judges call 23 of the 47 second mistakes right, and 28 of the 47 worst ones
 
 Going ahead alone with more players is the surest kind (10 of 12 votes for the second ones). The weakest is going back to the enemy who had just hit them: 1 of 8 votes, but only 4 mistakes. A grenade in hand is often a normal moment to throw one. The other complaints are the known ones: the enemy came to the player, still in the same fight, distance to teammates that wasn't the reason. One sheet counts "three against two" when it was two against two at the death: true when the player set off.
 
-No rule was changed. The judges read words and numbers, they did not see the films, and these are practice matches, not new ones.
+No rule was changed: the owner saw these scores and keeps all second mistakes. The judges read words and numbers, they did not see the films, and these are practice matches, not new ones.
 
 ## Next
 1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone and the coach is fairer.
