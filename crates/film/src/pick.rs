@@ -12,7 +12,7 @@ use cs2_analysis::weapons::{self, Kind};
 use cs2_analysis::win::engine;
 
 use crate::claim::UNITS_PER_METRE;
-use crate::take::{Pose, Take};
+use crate::take::{Instant, Pose, Take};
 use crate::world::{V3, World, add, dot, length, scale, sub};
 
 /// Something the player did that counts for the round.
@@ -1373,11 +1373,19 @@ pub fn hands_tick(replay: &Replay, death: i32) -> i32 {
     frames.last().map_or(death - 1, |f| f.tick)
 }
 
-/// Since when a player has had a grenade in hand, whichever, if they have at `tick`.
-pub fn grenade_since(take: &Take, who: u8, tick: i32) -> Option<i32> {
+/// What a player has in hand at `tick` instead of a gun, as the coach calls it,
+/// and since when: a knife, or a grenade, whichever.
+pub fn in_hand_since(take: &Take, who: u8, tick: i32) -> Option<(&'static str, i32)> {
+    let called = |n: &Instant| match weapons::kind(n.poses.iter().find(|p| p.player == who)?.weapon?) {
+        Kind::Knife => Some("knife"),
+        Kind::Grenade(_) => Some("grenade"),
+        _ => None,
+    };
     let until = take.instants.partition_point(|n| n.tick <= tick);
-    let held = |p: &Pose| p.player == who && p.weapon.is_some_and(|w| matches!(weapons::kind(w), Kind::Grenade(_)));
-    take.instants[..until].iter().rev().take_while(|n| n.poses.iter().any(held)).last().map(|n| n.tick)
+    let mut before = take.instants[..until].iter().rev();
+    let now = before.next()?;
+    let name = called(now)?;
+    Some((name, before.take_while(|n| called(n) == Some(name)).last().map_or(now.tick, |n| n.tick)))
 }
 
 /// When to count who sees a player who stepped out at `contact`.

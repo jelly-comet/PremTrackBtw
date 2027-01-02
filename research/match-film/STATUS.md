@@ -256,11 +256,11 @@ The owner saw two films of mistakes from their own practice matches, two mistake
 
 A grenade is named once it is in hand, 2 January 2027: the edit starts the last words before a death early, so that the picture doesn't stand still, and so 12 of 42 sentences about a grenade came before the grenade, by up to a second of the round. Now `edit.rs` starts them only so early that the word falls after it, and `timely.rs` checks it: 42 of 42. Of 100 films planned again 13 changed, all with such a sentence, and nothing else did. Two of them lose a remark beside it, because the picture would have stood still for over 4 seconds. In one the player is out of the picture for 19 pictures. The checkers found nothing new, and no camera in a wall.
 
-Known: the same happens with a knife, in 2 of 25 sentences. It was left as it is, as only the grenade was asked for.
+The knife waits in the same way since later that day: 3 of 25 sentences named it too early, now none does. Of the same 100 films those three changed and no other; none lost a sentence, and in none is the player hidden.
 
 ## Next
 1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone and the coach is fairer.
-2. The knife said too early. Judges for the second mistakes: the owner called the two they saw real.
+2. Judges for the second mistakes: the owner called the two they saw real.
 3. Second rounds in matches with nothing but single kills: several short moments instead of one would need a new kind of scene. Clear mistakes are still passed over in many films; more rules from the same matches are unlikely to help.
 4. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
 5. Viewers.

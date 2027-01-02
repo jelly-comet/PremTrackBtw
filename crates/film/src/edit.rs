@@ -356,8 +356,8 @@ impl Cutter<'_> {
             let share = if said[i].lines.iter().flat_map(|l| &l.claims).any(soon) { 0.3 } else { 0.75 };
             let most = if said[i].last_words { speech(&said[i].lines) } else { said[i].lines.first().map_or(0.0, |l| f64::from(l.end)) };
             early[i] = even.clamp(0.0, share * most);
-            // A grenade is named once it is in hand: the words wait for it.
-            if let Some((word, out)) = self.grenade(take, &said[i].lines) {
+            // A grenade or a knife is named once it is in hand: the words wait for it.
+            if let Some((word, out)) = self.in_hand(take, &said[i].lines) {
                 let gap = section(marks[i].0, marks[i + 1].0);
                 let shown = |early: f64| {
                     let (weights, kept) = gap.fit(marks[i].1 + early, i == 0);
@@ -413,15 +413,15 @@ impl Cutter<'_> {
         self.close();
     }
 
-    /// The grenade that lines said in one go name: how long after they start, in
+    /// The grenade or knife that lines said in one go name: how long after they start, in
     /// film seconds, and the tick since which the hero has it in hand.
-    fn grenade(&self, take: &Take, lines: &[Line]) -> Option<(f64, i32)> {
+    fn in_hand(&self, take: &Take, lines: &[Line]) -> Option<(f64, i32)> {
         let me = take.replay.player_index(self.hero)?;
         let mut before = 0.0;
         for line in lines {
             let tick = line.claims.iter().find_map(|c| if let Claim::Holding { tick, .. } = c { Some(*tick) } else { None });
-            if let Some(since) = tick.and_then(|tick| pick::grenade_since(take, me, tick)) {
-                let word = crate::overlay::written(line).into_iter().find(|w| w.2.contains("grenade"))?;
+            if let Some((name, since)) = tick.and_then(|tick| pick::in_hand_since(take, me, tick)) {
+                let word = crate::overlay::written(line).into_iter().find(|w| w.2.to_lowercase().contains(name))?;
                 return Some((before + f64::from(word.0), since));
             }
             before += f64::from(line.end) + self.pace.breath;
@@ -826,21 +826,26 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_grenade_is_named_once_it_is_in_hand() {
+    fn a_grenade_or_a_knife_is_named_once_it_is_in_hand() {
+        for (weapon, text) in [("flashbang", "Look at your hands. That's a grenade. It was never going to win this one."), ("knife", "Look at your hands. Knife out. Very sporting, and it was never going to win.")] {
+            named_in_hand(weapon, text);
+        }
+    }
+
+    fn named_in_hand(weapon: &'static str, text: &str) {
         let mut takes = vec![take(&[3000])];
         (takes[0].replay.kills[0].killer, takes[0].replay.kills[0].victim) = (Some(1), 0);
         for instant in &mut takes[0].instants {
-            instant.poses[0].weapon = Some(if instant.tick < 2940 { "ak47" } else { "flashbang" });
+            instant.poses[0].weapon = Some(if instant.tick < 2940 { "ak47" } else { weapon });
         }
         let stretches = [Stretch { part: Part::Mistake, take: 0, from: 2400, to: 3200, keys: vec![3000] }];
-        let text = "Look at your hands. That's a grenade. It was never going to win this one.";
         let words = text.split(' ').enumerate().map(|(i, w)| (i as f32 * 0.35, i as f32 * 0.35 + 0.3, w.to_string())).collect();
-        let holding = Claim::Holding { tick: 2998, player: 7, weapon: "flashbang".into() };
+        let holding = Claim::Holding { tick: 2998, player: 7, weapon: weapon.into() };
         let named = Line { text: text.into(), words, claims: vec![holding], ..line(Part::Mistake, 0, Some(2999), 5.2) };
         let at = |named: Line| {
             let plan = plan(7, "de_test", &takes, &stretches, vec![line(Part::Mistake, 0, None, 3.0), named, line(Part::Mistake, 0, Some(3000), 4.0)]);
             let said = plan.lines.iter().find(|l| l.text == text).expect("is said");
-            let word = said.words.iter().find(|w| w.2 == "grenade.").expect("is named");
+            let word = said.words.iter().find(|w| w.2 == "grenade." || w.2 == "Knife").expect("is named");
             plan.at(word.0).expect("in the film").1
         };
         assert!(at(Line { claims: vec![], ..named.clone() }) < 2940.0, "it would come too early");
