@@ -252,18 +252,31 @@ Of the 412 practice films, 47 would show two mistakes, 135 one and a good round,
 
 Checked: 200 films of mistakes and 110 of good rounds without a sentence the match contradicts; 58 of the first kind (101,838 pictures) with no camera in a wall, every kill and death shown and the player hidden for 3 pictures; 5,218 of 5,298 lies caught, most of the others win chances. Made with the button in the app, on a copy of the owner's data. The checkers now take each mistake of a film by itself.
 
-The owner saw two films of mistakes from their own practice matches, two mistakes in each, and called all four real. The rules stay as they are. That is two second mistakes, seen by the player: no judge has looked at any, and no match was new. Two findings of the fairness check stand (a bomb ticking against the player, a round won anyway). So do five films that tell two kills alike and one that hardly moves for 4.9 s.
+The owner saw two films of mistakes from their own practice matches, two mistakes in each, and called all four real. The rules stay as they are. That is two second mistakes, seen by the player, and no match was new; what judges say is below. Two findings of the fairness check stand (a bomb ticking against the player, a round won anyway). So do five films that tell two kills alike and one that hardly moves for 4.9 s.
 
 A grenade is named once it is in hand, 2 January 2027: the edit starts the last words before a death early, so that the picture doesn't stand still, and so 12 of 42 sentences about a grenade came before the grenade, by up to a second of the round. Now `edit.rs` starts them only so early that the word falls after it, and `timely.rs` checks it: 42 of 42. Of 100 films planned again 13 changed, all with such a sentence, and nothing else did. Two of them lose a remark beside it, because the picture would have stood still for over 4 seconds. In one the player is out of the picture for 19 pictures. The checkers found nothing new, and no camera in a wall.
 
 The knife waits in the same way since later that day: 3 of 25 sentences named it too early, now none does. Of the same 100 films those three changed and no other; none lost a sentence, and in none is the player hidden.
 
+## Are the second mistakes real? 2 January 2027
+All 47 films of the 412 practice films that tell two mistakes, planned with the newest program. Four fresh judges who had built nothing read the coach's words beside measurements from the recording; each mistake was read by two. First and second mistakes were mixed, without the sentence that gives away which is which, and no judge had both of one film.
+
+| | right | partly | wrong |
+|---|---|---|---|
+| The second mistakes, 94 votes | 51 (54%) | 42 | 1 |
+| The worst mistakes of the same films, 94 votes | 60 (64%) | 33 | 1 |
+
+Both judges call 23 of the 47 second mistakes right, and 28 of the 47 worst ones. They agree with each other on 83 of 94. The difference between 54% and 64% may be chance: 47 films are too few to tell. In the 38 films no rule was learned from, it is 57% and 64%.
+
+Going ahead alone with more players is the surest kind (10 of 12 votes for the second ones). The weakest is going back to the enemy who had just hit them: 1 of 8 votes, but only 4 mistakes. A grenade in hand is often a normal moment to throw one. The other complaints are the known ones: the enemy came to the player, still in the same fight, distance to teammates that wasn't the reason. One sheet counts "three against two" when it was two against two at the death: true when the player set off.
+
+No rule was changed. The judges read words and numbers, they did not see the films, and these are practice matches, not new ones.
+
 ## Next
 1. A seventh exam, on new recordings of the owner's: only that shows whether the false sentences are gone and the coach is fairer.
-2. Judges for the second mistakes: the owner called the two they saw real.
-3. Second rounds in matches with nothing but single kills: several short moments instead of one would need a new kind of scene. Clear mistakes are still passed over in many films; more rules from the same matches are unlikely to help.
-4. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
-5. Viewers.
+2. Second rounds in matches with nothing but single kills: several short moments instead of one would need a new kind of scene. Clear mistakes are still passed over in many films; more rules from the same matches are unlikely to help.
+3. The button on Windows. The setup made on GitHub from `d0f0125` installs and the app starts there; no film has been made on a real Windows PC.
+4. Viewers.
 
 ## Needed from the owner
 Help finding 20 viewers, and a test on a normal Windows PC.
